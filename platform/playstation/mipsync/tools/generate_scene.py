@@ -23,7 +23,7 @@ from texture_compression import encode_zero_runs, decode_zero_runs
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "platform/console_art"))
 from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES, document as scenery_style, house_at, house_image, grove_image, ground_image, materials as ground_materials
 from settlement_scenery import load_models as load_settlement_models, placements as settlement_placements, modular_castle_placements
-from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour
+from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, keep_vertex_tint
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -1334,7 +1334,11 @@ def append_keep_part(vertices: list, uvs: list, triangles: list, part: dict,
         elevation = round(y * 128)
         if part["grounded"] and abs(y - bottom) < 0.0001:
             elevation = min(elevation, floor)
-        vertices.append((centre_x + round(x * 128), elevation, centre_z - round(z * 128), 0))
+        paint = 0
+        if part["masonry"]:
+            red, green, blue = ((value + 8) // 16 for value in keep_vertex_tint((x, y, z)))
+            paint = (red << 10) | (green << 5) | blue
+        vertices.append((centre_x + round(x * 128), elevation, centre_z - round(z * 128), paint))
         u, v = source_uvs[old]
         uvs.append((max(0, min(127, round(u))), max(0, min(127, round(v)))))
     for face in faces:
@@ -1865,8 +1869,11 @@ def write_meshes(
         centre_x = (min(vertex[0] for vertex in vertices) + max(vertex[0] for vertex in vertices)) // 2
         centre_z = (min(vertex[2] for vertex in vertices) + max(vertex[2] for vertex in vertices)) // 2
         radius = math.ceil(max(math.hypot(vertex[0] - centre_x, vertex[2] - centre_z) for vertex in vertices))
+        flags = "PS1_MESH_FLAG_TERRAIN"
+        if any(vertex[3] for vertex in vertices):
+            flags += " | PS1_MESH_FLAG_VERTEX_TINT"
         chunk_mesh_lines.append(
-            f"    {{ .verts={name}_vertices, .vert_count=sizeof({name}_vertices)/sizeof({name}_vertices[0]), .uvs={name}_uvs, .tris={name}_triangles, .tri_count=sizeof({name}_triangles)/sizeof({name}_triangles[0]), .scale_q12=4096, .bounds_center_x={centre_x}, .bounds_center_z={centre_z}, .bounds_radius={radius}, .flags=PS1_MESH_FLAG_TERRAIN }},"
+            f"    {{ .verts={name}_vertices, .vert_count=sizeof({name}_vertices)/sizeof({name}_vertices[0]), .uvs={name}_uvs, .tris={name}_triangles, .tri_count=sizeof({name}_triangles)/sizeof({name}_triangles[0]), .scale_q12=4096, .bounds_center_x={centre_x}, .bounds_center_z={centre_z}, .bounds_radius={radius}, .flags={flags} }},"
         )
         start_x, start_y = page_origins[chunk_index]
         end_x = min(width, start_x + CAMERA_VIEW_TILES_X)
@@ -1978,6 +1985,9 @@ def write_meshes(
             )
             for vertex in visibility_vertices
         ))
+        flags = "PS1_MESH_FLAG_TERRAIN"
+        if any(vertex[3] for vertex in visibility_vertices):
+            flags += " | PS1_MESH_FLAG_VERTEX_TINT"
         visibility_mesh_line = (
             "    { .verts=k_visibility_vertices, "
             ".vert_count=sizeof(k_visibility_vertices)/sizeof(k_visibility_vertices[0]), "
@@ -1985,7 +1995,7 @@ def write_meshes(
             ".tri_count=sizeof(k_visibility_triangles)/sizeof(k_visibility_triangles[0]), "
             f".scale_q12=4096, .bounds_center_x={centre_x}, "
             f".bounds_center_y={centre_y}, .bounds_center_z={centre_z}, "
-            f".bounds_radius={radius}, .flags=PS1_MESH_FLAG_TERRAIN }},"
+            f".bounds_radius={radius}, .flags={flags} }},"
         )
     else:
         visibility_mesh_line = None

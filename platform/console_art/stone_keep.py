@@ -123,6 +123,15 @@ def lit_colour(colour: list[int], normal: tuple) -> tuple[int, int, int]:
     return tuple(round(value * brightness) for value in colour)
 
 
+def keep_vertex_tint(point: tuple[float, float, float]) -> tuple[int, int, int]:
+    """Paint cooler ground contact and warmer exposed stone in keep space."""
+    x, y, z = point
+    height = max(0.0, min(1.0, y / 2.45))
+    exposure = max(0.0, min(1.0, height * 0.92 - x * 0.045 - z * 0.035))
+    return tuple(round(shadow + (sun - shadow) * exposure)
+                 for shadow, sun in zip((184, 196, 220), (340, 314, 275)))
+
+
 def write_n64_header(repo: Path, output: Path, enabled: bool = True) -> None:
     vertices, indices, descriptors = [], [], []
     for part in load_keep(repo, "n64") if enabled else []:
@@ -139,6 +148,9 @@ def write_n64_header(repo: Path, output: Path, enabled: bool = True) -> None:
             if length == 0:
                 normal, length = (0.0, 1.0, 0.0), 1.0
             colour = lit_colour(part["colour"], tuple(value / length for value in normal))
+            if part["masonry"]:
+                colour = tuple(min(255, (value * tint + 128) // 256)
+                               for value, tint in zip(colour, keep_vertex_tint(point)))
             rgba = (colour[0] << 24) | (colour[1] << 16) | (colour[2] << 8) | 255
             vertices.append((*[round(value * 52) for value in point],
                              round(uv[0] * 32), round(uv[1] * 32), rgba))
