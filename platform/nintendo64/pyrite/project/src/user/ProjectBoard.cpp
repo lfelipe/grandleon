@@ -1111,6 +1111,28 @@ bool natural_ground(std::uint8_t kind) {
         kind == 10U || kind == 11U;
 }
 
+std::uint32_t paint_ground_corner(std::uint32_t colour, int gx, int gz) {
+    const int width = board.content->definition.width;
+    const int height = board.content->definition.height;
+    int cover = 0;
+    for (int z = gz - 1; z <= gz; ++z) {
+        for (int x = gx - 1; x <= gx; ++x) {
+            const int nx = std::clamp(x, 0, width - 1);
+            const int nz = std::clamp(z, 0, height - 1);
+            cover += gp::scenery_style::ground_cover[
+                terrain_kind(board.content->terrain[nz * width + nx])];
+        }
+    }
+    const auto channel = [&](unsigned index) -> std::uint8_t {
+        const int sun = gp::scenery_style::ground_sun[index];
+        const int shade = gp::scenery_style::ground_shade[index];
+        const unsigned tint = (sun * (16 - cover) + shade * cover + 8) / 16;
+        const unsigned base = (colour >> (24U - index * 8U)) & 255U;
+        return static_cast<std::uint8_t>(std::min(255U, (base * tint + 128U) >> 8U));
+    };
+    return pack_rgba(channel(0), channel(1), channel(2));
+}
+
 std::uint32_t ground_corner_tint(std::uint64_t id, std::size_t index, int gx, int gz) {
     if (!natural_ground(terrain_kind(id))) return terrain_tint(id, index);
     const int width = board.content->definition.width;
@@ -1152,7 +1174,7 @@ void build_cell_vertices() {
         std::int16_t t1 = 0;
         terrain_uv(surface, index, s0, t0, s1, t1);
         const auto tint = [&](int gx, int gz) {
-            return ground_corner_tint(surface, index, gx, gz);
+            return paint_ground_corner(ground_corner_tint(surface, index, gx, gz), gx, gz);
         };
         const std::size_t first = index * kCellVertexCount;
         if (terrain_kind(surface) == 0U)
@@ -1289,7 +1311,7 @@ void build_environment_vertices() {
             constexpr std::int16_t apron_half = kCell / 2;
             const std::int16_t floor = terrain_lift(edge_terrain);
             const auto tint = [&](int gx, int gz) {
-                return environment_colour(edge_terrain, static_cast<std::int16_t>(gx), static_cast<std::int16_t>(gz), distance);
+                return paint_ground_corner(environment_colour(edge_terrain, gx, gz, distance), gx, gz);
             };
             std::int16_t s0, t0, s1, t1;
             terrain_uv(edge_terrain, static_cast<std::size_t>((z + apron) * (width + 2 * apron) + x + apron), s0, t0, s1, t1);
@@ -1821,6 +1843,16 @@ void append_tree(
     // Two overlapping crowns mirror the layered Godot conifers. Store the
     // sunlight and sheltered undersides in vertex colours, as a baked pass;
     // there is no per-frame lighting or additional texture allocation.
+    const auto highlight_crown = [](std::uint32_t colour, int height) {
+        const int light = std::clamp(height, 0, 80);
+        const auto channel = [&](unsigned shift, int lower, int upper) {
+            const int tint = (lower * (80 - light) + upper * light) / 80;
+            const int value = (colour >> shift) & 255U;
+            return static_cast<std::uint8_t>(std::min(255, value * tint / 256));
+        };
+        return pack_rgba(channel(24, 184, 310), channel(16, 209, 286),
+                         channel(8, 237, 255));
+    };
     const auto ring = [&](std::size_t base, std::int16_t radius_x,
                           std::int16_t radius_z, std::int16_t bottom,
                           std::int16_t top, std::uint32_t colour) {
@@ -1835,11 +1867,11 @@ void append_tree(
             darken(colour, 175U), darken(colour, 190U), colour};
         for (std::size_t vertex = 0; vertex < 6U; ++vertex) {
             set_vertex(board.trees, first + base + vertex, cx + xs[vertex],
-                floor + bottom, cz + zs[vertex], shades[vertex],
+                floor + bottom, cz + zs[vertex], highlight_crown(shades[vertex], bottom * 100 / scale),
                 us[vertex] * 32, vs[vertex] * 32, normal);
         }
         set_vertex(board.trees, first + base + 6U, cx + lean, floor + top, cz,
-            leaf_b, 16 * 32, 16 * 32, normal);
+            highlight_crown(leaf_b, top * 100 / scale), 16 * 32, 16 * 32, normal);
     };
     // Mix rounded deciduous crowns into the conifers without allocating a
     // second vertex arena. Two six-sided rings form an actual closed canopy;

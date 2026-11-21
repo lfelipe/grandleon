@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from stone_keep import face_normal, lit_colour
 from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES
+from landscape_paint import shade_model
 
 SETTLEMENT_KINDS = ("village_house", "abandoned_cart", "village_well", "watchtower", "walled_garden", "town_wall", "town_wall_join")
 
@@ -132,11 +133,14 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0) -> None:
             for offset in range(0, len(source_indices), 3):
                 face = source_indices[offset:offset + 3]
                 colour = lit_colour(part["colour"], face_normal(points, face))
-                rgba = (colour[0] << 24) | (colour[1] << 16) | (colour[2] << 8) | 255
-                keys = [(old, rgba) for old in face]
+                keys = []
+                for old in face:
+                    r, g, b = shade_model(kind, points[old], colour)
+                    keys.append((old, (r << 24) | (g << 16) | (b << 8) | 255))
                 if len(remap) + sum(key not in remap for key in keys) > 32:
                     flush()
-                for old, key in zip(face, keys):
+                for key in keys:
+                    old, rgba = key
                     if key not in remap:
                         remap[key] = len(local_vertices)
                         uv = part["uvs"][old]

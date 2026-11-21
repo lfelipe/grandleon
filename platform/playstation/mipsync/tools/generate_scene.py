@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "platform/console_a
 from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES, document as scenery_style, house_at, house_image, grove_image, ground_image, materials as ground_materials
 from settlement_scenery import load_models as load_settlement_models, placements as settlement_placements, modular_castle_placements
 from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, keep_vertex_tint
+from landscape_paint import CUTOUT_BASE, ground_tint, model_tint, raised_tint, shade_model
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -562,7 +563,43 @@ class ScrollGroundPage(NamedTuple):
     pixels_per_cell: int
 
 
-def bake_scroll_ground(repo, width, height, apron, terrain, theme):
+def pack_vertex_tint(colour: tuple[int, int, int]) -> int:
+    channels = tuple((value + 8) // 16 for value in colour)
+    if channels == (16, 16, 16):
+        return 0
+    red, green, blue = channels
+    return (red << 10) | (green << 5) | blue
+
+
+def terrain_mesh_flags(vertices) -> str:
+    flags = "PS1_MESH_FLAG_TERRAIN"
+    if any(vertex[3] for vertex in vertices):
+        flags += " | PS1_MESH_FLAG_VERTEX_TINT"
+    return flags
+
+
+def paint_ground_tile(tile, corners):
+    """Rasterize the corner colours once for the scrolling texture."""
+    pixels = tile.load()
+    width, height = tile.size
+    scale = 4 * width * height
+    painted = tile.copy()
+    output = painted.load()
+    for y in range(height):
+        v = 2 * y + 1
+        opposite_v = 2 * height - v
+        for x in range(width):
+            u = 2 * x + 1
+            opposite_u = 2 * width - u
+            weights = (opposite_u * opposite_v, u * opposite_v, opposite_u * v, u * v)
+            tint = tuple(sum(value * weight for value, weight in zip(colour, weights)) // scale
+                         for colour in zip(*corners))
+            output[x, y] = tuple(min(255, (value * light + 128) // 256)
+                                 for value, light in zip(pixels[x, y], tint))
+    return painted
+
+
+def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None):
     # Use four indexed pages. Split on cell boundaries and fit each page
     # within the PS1's 128-texel limit for 8-bit textures.
     total_width, total_height = width + 2 * apron, height + 2 * apron
@@ -584,7 +621,11 @@ def bake_scroll_ground(repo, width, height, apron, terrain, theme):
             for y in range(top, bottom):
                 for x in range(left, right):
                     tiles = mirrored if hash_cell(x, y, 797) & 1 else materials
-                    image.paste(tiles[terrain[x, y]], ((x - left) * pixels, (y - top) * pixels))
+                    tile = tiles[terrain[x, y]]
+                    if paint:
+                        tile = paint_ground_tile(tile, tuple(paint[point] for point in
+                            ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1))))
+                    image.paste(tile, ((x - left) * pixels, (y - top) * pixels))
             if u & 1:
                 image.paste(image.crop((u - 1, 0, u, v)), (u, 0))
             pages.append(ScrollGroundPage(image, left, top, right, bottom, pixels))
@@ -1150,6 +1191,8 @@ def append_terrain_form(
     width_percent = 88 + int((roll >> 3) % 25)
     depth_percent = 88 + int((roll >> 19) % 25)
     height_percent = 90 + int((roll >> 25) % 21)
+    first_vertex = len(vertices)
+    vertex_lighting = []
 
     def vertex(x: int, y: int, z: int) -> int:
         if kind != 2:
@@ -1159,6 +1202,8 @@ def append_terrain_form(
             z = cz + (z - cz) * depth_percent // 100
             y = floor + 1 + (y - floor - 1) * height_percent // 100
         index = len(vertices)
+        height = (y - floor) / (108 if kind == 2 else 66)
+        vertex_lighting.append(raised_tint(height - (x - cx) / 480))
         vertices.append((x, y, z, 0))
         uvs.append((((x - cx + z - cz) // 4 + 16) % 32,
                     ((y - floor + z - cz) // 4) % 32))
@@ -1168,8 +1213,13 @@ def append_terrain_form(
              material: int | None = None) -> None:
         if material is None:
             material = -2 if kind in (0, 2, 6, 10, 11) else -3
-        # Neutral texture modulation preserves the form's authored palette.
-        triangles.append((a, b, c, materials[material], 255, *face_colour))
+        # Many small forms can share a viewport. Fold the vertex paint into
+        # their flat face colours to retain the small GPU packet format.
+        corners = (vertex_lighting[a - first_vertex], vertex_lighting[b - first_vertex],
+                   vertex_lighting[c - first_vertex])
+        painted = tuple(min(255, (value * sum(tints) + 384) // 768)
+                        for value, tints in zip(face_colour, zip(*corners)))
+        triangles.append((a, b, c, materials[material], 255, *painted))
 
     def pyramid(
         x: int, z: int, radius_x: int, radius_z: int, height: int,
@@ -1334,10 +1384,7 @@ def append_keep_part(vertices: list, uvs: list, triangles: list, part: dict,
         elevation = round(y * 128)
         if part["grounded"] and abs(y - bottom) < 0.0001:
             elevation = min(elevation, floor)
-        paint = 0
-        if part["masonry"]:
-            red, green, blue = ((value + 8) // 16 for value in keep_vertex_tint((x, y, z)))
-            paint = (red << 10) | (green << 5) | blue
+        paint = pack_vertex_tint(keep_vertex_tint((x, y, z))) if part["masonry"] else 0
         vertices.append((centre_x + round(x * 128), elevation, centre_z - round(z * 128), paint))
         u, v = source_uvs[old]
         uvs.append((max(0, min(127, round(u))), max(0, min(127, round(v)))))
@@ -1381,11 +1428,16 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
         half = style["portableCanvasSide"] * 64
         centre = half * math.cos(angle)
         for x,y in [(-half,-half),(half,-half),(half,half),(-half,half)]:
-            board_vertices.append((round(x),round(centre + y*math.cos(angle)),round(-y*math.sin(angle)),0))
+            paint = pack_vertex_tint(CUTOUT_BASE) if y < 0 else 0
+            board_vertices.append((round(x), round(centre + y * math.cos(angle)),
+                                   round(-y * math.sin(angle)), paint))
         board_uvs.extend([(95 if mirror == "1" else 0,95),(0 if mirror == "1" else 95,95),(0 if mirror == "1" else 95,0),(95 if mirror == "1" else 0,0)])
         texture = terrain_indices[-100 if kind == "grove_cutout" else -10-int(drawing)]
         board_triangles.extend([(0,1,2,texture,255,255,255,255),(0,2,3,texture,255,255,255,255)])
         return
+    # Several hundred faces per orchard tree can fill the command buffer in
+    # a single grove. Paint their small faces at export like the terrain forms.
+    flat_paint = kind.startswith("orchard_tree_")
     for part in settlement_models[kind]:
         source_indices = part["indices"]
         remap = {}
@@ -1403,12 +1455,18 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
                 if key not in remap:
                     px, py, pz = point
                     remap[key] = len(board_vertices)
-                    board_vertices.append((cx + round(px * 128), floor + round(py * 128), cz - round(pz * 128), 0))
+                    paint = 0 if flat_paint else pack_vertex_tint(model_tint(kind, point))
+                    board_vertices.append((cx + round(px * 128), floor + round(py * 128),
+                                           cz - round(pz * 128), paint))
                     board_uvs.append((max(0, min(31, round(uv[0] * 31))), max(0, min(31, round(uv[1] * 31)))))
                 mapped.append(remap[key])
-            board_triangles.append(tuple(mapped) +
-                (terrain_indices[-4 if kind.startswith("castle_") else -3] if part["masonry"] else 0, 255,
-                 *lit_colour(part["colour"], normal)))
+            colour = lit_colour(part["colour"], normal)
+            if flat_paint:
+                centre = tuple(sum(part["vertices"][old][axis] for old in face) / 3
+                               for axis in range(3))
+                colour = shade_model(kind, centre, colour)
+            material = terrain_indices[-4 if kind.startswith("castle_") else -3] if part["masonry"] else 0
+            board_triangles.append(tuple(mapped) + (material, 255, *colour))
 
 
 def scenery_position(repo: Path, x: int, y: int, kind: str, size: int, width: int, height: int) -> tuple[int, int]:
@@ -1545,7 +1603,9 @@ def write_meshes(
     scroll_scenery: bool = False,
     theme: int = 0,
     baked_ground: tuple[ScrollGroundPage, ...] = (),
+    ground_paint: dict[tuple[int, int], int] | None = None,
 ) -> tuple[int, int, list[tuple[int, int, int, int, int, int, int]]]:
+    ground_paint = ground_paint or {}
     keep_parts = keep_parts or []
     bridges = bridges or {}
     settlement_instances = settlement_instances or []
@@ -1590,7 +1650,7 @@ def write_meshes(
                     (grid_x * 2 - width) * 64,
                     corner_relief(grid_x, grid_y, cell_lifts),
                     (height - grid_y * 2) * 64,
-                    0,
+                    ground_paint.get((grid_x, grid_y), 0),
                 ))
                 board_uvs.append((
                     u_wave[(grid_x - relief_min_x) % len(u_wave)],
@@ -1623,8 +1683,10 @@ def write_meshes(
                 bottom = top - span_y * 128
                 first = len(board_vertices)
                 board_vertices.extend((
-                    (left, 0, top, 0), (right, 0, top, 0),
-                    (left, 0, bottom, 0), (right, 0, bottom, 0),
+                    (left, 0, top, ground_paint.get((x, y), 0)),
+                    (right, 0, top, ground_paint.get((x + span_x, y), 0)),
+                    (left, 0, bottom, ground_paint.get((x, y + span_y), 0)),
+                    (right, 0, bottom, ground_paint.get((x + span_x, y + span_y), 0)),
                 ))
                 if authored:
                     variant = hash_cell(x, y, seed) % (5 - span_x)
@@ -1869,9 +1931,7 @@ def write_meshes(
         centre_x = (min(vertex[0] for vertex in vertices) + max(vertex[0] for vertex in vertices)) // 2
         centre_z = (min(vertex[2] for vertex in vertices) + max(vertex[2] for vertex in vertices)) // 2
         radius = math.ceil(max(math.hypot(vertex[0] - centre_x, vertex[2] - centre_z) for vertex in vertices))
-        flags = "PS1_MESH_FLAG_TERRAIN"
-        if any(vertex[3] for vertex in vertices):
-            flags += " | PS1_MESH_FLAG_VERTEX_TINT"
+        flags = terrain_mesh_flags(vertices)
         chunk_mesh_lines.append(
             f"    {{ .verts={name}_vertices, .vert_count=sizeof({name}_vertices)/sizeof({name}_vertices[0]), .uvs={name}_uvs, .tris={name}_triangles, .tri_count=sizeof({name}_triangles)/sizeof({name}_triangles[0]), .scale_q12=4096, .bounds_center_x={centre_x}, .bounds_center_z={centre_z}, .bounds_radius={radius}, .flags={flags} }},"
         )
@@ -1896,7 +1956,7 @@ def write_meshes(
         lines.append("};")
         centre_y = (min(v[1] for v in verts)+max(v[1] for v in verts))//2
         radius = math.ceil(max(math.sqrt(v[0]**2+(v[1]-centre_y)**2+v[2]**2) for v in verts))
-        scenery_mesh_lines.append(f"    {{.verts={name}_vertices,.vert_count={len(verts)},.uvs={name}_uvs,.tris={name}_triangles,.tri_count={len(tris)},.scale_q12=4096,.bounds_center_y={centre_y},.bounds_radius={radius},.flags=PS1_MESH_FLAG_TERRAIN}},")
+        scenery_mesh_lines.append(f"    {{.verts={name}_vertices,.vert_count={len(verts)},.uvs={name}_uvs,.tris={name}_triangles,.tri_count={len(tris)},.scale_q12=4096,.bounds_center_y={centre_y},.bounds_radius={radius},.flags={terrain_mesh_flags(verts)}}},")
     if scenery_metadata is not None:
         for x,y,kind,size in settlement_instances:
             floor = max(surface_relief(x+dx,y+dy,cell_lifts) for dy in range(size) for dx in range(size)) if relief_mode == "smooth" else 0
@@ -1932,7 +1992,7 @@ def write_meshes(
         cx = (min(v[0] for v in verts) + max(v[0] for v in verts)) // 2
         cz = (min(v[2] for v in verts) + max(v[2] for v in verts)) // 2
         radius = math.ceil(max(math.hypot(v[0] - cx, v[2] - cz) for v in verts))
-        foliage_mesh_lines.append(f"    {{.verts={name}_vertices,.vert_count={len(verts)},.uvs={name}_uvs,.tris={name}_triangles,.tri_count={len(tris)},.scale_q12=4096,.bounds_center_x={cx},.bounds_center_z={cz},.bounds_radius={radius},.flags=PS1_MESH_FLAG_TERRAIN}},")
+        foliage_mesh_lines.append(f"    {{.verts={name}_vertices,.vert_count={len(verts)},.uvs={name}_uvs,.tris={name}_triangles,.tri_count={len(tris)},.scale_q12=4096,.bounds_center_x={cx},.bounds_center_z={cz},.bounds_radius={radius},.flags={terrain_mesh_flags(verts)}}},")
     lines += emit_vectors("k_combat_floor_vertices", combat_floor_vertices)
     lines.append("static const ps1_uv8 k_combat_floor_uvs[] = {")
     lines.extend(f"    {{ {u}, {v} }}," for u, v in combat_floor_uvs)
@@ -1985,9 +2045,7 @@ def write_meshes(
             )
             for vertex in visibility_vertices
         ))
-        flags = "PS1_MESH_FLAG_TERRAIN"
-        if any(vertex[3] for vertex in visibility_vertices):
-            flags += " | PS1_MESH_FLAG_VERTEX_TINT"
+        flags = terrain_mesh_flags(visibility_vertices)
         visibility_mesh_line = (
             "    { .verts=k_visibility_vertices, "
             ".vert_count=sizeof(k_visibility_vertices)/sizeof(k_visibility_vertices[0]), "
@@ -2610,6 +2668,14 @@ def main() -> int:
             kind = "grove_cutout"
         house_instances.append((x, y, kind, size))
     settlement_instances = house_instances
+    def painted_corner(x: int, y: int) -> tuple[int, int, int]:
+        return ground_tint(tuple(terrain[max(0, min(cy, height - 1)) * width +
+                                         max(0, min(cx, width - 1))]
+                                 for cy in (y - 1, y) for cx in (x - 1, x)))
+
+    corner_colours = {(x, y): painted_corner(x, y)
+                      for y in range(-depth, height + depth + 1)
+                      for x in range(-depth, width + depth + 1)}
     all_kinds = [kind for _x, _y, kind, _authored, _span_x, _span_y in cells]
     baked_ground = ()
     scroll_ground = {"mode": "standard"}
@@ -2619,7 +2685,7 @@ def main() -> int:
             scroll_ground["reason"] = "water"
         else:
             ground_kinds = {(x, y): kind_at(x, y) for x, y in cell_lifts}
-            baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds, theme)
+            baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds, theme, corner_colours)
     terrain_indices, unit_indices, ui_texture, texture_metrics, speaker_indices = write_textures(
         output, repo, all_kinds, typed_units, str(document.get("map_id", "0")),
         document.get("speakers", []),
@@ -2664,6 +2730,7 @@ def main() -> int:
         foliage_metadata=foliage_metadata, bridges=bridges, per_cell_roofs=per_cell_roofs,
         scroll_scenery=modular_castle and (width > 2 * CAMERA_VIEW_TILES_X or height > 2 * CAMERA_VIEW_TILES_Y),
         theme=theme, baked_ground=baked_ground,
+        ground_paint={corner: pack_vertex_tint(tint) for corner, tint in corner_colours.items()},
     )
     entities = write_scene(
         output, document, unit_indices, terrain_chunks,

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from functools import lru_cache
 from PIL import Image
+from landscape_paint import CUTOUT_BASE, GROUND_COVER, GROUND_SHADE, GROUND_SUN
 
 # Stable portable family indices; append new families without reordering.
 HOUSE_FAMILIES = ("medieval", "sengoku", "pirates", "scifi", "mythical", "nature", "undead")
@@ -114,6 +115,10 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0) -> None:
     bark, foliage, tips = FOREST_PALETTES[theme]
     rgb = lambda colour: "{" + ",".join(map(str, colour)) + "}"
     lines += ["};",
+              f"inline constexpr std::uint8_t ground_cover[13] = {rgb(GROUND_COVER)};",
+              f"inline constexpr std::uint16_t ground_shade[3] = {rgb(GROUND_SHADE)};",
+              f"inline constexpr std::uint16_t ground_sun[3] = {rgb(GROUND_SUN)};",
+              f"inline constexpr std::uint8_t cutout_base[3] = {rgb(CUTOUT_BASE)};",
               f"inline constexpr std::uint8_t tree_bark[3] = {rgb(bark)};",
               "inline constexpr std::uint8_t tree_foliage[4][3] = {"
               + ",".join(rgb(colour) for colour in foliage) + "};",

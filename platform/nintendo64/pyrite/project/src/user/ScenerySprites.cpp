@@ -65,7 +65,13 @@ void ScenerySprites::draw(float ex,float ey,float ez,float tx,float ty,float tz)
                     const bool right=corner==1 || corner==2;
                     uv[0]=(right != h.mirror ? 63 : 0)<<5;
                     uv[1]=row<<5;
-                    *t3d_vertbuffer_get_color(vertices_,static_cast<int>(at))=0xffffffffU;
+                    const auto channel = [row](unsigned shadow) {
+                        return 255U - ((255U - shadow) * row + 31U) / 63U;
+                    };
+                    const auto& base = scenery_style::cutout_base;
+                    *t3d_vertbuffer_get_color(vertices_, static_cast<int>(at)) =
+                        (channel(base[0]) << 24U) | (channel(base[1]) << 16U) |
+                        (channel(base[2]) << 8U) | 255U;
                     auto& pair=vertices_[at/2U];
                     if(at&1U) pair.normB=t3d_vert_pack_normal(&normal);else pair.normA=t3d_vert_pack_normal(&normal);
                 }
@@ -78,12 +84,15 @@ void ScenerySprites::draw(float ex,float ey,float ez,float tx,float ty,float tz)
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
         rdpq_mode_mipmap(MIPMAP_NONE, 0);
-        rdpq_mode_combiner(RDPQ_COMBINER_TEX);
+        rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
-    t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_TEXTURED|T3D_FLAG_DEPTH));
+    // The base shadow is already painted into the vertices. Keep the roof's
+    // original brightness instead of applying the board's ambient light again.
+    t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
+        T3D_FLAG_TEXTURED | T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT));
     for(unsigned i=0;i<count_;++i) {
         auto* sprite = sprites_[houses_[i].drawing];
         if (houses_[i].drawing == scenery_style::house_drawing_count) {
