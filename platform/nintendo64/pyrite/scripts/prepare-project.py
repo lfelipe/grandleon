@@ -54,6 +54,9 @@ ATLAS_COLUMNS = 3
 # upper bank. Libdragon aligns each 60-pixel row to 32 bytes, so 20x20 cells
 # produce a 60x60 atlas occupying 1,920 texel bytes.
 ATLAS_CELL = 20
+# The painted pages use 16x16 cells to fit sixteen slices in a full CI4 page.
+SURFACE_ATLAS_COLUMNS = 4
+SURFACE_ATLAS_CELL = 16
 
 
 class ProjectError(RuntimeError):
@@ -185,6 +188,8 @@ def write_surface_bakes(repo, game_id, maps, theme, assets, output):
         "    std::uint64_t map; const std::uint16_t* slots; std::size_t cells;",
         "    const char* const* paths; std::size_t pages;",
         "};",
+        f"inline constexpr int grandleon_surface_columns = {SURFACE_ATLAS_COLUMNS};",
+        f"inline constexpr int grandleon_surface_cell = {SURFACE_ATLAS_CELL};",
     ]
     rows = []
     for selected in maps:
@@ -208,26 +213,51 @@ def write_surface_bakes(repo, game_id, maps, theme, assets, output):
             return kind
 
         tiles = bake_tiles(repo, profile, width, height, authored_kind,
-                           list(map(stable_id, terrain)), stable_id, theme, ATLAS_CELL, n64=True)
+                           list(map(stable_id, terrain)), stable_id, theme, SURFACE_ATLAS_CELL, n64=True)
         if not tiles:
             continue
         key = f"surface_{map_id:016x}"
         names = []
         slots = [0] * (width * height)
+        unique_tiles = {}
+        water_cells = []
         atlas = None
-        for index, ((x, y), tile) in enumerate(tiles.items()):
-            page, slot = divmod(index, ATLAS_COLUMNS ** 2)
+        for (x, y), tile in tiles.items():
+            if authored_kind(x, y) == 0:
+                water_cells.append((x, y))
+                continue
+            pixels = tile.tobytes()
+            if pixels in unique_tiles:
+                slots[y * width + x] = unique_tiles[pixels]
+                continue
+            index = len(unique_tiles)
+            unique_tiles[pixels] = index + 1
+            slot = index % SURFACE_ATLAS_COLUMNS ** 2
             if slot == 0:
                 if atlas is not None:
                     save_ci4_image(atlas, assets / f"{names[-1]}.png")
-                side = ATLAS_COLUMNS * ATLAS_CELL
+                side = SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL
                 atlas = Image.new("RGBA", (side, side), (149, 150, 132, 255))
-                names.append(f"{key}_{page}")
+                names.append(f"{key}_{len(names)}")
                 write_asset_config(assets / f"{names[-1]}.png.conf", names[-1], 4)
-            atlas.paste(tile, (slot % ATLAS_COLUMNS * ATLAS_CELL,
-                               slot // ATLAS_COLUMNS * ATLAS_CELL))
+            atlas.paste(tile, (slot % SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL,
+                               slot // SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL))
             slots[y * width + x] = index + 1
-        save_ci4_image(atlas, assets / f"{names[-1]}.png")
+        if atlas is not None:
+            save_ci4_image(atlas, assets / f"{names[-1]}.png")
+        if water_cells:
+            # A shared land palette threw away the river's teal ramp. The
+            # whole channel reuses one animated slot on its own CI4 page.
+            first_slot = len(names) * SURFACE_ATLAS_COLUMNS ** 2 + 1
+            name = f"{key}_{len(names)}"
+            names.append(name)
+            side = SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL
+            atlas = tiles[water_cells[0]].convert("RGBA").resize((side, side), RESAMPLING.NEAREST)
+            atlas.paste(tiles[water_cells[0]], (0, 0))
+            save_ci4_image(atlas, assets / f"{name}.png")
+            write_asset_config(assets / f"{name}.png.conf", name, 4)
+            for x, y in water_cells:
+                slots[y * width + x] = first_slot
         lines.append(f"inline constexpr std::uint16_t {key}_slots[] = {{{','.join(map(str, slots))}}};")
         paths = ",".join(cpp_string(f"rom:/{name}.sprite") for name in names)
         lines.append(f"inline constexpr const char* {key}_paths[] = {{{paths}}};")

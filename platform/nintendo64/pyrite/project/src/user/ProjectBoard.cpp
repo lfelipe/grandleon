@@ -1072,16 +1072,17 @@ void terrain_uv(
     int baked_slot = -1
 ) {
     const std::uint8_t kind = terrain_kind(id);
-    const int slot = baked_slot >= 0 ? baked_slot : grandleon_project_terrain_slots[kind];
-    const int base_s = (slot % grandleon_project_atlas_columns) *
-        grandleon_project_atlas_cell;
-    const int base_t = (slot / grandleon_project_atlas_columns) *
-        grandleon_project_atlas_cell;
-    const int variation = baked_slot >= 0 ? 0 : static_cast<int>((index * 5U + index / 8U) & 3U);
+    const bool baked = baked_slot >= 0;
+    const int slot = baked ? baked_slot : grandleon_project_terrain_slots[kind];
+    const int columns = baked ? grandleon_surface_columns : grandleon_project_atlas_columns;
+    const int side = baked ? grandleon_surface_cell : grandleon_project_atlas_cell;
+    const int base_s = (slot % columns) * side;
+    const int base_t = (slot / columns) * side;
+    const int variation = baked ? 0 : static_cast<int>((index * 5U + index / 8U) & 3U);
     const int low_s = base_s + 1;
-    const int high_s = base_s + grandleon_project_atlas_cell - 2;
+    const int high_s = base_s + side - 2;
     const int low_t = base_t + 1;
-    const int high_t = base_t + grandleon_project_atlas_cell - 2;
+    const int high_t = base_t + side - 2;
     // Flip the complete padded material for deterministic variation. The old
     // 28-texel window crossed each 20-texel atlas slot and mixed unrelated
     // terrain families under bilinear filtering.
@@ -1186,7 +1187,7 @@ void build_cell_vertices() {
         break;
     }
     constexpr unsigned atlas_slots =
-        grandleon_project_atlas_columns * grandleon_project_atlas_columns;
+        grandleon_surface_columns * grandleon_surface_columns;
     const auto page_of = [](unsigned slot) -> unsigned {
         return slot ? 1U + (slot - 1U) / atlas_slots : 0U;
     };

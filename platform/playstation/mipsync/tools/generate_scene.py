@@ -25,7 +25,7 @@ from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES, document as scenery_s
 from settlement_scenery import load_models as load_settlement_models, placements as settlement_placements, modular_castle_placements
 from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, keep_vertex_tint
 from landscape_paint import CUTOUT_BASE, ground_tint, model_tint, raised_tint, shade_model
-from surface_bake import bake_tiles, material_tile, surface_profile
+from surface_bake import bake_tiles, cedar_water, material_tile, surface_profile
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -535,8 +535,9 @@ def bake_surface_patches(repo, floor_groups, tiles, theme, side, board_atlas=Non
     placements = {}
     if board_atlas is not None and patches:
         # Keep neighbouring ground UVs continuous to reuse projected vertices
-        # while the camera moves. A 4-bit page can cover the entire small map.
-        page = Image.new("RGB", board_atlas)
+        # while the camera moves. Keep the unused texels close to the ground
+        # palette in case affine sampling strays across a patch seam.
+        page = Image.new("RGB", board_atlas, (113, 136, 82))
         filled = Image.new("1", page.size)
         for (x, y, _, _), patch in patches:
             u, v = x * side, y * side
@@ -723,7 +724,7 @@ def write_textures(
     house_drawings: tuple[int, ...] = (),
     baked_ground: tuple[ScrollGroundPage, ...] = (),
     surface_pages=(),
-    surface_depth=8,
+    river_channel=False,
 ) -> tuple[
     dict[int, int], dict[tuple[int, int, int, int], UnitTextureIndices],
     int, dict[str, object], dict[int, int],
@@ -739,6 +740,10 @@ def write_textures(
 
     for kind in sorted(set(terrain_kinds)):
         texture = terrain_image(repo, kind, theme)
+        if kind == 0 and river_channel:
+            water = cedar_water(32)
+            for x in range(0, texture.width, water.width):
+                texture.paste(water, (x, 0))
         textures.append((f"terrain_{TERRAIN_NAMES[kind]}", texture, False, 0, 0))
         terrain_indices[kind] = len(textures)
 
@@ -908,11 +913,7 @@ def write_textures(
         terrain_indices[SURFACE_BAKE_MATERIAL] = surface_start + 1
         for index, page in enumerate(surface_pages):
             texture_index = surface_start + index
-            if surface_depth == 4:
-                if len(material_palettes) == 16:
-                    raise ValueError("baked terrain exceeds the reserved 4-bit palette slots")
-                material_palettes[texture_index] = len(material_palettes)
-            placements[texture_index] = packer.place(*page.size, depth_bits=surface_depth)
+            placements[texture_index] = packer.place(*page.size)
             textures.append((f"surface_bake_{index}", page, False, 0, 0))
 
     # Append the optional pages after the normal atlas so texture coordinates
@@ -948,7 +949,7 @@ def write_textures(
     baked_palette = shared_stage_palette(
         [page.image for page in baked_ground]
     ) if baked_start < len(textures) else None
-    surface_palette = shared_stage_palette(surface_pages) if surface_pages and surface_depth == 8 else None
+    surface_palette = shared_stage_palette(surface_pages) if surface_pages else None
 
     lines = ["/* Generated from a real Grandleon scene manifest. Do not edit. */", '#include "../runtime/textures.h"', ""]
     image_vram_bytes = 0
@@ -1689,6 +1690,7 @@ def write_meshes(
     baked_ground: tuple[ScrollGroundPage, ...] = (),
     ground_paint: dict[tuple[int, int], int] | None = None,
     surface_patches=None,
+    river_channel=False,
 ) -> tuple[int, int, list[tuple[int, int, int, int, int, int, int]]]:
     ground_paint = ground_paint or {}
     surface_patches = surface_patches or {}
@@ -1756,9 +1758,12 @@ def write_meshes(
                 shade = max(0, (255 if authored else 210) - relief_shade)
                 texture = terrain_indices[kind]
                 patch = surface_patches.get((x, y, span_x, span_y))
-                if patch:
-                    page, uv = patch
-                    texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
+                if patch or (kind == 0 and river_channel and authored):
+                    if patch:
+                        page, uv = patch
+                        texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
+                    else:
+                        uv = ((0, 0), (31, 0), (0, 31), (31, 31))
                     first = len(board_vertices)
                     board_vertices.extend(board_vertices[index] for index in
                                           (top_left, top_right, bottom_left, bottom_right))
@@ -1796,6 +1801,8 @@ def write_meshes(
                 if patch:
                     page, uv = patch
                     texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
+                elif kind == 0 and river_channel and authored:
+                    uv = ((0, 0), (31, 0), (0, 31), (31, 31))
                 else:
                     uv = ((u0, 31), (u1, 31), (u0, 0), (u1, 0))
                 board_uvs.extend(uv)
@@ -2782,11 +2789,11 @@ def main() -> int:
     surface_pages, surface_patches = (), {}
     profile = surface_profile(document.get("game_id"), int(document["map_id"]), content_id)
     if profile:
-        tile_side = 16
+        tile_side = 9 if profile == "edges" else 16
         tiles = bake_tiles(repo, profile, width, height, kind_at,
                            document["terrain_ids"], content_id, theme, tile_side)
         board_atlas = None
-        if profile == "edges" and max(width, height) * tile_side <= 256:
+        if profile == "edges" and width * tile_side <= 128 and height * tile_side <= 256:
             board_atlas = (width * tile_side, height * tile_side)
         surface_pages, surface_patches = bake_surface_patches(
             repo, floor_groups, tiles, theme, tile_side, board_atlas
@@ -2806,7 +2813,7 @@ def main() -> int:
         castle=bool(keep_parts) or modular_castle, houses=any(k.startswith("house_cutout_") for _x,_y,k,_size in settlement_instances), theme=int(document.get("theme",0)), grove=any(k == "grove_cutout" for _x,_y,k,_size in settlement_instances),
         house_drawings=tuple(sorted({int(k.split("_")[2]) for _x,_y,k,_size in settlement_instances if k.startswith("house_cutout_")})),
         baked_ground=baked_ground, surface_pages=surface_pages,
-        surface_depth=4 if profile == "edges" else 8,
+        river_channel=profile == "edges",
     )
     if baked_ground and BAKED_SCROLL_MATERIAL not in terrain_indices:
         baked_ground = ()
@@ -2846,6 +2853,7 @@ def main() -> int:
         theme=theme, baked_ground=baked_ground,
         ground_paint={corner: pack_vertex_tint(tint) for corner, tint in corner_colours.items()},
         surface_patches=surface_patches,
+        river_channel=profile == "edges",
     )
     entities = write_scene(
         output, document, unit_indices, terrain_chunks,
