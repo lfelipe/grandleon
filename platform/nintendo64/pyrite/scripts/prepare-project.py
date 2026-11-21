@@ -24,6 +24,7 @@ from scenery_style import document as scenery_document, write_n64_header as writ
 from settlement_scenery import write_n64_header as write_settlement_header
 from stone_keep import write_n64_header
 from keep_motion import write_n64_motion_header
+from surface_bake import bake_tiles, surface_profile
 
 # The pinned builder uses Pillow 9.0; filter values are unchanged across APIs.
 RESAMPLING = getattr(Image, "Resampling", Image)
@@ -176,6 +177,66 @@ def draw_atlas(path: Path, kinds: list[int], theme: int = 0) -> None:
     image.quantize(colors=16, method=QUANTIZE.MEDIANCUT).convert("RGBA").save(path)
 
 
+def write_surface_bakes(repo, game_id, maps, theme, assets, output):
+    lines = [
+        "// Generated from the authored settlement and terrain. Do not edit.",
+        "#pragma once", "#include <array>", "#include <cstddef>", "#include <cstdint>",
+        "struct GrandleonSurfaceBake {",
+        "    std::uint64_t map; const std::uint16_t* slots; std::size_t cells;",
+        "    const char* const* paths; std::size_t pages;",
+        "};",
+    ]
+    rows = []
+    for selected in maps:
+        map_id = stable_id(selected["id"])
+        profile = surface_profile(game_id, map_id, stable_id)
+        if not profile:
+            continue
+        width, height = selected["width"], selected["height"]
+        terrain = selected["terrain"]
+        kinds = [terrain_kind(name) for name in terrain]
+
+        def authored_kind(x, y):
+            if not (0 <= x < width and 0 <= y < height):
+                return None
+            kind = kinds[y * width + x]
+            if kind == 1 and (
+                0 < y < height - 1 and kinds[(y - 1) * width + x] == kinds[(y + 1) * width + x] == 0
+                or 0 < x < width - 1 and kinds[y * width + x - 1] == kinds[y * width + x + 1] == 0
+            ):
+                return 0
+            return kind
+
+        tiles = bake_tiles(repo, profile, width, height, authored_kind,
+                           list(map(stable_id, terrain)), stable_id, theme, ATLAS_CELL, n64=True)
+        if not tiles:
+            continue
+        key = f"surface_{map_id:016x}"
+        names = []
+        slots = [0] * (width * height)
+        atlas = None
+        for index, ((x, y), tile) in enumerate(tiles.items()):
+            page, slot = divmod(index, ATLAS_COLUMNS ** 2)
+            if slot == 0:
+                if atlas is not None:
+                    save_ci4_image(atlas, assets / f"{names[-1]}.png")
+                side = ATLAS_COLUMNS * ATLAS_CELL
+                atlas = Image.new("RGBA", (side, side), (149, 150, 132, 255))
+                names.append(f"{key}_{page}")
+                write_asset_config(assets / f"{names[-1]}.png.conf", names[-1], 4)
+            atlas.paste(tile, (slot % ATLAS_COLUMNS * ATLAS_CELL,
+                               slot // ATLAS_COLUMNS * ATLAS_CELL))
+            slots[y * width + x] = index + 1
+        save_ci4_image(atlas, assets / f"{names[-1]}.png")
+        lines.append(f"inline constexpr std::uint16_t {key}_slots[] = {{{','.join(map(str, slots))}}};")
+        paths = ",".join(cpp_string(f"rom:/{name}.sprite") for name in names)
+        lines.append(f"inline constexpr const char* {key}_paths[] = {{{paths}}};")
+        rows.append(f"    {{{map_id}ULL, {key}_slots, {len(slots)}, {key}_paths, {len(names)}}},")
+    lines += [f"inline constexpr std::array<GrandleonSurfaceBake, {len(rows)}> grandleon_surface_bakes{{{{",
+              *rows, "}};", ""]
+    output.write_text("\n".join(lines))
+
+
 def draw_backdrop(path: Path, dominant_kind: int) -> None:
     _keywords, _label, dark, light = TERRAIN_KINDS[dominant_kind]
     image = Image.new("RGB", (320, 240), (32, 50, 66))
@@ -324,6 +385,8 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     theme = ["temperate", "autumn", "winter", "ashland"].index(project.get("themeId", "temperate"))
     draw_atlas(assets / "material_atlas.png", kinds, theme)
     write_asset_config(assets / "material_atlas.png.conf", "material_atlas", 4)
+    write_surface_bakes(Path(__file__).resolve().parents[4], project.get("gameId"), maps,
+                       theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
     draw_surface_detail(assets / "surface_detail.png")
     write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 0)
     castle_source = Path(__file__).resolve().parents[4] / "platform/console_art"

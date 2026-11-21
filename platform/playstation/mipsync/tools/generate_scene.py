@@ -25,6 +25,7 @@ from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES, document as scenery_s
 from settlement_scenery import load_models as load_settlement_models, placements as settlement_placements, modular_castle_placements
 from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, keep_vertex_tint
 from landscape_paint import CUTOUT_BASE, ground_tint, model_tint, raised_tint, shade_model
+from surface_bake import bake_tiles, material_tile, surface_profile
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -88,6 +89,8 @@ MAX_CACHE_TRIANGLE_POOL = 4096
 SCROLL_SCENERY_BLOCK = 4
 BAKED_SCROLL_CLUT_Y = 480
 BAKED_SCROLL_MATERIAL = -120
+SURFACE_BAKE_MATERIAL = -130
+SURFACE_BAKE_CLUT_Y = 481
 ROOF_MODELS = {"castle_roof", "visual_cover"}
 
 
@@ -515,6 +518,64 @@ def terrain_image(repo: Path, kind: int, theme: int = 0) -> Image.Image:
     return image
 
 
+def bake_surface_patches(repo, floor_groups, tiles, theme, side, board_atlas=None):
+    """Use the original floor quad spans so the terrain submits the same faces."""
+    patches = []
+    for _key, cells in floor_groups:
+        for x, y, kind, authored, width, height in cells:
+            points = [(cx, cy) for cy in range(y, y + height) for cx in range(x, x + width)]
+            if not authored or not any(point in tiles for point in points):
+                continue
+            patch = Image.new("RGB", (width * side, height * side))
+            original = material_tile(repo, kind, theme, side)
+            for cx, cy in points:
+                patch.paste(tiles.get((cx, cy), original), ((cx - x) * side, (cy - y) * side))
+            patches.append(((x, y, width, height), patch))
+    pages = []
+    placements = {}
+    if board_atlas is not None and patches:
+        # Keep neighbouring ground UVs continuous to reuse projected vertices
+        # while the camera moves. A 4-bit page can cover the entire small map.
+        page = Image.new("RGB", board_atlas)
+        filled = Image.new("1", page.size)
+        for (x, y, _, _), patch in patches:
+            u, v = x * side, y * side
+            page.paste(patch, (u, v))
+            filled.paste(1, (u, v, u + patch.width, v + patch.height))
+        for (x, y, width, height), patch in patches:
+            u0, v0 = x * side, y * side
+            u1 = min((x + width) * side, page.width - 1)
+            v1 = min((y + height) * side, page.height - 1)
+            # Copy the outer edge into the adjoining texel when the next
+            # ground patch will use a different material or the live water.
+            for v in range(v0, v1 + 1):
+                if not filled.getpixel((u1, v)):
+                    page.putpixel((u1, v), patch.getpixel((patch.width - 1, min(v - v0, patch.height - 1))))
+            for u in range(u0, u1 + 1):
+                if not filled.getpixel((u, v1)):
+                    page.putpixel((u, v1), patch.getpixel((min(u - u0, patch.width - 1), patch.height - 1)))
+            placements[x, y, width, height] = 0, ((u0, v0), (u1, v0), (u0, v1), (u1, v1))
+        return [page], placements
+    page_width = 128
+    page_height = 128
+    x = y = row_height = 0
+    for key, patch in sorted(patches, key=lambda item: (-item[1].height, -item[1].width, item[0])):
+        if x + patch.width > page_width:
+            x = 0
+            y += row_height
+            row_height = 0
+        if not pages or y + patch.height > page_height:
+            pages.append(Image.new("RGB", (page_width, page_height)))
+            x = y = row_height = 0
+        pages[-1].paste(patch, (x, y))
+        uv = ((x, y), (x + patch.width - 1, y), (x, y + patch.height - 1),
+              (x + patch.width - 1, y + patch.height - 1))
+        placements[key] = len(pages) - 1, uv
+        x += patch.width
+        row_height = max(row_height, patch.height)
+    return pages, placements
+
+
 def unit_image(
     repo: Path, unit: dict[str, object], profiles: dict[str, object],
     pose: int, directional: bool = False, side: int = 64,
@@ -661,6 +722,8 @@ def write_textures(
     castle: bool = False, houses: bool = False, theme: int = 0, grove: bool = False,
     house_drawings: tuple[int, ...] = (),
     baked_ground: tuple[ScrollGroundPage, ...] = (),
+    surface_pages=(),
+    surface_depth=8,
 ) -> tuple[
     dict[int, int], dict[tuple[int, int, int, int], UnitTextureIndices],
     int, dict[str, object], dict[int, int],
@@ -838,6 +901,20 @@ def write_textures(
     for index, owner in residency_slots.items():
         placements[index] = placements[owner]
 
+    surface_start = len(textures)
+    if surface_pages:
+        if surface_start + len(surface_pages) > 255:
+            raise ValueError("baked terrain exceeds the PlayStation texture index limit")
+        terrain_indices[SURFACE_BAKE_MATERIAL] = surface_start + 1
+        for index, page in enumerate(surface_pages):
+            texture_index = surface_start + index
+            if surface_depth == 4:
+                if len(material_palettes) == 16:
+                    raise ValueError("baked terrain exceeds the reserved 4-bit palette slots")
+                material_palettes[texture_index] = len(material_palettes)
+            placements[texture_index] = packer.place(*page.size, depth_bits=surface_depth)
+            textures.append((f"surface_bake_{index}", page, False, 0, 0))
+
     # Append the optional pages after the normal atlas so texture coordinates
     # in the full-detail view stay identical. A full atlas can keep its
     # original layout without the baked pages.
@@ -863,7 +940,7 @@ def write_textures(
     palette_colours, palette_image = shared_stage_palette(
         [image.crop((0, 0, 64, 96)) if name == "compact_ui_font" else image
          for name, image, _cutout, _x, _y in textures
-        if not name.startswith(("combat_plate_", "baked_scroll_ground_"))]
+        if not name.startswith(("combat_plate_", "baked_scroll_ground_", "surface_bake_"))]
     )
     backdrop_palette = shared_stage_palette(
         [textures[index - 1][1] for index in backdrop_indices]
@@ -871,6 +948,7 @@ def write_textures(
     baked_palette = shared_stage_palette(
         [page.image for page in baked_ground]
     ) if baked_start < len(textures) else None
+    surface_palette = shared_stage_palette(surface_pages) if surface_pages and surface_depth == 8 else None
 
     lines = ["/* Generated from a real Grandleon scene manifest. Do not edit. */", '#include "../runtime/textures.h"', ""]
     image_vram_bytes = 0
@@ -895,6 +973,9 @@ def write_textures(
         elif is_baked:
             colours, palette = baked_palette
             palette_owner_index, palette_row = baked_start, BAKED_SCROLL_CLUT_Y
+        elif index >= surface_start and surface_palette is not None:
+            colours, palette = surface_palette
+            palette_owner_index, palette_row = surface_start, SURFACE_BAKE_CLUT_Y
         words = tim_words(
             image, x, y, cutout, colours, palette,
             include_palette=index == palette_owner_index,
@@ -927,6 +1008,7 @@ def write_textures(
         clut_owner = (index + 1 if index in (font_index, masonry_index) or index in house_palettes or index in material_palettes else
                       backdrop_indices[0] if index + 1 in backdrop_indices else
                       baked_start + 1 if index >= baked_start else
+                      surface_start + 1 if index >= surface_start else
                       palette_owner + 1 if palette_owner is not None else 0)
         decoded_words, encoded_bytes = texture_storage[index]
         lines.append(
@@ -947,6 +1029,8 @@ def write_textures(
     if masonry_index >= 0:
         occupied_vram_bytes += 512
     if baked_palette is not None:
+        occupied_vram_bytes += 512
+    if surface_palette is not None:
         occupied_vram_bytes += 512
     metrics = {
         "texture_count": len(textures),
@@ -1604,8 +1688,10 @@ def write_meshes(
     theme: int = 0,
     baked_ground: tuple[ScrollGroundPage, ...] = (),
     ground_paint: dict[tuple[int, int], int] | None = None,
+    surface_patches=None,
 ) -> tuple[int, int, list[tuple[int, int, int, int, int, int, int]]]:
     ground_paint = ground_paint or {}
+    surface_patches = surface_patches or {}
     keep_parts = keep_parts or []
     bridges = bridges or {}
     settlement_instances = settlement_instances or []
@@ -1669,6 +1755,15 @@ def write_meshes(
                 relief_shade = min(24, (max(heights) - min(heights)) * 2)
                 shade = max(0, (255 if authored else 210) - relief_shade)
                 texture = terrain_indices[kind]
+                patch = surface_patches.get((x, y, span_x, span_y))
+                if patch:
+                    page, uv = patch
+                    texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
+                    first = len(board_vertices)
+                    board_vertices.extend(board_vertices[index] for index in
+                                          (top_left, top_right, bottom_left, bottom_right))
+                    board_uvs.extend(uv)
+                    top_left, top_right, bottom_left, bottom_right = range(first, first + 4)
                 board_triangles.extend((
                     (top_left, top_right, bottom_left, texture, shade,
                      255, 255, 255),
@@ -1695,9 +1790,15 @@ def write_meshes(
                 else:
                     u0 = 0
                     u1 = min(127, span_x * 32 - 1)
-                board_uvs.extend(((u0, 31), (u1, 31), (u0, 0), (u1, 0)))
                 shade = 255 if authored else 210
                 texture = terrain_indices[kind]
+                patch = surface_patches.get((x, y, span_x, span_y))
+                if patch:
+                    page, uv = patch
+                    texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
+                else:
+                    uv = ((u0, 31), (u1, 31), (u0, 0), (u1, 0))
+                board_uvs.extend(uv)
                 board_triangles.extend((
                     (first, first + 1, first + 2, texture, shade,
                      255, 255, 255),
@@ -2677,6 +2778,19 @@ def main() -> int:
                       for y in range(-depth, height + depth + 1)
                       for x in range(-depth, width + depth + 1)}
     all_kinds = [kind for _x, _y, kind, _authored, _span_x, _span_y in cells]
+    floor_groups = surface_strips(cells, width, height, depth)
+    surface_pages, surface_patches = (), {}
+    profile = surface_profile(document.get("game_id"), int(document["map_id"]), content_id)
+    if profile:
+        tile_side = 16
+        tiles = bake_tiles(repo, profile, width, height, kind_at,
+                           document["terrain_ids"], content_id, theme, tile_side)
+        board_atlas = None
+        if profile == "edges" and max(width, height) * tile_side <= 256:
+            board_atlas = (width * tile_side, height * tile_side)
+        surface_pages, surface_patches = bake_surface_patches(
+            repo, floor_groups, tiles, theme, tile_side, board_atlas
+        )
     baked_ground = ()
     scroll_ground = {"mode": "standard"}
     if args.baked_scroll and modular_castle and max(width, height) >= 24:
@@ -2691,7 +2805,8 @@ def main() -> int:
         document.get("speakers", []),
         castle=bool(keep_parts) or modular_castle, houses=any(k.startswith("house_cutout_") for _x,_y,k,_size in settlement_instances), theme=int(document.get("theme",0)), grove=any(k == "grove_cutout" for _x,_y,k,_size in settlement_instances),
         house_drawings=tuple(sorted({int(k.split("_")[2]) for _x,_y,k,_size in settlement_instances if k.startswith("house_cutout_")})),
-        baked_ground=baked_ground,
+        baked_ground=baked_ground, surface_pages=surface_pages,
+        surface_depth=4 if profile == "edges" else 8,
     )
     if baked_ground and BAKED_SCROLL_MATERIAL not in terrain_indices:
         baked_ground = ()
@@ -2701,7 +2816,6 @@ def main() -> int:
     terrain_form_cells = [cell for cell in select_terrain_form_cells(
         terrain, width, height, args.surroundings_seed,
     ) if (cell[0], cell[1]) not in bridges and (cell[0], cell[1]) not in castle_cells]
-    floor_groups = surface_strips(cells, width, height, depth)
     terrain_groups = floor_groups + page_cells(cells, width, height, depth)
     distant_kind = max(
         sorted({kind for kind in terrain if kind not in (1, 12)} or set(terrain)),
@@ -2731,6 +2845,7 @@ def main() -> int:
         scroll_scenery=modular_castle and (width > 2 * CAMERA_VIEW_TILES_X or height > 2 * CAMERA_VIEW_TILES_Y),
         theme=theme, baked_ground=baked_ground,
         ground_paint={corner: pack_vertex_tint(tint) for corner, tint in corner_colours.items()},
+        surface_patches=surface_patches,
     )
     entities = write_scene(
         output, document, unit_indices, terrain_chunks,

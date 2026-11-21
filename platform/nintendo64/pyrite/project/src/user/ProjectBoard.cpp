@@ -42,6 +42,7 @@
 #include "SettlementScenery.hpp"
 #include "ScenerySprites.hpp"
 #include "GeneratedSceneryStyle.hpp"
+#include "GeneratedSurfaceBake.hpp"
 #include "ConsoleFont.hpp"
 #include "BoardCamera.hpp"
 #include "BoardSurroundings.hpp"
@@ -145,6 +146,8 @@ struct BoardResources final {
     T3DVertPacked* units{};
     T3DVertPacked* cursor{};
     sprite_t* terrain{};
+    struct GroundBatch { sprite_t* image; std::size_t end; };
+    std::vector<GroundBatch> ground_batches{};
     sprite_t* surface_detail{};
     sprite_t* combat_backdrop{};
     sprite_t* combat_shadow{};
@@ -1065,15 +1068,16 @@ void terrain_uv(
     std::int16_t& s0,
     std::int16_t& t0,
     std::int16_t& s1,
-    std::int16_t& t1
+    std::int16_t& t1,
+    int baked_slot = -1
 ) {
     const std::uint8_t kind = terrain_kind(id);
-    const int slot = grandleon_project_terrain_slots[kind];
+    const int slot = baked_slot >= 0 ? baked_slot : grandleon_project_terrain_slots[kind];
     const int base_s = (slot % grandleon_project_atlas_columns) *
         grandleon_project_atlas_cell;
     const int base_t = (slot / grandleon_project_atlas_columns) *
         grandleon_project_atlas_cell;
-    const int variation = static_cast<int>((index * 5U + index / 8U) & 3U);
+    const int variation = baked_slot >= 0 ? 0 : static_cast<int>((index * 5U + index / 8U) & 3U);
     const int low_s = base_s + 1;
     const int high_s = base_s + grandleon_project_atlas_cell - 2;
     const int low_t = base_t + 1;
@@ -1161,6 +1165,42 @@ void build_cell_vertices() {
     const auto height = board.content->definition.height;
     const fm_vec3_t up = {{0.0F, 1.0F, 0.0F}};
     const std::uint16_t normal = t3d_vert_pack_normal(&up);
+    const auto cell_count = board.content->terrain.size();
+    std::size_t page_count = 0;
+    const std::uint16_t* slots = nullptr;
+    for (const auto& previous : board.ground_batches) {
+        if (previous.image != board.terrain) sprite_free(previous.image);
+    }
+    board.ground_batches.clear();
+    board.ground_batches.push_back({board.terrain, cell_count});
+    for (const auto& bake : grandleon_surface_bakes) {
+        if (bake.map != board.content->map_id || bake.cells != cell_count) continue;
+        slots = bake.slots;
+        page_count = bake.pages;
+        board.ground_batches[0].end = 0;
+        for (std::size_t index = 0; index < page_count; ++index) {
+            auto* image = sprite_load(bake.paths[index]);
+            assertf(image, "Missing authored ground texture page");
+            board.ground_batches.push_back({image, 0});
+        }
+        break;
+    }
+    constexpr unsigned atlas_slots =
+        grandleon_project_atlas_columns * grandleon_project_atlas_columns;
+    const auto page_of = [](unsigned slot) -> unsigned {
+        return slot ? 1U + (slot - 1U) / atlas_slots : 0U;
+    };
+    if (slots) {
+        for (std::size_t index = 0; index < cell_count; ++index) {
+            ++board.ground_batches[page_of(slots[index])].end;
+        }
+    }
+    // Keep the original arena and gather each texture's quads into one range.
+    std::vector<std::size_t> next_cell(page_count + 1U);
+    for (std::size_t index = 1; index <= page_count; ++index) {
+        next_cell[index] = board.ground_batches[index - 1U].end;
+        board.ground_batches[index].end += next_cell[index];
+    }
     for (std::size_t index = 0; index < board.content->terrain.size(); ++index) {
         const std::int16_t x = static_cast<std::int16_t>(index % width);
         const std::int16_t z = static_cast<std::int16_t>(index / width);
@@ -1172,13 +1212,17 @@ void build_cell_vertices() {
         std::int16_t t0 = 0;
         std::int16_t s1 = 0;
         std::int16_t t1 = 0;
-        terrain_uv(surface, index, s0, t0, s1, t1);
+        const unsigned slot = slots ? slots[index] : 0U;
+        const int baked_slot = slot ? static_cast<int>((slot - 1U) % atlas_slots) : -1;
+        terrain_uv(surface, index, s0, t0, s1, t1, baked_slot);
         const auto tint = [&](int gx, int gz) {
-            return paint_ground_corner(ground_corner_tint(surface, index, gx, gz), gx, gz);
+            const auto base = slot ? pack_rgba(225, 225, 225) : ground_corner_tint(surface, index, gx, gz);
+            return paint_ground_corner(base, gx, gz);
         };
-        const std::size_t first = index * kCellVertexCount;
+        const auto draw_index = next_cell[page_of(slot)]++;
+        const std::size_t first = draw_index * kCellVertexCount;
         if (terrain_kind(surface) == 0U)
-            board.water_quads.push_back(static_cast<std::uint16_t>(index));
+            board.water_quads.push_back(static_cast<std::uint16_t>(draw_index));
         set_vertex(board.cells, first + 0U, cx - kHalfCell, lift, cz - kHalfCell, tint(x, z), s0, t0, normal);
         set_vertex(board.cells, first + 1U, cx + kHalfCell, lift, cz - kHalfCell, tint(x + 1, z), s1, t0, normal);
         set_vertex(board.cells, first + 2U, cx + kHalfCell, lift, cz + kHalfCell, tint(x + 1, z + 1), s1, t1, normal);
@@ -3453,19 +3497,23 @@ void draw_board_cells() {
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
-    rdpq_sprite_upload(TILE0, board.terrain, nullptr);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH));
     t3d_state_set_vertex_fx(T3D_VERTEX_FX_NONE, 0, 0);
-    const std::size_t cell_count = board.content->terrain.size();
-    for (std::size_t begin = 0; begin < cell_count; begin += kBatchCells) {
-        const std::size_t count = std::min(kBatchCells, cell_count - begin);
-        t3d_vert_load(board.cells + begin * 2U, 0, static_cast<std::uint32_t>(count * 4U));
-        for (std::size_t local = 0; local < count; ++local) {
-            const std::uint8_t first = static_cast<std::uint8_t>(local * 4U);
-            t3d_tri_draw(first + 0U, first + 1U, first + 2U);
-            t3d_tri_draw(first + 0U, first + 2U, first + 3U);
+    std::size_t begin = 0;
+    for (const auto& group : board.ground_batches) {
+        if (group.end == begin) continue;
+        rdpq_sprite_upload(TILE0, group.image, nullptr);
+        for (; begin < group.end; begin += kBatchCells) {
+            const std::size_t count = std::min(kBatchCells, group.end - begin);
+            t3d_vert_load(board.cells + begin * 2U, 0, static_cast<std::uint32_t>(count * 4U));
+            for (std::size_t local = 0; local < count; ++local) {
+                const std::uint8_t first = static_cast<std::uint8_t>(local * 4U);
+                t3d_tri_draw(first + 0U, first + 1U, first + 2U);
+                t3d_tri_draw(first + 0U, first + 2U, first + 3U);
+            }
+            t3d_tri_sync();
         }
-        t3d_tri_sync();
+        begin = group.end;
     }
 }
 
