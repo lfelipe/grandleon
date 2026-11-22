@@ -11,11 +11,10 @@ image or a PlayStation disc image.
 
 [Download Grandleon](https://github.com/lfelipe/grandleon/releases) · [Make your first battle](docs/CREATING_A_GAME.md) · [Start playing](docs/PLAYING.md)
 
-[![Rowan moves through Bell Orchard, trades blows with a swordsman and returns to the board](docs/screenshots/showcase/bell-orchard.webp)](docs/screenshots/showcase/bell-orchard.mp4)
+![Rowan moves through Bell Orchard, trades blows with a swordsman and returns to the board](docs/screenshots/showcase/bell-orchard.webp)
 
 Rowan has just enough reach to catch the swordsman beside the orchard bell.
 The attack forecast shows the damage he can deal and the counter he will take.
-[Watch the exchange with game audio (10 seconds)](docs/screenshots/showcase/bell-orchard.mp4)
 
 ## Make a game
 
@@ -32,6 +31,9 @@ friend an editable copy. [Your first battle](docs/CREATING_A_GAME.md) · [Campai
 
 ## Play Steel and Cedar
 
+We put together Steel and Cedar as a quick showcase for the engine.
+We plan to build and playtest a polished demo campaign for 1.0.
+
 A false treaty signal draws two armies toward war. In solo play, Rowan and
 Tomas follow the signal from Bell Orchard to Twin Gate Keep. Local co-op
 brings Akari and Ren onto different approaches, with enemies of their own.
@@ -40,27 +42,27 @@ The campaign has five main battles and two optional detours.
 ![The Cedar Deepwood battlefield, with guards beside ancient groves and bridges across the stream](docs/screenshots/showcase/cedar-deepwood.webp)
 
 Play together on one system, or host a LAN game between two PCs or Android
-devices. Steel and Cedar includes English, Spanish and
-Brazilian Portuguese. [Controls, co-op and saves](docs/PLAYING.md) · [Campaign and optional routes](games/steel_and_cedar/README.md)
+devices. Steel and Cedar includes English, Spanish and Brazilian Portuguese.
+[Controls, co-op and saves](docs/PLAYING.md) · [Campaign and optional routes](games/steel_and_cedar/README.md)
 
-## One battlefield on three platforms
+## Platforms
 
-These clips show the one-player opening camera sweep over **Gate Village** on PC, Nintendo 64 and PlayStation.
-Look for the well in the market square as the view settles on the houses,
-cart and fighters. Select a picture to watch that player’s recording.
+The Android screenshot shows the touch controls in **Bell Orchard**. Select a
+PC or console image to watch the opening camera sweep over **Gate Village**.
 
-| PC (Godot) · 4 seconds | Nintendo 64 · 4 seconds | PlayStation · 4 seconds |
-| --- | --- | --- |
-| [![The party beside the well and houses of Gate Village in Godot](docs/screenshots/showcase/gate-village-godot.webp)](docs/screenshots/showcase/gate-village-godot.mp4) | [![Gate Village's market square in the Nintendo 64 player](docs/screenshots/showcase/gate-village-n64.webp)](docs/screenshots/showcase/gate-village-n64.mp4) | [![The same village in the PlayStation player](docs/screenshots/showcase/gate-village-ps1.webp)](docs/screenshots/showcase/gate-village-ps1.mp4) |
+| PC (Linux and Windows) | Android | Nintendo 64 | PlayStation |
+| --- | --- | --- | --- |
+| [![The party beside the well and houses of Gate Village on PC](docs/screenshots/showcase/gate-village-godot.webp)](docs/screenshots/showcase/gate-village-godot.mp4) | ![Bell Orchard with touch controls on an Android phone](docs/screenshots/android/phone-battle.webp) | [![Gate Village's market square in the Nintendo 64 player](docs/screenshots/showcase/gate-village-n64.webp)](docs/screenshots/showcase/gate-village-n64.mp4) | [![The same village in the PlayStation player](docs/screenshots/showcase/gate-village-ps1.webp)](docs/screenshots/showcase/gate-village-ps1.mp4) |
+| Create and play campaigns. | Create and play on phones and tablets. | Play cartridge images. | Play disc images. |
 
-The desktop editor can build both formats with the optional console builders.
-Each console plays locally with one or two controllers. [Console controls and exports](docs/CONSOLE_RENDERER.md)
+The desktop editor can build both console formats with optional builders.
+[Console controls and exports](docs/CONSOLE_RENDERER.md)
 
 ## Roadmap
 
 - **0.6** revises the creator workflow and adds Windows, Android, LAN co-op and downloadable campaigns. [Release notes](release/0.6.0/README.md)
 - **0.7** focuses on threat and initiative previews, map objectives, scouting and optional retries.
-- **Prior to 1.0**, the focus is a polished and playtested campaign, creator tutorials, audio customization and an iOS export experiment. [Development roadmap](TODO.md)
+- **Prior to 1.0**, work also includes creator tutorials, audio customization and an iOS export experiment. [Development roadmap](TODO.md)
 
 <details>
 <summary>Earlier milestones</summary>
@@ -77,5 +79,6 @@ Each console plays locally with one or two controllers. [Console controls and ex
 
 [Build from source](docs/SETUP.md) · [Contribute](CONTRIBUTING.md) · [Code and architecture](CODING.md) · [Translate the interface](TRANSLATING.md)
 
-Grandleon is by Luis Felipe Strano Moraes. The project uses the [MIT License](LICENSE).
+Originally created by Luis Felipe Strano Moraes, Grandleon welcomes contributions from others.
+The project uses the [MIT License](LICENSE).
 Bundled dependencies have their own [notices](NOTICE).

@@ -1518,7 +1518,7 @@ func _create_combat_cinematic(profile: Dictionary) -> void:
 	combat_cinematic.set_board_camera_host(board)
 	combat_cinematic.set_playback_paused(combat_cinematic_smoke)
 	combat_cinematic.configure(
-		profile, text_scale, cinematic_motion, camera_impulse_enabled,
+		profile, text_scale, cinematic_motion,
 		Callable(self, "_ui"), {
 			"confirm": controls.label("confirm"),
 			"cancel": controls.label("cancel"),
@@ -1537,7 +1537,7 @@ func _configure_combat_cinematic() -> void:
 		return
 	combat_cinematic.configure(
 		graphics_profiles.profile(graphics_profile), text_scale,
-		cinematic_motion, camera_impulse_enabled, Callable(self, "_ui"), {
+		cinematic_motion, Callable(self, "_ui"), {
 			"confirm": controls.label("confirm"),
 			"cancel": controls.label("cancel"),
 		}
@@ -1580,7 +1580,6 @@ func _set_camera_impulse_enabled(value: bool) -> void:
 	camera_impulse_enabled = value
 	if board != null:
 		board.set_camera_impulse_enabled(camera_impulse_enabled)
-	_configure_combat_cinematic()
 	_update_session_labels()
 	_persist_presentation_settings()
 

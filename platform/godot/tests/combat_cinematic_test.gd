@@ -52,7 +52,7 @@ func _run() -> void:
 	cinematic.exchange_finished.connect(func(): finished += 1)
 	cinematic.queue_drained.connect(func(): drained += 1)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.15, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.15, "reduced"
 	)
 	var before := _snapshot(7)
 	var after := _snapshot(3)
@@ -136,7 +136,7 @@ func _run() -> void:
 	_expect("completed exit publishes drain", drained, 1)
 
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full", true
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	_expect("full-motion exchange also begins at entrance", cinematic.transition_phase(), "entering")
@@ -151,6 +151,7 @@ func _run() -> void:
 	_expect("skip restores the tactical camera", board_camera.end_count, 1)
 	_expect("skip from entrance completes one exchange", finished, 2)
 	_expect("skip from entrance drains the queue", drained, 2)
+	_test_grounded_exchange(cinematic, plan, terrain, focus_points)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	_expect("two exchanges queue", cinematic.queued_exchange_count(), 2)
@@ -162,7 +163,7 @@ func _run() -> void:
 	_expect("planner source snapshot remains unchanged", before.units[1].health, 7)
 
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic._process(0.35)
@@ -172,7 +173,7 @@ func _run() -> void:
 	_expect_true("skip stays responsive during exit", not cinematic.is_active())
 
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full", true
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic._process(1.11)
@@ -194,11 +195,30 @@ func _run() -> void:
 	quit(1 if failures > 0 else 0)
 
 
+func _test_grounded_exchange(
+	cinematic, plan: Dictionary, terrain: Array, focus_points: Array[Vector2]
+) -> void:
+	cinematic.enqueue(plan, terrain, 0, focus_points)
+	cinematic._process(1.11)
+	var stance: Dictionary = cinematic.stage_render_state()
+	_expect("fighters share the ground plane", stance.left_ground.y, stance.right_ground.y)
+	cinematic._process(1.17)
+	var impact: Dictionary = cinematic.stage_render_state()
+	_expect("melee keeps both feet anchored at impact",
+		[impact.left_ground, impact.right_ground], [stance.left_ground, stance.right_ground])
+	cinematic._process(0.90)
+	var counter: Dictionary = cinematic.stage_render_state()
+	_expect("counterattack changes the actor", counter.actor_slot, "right")
+	_expect("counterattack keeps both feet anchored",
+		[counter.left_ground, counter.right_ground], [stance.left_ground, stance.right_ground])
+	cinematic.clear()
+
+
 func _test_rapid_queue(
 	cinematic, plan: Dictionary, terrain: Array, focus_points: Array[Vector2]
 ) -> void:
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full", true
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
@@ -227,7 +247,7 @@ func _test_restoration(
 		"ability"
 	)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false,
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced",
 		func(message_id: String, values: Dictionary) -> String:
 			return {
 				"player.cinematic.restore": "RESTAURAR",
@@ -257,7 +277,7 @@ func _test_runtime_backdrop(
 ) -> void:
 	var forest_terrain := [2, 2, 12, 9, 2, 2, 12, 9, 2, 2, 9, 9]
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	_expect_true(
 		"production combat with a compatible neighbourhood enqueues",
@@ -331,7 +351,7 @@ func _test_multi_target(
 		"ability"
 	)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	_expect_true(
 		"multi-target close view enqueues",

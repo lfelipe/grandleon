@@ -14,11 +14,11 @@ platform/godot/scripts/capture-readme-media.sh build-godot docs/screenshots/show
 
 The script builds the native player, imports the staged Godot project, compiles
 the current Steel and Cedar source and records with isolated user data. It uses
-Xvfb, jq and FFmpeg with H.264, AAC and animated WebP support.
+Xvfb, jq and FFmpeg with H.264 and animated WebP support.
 
 | Files | What was captured |
 | --- | --- |
-| `bell-orchard.mp4`, `bell-orchard.webp` | Rowan crosses the bell court, hits the swordsman for six, takes one on the counter and returns to the tactical board. The normal player resolves the move, forecast and attack. Godot's Movie Maker records at 30 frames per game second with game audio. The animated WebP is a silent 10 fps preview. |
+| `bell-orchard.webp` | Rowan crosses the bell court, hits the swordsman for six, takes one on the counter and returns to the tactical board. The normal player resolves the move, forecast and attack. The clip plays at 12 fps in the README. |
 | `bell-coop.webp` | The same Bell Orchard in two-player mode. The player selects Rowan to show his reach and both companies’ starting positions. |
 | `cedar-deepwood.webp` | The built-in Deepwood encounter rendered at the three river crossings. The capture centers the camera on the bridges. |
 | `keep-exterior.webp`, `keep-interior.webp` | The Twin Gate reveal test loads the built-in encounter and positions Rowan on either side of the doorway. Both frames use the same camera and the game's roof visibility code. |

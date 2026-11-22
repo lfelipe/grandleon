@@ -51,15 +51,12 @@ jq '(.campaigns[] | select(.id == "steel_and_cedar").flow.entryNodeId) = "gate_v
 "${runner[@]}" --script "${tests}/workshop_map_capture.gd" -- \
     "${scratch}/battle-guide.png" "${scratch}/workshop.png"
 
-# Preserve the movie's game clock and audio. The capture marks the selected
-# unit and the settled board so boot and scene changes never enter the clip.
+# The capture marks the selected unit and the settled board so boot and scene
+# changes never enter the clip.
 start="$(jq -er '.first_movie_frame / 30' "${scratch}/evidence.json")"
 duration="$(jq -er '(.last_movie_frame - .first_movie_frame) / 30' "${scratch}/evidence.json")"
 ffmpeg -v error -y -ss "${start}" -i "${scratch}/bell.avi" -t "${duration}" \
-    -vf scale=960:-2:flags=lanczos -c:v libx264 -preset medium -crf 24 -pix_fmt yuv420p \
-    -c:a aac -b:a 112k -movflags +faststart "${scratch}/encoded/bell-orchard.mp4"
-ffmpeg -v error -y -i "${scratch}/encoded/bell-orchard.mp4" \
-    -vf 'fps=10,scale=640:-2:flags=lanczos' -an -c:v libwebp_anim \
+    -vf 'fps=12,scale=640:-2:flags=lanczos' -an -c:v libwebp_anim \
     -quality 66 -compression_level 4 -loop 0 "${scratch}/encoded/bell-orchard.webp"
 village_start="$(jq -er '.first / 30' "${scratch}/village-frames.json")"
 village_duration="$(jq -er '(.last - .first) / 30' "${scratch}/village-frames.json")"

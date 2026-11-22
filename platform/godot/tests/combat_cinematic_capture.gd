@@ -41,7 +41,7 @@ func _run() -> void:
 
 	var cinematic = CombatCinematic.new()
 	get_root().add_child(cinematic)
-	cinematic.configure(profile, 1.08, "full", true)
+	cinematic.configure(profile, 1.08, "full")
 	cinematic.set_capture_hud_mode(true)
 	var backdrop := _backdrop(contract)
 	if not cinematic.set_capture_backdrop(
