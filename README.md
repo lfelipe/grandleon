@@ -11,10 +11,6 @@ image or a PlayStation disc image.
 
 [Download Grandleon](https://github.com/lfelipe/grandleon/releases) · [Make your first battle](docs/CREATING_A_GAME.md) · [Start playing](docs/PLAYING.md)
 
-The published **0.5** release includes the Linux creator and player, plus the
-console games. The screenshots and videos below show **0.6 in development**,
-which also runs on Windows and Android. [About the 0.6 preview](release/0.6.0/README.md)
-
 [![Rowan moves through Bell Orchard, trades blows with a swordsman and returns to the board](docs/screenshots/showcase/bell-orchard.webp)](docs/screenshots/showcase/bell-orchard.mp4)
 
 Rowan has just enough reach to catch the swordsman beside the orchard bell.
@@ -39,12 +35,12 @@ friend an editable copy. [Your first battle](docs/CREATING_A_GAME.md) · [Campai
 A false treaty signal draws two armies toward war. In solo play, Rowan and
 Tomas follow the signal from Bell Orchard to Twin Gate Keep. Local co-op
 brings Akari and Ren onto different approaches, with enemies of their own.
-The 0.6 campaign has five main battles and two optional detours.
+The campaign has five main battles and two optional detours.
 
 ![The Cedar Deepwood battlefield, with guards beside ancient groves and bridges across the stream](docs/screenshots/showcase/cedar-deepwood.webp)
 
 Play together on one system, or host a LAN game between two PCs or Android
-devices in the 0.6 preview. Steel and Cedar includes English, Spanish and
+devices. Steel and Cedar includes English, Spanish and
 Brazilian Portuguese. [Controls, co-op and saves](docs/PLAYING.md) · [Campaign and optional routes](games/steel_and_cedar/README.md)
 
 ## One battlefield on three platforms
@@ -62,7 +58,7 @@ Each console plays locally with one or two controllers. [Console controls and ex
 
 ## Roadmap
 
-- **0.6** revises the creator workflow and adds Windows, Android, LAN co-op and downloadable campaigns. [Preview notes](release/0.6.0/README.md)
+- **0.6** revises the creator workflow and adds Windows, Android, LAN co-op and downloadable campaigns. [Release notes](release/0.6.0/README.md)
 - **0.7** focuses on threat and initiative previews, map objectives, scouting and optional retries.
 - **Prior to 1.0**, the focus is a polished and playtested campaign, creator tutorials, audio customization and an iOS export experiment. [Development roadmap](TODO.md)
 
