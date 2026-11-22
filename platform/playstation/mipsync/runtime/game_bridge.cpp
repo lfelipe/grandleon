@@ -223,6 +223,11 @@ struct SceneryView final {
 SceneryView s_scenery_view;
 view::StageOverview s_stage_overview{};
 bool s_overview_snap_home{};
+struct BoardCameraFocus final {
+    std::int32_t x{}, z{};
+    bool positioned{};
+};
+BoardCameraFocus s_board_camera_focus;
 CampaignMode s_campaign_mode{CampaignMode::battle};
 client::CompanyManagement s_shop_company;
 client::shop::Controller s_shop_controller;
@@ -420,6 +425,7 @@ void toggle_setting(unsigned row, int direction = 1) {
         const unsigned count = s_campaign_mode == CampaignMode::battle &&
             !g_grandleon_camera_wide_available ? 2U : 3U;
         s_board_zoom = (board_zoom() + (direction > 0 ? 1U : count - 1U)) % count;
+        s_board_camera_focus.positioned = false;
         s_scenery_view.valid = false;
         s_camera_settle_frames = 0U;
         const bool saved = save_display_settings();
@@ -1227,10 +1233,14 @@ std::int32_t clamp_camera_focus(
     return world;
 }
 
-std::int32_t approach(std::int32_t current, std::int32_t target) {
+std::int32_t approach(std::int32_t current, std::int32_t target, int divisor = 4) {
     const std::int32_t delta = target - current;
     if (delta > -1024 && delta < 1024) return target;
-    return current + delta / 4;
+    return current + delta / divisor;
+}
+
+bool outside_camera_range(std::int32_t delta, int limit) {
+    return delta < -limit || delta > limit;
 }
 
 void animate_combat_units(const sim::EncounterSnapshot& snapshot) {
@@ -1391,8 +1401,12 @@ void tick_camera() {
     std::int32_t pitch = -40 * 65536;
     std::int32_t fov = 45 * 65536;
     bool overview = false;
+    const bool opening = s_stage_overview.active();
     const bool close_combat =
         (s_result_frames || s_camera_return_frames) && s_result_close_combat;
+    const int cursor_x = s_cursor.x * 2 + 1 - s_map_width;
+    const int cursor_z = s_map_height - s_cursor.y * 2 - 1;
+    bool distant_cursor = false;
     if (s_result_frames && s_result_close_combat) {
         const sim::Position a = s_combat_attacker_position;
         const sim::Position b = s_combat_target_position;
@@ -1405,16 +1419,27 @@ void tick_camera() {
         desired_height = (g_grandleon_combat_plate_indices[0] ? 11 : 6) * 65536;
         desired_trailing = 8 * 65536;
     } else {
-        focus_x = clamp_camera_focus(
-            s_cursor.x * 2 + 1 - s_map_width,
-            s_map_width, half_x
-        ) * 65536;
-        focus_z = clamp_camera_focus(
-            s_map_height - s_cursor.y * 2 - 1,
-            s_map_height, half_z
-        ) * 65536;
+        int x = clamp_camera_focus(cursor_x, s_map_width, half_x);
+        int z = clamp_camera_focus(cursor_z, s_map_height, half_z);
+        if (!opening && !close_combat) {
+            // Hold the view between small moves, then recenter the crossed axis.
+            // A co-op handoff or a distant target can cross the whole view at once.
+            const int visible_x = camera->position[0] / 65536;
+            const int visible_z = (camera->position[2] - desired_trailing) / 65536;
+            distant_cursor = outside_camera_range(cursor_x - visible_x, half_x) ||
+                outside_camera_range(cursor_z - visible_z, half_z);
+            if (s_board_camera_focus.positioned && !distant_cursor) {
+                if (!outside_camera_range(cursor_x - s_board_camera_focus.x, half_x / 2))
+                    x = s_board_camera_focus.x;
+                if (!outside_camera_range(cursor_z - s_board_camera_focus.z, half_z / 2))
+                    z = s_board_camera_focus.z;
+            }
+            s_board_camera_focus = {x, z, true};
+        }
+        focus_x = x * 65536;
+        focus_z = z * 65536;
     }
-    if (s_stage_overview.active()) {
+    if (opening) {
         const auto blend = s_stage_overview.blend();
         const auto lerp = [blend](std::int32_t from, std::int32_t to) {
             return from + static_cast<std::int32_t>(
@@ -1441,18 +1466,19 @@ void tick_camera() {
             overview = blend < 55705;
         }
     }
-    const bool snap = s_reduced_motion || s_stage_overview.active() || s_overview_snap_home;
+    const bool snap = s_reduced_motion || opening || s_overview_snap_home || distant_cursor;
     s_overview_snap_home = false;
     const std::int32_t previous_camera_x = camera->position[0];
     const std::int32_t previous_camera_y = camera->position[1];
     const std::int32_t previous_camera_z = camera->position[2];
+    const int pan_divisor = close_combat ? 4 : 2;
     camera->position[0] = snap
-        ? focus_x : approach(camera->position[0], focus_x);
+        ? focus_x : approach(camera->position[0], focus_x, pan_divisor);
     camera->position[1] = snap
         ? desired_height : approach(camera->position[1], desired_height);
     camera->position[2] = snap
         ? focus_z + desired_trailing
-        : approach(camera->position[2], focus_z + desired_trailing);
+        : approach(camera->position[2], focus_z + desired_trailing, pan_divisor);
     camera->rotation[0] = pitch;
     camera->camera_fov = fov;
     s_static_camera_at_target = camera->position[0] == focus_x &&
@@ -2403,6 +2429,7 @@ bool start_encounter() {
         s_visibility_revealed[index] = false;
     }
     s_baked_pan_ticks = 0;
+    s_board_camera_focus = {};
     s_scenery_view.valid = false;
     std::fill_n(g_grandleon_scroll_roof_revealed, g_grandleon_scroll_roof_group_count, 0U);
     (void)update_visual_visibility(snapshot);
@@ -3689,7 +3716,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         const bool navigating = s_mode == InputMode::browse || s_mode == InputMode::move ||
             s_mode == InputMode::attack || s_mode == InputMode::ability ||
             s_mode == InputMode::talk || s_mode == InputMode::deployment;
-        // Repeated directions at a clamped edge are still part of the pan.
+        // Keep the cheap ground between short bursts on maps that provide it.
         if (navigating && (keys & directions)) s_baked_pan_ticks = baked_pan_linger_ticks;
         else --s_baked_pan_ticks;
     }
