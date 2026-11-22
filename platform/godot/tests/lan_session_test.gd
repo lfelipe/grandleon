@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Two independent ENet peers and real native campaign, not mocked networking.
 extends SceneTree
+const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
+const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 var Transport
 var Campaign
 var failures := 0
@@ -184,6 +186,13 @@ func run() -> void:
 	corrupt.close()
 	check(not host_game.load_checkpoint(2) and host_snapshot == saved_snapshot, "corrupt save is refused without replacing the live campaign")
 	check(not host_game.native.restore_campaign_checkpoint(PackedByteArray([1,2,3,4])) and host_game.native.running(), "native boundary rejects damaged bytes before stopping the game")
+	# Recreate the old on-disk layout using genuine checkpoints from this match.
+	var legacy := Checkpoint.new(save_root, "steel_and_cedar", Checkpoint.hash_bytes(bytes))
+	for slot in [0, 1]:
+		var record: Dictionary = host_game.checkpoints.read(slot)
+		check(not record.is_empty() and legacy.write(slot, record.base, record.commands, record.snapshot), "store actual legacy checkpoint")
+		DirAccess.remove_absolute(host_game.checkpoints.root.path_join("auto.lan" if slot == 0 else "slot-1.lan"))
+	DirAccess.remove_absolute(host_game.checkpoints.root.path_join(".legacy-checked"))
 	# Restart the host session against the same disk saves and room identity.
 	guest_game.stop()
 	host_game.stop()
@@ -197,6 +206,7 @@ func run() -> void:
 	host_game = Campaign.new(host_net)
 	guest_game = Campaign.new(guest_net)
 	check(host_game.start_package(bytes, "steel_and_cedar", 2, save_root, "en"), "resume native campaign from host storage")
+	check(legacy.exists(0) and legacy.exists(1) and host_game.checkpoints.exists(1), "legacy auto and manual saves migrate without removing the original files")
 	guest_game.start_package(bytes, "steel_and_cedar", 2, "", "en")
 	check(await until(func(): return not host_game.is_restoring() and host_snapshot == saved_snapshot and guest_snapshot == saved_snapshot), "save/resume restores complete combat state on both peers")
 	check(unit(guest_snapshot, 2).x == saved_p2.x and unit(guest_snapshot, 2).y == saved_p2.y, "restart restores saved P2 coordinates")
@@ -215,13 +225,36 @@ func run() -> void:
 	check(await until(func(): return host_game.checkpoint_save_ready()) and host_game.save_checkpoint(3), "save after full enemy turn")
 	check(host_game.load_checkpoint(3), "restore journal containing automatic enemy turn")
 	check(await until(func(): return not host_game.is_restoring() and host_snapshot == after_enemy and guest_snapshot == after_enemy), "enemy movement damage and new round replay exactly")
+	var real_record: Dictionary = host_game.checkpoints.read(3)
 	guest_game.stop()
 	host_game.stop()
 	guest_game = null
 	host_game = null
+	check_other_project(save_root, base, real_record, game_port)
 	guest_net.queue_free()
 	host_net.queue_free()
 	await process_frame
 	await create_timer(0.15).timeout
 	print("LAN_SESSION_", "PASS" if failures == 0 else "FAIL", " checks=", checks, " real_discovery=true real_enet=true native_campaign=true save_resume=true")
 	quit(1 if failures else 0)
+
+func check_other_project(save_root: String, base: String, record: Dictionary, game_port: int) -> void:
+	var library := ProjectLibrary.new(base.path_join("projects"))
+	var template := FileAccess.get_file_as_string("res://content/templates/starter_campaign.json")
+	var original: Dictionary = library.create_project("Sunrise", template)
+	var other: Dictionary = library.create_project("Evening", template)
+	if not original.ok or not other.ok:
+		check(false, "two distinct template projects created")
+		return
+	var first: Dictionary = library.compiler.compile_source_json(original.source)
+	var second: Dictionary = library.compiler.compile_source_json(other.source)
+	if not first.ok or not second.ok or record.is_empty():
+		check(false, "prepare two packages and a real checkpoint")
+		return
+	var foreign := Checkpoint.new(save_root, "first_adventure", Checkpoint.hash_bytes(first.package))
+	check(foreign.write(0, record.base, record.commands, record.snapshot), "prepare legacy autosave under the shared default campaign key")
+	check(host_net.host(second.package, "first_adventure", "Evening", "", game_port, game_port + 1), "host a different project that has the same campaign key")
+	var game = Campaign.new(host_net)
+	check(game.start_package(second.package, "first_adventure", 2, save_root, "en"), "another project can start despite the foreign legacy autosave")
+	check(not game.is_restoring() and foreign.exists(0), "foreign autosave remains untouched and is never replayed")
+	game.stop()

@@ -913,6 +913,10 @@ void GrandleonSession::_bind_methods() {
         &GrandleonSession::package_presentation
     );
     gd::ClassDB::bind_method(
+        gd::D_METHOD("campaign_player_mode", "package_bytes", "campaign_key"),
+        &GrandleonSession::campaign_player_mode
+    );
+    gd::ClassDB::bind_method(
         gd::D_METHOD("player_version"), &GrandleonSession::player_version
     );
     gd::ClassDB::bind_method(
@@ -1116,6 +1120,19 @@ gd::Dictionary GrandleonSession::package_presentation(
     result["ok"] = true;
     result["battle_closeups"] = presentation.presentation.battle_closeups;
     return result;
+}
+
+gd::String GrandleonSession::campaign_player_mode(
+    const gd::PackedByteArray& package_bytes,
+    const gd::String& campaign_key
+) const {
+    if (package_bytes.is_empty() || campaign_key.is_empty()) return {};
+    const auto size = static_cast<std::size_t>(package_bytes.size());
+    const auto loaded = pf::load_mock_package({package_bytes.ptr(), package_bytes.ptr() + size},
+                                              godot_load_options);
+    if (!loaded) return {};
+    const auto authored = pr::load_campaign(loaded.package, core::stable_content_id_v1(narrow(campaign_key)));
+    return authored ? text(pr::local_player_mode_name(authored.definition.player_mode)) : gd::String{};
 }
 
 gd::String GrandleonSession::player_version() const {

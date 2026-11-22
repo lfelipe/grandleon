@@ -60,6 +60,19 @@ func _run() -> void:
 	modal.hide()
 	editor._mobile_set_pan(false)
 	check(grid.get_child(0).mouse_filter == Control.MOUSE_FILTER_STOP, "Leaving Pan must restore tile editing input")
+	scroll.scroll_vertical = 190
+	await process_frame
+	await process_frame
+	var clipped: Vector2 = grid.get_child(0).get_global_rect().get_center()
+	check(not scroll.get_global_rect().has_point(clipped), "Fixture puts a real tile rectangle above the clipped viewport")
+	editor.touch_brush_terrain.resize(32)
+	editor.touch_brush_terrain.fill("grass")
+	editor.selected_terrain = "water"
+	check(editor._touch_cell_at(clipped) == -1, "A clipped tile cannot claim an unrelated touch")
+	editor._touch_brush_at(clipped)
+	check(editor.touch_brush_terrain[0] == "grass", "An active stroke cannot paint a clipped tile")
+	var visible: Vector2 = grid.get_child(8).get_global_rect().get_center()
+	check(editor._touch_cell_at(visible) == 8, "A visible cell still responds after scrolling")
 	editor.queue_free()
 	await process_frame
 	print("map touch Pan viewport integration: ", "FAIL" if failed else "PASS")

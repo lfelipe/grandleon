@@ -25,8 +25,12 @@ var home_stick_expected := ""
 var stick_mode := "deliberate"
 var game_button_count := 0
 var included_games: Array[Dictionary] = []
+var default_package_path := "res://game.gpk"
+var default_campaign := "emberbound"
+var default_players := 0
 var player_choice_overlay: Control
 var player_one_button: Button
+var player_two_button: Button
 var pending_package := PackedByteArray()
 var pending_campaign := ""
 var pending_preview := false
@@ -153,6 +157,12 @@ func _parse_arguments() -> void:
 	for argument: String in OS.get_cmdline_user_args():
 		if argument == "--player-only":
 			creator_enabled = false
+		elif argument.begins_with("--package="):
+			default_package_path = argument.trim_prefix("--package=")
+		elif argument.begins_with("--campaign="):
+			default_campaign = argument.trim_prefix("--campaign=")
+		elif argument.begins_with("--players="):
+			default_players = clampi(int(argument.trim_prefix("--players=")), 1, 2)
 		elif argument.begins_with("--controls="):
 			controls_path = argument.trim_prefix("--controls=")
 		elif argument == "--home-smoke":
@@ -340,9 +350,9 @@ func _build_player_choice() -> void:
 	player_one_button = _button(_t("home.player_choice.one"))
 	player_one_button.pressed.connect(_choose_players.bind(1))
 	column.add_child(player_one_button)
-	var player_two := _button(_t("home.player_choice.two"))
-	player_two.pressed.connect(_choose_players.bind(2))
-	column.add_child(player_two)
+	player_two_button = _button(_t("home.player_choice.two"))
+	player_two_button.pressed.connect(_choose_players.bind(2))
+	column.add_child(player_two_button)
 	var host_button := _button(_t("lan.host"))
 	host_button.pressed.connect(_host_lan)
 	column.add_child(host_button)
@@ -374,7 +384,7 @@ func _refresh_games() -> void:
 		if first_button == null:
 			first_button = included
 		game_button_count += 1
-	if included_games.is_empty() and FileAccess.file_exists("res://game.gpk"):
+	if included_games.is_empty() and FileAccess.file_exists(default_package_path):
 		var included := _button(_t("home.included.default_title"))
 		included.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		included.pressed.connect(_play_default_included)
@@ -469,8 +479,19 @@ func _play_included(game: Dictionary) -> void:
 
 
 func _play_default_included() -> void:
-	LaunchContext.clear()
-	get_tree().change_scene_to_file("res://main.tscn")
+	var bytes := FileAccess.get_file_as_bytes(default_package_path)
+	var inspector: RefCounted = ClassDB.instantiate("GrandleonSession")
+	if bytes.is_empty() or inspector == null:
+		_set_status(_t("home.error.included_open"), true)
+		return
+	var mode: String = inspector.campaign_player_mode(bytes, default_campaign)
+	if mode.is_empty():
+		_set_status(_t("home.error.included_open"), true)
+		return
+	if default_players != 0 and mode == "choice":
+		_stage_package(bytes, default_campaign, false, default_players)
+	else:
+		_launch_package_for_mode(bytes, default_campaign, mode, false)
 
 
 func _play_project(project_id: String, selected_campaign := "") -> void:
@@ -523,7 +544,8 @@ func _launch_package_for_mode(
 		pending_save_scope = save_scope
 		player_choice_return_focus = get_viewport().gui_get_focus_owner()
 		player_choice_overlay.visible = true
-		player_one_button.grab_focus()
+		var first_choice := player_one_button if mode == "choice" else player_two_button
+		first_choice.grab_focus()
 		return
 	_stage_package(bytes, campaign, preview, 2 if mode == "two" else 1, save_scope)
 

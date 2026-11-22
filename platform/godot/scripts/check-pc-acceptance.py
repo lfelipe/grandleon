@@ -56,7 +56,7 @@ def main():
     command = prefix + [str(source / runtime), "--headless", "--path",
                         native(source / "project"), "--script",
                         native(ROOT / "platform/godot/tests/editor_acceptance_test.gd"),
-                        "--", "--player-shell=" + native(source),
+                        "--", "--choice-export", "--player-shell=" + native(source),
                         "--export-root=" + native(export_root),
                         "--result-path=" + native(result_path)]
     environment = os.environ.copy()
@@ -83,12 +83,12 @@ def main():
     # Prove the game no longer needs its source creator, not just its GPK.
     shutil.rmtree(source)
     automation = output / "automation"
-    environment.update(GRANDLEON_WINDOWED="1", GRANDLEON_PLAYERS="1",
-                       GRANDLEON_AUTOMATION_DIR=native(automation))
+    environment.update(GRANDLEON_WINDOWED="1", GRANDLEON_AUTOMATION_DIR=native(automation))
+    environment.pop("GRANDLEON_PLAYERS", None)
     if args.wine:
         launch = prefix + [str(game / runtime), "--path", native(game / "project"), "--",
                            "--package=res://game.gpk", "--campaign=first_adventure",
-                           "--players=1", "--player-only", "--automation-dir=" + native(automation)]
+                           "--player-only", "--automation-dir=" + native(automation)]
     elif windows:
         launch = ["cmd.exe", "/d", "/c", "launch-pc.cmd",
                            "--automation-dir=" + native(automation)]
@@ -136,6 +136,10 @@ def main():
     try:
         wait_for((automation / "ready.json").is_file, "standalone launch")
         wait_for(lambda: text_when("INCLUDED GAME"), "standalone home")
+        press("enter")
+        _, choices = wait_for(lambda: text_when("WHO IS PLAYING?"), "standalone player chooser")
+        if not all(label in choices.upper() for label in ("1 PLAYER", "2 PLAYERS", "HOST ON LAN")):
+            raise RuntimeError("Standalone campaign must expose both local modes and LAN hosting")
         press("enter")
         wait_for(lambda: text_when("lantern is lit"), "authored opening")
         press("enter")

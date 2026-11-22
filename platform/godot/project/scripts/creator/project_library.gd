@@ -28,6 +28,10 @@ func ready() -> bool:
 
 
 func create_project(title: String, template_source: String) -> Dictionary:
+	return _create_project(title, template_source, [])
+
+
+func _create_project(title: String, template_source: String, assets: Array) -> Dictionary:
 	if not ready():
 		return _failure("native_compiler_unavailable", "The native project compiler did not load.")
 	var clean_title := title.strip_edges()
@@ -52,6 +56,8 @@ func create_project(title: String, template_source: String) -> Dictionary:
 			"diagnostics": instantiated.diagnostics,
 		}
 	var source: String = instantiated.source
+	if not assets.is_empty():
+		return _publish_copy(project_id, source, instantiated.diagnostics, assets)
 	var saved := save_source(project_id, source)
 	if not saved.ok:
 		return saved
@@ -101,8 +107,29 @@ func duplicate_project(project_id: String) -> Dictionary:
 	var loaded := load_source(project_id)
 	if not loaded.ok:
 		return loaded
+	var collected: Dictionary = archive.collect_assets(_project_path(project_id).path_join("assets"))
+	if not collected.ok:
+		return collected
 	var copy_title := _unique_copy_title(str(loaded.project.get("title", "Untitled Game")))
-	return create_project(copy_title, loaded.source)
+	return _create_project(copy_title, loaded.source, collected.entries)
+
+
+func _publish_copy(project_id: String, source: String, diagnostics: Array, assets: Array) -> Dictionary:
+	var staging := root_path.path_join(".copy-%s" % _new_uuid())
+	if DirAccess.make_dir_recursive_absolute(staging) != OK:
+		return _failure("directory_failed", "The project copy could not be staged.")
+	if not _write_bytes(staging.path_join(PROJECT_FILE), source.to_utf8_buffer()):
+		_remove_tree(staging)
+		return _failure("write_failed", "The copied project source could not be staged.")
+	for entry: Dictionary in assets:
+		var target := staging.path_join(str(entry.path))
+		if DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK or not _write_bytes(target, entry.bytes):
+			_remove_tree(staging)
+			return _failure("write_failed", "A project asset could not be copied.")
+	if DirAccess.rename_absolute(staging, _project_path(project_id)) != OK:
+		_remove_tree(staging)
+		return _failure("replace_failed", "The copied project could not enter the project library.")
+	return {"ok": true, "id": project_id, "source": source, "diagnostics": diagnostics}
 
 
 func export_project(project_id: String) -> Dictionary:
@@ -762,8 +789,9 @@ func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
 		return false
 	file.store_buffer(bytes)
 	file.flush()
+	var result := file.get_error()
 	file.close()
-	return true
+	return result == OK
 
 
 func _source_file_is_readable(path: String) -> bool:

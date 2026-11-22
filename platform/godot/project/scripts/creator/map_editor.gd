@@ -7562,27 +7562,25 @@ func _terrain_touch(event: InputEvent) -> void:
 
 
 func _touch_brush_at(position: Vector2) -> void:
-	for child: Node in grid.get_children():
-		if not child is Control or not child.has_meta("terrain_index"): continue
-		if not child.get_global_rect().has_point(position): continue
-		var index := int(child.get_meta("terrain_index"))
-		if index >= 0 and index < touch_brush_terrain.size():
-			if selected_terrain == "paved_castle_door":
-				if touch_brush_last >= 0: return
-				var width := int(_current_map().get("width", 0))
-				var footprint := _doorway_stamp(index, width, touch_brush_terrain)
-				if not footprint.ok:
-					_set_status(_t(str(footprint.error)), true)
-					return
-				for cell_index: int in footprint.cells: touch_brush_terrain[cell_index] = selected_terrain
-				for cell: Node in grid.get_children():
-					if cell is Control and footprint.cells.has(int(cell.get_meta("terrain_index", -1))):
-						cell.self_modulate = Color("69d9ff")
-			else:
-				touch_brush_terrain[index] = selected_terrain
-				child.self_modulate = Color("69d9ff")
-			touch_brush_last = index
-		return
+	var child := _touch_board_cell(position)
+	if child == null: return
+	var index := int(child.get_meta("terrain_index"))
+	if index < 0 or index >= touch_brush_terrain.size(): return
+	if selected_terrain == "paved_castle_door":
+		if touch_brush_last >= 0: return
+		var width := int(_current_map().get("width", 0))
+		var footprint := _doorway_stamp(index, width, touch_brush_terrain)
+		if not footprint.ok:
+			_set_status(_t(str(footprint.error)), true)
+			return
+		for cell_index: int in footprint.cells: touch_brush_terrain[cell_index] = selected_terrain
+		for cell: Node in grid.get_children():
+			if cell is Control and footprint.cells.has(int(cell.get_meta("terrain_index", -1))):
+				cell.self_modulate = Color("69d9ff")
+	else:
+		touch_brush_terrain[index] = selected_terrain
+		child.self_modulate = Color("69d9ff")
+	touch_brush_last = index
 
 
 func _notification(what: int) -> void:
@@ -7594,10 +7592,19 @@ func _notification(what: int) -> void:
 
 
 func _touch_cell_at(position: Vector2) -> int:
+	var cell := _touch_board_cell(position)
+	return int(cell.get_meta("terrain_index")) if cell != null else -1
+
+
+func _touch_board_cell(position: Vector2) -> Control:
+	if mobile_board_scroll == null or not mobile_board_scroll.is_visible_in_tree(): return null
+	if not mobile_board_scroll.get_global_rect().has_point(position): return null
+	for scroll_bar: ScrollBar in [mobile_board_scroll.get_h_scroll_bar(), mobile_board_scroll.get_v_scroll_bar()]:
+		if scroll_bar.is_visible_in_tree() and scroll_bar.get_global_rect().has_point(position): return null
 	for child: Node in grid.get_children():
 		if child is Control and child.has_meta("terrain_index") and child.get_global_rect().has_point(position):
-			return int(child.get_meta("terrain_index"))
-	return -1
+			return child
+	return null
 
 
 func _cancel_touch_brush() -> void:

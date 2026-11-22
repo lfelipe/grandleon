@@ -96,6 +96,18 @@ func _init() -> void:
 			OK
 		)
 		_expect("asset fixture written", _write_file(asset_path, "portable portrait"), true)
+		var asset_copy: Dictionary = library.duplicate_project(created.id)
+		_expect("asset-bearing project duplicates", asset_copy.ok, true)
+		if asset_copy.ok:
+			var copied_asset: String = library.root_path.path_join(str(asset_copy.id)).path_join("assets/portraits/rook.txt")
+			_expect("duplicate retains asset bytes", FileAccess.get_file_as_string(copied_asset), "portable portrait")
+		if OS.get_name() == "Linux":
+			var collision: String = asset_path.get_base_dir().path_join("ROOK.txt")
+			_expect("case-collision fixture written", _write_file(collision, "other portrait"), true)
+			if DirAccess.get_files_at(asset_path.get_base_dir()).size() == 2:
+				_expect("writer rejects case-colliding assets", library.export_project(created.id).get("code", ""), "archive_duplicate_path")
+			DirAccess.remove_absolute(collision)
+			_expect("portable portrait fixture restored", _write_file(asset_path, "portable portrait"), true)
 		_expect(
 			"local fixture written",
 			_write_file(project_directory.path_join("project.local.json"), "{\"private\":true}"),
@@ -224,6 +236,15 @@ func _init() -> void:
 			library.import_project(traversal_path).code,
 			"archive_path_invalid"
 		)
+		var conflicts_path: String = library.root_path.path_join("conflicting-assets.grandleon.zip")
+		for names in [["assets/Art/rook.txt", "assets/art/knight.txt"], ["assets/art", "assets/art/rook.txt"]]:
+			var entries: Array[Dictionary] = [
+				{"path": "project.json", "bytes": renamed.source.to_utf8_buffer()},
+				{"path": names[0], "bytes": "first".to_utf8_buffer()},
+				{"path": names[1], "bytes": "second".to_utf8_buffer()},
+			]
+			_expect("conflicting paths fixture writes", guard._write_stored_zip(conflicts_path, entries).ok, true)
+			_expect("import refuses confusing path aliases", library.import_project(conflicts_path).code, "archive_duplicate_path")
 
 		var game_collision_project: Dictionary = _parse(renamed.source).duplicate(true)
 		game_collision_project.packageId = "00000000-0000-4000-8000-000000000011"

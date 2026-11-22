@@ -139,6 +139,18 @@ func _run() -> void:
 				saw_battle = event.get("snapshot", {}).get("units", []).size() >= 4
 	check(saw_battle, "Portable authored campaign must enter its real battle with both armies")
 	session.stop()
+	var before_second: Dictionary = library.load_source(id)
+	var two_campaigns: Dictionary = before_second.project.duplicate(true)
+	var alternate: Dictionary = two_campaigns.campaigns[0].duplicate(true)
+	alternate.id = "alternate_adventure"
+	alternate.name = "Alternate Adventure"
+	two_campaigns.campaigns.append(alternate)
+	check(library.save_source(id, JSON.stringify(integer_numbers(two_campaigns))).get("ok", false), "One project holds two selectable campaigns")
+	var alternate_export: Dictionary = creator._export_campaign_package(id, "alternate_adventure")
+	check(alternate_export.get("ok", false) and alternate_export.get("bundle_path", "") != result.bundle_path, "Portable filenames distinguish campaigns in the same project")
+	check(FileAccess.get_file_as_bytes(result.path) == result.package, "A second campaign export keeps the first GPK intact")
+	check(local_games.import_file(result.bundle_path).get("campaign", "") == "first_adventure", "The first bundle retains its campaign selection")
+	check(library.save_source(id, before_second.source).get("ok", false), "Restore the single-campaign fixture for further editing")
 	editor._select_terrain("water")
 	editor._paint_cell(1)
 	check(editor._save(), "Second authored edit must save")
@@ -161,3 +173,13 @@ func _run() -> void:
 	await process_frame
 	print("portable creator edit/GPK/source archive/native gameplay integration: ", "FAIL" if failed else "PASS")
 	quit(2 if failed else 0)
+
+func integer_numbers(value: Variant) -> Variant:
+	if value is float and value == floorf(value): return int(value)
+	if value is Array:
+		return value.map(integer_numbers)
+	if value is Dictionary:
+		var converted: Dictionary = {}
+		for key: Variant in value: converted[key] = integer_numbers(value[key])
+		return converted
+	return value

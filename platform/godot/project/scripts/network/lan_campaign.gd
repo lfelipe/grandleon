@@ -95,13 +95,46 @@ func set_language(value: String) -> bool:
 func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save_root := "", chosen_language := "") -> bool:
 	net.attach(self)
 	if net.role == "host":
-		checkpoints = Checkpoint.new(save_root, campaign, Checkpoint.hash_bytes(bytes))
+		if save_root.is_empty(): return native.start_package(bytes, campaign, 2, save_root, chosen_language)
+		var info := inspect_campaign(bytes, campaign)
+		if not info.get("ok", false):
+			_error = str(info.get("detail", info.get("error", "")))
+			return false
+		var package_hash := Checkpoint.hash_bytes(bytes)
+		# LAN journals replay the exact package. Keep older revisions and other
+		# projects' journals available when returning to their original package.
+		var journal_root := save_root.path_join(str(info.gameId)).path_join(package_hash)
+		checkpoints = Checkpoint.new(journal_root, campaign, package_hash)
+		if not _copy_matching_legacy_checkpoints(save_root, campaign, package_hash):
+			_error = Localization.text("lan.storage_error")
+			return false
 		var saved: Dictionary = checkpoints.read(0)
 		if not checkpoints.error.is_empty():
-			_error = Localization.text(checkpoints.error)
-			return false
+			if not checkpoints.keep_rejected_auto():
+				_error = Localization.text("lan.storage_error")
+				return false
+			_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
 		if not native.start_package(bytes, campaign, 2, save_root, chosen_language): return false
-		if not saved.is_empty(): return _restore(saved)
+		if not saved.is_empty() and not _restore(saved):
+			if not checkpoints.keep_rejected_auto(): return false
+			_error = ""
+			_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
+			if not native.running(): return native.start_package(bytes, campaign, 2, save_root, chosen_language)
+	return true
+
+func _copy_matching_legacy_checkpoints(save_root: String, campaign: String, package_hash: String) -> bool:
+	var marker: String = checkpoints.root.path_join(".legacy-checked")
+	if FileAccess.file_exists(marker): return true
+	var legacy := Checkpoint.new(save_root, campaign, package_hash)
+	for slot in range(4):
+		if checkpoints.exists(slot): continue
+		var saved: Dictionary = legacy.read(slot)
+		if not saved.is_empty() and not checkpoints.write(slot, saved.base, saved.commands, saved.snapshot):
+			return false
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(checkpoints.root)) != OK: return false
+	var marker_file := FileAccess.open(marker, FileAccess.WRITE)
+	if marker_file == null: return false
+	marker_file.close()
 	return true
 
 func _clear_state() -> void:

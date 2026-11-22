@@ -246,7 +246,9 @@ func _ready() -> void:
 	if not staged.is_empty():
 		campaign_key = str(staged.get("campaign", campaign_key))
 		player_count = clampi(int(staged.get("players", player_count)), 1, 2)
-		game_language = str(staged.get("language", game_language))
+		var staged_language := str(staged.get("language", ""))
+		if not staged_language.is_empty():
+			game_language = staged_language
 		preview_return_scene = str(staged.get("preview_return_scene", ""))
 		preview_label = str(staged.get("preview_label", ""))
 		if not preview_label.is_empty():
