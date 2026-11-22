@@ -135,8 +135,10 @@ def emit_definition(
         lines += [
             "    { sim::ObjectiveDefinition value{};",
             f"      value.id={int(source['id'])}ULL; value.kind=static_cast<sim::ObjectiveKind>({int(source['kind'])}); value.side=static_cast<sim::Side>({int(source['side'])}); value.target_unit_id={int(source['target_unit_id'])}ULL; value.round_count={int(source['round_count'])};",
-            "      definition.objectives.push_back(value); }",
         ]
+        for x, y in source.get("exit_tiles", []):
+            lines.append(f"      value.exit_tiles.push_back({{{int(x)},{int(y)}}});")
+        lines.append("      definition.objectives.push_back(value); }")
     for source in simulation["weapons"]:
         lines += [
             "    { sim::WeaponDefinition value{};",

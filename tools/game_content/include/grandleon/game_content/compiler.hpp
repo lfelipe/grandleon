@@ -452,6 +452,7 @@ enum class ObjectiveKind : std::uint8_t {
     // Hold out until a number of rounds has completed. Appended, so no value
     // renumbers and no package written before it re-means anything.
     survive_rounds = 4,
+    reach_tiles = 5,
 };
 
 enum class ObjectiveSide : std::uint8_t {
@@ -471,6 +472,7 @@ struct Objective final {
     // says, and what keeps its record byte-identical: the count is written as a
     // tail only for the kind that can read one.
     std::uint16_t rounds{};
+    std::vector<std::array<std::uint16_t, 2>> exit_tiles{};
 };
 
 enum class AbilityKind : std::uint8_t {

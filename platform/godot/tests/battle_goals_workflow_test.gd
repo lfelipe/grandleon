@@ -144,8 +144,30 @@ func run() -> void:
 	check(library.load_source(project_id).source == authored, "localized inspection leaves source unchanged")
 	await check_shared_revision()
 	check(library.save_source(project_id, authored).ok, "the separate route fixture can be restored to the authored survival project")
+	await check_escort_authoring()
 	print("BATTLE_GOALS_WORKFLOW_%s checks=%d" % ["PASS" if failures == 0 else "FAIL", checks])
 	root.get_node("PCAudio").request_quit(1 if failures else 0)
+
+func check_escort_authoring() -> void:
+	root.get_node("Localization").select_language("en", false)
+	change_scene_to_file("res://first_battle.tscn")
+	await settle()
+	current_scene.objective_button.pressed.emit()
+	await settle()
+	var editor = current_scene
+	editor.objective_mode_buttons.new.pressed.emit()
+	for step in 4: editor.objective_kind_button.pressed.emit()
+	check(editor.objective_exits_input.is_visible_in_tree(), "Escort exposes its safe tiles")
+	check(editor.objective_primary_button.disabled, "Escort requires at least one safe tile")
+	editor.objective_exits_input.text = "3,1 3,4"
+	editor.objective_exits_input.text_changed.emit(editor.objective_exits_input.text)
+	check(not editor.objective_primary_button.disabled, "two valid map coordinates enable Escort")
+	editor.objective_primary_button.pressed.emit()
+	await settle()
+	var goal: Dictionary = editor._objective_definitions_by_id().get("escort", {})
+	check(goal.get("kind") == "reachTiles" and goal.get("exitTiles", []).size() == 2, "the escort and both safe tiles enter source")
+	check(editor._save(), "the escort preview compiles and saves through the map editor")
+
 
 func route(id: String, destination: String, condition: Dictionary = {}, priority := 0) -> Dictionary:
 	var edge := {"id": id, "targetNodeId": destination, "priority": priority}

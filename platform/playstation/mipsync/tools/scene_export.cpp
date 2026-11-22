@@ -978,7 +978,16 @@ int main(int argc, char** argv) {
                << ",\"side\":" << static_cast<unsigned>(objective.side)
                << ",\"target_unit_id\":";
         write_id(output, objective.target_unit_id);
-        output << ",\"round_count\":" << objective.round_count << '}';
+        output << ",\"round_count\":" << objective.round_count;
+        if (!objective.exit_tiles.empty()) {
+            output << ",\"exit_tiles\":[";
+            for (std::size_t tile = 0; tile < objective.exit_tiles.size(); ++tile) {
+                if (tile != 0) output << ',';
+                output << '[' << objective.exit_tiles[tile].x << ',' << objective.exit_tiles[tile].y << ']';
+            }
+            output << ']';
+        }
+        output << '}';
     }
     output << "],\n    \"weapons\": [";
     for (std::size_t index = 0; index < loaded.definition.weapons.size(); ++index) {

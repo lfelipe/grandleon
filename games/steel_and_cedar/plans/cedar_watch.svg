@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-label="A ruined command court"><style>text{font-family:system-ui,sans-serif}.label{font-size:14px;fill:#e9e3cf}</style><rect width="1000" height="600" fill="#172820"/>
 <text x="32" y="45" fill="#f2ead5" font-size="27">Cedar Watch</text>
-<text x="32" y="74" fill="#c6d0bc" font-size="15">Playable layout · 16×12 · source revision 0.3.0</text>
+<text x="32" y="74" fill="#c6d0bc" font-size="15">Playable layout · 16×12 · source revision 0.6.0</text>
 <rect x="77.00" y="110.00" width="35.10" height="35.10" fill="#63835b"/>
 <rect x="112.00" y="110.00" width="35.10" height="35.10" fill="#63835b"/>
 <rect x="147.00" y="110.00" width="35.10" height="35.10" fill="#63835b"/>
@@ -216,7 +216,7 @@
 <text class="label" x="710" y="164">One low-walled court.</text>
 <text class="label" x="710" y="192">Four approach roads.</text>
 <text class="label" x="710" y="220">Six signal beacons.</text>
-<text class="label" x="710" y="248">Survive twenty rounds.</text>
+<text class="label" x="710" y="248">Hold the relay for twelve rounds.</text>
 <text class="label" x="710" y="350">S · Rowan, solo start</text>
 <text class="label" x="710" y="378">1 · Rowan, co-op start</text>
 <text class="label" x="710" y="406">2 · Akari, co-op start</text>

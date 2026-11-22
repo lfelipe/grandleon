@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
@@ -25,6 +26,7 @@ var story_targets: Array[Dictionary] = []
 var scene_characters: Array[Dictionary] = []
 var preferred_story_target: Dictionary = {}
 var story_return_scene := ""
+var preview_players_hint := 1
 var dialogue_index := 0
 var line_index := 0
 var dirty := false
@@ -106,6 +108,7 @@ func _ready() -> void:
 	project_id = CreatorContext.project_id
 	preferred_story_target = CreatorContext.story_target.duplicate()
 	story_return_scene = CreatorContext.story_return_scene
+	preview_players_hint = CreatorContext.story_preview_players
 	_build_interface()
 	_load_project()
 
@@ -1426,7 +1429,7 @@ func _preview_campaign() -> Dictionary:
 func _select_preview_campaign(_index: int) -> void:
 	var selected := _preview_campaign()
 	CreatorContext.choose_campaign(str(selected.get("id", "")))
-	var previous := int(preview_player_select.get_selected_metadata()) if preview_player_select.selected >= 0 else 1
+	var previous := int(preview_player_select.get_selected_metadata()) if preview_player_select.selected >= 0 else preview_players_hint
 	preview_player_select.clear()
 	var mode := str(selected.get("playerMode", "one"))
 	for players: int in [1, 2]:
@@ -1459,11 +1462,16 @@ func _play_draft() -> void:
 	if campaign.is_empty():
 		_set_status(_t("story.error.campaign_id"), true)
 		return
+	var players := int(preview_player_select.get_selected_metadata())
+	var guidance := CampaignReadiness.guidance(selected_campaign, players, _t)
+	if not guidance.is_empty():
+		_set_status(guidance, true)
+		return
 	if dirty and not _save():
 		return
 	_remember_story_context()
 	LaunchContext.stage_package(
-		compiled.package, campaign, true, int(preview_player_select.get_selected_metadata()),
+		compiled.package, campaign, true, players,
 		"res://story_editor.tscn", str(selected_campaign.get("name", ""))
 	)
 	get_tree().change_scene_to_file("res://main.tscn")
@@ -1477,11 +1485,14 @@ func _remember_story_context() -> void:
 	var dialogue_id := str(_current_dialogue().get("id", ""))
 	if preferred_story_target.is_empty():
 		CreatorContext.choose_dialogue(dialogue_id)
+		CreatorContext.story_return_scene = story_return_scene
 	else:
 		CreatorContext.request_story(
 			str(preferred_story_target.campaign_id), str(preferred_story_target.node_id),
 			dialogue_id, false, story_return_scene
 		)
+	if preview_player_select.selected >= 0:
+		CreatorContext.story_preview_players = int(preview_player_select.get_selected_metadata())
 
 
 func _request_projects() -> void:
@@ -1491,28 +1502,23 @@ func _request_projects() -> void:
 func _request_leave(destination: String) -> void:
 	if not _commit_visible_line(false):
 		return
-	var back_to_outline := destination == "maps" and not story_return_scene.is_empty()
-	if back_to_outline or CreatorContext.guided_workflow:
+	if destination != "projects" or CreatorContext.guided_workflow:
 		if dirty and not _save():
 			return
-		_remember_story_context()
-		get_tree().change_scene_to_file(
-			story_return_scene if back_to_outline else "res://first_battle.tscn"
-		)
-		return
-	if destination != "projects" and dirty and not _save():
-		return
-	if destination == "projects" and dirty and Time.get_ticks_msec() > discard_armed_until:
+	elif dirty and Time.get_ticks_msec() > discard_armed_until:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("story.error.unsaved_changes"), true)
 		return
-	if destination == "maps":
-		get_tree().change_scene_to_file("res://map_editor.tscn")
-	elif destination == "army":
-		get_tree().change_scene_to_file("res://army_editor.tscn")
-	else:
-		CreatorContext.clear()
-		get_tree().change_scene_to_file("res://creator.tscn")
+	match destination:
+		"maps":
+			_remember_story_context()
+			var fallback := "res://first_battle.tscn" if CreatorContext.guided_workflow else "res://map_editor.tscn"
+			get_tree().change_scene_to_file(story_return_scene if not story_return_scene.is_empty() else fallback)
+		"army":
+			get_tree().change_scene_to_file("res://army_editor.tscn")
+		_:
+			CreatorContext.clear()
+			get_tree().change_scene_to_file("res://creator.tscn")
 
 
 func _field_label(field: String) -> String:
@@ -1677,7 +1683,7 @@ func _build_interface() -> void:
 	play_button.tooltip_text = _t("story.test_tooltip")
 	play_button.pressed.connect(_play_draft)
 	toolbar.add_child(play_button)
-	var back_key := "first_battle.back" if CreatorContext.guided_workflow else "story.back_map"
+	var back_key := "first_battle.back" if CreatorContext.guided_workflow and story_return_scene.is_empty() else "story.back_map"
 	if story_return_scene == "res://campaign_editor.tscn":
 		back_key = "story.back_outline"
 	var maps_button := _button(_t(back_key), 230, 58)

@@ -1878,7 +1878,8 @@ Encounter::CreateResult create_encounter(
         }
         const bool needs_target =
             objective.kind == ObjectiveKind::defeat_target ||
-            objective.kind == ObjectiveKind::protect_target;
+            objective.kind == ObjectiveKind::protect_target ||
+            objective.kind == ObjectiveKind::reach_tiles;
         if (needs_target && ids.find(objective.target_unit_id) == ids.end()) {
             return {
                 CreateError::invalid_objective,
@@ -1896,6 +1897,26 @@ Encounter::CreateResult create_encounter(
                 CreateError::invalid_objective,
                 Encounter(std::move(state))
             };
+        }
+        const bool reaches = objective.kind == ObjectiveKind::reach_tiles;
+        if (reaches != !objective.exit_tiles.empty() || objective.exit_tiles.size() > 16U) {
+            return {CreateError::invalid_objective, Encounter(std::move(state))};
+        }
+        if (reaches) {
+            const auto target = std::find_if(state.units.begin(), state.units.end(),
+                [&objective](const UnitSnapshot& unit) { return unit.id == objective.target_unit_id; });
+            if (target == state.units.end() || target->side != objective.side || target->arrival_round != 0U) {
+                return {CreateError::invalid_objective, Encounter(std::move(state))};
+            }
+            std::set<std::pair<std::int16_t, std::int16_t>> exits;
+            for (const Position tile : objective.exit_tiles) {
+                if (!in_bounds(tile, state.width, state.height) ||
+                    !passable(state.terrain, static_cast<std::size_t>(tile.y) * state.width +
+                        static_cast<std::size_t>(tile.x), target->crossings) ||
+                    !exits.emplace(tile.x, tile.y).second) {
+                    return {CreateError::invalid_objective, Encounter(std::move(state))};
+                }
+            }
         }
         state.objectives.push_back({objective.id, ObjectiveState::pending});
     }
@@ -2105,6 +2126,19 @@ void Encounter::evaluate_objectives(
                     record.state = ObjectiveState::failed;
                 }
                 break;
+            case ObjectiveKind::reach_tiles: {
+                const UnitSnapshot* target = find_unit(state_.units, objective.target_unit_id);
+                if (target == nullptr || target->health <= 0 || target->departed) {
+                    record.state = ObjectiveState::failed;
+                } else if (actor.id == target->id && std::any_of(result.events.begin(), result.events.end(),
+                    [&objective](const Event& event) {
+                        return event.type == EventType::unit_moved && event.unit_id == objective.target_unit_id &&
+                            std::find(objective.exit_tiles.begin(), objective.exit_tiles.end(), event.position) != objective.exit_tiles.end();
+                    })) {
+                    record.state = ObjectiveState::satisfied;
+                }
+                break;
+            }
         }
 
         if (decided != Outcome::ongoing) continue;
@@ -2124,9 +2158,17 @@ void Encounter::evaluate_objectives(
     if (decided == Outcome::ongoing) {
         const Side first_check = objectives_.empty() ? actor.side : Side::first;
         const Side other = other_side(first_check);
-        if (!has_living_unit(state_.units, other)) {
+        // An escort can still reach safety after the last opponent falls.
+        const auto awaits_escort = [this](Side side) {
+            for (std::size_t index = 0; index < objectives_.size(); ++index) {
+                if (objectives_[index].side == side && objectives_[index].kind == ObjectiveKind::reach_tiles &&
+                    state_.objectives[index].state == ObjectiveState::pending) return true;
+            }
+            return false;
+        };
+        if (!has_living_unit(state_.units, other) && !awaits_escort(first_check)) {
             decided = first_check == Side::first ? Outcome::first_side_won : Outcome::second_side_won;
-        } else if (!has_living_unit(state_.units, first_check)) {
+        } else if (!has_living_unit(state_.units, first_check) && !awaits_escort(other)) {
             decided = other == Side::first ? Outcome::first_side_won : Outcome::second_side_won;
         }
     }

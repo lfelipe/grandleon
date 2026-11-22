@@ -31,46 +31,62 @@ static func playable_export(project: Dictionary, campaign_id := "") -> Dictionar
 		return {"ok": true}
 	var campaign: Dictionary = campaign_value
 	var mode := str(campaign.get("playerMode", "one"))
-	if mode not in ["two", "choice"]:
-		return {"ok": true, "mode": mode, "gaps": []}
-	var gaps := two_player_ownership_gaps(campaign)
-	if gaps.is_empty():
-		return {"ok": true, "mode": mode, "gaps": gaps}
-	return {
-		"ok": false,
-		"code": "player_two_ownership_missing",
-		"mode": mode,
-		"gaps": gaps,
-		"message": (
-			"Assign Player 2 an allied character in every battle before exporting. "
-			+ "Missing: %s." % ", ".join(gaps)
-		),
-	}
+	for requirement: Array in [
+		[1, 1, "solo_army_missing", "Place an allied character at the start of every 1p battle."],
+		[2, 1, "player_one_ownership_missing", "Assign Player 1 an opening allied character in every 2p battle."],
+		[2, 2, "player_two_ownership_missing", "Assign Player 2 an opening allied character in every 2p battle."],
+	]:
+		if not allows_mode(mode, requirement[0]): continue
+		var gaps := ownership_gaps(campaign, requirement[0], requirement[1])
+		if not gaps.is_empty():
+			return {"ok": false, "code": requirement[2], "mode": mode, "gaps": gaps,
+				"message": "%s Missing: %s." % [requirement[3], ", ".join(gaps)]}
+	return {"ok": true, "mode": mode, "gaps": []}
 
 
-static func two_player_ownership_gaps(campaign: Dictionary) -> Array[String]:
+static func allows_mode(mode: String, players: int) -> bool:
+	return (players == 1 and mode != "two") or (players == 2 and mode != "one")
+
+
+static func opening_sides(battle: Dictionary, players: int) -> Dictionary:
+	var counts := {"player_one": 0, "player_two": 0, "opponents": 0}
+	for value: Variant in battle.get("placements", []):
+		if not value is Dictionary or int(value.get("minimumPlayers", 1)) > players or value.has("arrival"):
+			continue
+		if str(value.get("side", "second")) != "first":
+			counts.opponents += 1
+		elif players == 2 and int(value.get("player", 1)) == 2:
+			counts.player_two += 1
+		else:
+			counts.player_one += 1
+	return counts
+
+
+static func can_test_battle(battle: Dictionary, players: int) -> bool:
+	var counts := opening_sides(battle, players)
+	return counts.player_one > 0 and (players == 1 or counts.player_two > 0)
+
+
+static func ownership_gaps(campaign: Dictionary, players: int, owner: int) -> Array[String]:
 	var gaps: Array[String] = []
 	var flow_value: Variant = campaign.get("flow", {})
-	if not flow_value is Dictionary:
-		return gaps
-	for node_value: Variant in flow_value.get("nodes", []):
-		if not node_value is Dictionary:
-			continue
-		var node: Dictionary = node_value
-		if str(node.get("kind", "")) != "encounter":
-			continue
-		var has_second_player := false
-		for placement_value: Variant in node.get("placements", []):
-			if not placement_value is Dictionary:
-				continue
-			var placement: Dictionary = placement_value
-			if (
-				str(placement.get("side", "first")) == "first"
-				and int(placement.get("player", 1)) == 2
-				and int(placement.get("minimumPlayers", 1)) <= 2
-			):
-				has_second_player = true
-				break
-		if not has_second_player:
+	if not flow_value is Dictionary: return gaps
+	var key := "player_one" if owner == 1 else "player_two"
+	for node: Variant in flow_value.get("nodes", []):
+		if not node is Dictionary or str(node.get("kind", "")) != "encounter": continue
+		if opening_sides(node, players)[key] == 0:
 			gaps.append(str(node.get("name", node.get("id", "unnamed battle"))))
 	return gaps
+
+
+static func guidance(campaign: Dictionary, players: int, translate: Callable) -> String:
+	var first := ownership_gaps(campaign, players, 1)
+	var notes: Array[String] = []
+	if not first.is_empty():
+		var key := "campaign.players.assign_solo" if players == 1 else "campaign.players.assign_one"
+		notes.append(translate.call(key, {"battles": ", ".join(first)}))
+	if players == 2:
+		var second := ownership_gaps(campaign, players, 2)
+		if not second.is_empty():
+			notes.append(translate.call("campaign.players.assign_two", {"battles": ", ".join(second)}))
+	return "\n".join(notes)

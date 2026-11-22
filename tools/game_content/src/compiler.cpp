@@ -799,10 +799,12 @@ CompileResult compile(const GameSource& source) {
     // whole encounter.
     for (const Objective& objective : source.objectives) {
         const bool counts = objective.kind == ObjectiveKind::survive_rounds;
-        if (counts == (objective.rounds != 0)) continue;
-        result.diagnostics.push_back(
-            {DiagnosticCode::invalid_objective, "objectives", objective.id}
-        );
+        const bool reaches = objective.kind == ObjectiveKind::reach_tiles;
+        if (counts != (objective.rounds != 0) || reaches != !objective.exit_tiles.empty() ||
+            objective.exit_tiles.size() > 16U ||
+            std::set(objective.exit_tiles.begin(), objective.exit_tiles.end()).size() != objective.exit_tiles.size()) {
+            result.diagnostics.push_back({DiagnosticCode::invalid_objective, "objectives", objective.id});
+        }
     }
     validate_identity(source.dialogues, "dialogues", result.diagnostics);
     validate_identity(source.encounters, "encounters", result.diagnostics);
@@ -1325,12 +1327,13 @@ CompileResult compile(const GameSource& source) {
                 placement_keys.insert(placement.source_key_id);
             }
         }
+        const auto found_map = maps_by_id.find(definition.map_id);
         for (StableId objective_id : definition.objective_ids) {
             const auto found_objective = objectives_by_id.find(objective_id);
             if (found_objective == objectives_by_id.end()) continue;
             const ObjectiveKind kind = found_objective->second->kind;
             if (kind != ObjectiveKind::defeat_target &&
-                kind != ObjectiveKind::protect_target) {
+                kind != ObjectiveKind::protect_target && kind != ObjectiveKind::reach_tiles) {
                 continue;
             }
             validate_reference(
@@ -1338,6 +1341,18 @@ CompileResult compile(const GameSource& source) {
                 path + ".objective_ids.target_placement_id",
                 result.diagnostics
             );
+            if (kind != ObjectiveKind::reach_tiles || found_map == maps_by_id.end()) continue;
+            const Objective& objective = *found_objective->second;
+            const auto unit = std::find_if(definition.placements.begin(), definition.placements.end(),
+                [&objective](const Placement& placement) { return placement.source_key_id == objective.target_placement_id; });
+            const auto side = objective.side == ObjectiveSide::first ? EncounterSide::first : EncounterSide::second;
+            const Map& map = *found_map->second;
+            if (unit == definition.placements.end() || unit->side != side ||
+                std::any_of(objective.exit_tiles.begin(), objective.exit_tiles.end(),
+                    [&map](const auto& tile) { return tile[0] >= map.width || tile[1] >= map.height; })) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_objective,
+                    path + ".objective_ids.exit_tiles", objective.id});
+            }
         }
         // What the encounter record's own widths admit: the arrangement, each
         // patrol route inside it, and the deployment region.
@@ -1354,7 +1369,6 @@ CompileResult compile(const GameSource& source) {
         std::set<std::pair<std::int16_t, std::int16_t>> two_placement_tiles;
         bool has_unscaled_opponent = false;
         bool has_scaled_placement = false;
-        const auto found_map = maps_by_id.find(definition.map_id);
         std::set<std::pair<std::int16_t, std::int16_t>> hidden_cells;
         if (!definition.hidden_items.empty()) has_hidden_items = true;
         validate_count(definition.hidden_items.size(), core::maximum_hidden_items, path + ".hidden_items",
@@ -2545,6 +2559,12 @@ CompileResult compile(const GameSource& source) {
                 // always stopped reads exactly the objective it always did.
                 if (value.kind == ObjectiveKind::survive_rounds) {
                     put_u16(bytes, value.rounds);
+                } else if (value.kind == ObjectiveKind::reach_tiles) {
+                    bytes.push_back(static_cast<std::uint8_t>(value.exit_tiles.size()));
+                    for (const auto& [x, y] : value.exit_tiles) {
+                        put_u16(bytes, x);
+                        put_u16(bytes, y);
+                    }
                 }
                 return bytes;
             }

@@ -10,8 +10,10 @@ static func describe(objective: Dictionary, project: Dictionary, campaign: Dicti
 		return translate.call("goals.win_defeat_all" if ours else "goals.lose_defeat_all")
 	if kind == "surviveRounds":
 		return translate.call("goals.win_survive" if ours else "goals.lose_survive", {"rounds": int(objective.get("rounds", 1))})
-	if kind in ["defeatTarget", "protectTarget"]:
+	if kind in ["defeatTarget", "protectTarget", "reachTiles"]:
 		var target := target_name(str(objective.get("targetPlacementId", "")), project, campaign, encounter, str(translate.call("map.fallback.character")))
+		if kind == "reachTiles":
+			return translate.call("goals.win_escort" if ours else "goals.lose_escort", {"target": target})
 		var wins := ours if kind == "defeatTarget" else not ours
 		return translate.call("goals.win_target" if wins else "goals.lose_target", {"target": target})
 	return str(objective.get("name", ""))

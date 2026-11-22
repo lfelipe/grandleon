@@ -9,6 +9,7 @@ var dialogue_id := ""
 var story_target: Dictionary = {}
 var story_action := ""
 var story_return_scene := ""
+var story_preview_players := 1
 var member_id := ""
 var army_action := ""
 var force_growth_target: Dictionary = {}
@@ -28,6 +29,7 @@ func open_project(value: String) -> void:
 	story_target = {}
 	story_action = ""
 	story_return_scene = ""
+	story_preview_players = 1
 	member_id = ""
 	army_action = ""
 	force_growth_target = {}
@@ -52,6 +54,7 @@ func choose_dialogue(value: String) -> void:
 	story_target = {}
 	story_action = ""
 	story_return_scene = ""
+	story_preview_players = 1
 
 
 func request_story(
@@ -104,6 +107,7 @@ func clear() -> void:
 	story_target = {}
 	story_action = ""
 	story_return_scene = ""
+	story_preview_players = 1
 	member_id = ""
 	army_action = ""
 	force_growth_target = {}

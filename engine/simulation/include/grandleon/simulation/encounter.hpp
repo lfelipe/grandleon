@@ -229,6 +229,7 @@ enum class ObjectiveKind : std::uint8_t {
     // the objectives are asked a second time when a turn advance moved the
     // round. See `EncounterSnapshot::round` for what a round is.
     survive_rounds = 3,
+    reach_tiles = 4,
 };
 
 // `side` is the side the objective belongs to: satisfying it favours that side,
@@ -247,6 +248,8 @@ struct ObjectiveDefinition final {
     // Both are `invalid_objective` rather than a silently corrected or ignored
     // half, on the standard a half-authored drop already sets.
     std::uint32_t round_count{};
+    // The named ally wins by finishing a move on any of these cells.
+    std::vector<Position> exit_tiles{};
 };
 
 enum class ObjectiveState : std::uint8_t {

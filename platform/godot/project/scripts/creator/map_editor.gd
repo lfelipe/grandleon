@@ -86,6 +86,7 @@ const OBJECTIVE_KINDS := [
 	{"id": "defeatTarget", "label_key": "map.objective.kind.defeat_target"},
 	{"id": "protectTarget", "label_key": "map.objective.kind.protect_target"},
 	{"id": "surviveRounds", "label_key": "map.objective.kind.survive"},
+	{"id": "reachTiles", "label_key": "map.objective.kind.reach"},
 ]
 const FORCE_MODES := ["opening", "once", "repeating"]
 const FORCE_BEHAVIORS := ["hold", "patrol", "pursue"]
@@ -219,6 +220,8 @@ var objective_previous_button: Button
 var objective_next_button: Button
 var objective_options: VBoxContainer
 var objective_kind_button: Button
+var objective_exits_field: VBoxContainer
+var objective_exits_input: LineEdit
 var objective_side_button: Button
 var objective_target_button: Button
 var objective_rounds_field: VBoxContainer
@@ -1514,7 +1517,7 @@ func _objective_target_cells(node: Dictionary, width: int) -> Dictionary:
 			continue
 		var objective: Dictionary = definitions[objective_id]
 		var kind := str(objective.get("kind", "defeatAllOpponents"))
-		if kind != "defeatTarget" and kind != "protectTarget":
+		if kind not in ["defeatTarget", "protectTarget", "reachTiles"]:
 			continue
 		var target := str(objective.get("targetPlacementId", ""))
 		if not target.is_empty():
@@ -2242,8 +2245,7 @@ func _write_talk_conversation() -> void:
 	if dialogue_id.is_empty() or (dirty and not _save()):
 		return
 	talk_layer.visible = false
-	CreatorContext.choose_dialogue(dialogue_id)
-	get_tree().change_scene_to_file("res://story_editor.tscn")
+	_enter_story(dialogue_id, preview_players)
 
 func _edit_conversation_questions() -> void:
 	for placement: Dictionary in _talk_node().get("placements", []):
@@ -2440,8 +2442,7 @@ func _write_coop_opening_story() -> void:
 	if dialogue_id.is_empty() or (dirty and not _save()):
 		return
 	setup_layer.visible = false
-	CreatorContext.choose_dialogue(dialogue_id)
-	get_tree().change_scene_to_file("res://story_editor.tscn")
+	_enter_story(dialogue_id, 2)
 
 
 func _remove_talk_choice() -> void:
@@ -3332,6 +3333,7 @@ func _open_objectives() -> void:
 	objective_side = "first"
 	objective_target_index = 0
 	objective_rounds_input.value = 3
+	objective_exits_input.text = ""
 	objective_layer.visible = true
 	_refresh_objective_targets()
 	_refresh_objective_candidates()
@@ -3375,6 +3377,10 @@ func _edit_current_objective() -> void:
 			break
 	objective_rounds_input.value = int(objective_edit_original.get("rounds", 3))
 	objective_rounds_input.get_line_edit().text = str(int(objective_rounds_input.value))
+	var exits: Array[String] = []
+	for cell: Dictionary in objective_edit_original.get("exitTiles", []):
+		exits.append("%d,%d" % [int(cell.x), int(cell.y)])
+	objective_exits_input.text = " ".join(exits)
 	var name := str(objective_edit_original.get("name", ""))
 	objective_name_input.text = "" if name == _new_objective_name() else name
 	objective_edit_feedback.hide()
@@ -3398,6 +3404,7 @@ func _select_objective_mode(mode: String) -> void:
 		_select_default_objective_target()
 		objective_rounds_input.value = 3
 		objective_rounds_input.get_line_edit().text = "3"
+		objective_exits_input.text = ""
 	objective_edit_original = {}
 	objective_edit_feedback.hide()
 	objective_mode = mode
@@ -3499,7 +3506,7 @@ func _current_objective_ids() -> Array[String]:
 
 func _objective_is_compatible(objective: Dictionary) -> bool:
 	var kind := str(objective.get("kind", "defeatAllOpponents"))
-	if kind != "defeatTarget" and kind != "protectTarget":
+	if kind not in ["defeatTarget", "protectTarget", "reachTiles"]:
 		return true
 	var target_id := str(objective.get("targetPlacementId", ""))
 	for target: Dictionary in objective_targets:
@@ -3563,6 +3570,7 @@ func _new_objective_name() -> String:
 	var target_name := "target"
 	if not objective_targets.is_empty():
 		target_name = str(objective_targets[objective_target_index].get("name", "target"))
+	if kind == "reachTiles": return "Escort " + target_name
 	return ("Defeat " if kind == "defeatTarget" else "Protect ") + target_name
 
 
@@ -3623,9 +3631,10 @@ func _update_objective_view() -> void:
 		"kind": _t(str(OBJECTIVE_KINDS[objective_kind_index].label_key)),
 	})
 	objective_side_button.text = _t("goals.owner." + objective_side)
-	var targeted := kind == "defeatTarget" or kind == "protectTarget"
+	var targeted := kind in ["defeatTarget", "protectTarget", "reachTiles"]
 	objective_target_button.visible = targeted
 	objective_rounds_field.visible = kind == "surviveRounds"
+	objective_exits_field.visible = kind == "reachTiles"
 	if targeted:
 		objective_target_button.text = (
 			_t("map.objective.target_label", {"target": str(
@@ -3636,6 +3645,26 @@ func _update_objective_view() -> void:
 		)
 	objective_primary_button.text = _t("map.objective.apply_edit" if editing else "map.objective.create_attach")
 	objective_primary_button.disabled = targeted and objective_targets.is_empty()
+	if kind == "reachTiles":
+		objective_primary_button.disabled = objective_primary_button.disabled or _objective_exit_tiles().is_empty()
+		if not objective_targets.is_empty():
+			objective_primary_button.disabled = objective_primary_button.disabled or str(objective_targets[objective_target_index].side) != objective_side
+
+
+func _objective_exit_tiles() -> Array[Dictionary]:
+	var map := _current_map()
+	var width := int(map.get("width", 0))
+	var height := int(map.get("height", 0))
+	var cells: Array[Dictionary] = []
+	for pair: String in objective_exits_input.text.split(" ", false):
+		var parts := pair.split(",")
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int(): return []
+		var cell := Vector2i(int(parts[0]), int(parts[1]))
+		if cell.x < 0 or cell.x >= width or cell.y < 0 or cell.y >= height: return []
+		var tile := {"x": cell.x, "y": cell.y}
+		if tile in cells: return []
+		cells.append(tile)
+	return cells if cells.size() <= 16 else []
 
 
 func _unique_objective_id(base: String) -> String:
@@ -3670,11 +3699,15 @@ func _apply_objective_action() -> void:
 			"defeatTarget": "defeat_target",
 			"protectTarget": "protect_target",
 			"surviveRounds": "survive_rounds",
+			"reachTiles": "escort",
 		}
 		var objective_id := _unique_objective_id(str(base_ids[kind]))
 		var target_id := ""
-		if kind == "defeatTarget" or kind == "protectTarget":
+		if kind in ["defeatTarget", "protectTarget", "reachTiles"]:
 			target_id = str(objective_targets[objective_target_index].get("id", ""))
+		if kind == "reachTiles":
+			_add_escort_goal(encounter, objective_id, target_id)
+			return
 		var added: Dictionary = compiler.add_encounter_objective(
 			source,
 			str(encounter.get("campaign_id", "")),
@@ -3712,6 +3745,29 @@ func _apply_objective_action() -> void:
 	_accept_objective_edit(updated, message, objective_id)
 
 
+func _add_escort_goal(encounter: Dictionary, goal_id: String, target_id: String) -> void:
+	var candidate := project.duplicate(true)
+	var goal := {"id": goal_id, "name": _new_objective_name(), "kind": "reachTiles",
+		"side": objective_side, "targetPlacementId": target_id, "exitTiles": _objective_exit_tiles()}
+	var definitions: Array = candidate.get("objectives", [])
+	definitions.append(goal)
+	candidate["objectives"] = definitions
+	for campaign: Dictionary in candidate.campaigns:
+		if campaign.id != encounter.campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != encounter.node.id: continue
+			var goals: Array = node.get("objectiveIds", [])
+			goals.append(goal_id)
+			node["objectiveIds"] = goals
+		break
+	var updated := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+	var checked: Dictionary = compiler.compile_source_json(updated)
+	if not checked.ok:
+		_show_objective_feedback(_t("map.error.objective_refused", {"detail": _diagnostic_detail(checked)}))
+		return
+	_accept_objective_edit({"ok": true, "source": updated}, _t("map.objective.created", {"name": goal.name}), goal_id)
+
+
 func _apply_objective_revision(encounter: Dictionary) -> void:
 	var goal := objective_edit_original.duplicate(true)
 	var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
@@ -3722,7 +3778,9 @@ func _apply_objective_revision(encounter: Dictionary) -> void:
 			goal.rounds = rounds
 	else:
 		goal.erase("rounds")
-	if kind in ["defeatTarget", "protectTarget"]:
+	if kind == "reachTiles": goal.exitTiles = _objective_exit_tiles()
+	else: goal.erase("exitTiles")
+	if kind in ["defeatTarget", "protectTarget", "reachTiles"]:
 		goal.targetPlacementId = objective_targets[objective_target_index].id
 	else:
 		goal.erase("targetPlacementId")
@@ -4347,8 +4405,7 @@ func _edit_battle_moment() -> void:
 	if dialogue_id.is_empty() or (dirty and not _save()):
 		return
 	moments_layer.visible = false
-	CreatorContext.choose_dialogue(dialogue_id)
-	get_tree().change_scene_to_file("res://story_editor.tscn")
+	_enter_story(dialogue_id, maxi(preview_players, int(moment_candidates[moment_candidate_index].get("minimumPlayers", 1))))
 
 
 func _open_surroundings() -> void:
@@ -5002,6 +5059,13 @@ func _play_draft() -> void:
 func _open_story() -> void:
 	if dirty and not _save():
 		return
+	_enter_story("", preview_players)
+
+
+func _enter_story(dialogue_id: String, players: int) -> void:
+	CreatorContext.choose_dialogue(dialogue_id)
+	CreatorContext.story_return_scene = "res://map_editor.tscn"
+	CreatorContext.story_preview_players = players
 	get_tree().change_scene_to_file("res://story_editor.tscn")
 
 
@@ -6835,6 +6899,14 @@ func _build_objective_overlay() -> void:
 	objective_options.add_child(objective_rounds_field)
 	objective_rounds_input = _number_input(objective_rounds_field, "map.objective.rounds_to_survive", 1, 65535)
 	objective_rounds_input.value_changed.connect(func(_value: float) -> void: _update_objective_view())
+	objective_exits_field = VBoxContainer.new()
+	objective_options.add_child(objective_exits_field)
+	objective_exits_field.add_child(_label(_t("map.objective.exit_tiles"), 17, Color("a9bdc9")))
+	objective_exits_input = LineEdit.new()
+	objective_exits_input.custom_minimum_size.y = 56
+	objective_exits_input.placeholder_text = "6,1 6,5"
+	objective_exits_input.text_changed.connect(func(_value: String) -> void: _update_objective_view())
+	objective_exits_field.add_child(objective_exits_input)
 	objective_name_field = VBoxContainer.new()
 	objective_options.add_child(objective_name_field)
 	objective_name_field.add_child(_label(_t("map.objective.name"), 17, Color("a9bdc9")))

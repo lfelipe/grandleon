@@ -153,6 +153,7 @@ const char* objective_kind_name(sim::ObjectiveKind kind) {
         case sim::ObjectiveKind::defeat_target: return "defeat_target";
         case sim::ObjectiveKind::protect_target: return "protect_target";
         case sim::ObjectiveKind::survive_rounds: return "survive_rounds";
+        case sim::ObjectiveKind::reach_tiles: return "reach_tiles";
     }
     return "unknown";
 }
@@ -2462,6 +2463,13 @@ gd::Dictionary GrandleonSession::event_dictionary(
                 value["round_count"] = static_cast<std::int64_t>(
                     objective.round_count
                 );
+                if (objective.kind == sim::ObjectiveKind::reach_tiles) {
+                    gd::Array exits;
+                    for (const auto& tile : objective.exit_tiles) {
+                        exits.push_back(gd::Vector2i(tile.x, tile.y));
+                    }
+                    value["exit_tiles"] = exits;
+                }
                 const std::string_view source_name = pr::content_name(
                     package_, pf::SectionType::objectives, objective.id
                 );

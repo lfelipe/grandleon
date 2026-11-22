@@ -17,7 +17,7 @@ does not turn the village into a random mix of architectural styles.
 | Gate Village | A small market settlement at the keep road. | Homes and workshops face a main street. The well anchors a paved square; a quieter lane serves cottages and their gardens. The cart belongs in the loading yard. A tower joins the town wall at the eastern gate. Co-op enters by the main street and southern lane, then converges in the square. |
 | Twin Gate Keep | The fortified seat above the village. | The approach leads through a service court to a connected gatehouse and curtain wall. Towers reinforce corners and gates. The keep sits on a grounded stone terrace against the ridge; entering reveals its chamber. Solo reaches a nearby defended approach; co-op separates the upper road and lower court before the final room. |
 
-The [five overhead plans](plans/) are generated from the current playable
+The [overhead plans](plans/) are generated from the current playable
 source. They show the terrain, named landmarks and distinct solo/co-op starts.
 
 ## Placement rules
@@ -66,6 +66,5 @@ reviews remain necessary. Regenerate the overhead plans after editing the maps:
 python3 games/steel_and_cedar/render_plans.py
 ```
 
-The redesigned layouts use campaign content revision `0.3.0`. Checkpoints from
-`0.1.0` and `0.2.0` are incompatible: saved positions may fall inside new terrain
-or buildings. Keep those saves separate and start the new layouts fresh.
+The current layout and routes are in campaign revision `0.6.0`. Start a fresh
+playthrough to see the updated objectives and endings.

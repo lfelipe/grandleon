@@ -576,6 +576,23 @@ bool read_objective(
             objective.round_count = rounds;
             break;
         }
+        case 5U: {
+            objective.kind = simulation::ObjectiveKind::reach_tiles;
+            std::uint8_t count = 0;
+            if (!reader.u8(count) || count == 0 || count > 16U) {
+                error = EncounterLoadError::malformed_payload;
+                return false;
+            }
+            for (std::uint8_t index = 0; index < count; ++index) {
+                simulation::Position tile;
+                if (!reader.i16(tile.x) || !reader.i16(tile.y) || tile.x < 0 || tile.y < 0) {
+                    error = EncounterLoadError::malformed_payload;
+                    return false;
+                }
+                objective.exit_tiles.push_back(tile);
+            }
+            break;
+        }
         default:
             error = EncounterLoadError::unsupported_objective;
             return false;
@@ -1166,7 +1183,8 @@ EncounterLoadResult load_encounter(
             objectives[index].kind ==
                 simulation::ObjectiveKind::defeat_target ||
             objectives[index].kind ==
-                simulation::ObjectiveKind::protect_target;
+                simulation::ObjectiveKind::protect_target ||
+            objectives[index].kind == simulation::ObjectiveKind::reach_tiles;
         if (!needs_target) continue;
         const auto found = placement_instances.find(objective_targets[index]);
         if (found == placement_instances.end()) {

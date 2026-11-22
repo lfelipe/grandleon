@@ -6170,6 +6170,52 @@ sim::ObjectiveDefinition survive(sim::Side side, std::uint32_t rounds) {
     return value;
 }
 
+void an_escort_requires_the_named_unit_to_reach_safety() {
+    auto definition = rounds_definition();
+    definition.turn_order = sim::TurnOrder::side_blocks;
+    definition.units.front().health = 1;
+    definition.units.back().movement = 6;
+    auto guard = definition.units.back();
+    guard.id = 11;
+    guard.position = {2, 1};
+    guard.action_points = 2;
+    definition.units.push_back(guard);
+    sim::ObjectiveDefinition objective;
+    objective.id = 1;
+    objective.kind = sim::ObjectiveKind::reach_tiles;
+    objective.target_unit_id = 10;
+    objective.exit_tiles = {{3, 0}, {3, 2}};
+    definition.objectives = {objective};
+
+    auto escorted = sim::create_encounter(definition);
+    expect(static_cast<bool>(escorted), "two distinct passable escort exits are valid");
+    if (!escorted) return;
+    expect(static_cast<bool>(escorted.encounter.apply({sim::CommandType::move, 11, {3, 0}})) &&
+               escorted.encounter.snapshot().outcome == sim::Outcome::ongoing,
+           "another ally reaching an exit cannot complete the escort");
+    expect(static_cast<bool>(escorted.encounter.apply({sim::CommandType::attack, 11, {}, 20})) &&
+               escorted.encounter.snapshot().outcome == sim::Outcome::ongoing,
+           "the witness still has to reach safety after every opponent falls");
+    expect(static_cast<bool>(escorted.encounter.apply({sim::CommandType::move, 10, {3, 2}})) &&
+               escorted.encounter.snapshot().outcome == sim::Outcome::first_side_won,
+           "an escort can finish by using the other exit");
+
+    definition.units.front().position = {1, 1};
+    definition.units[1].health = 1;
+    auto lost = sim::create_encounter(definition);
+    expect(static_cast<bool>(lost), "a threatened witness still starts the battle");
+    if (!lost) return;
+    for (const sim::UnitId id : {10U, 11U}) {
+        expect(static_cast<bool>(lost.encounter.apply({sim::CommandType::wait, id})), "the unprotected company waits");
+    }
+    expect(static_cast<bool>(lost.encounter.apply({sim::CommandType::attack, 20, {}, 10})) &&
+               lost.encounter.snapshot().outcome == sim::Outcome::second_side_won,
+           "losing the witness loses the encounter even with another ally standing");
+    definition.objectives.front().exit_tiles = {{4, 1}};
+    expect(sim::create_encounter(definition).error == sim::CreateError::invalid_objective,
+           "an exit outside the playable board is refused");
+}
+
 // One turn for each side, which is one round under alternating order.
 void pass(sim::Encounter& encounter, sim::UnitId first, sim::UnitId second) {
     expect(
@@ -7486,6 +7532,7 @@ int main() {
     surviving_is_won_as_the_round_closes();
     surviving_with_nobody_left_is_failing();
     a_survive_count_is_authored_with_its_kind();
+    an_escort_requires_the_named_unit_to_reach_safety();
     a_wave_arrives_on_the_round_it_was_authored_for();
     a_wave_arrives_again_and_again();
     two_waves_listed_either_way_are_one_battle();

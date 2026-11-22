@@ -16,6 +16,7 @@ var rows: Array[Dictionary] = []
 var add_button: Button
 var feedback: Label
 var save_button: Button
+var cancel_button: Button
 
 func _ready() -> void:
 	library = Library.new()
@@ -33,6 +34,9 @@ func _ready() -> void:
 	_refresh()
 	_fit()
 	get_viewport().size_changed.connect(_fit)
+	var first_control: Control = enabled if not enabled.disabled else cancel_button
+	if enable_inventory.visible and not encounter.is_empty(): first_control = enable_inventory
+	first_control.call_deferred("grab_focus")
 
 func _build() -> void:
 	var background := ColorRect.new()
@@ -74,7 +78,7 @@ func _build() -> void:
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	save_button = _button(actions, "creator.shop.save_back", _save)
-	_button(actions, "map.cancel", _cancel)
+	cancel_button = _button(actions, "map.cancel", _cancel)
 
 func _add_row(authored: Dictionary = {}) -> void:
 	var identity := str(authored.get("id", ""))
@@ -215,4 +219,8 @@ func _fit() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
+		_cancel()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_cancel()

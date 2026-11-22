@@ -4,13 +4,26 @@
   "packageId": "751d322d-dc60-4c6d-a1e1-821e4dd7c617",
   "gameId": "grandleon.steel_and_cedar",
   "title": "Steel and Cedar",
-  "contentRevision": "0.5.0",
+  "contentRevision": "0.6.0",
   "showEndStatistics": true,
   "themeId": "temperate",
   "characterStyleId": "medieval",
   "characterFigureId": "first",
   "defaultTurnOrder": "sideBlocks",
   "characterLoss": "recoverable",
+  "roleMatchups": {
+    "damage": 2,
+    "pairs": [
+      {
+        "strongRoleId": "rowan_vale",
+        "weakRoleId": "gate_shield"
+      },
+      {
+        "strongRoleId": "ren_sato",
+        "weakRoleId": "gate_shield"
+      }
+    ]
+  },
   "weaponTypes": [
     {
       "id": "blade",
@@ -190,7 +203,7 @@
       "id": "castellan",
       "name": "Commander",
       "baseStats": {
-        "health": 19,
+        "health": 22,
         "movement": 4,
         "strength": 6,
         "defense": 5,
@@ -400,7 +413,12 @@
       "experiencePerLevel": 80,
       "startingItemIds": [
         "field_tonic"
-      ]
+      ],
+      "growthRates": {
+        "health": 75,
+        "strength": 35,
+        "defense": 30
+      }
     },
     {
       "id": "akari_mori",
@@ -416,7 +434,12 @@
       "experiencePerLevel": 80,
       "startingItemIds": [
         "field_tonic"
-      ]
+      ],
+      "growthRates": {
+        "health": 65,
+        "strength": 30,
+        "skill": 45
+      }
     },
     {
       "id": "tomas_reed",
@@ -435,7 +458,13 @@
       "experiencePerLevel": 80,
       "startingItemIds": [
         "field_tonic"
-      ]
+      ],
+      "healingExperience": 18,
+      "growthRates": {
+        "health": 70,
+        "resistance": 45,
+        "magic": 40
+      }
     },
     {
       "id": "ren_sato",
@@ -451,7 +480,12 @@
       "experiencePerLevel": 80,
       "startingItemIds": [
         "field_tonic"
-      ]
+      ],
+      "growthRates": {
+        "health": 65,
+        "strength": 35,
+        "evasion": 40
+      }
     },
     {
       "id": "red_retainer",
@@ -593,6 +627,36 @@
       "dropGold": 2,
       "dropWeaponId": "march_blade",
       "dropWeaponChance": 100
+    },
+    {
+      "id": "gate_shield",
+      "name": "Gate Shield",
+      "classId": "knight",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "war_spear"
+      ],
+      "characterStyleId": "sengoku",
+      "characterFigureId": "first",
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2
+    },
+    {
+      "id": "ford_witness",
+      "name": "Cedar Witness",
+      "classId": "rogue",
+      "factionId": "concord",
+      "startingWeaponIds": [
+        "scout_blade"
+      ],
+      "characterStyleId": "sengoku",
+      "characterFigureId": "second",
+      "carryCapacity": 5,
+      "experiencePerLevel": 80,
+      "startingItemIds": [
+        "field_tonic"
+      ]
     }
   ],
   "maps": [
@@ -1683,7 +1747,7 @@
         "road",
         "road",
         "bridge",
-        "road",
+        "road_signal_beacon",
         "road",
         "road",
         "grass",
@@ -1723,7 +1787,7 @@
         "road",
         "road",
         "bridge",
-        "road",
+        "road_signal_beacon",
         "road",
         "forest",
         "grass",
@@ -1753,10 +1817,10 @@
     },
     {
       "id": "hold_watch",
-      "name": "Hold Cedar Watch for twenty rounds",
+      "name": "Hold Cedar Watch for twelve rounds",
       "kind": "surviveRounds",
       "side": "first",
-      "rounds": 20
+      "rounds": 12
     },
     {
       "id": "protect_rowan",
@@ -1778,6 +1842,30 @@
       "kind": "defeatTarget",
       "side": "first",
       "targetPlacementId": "lord_masatora"
+    },
+    {
+      "id": "fell_seal_keeper",
+      "name": "Defeat the seal keeper",
+      "kind": "defeatTarget",
+      "side": "first",
+      "targetPlacementId": "storehouse_guard"
+    },
+    {
+      "id": "escort_witness",
+      "name": "Escort the witness across either bridge",
+      "kind": "reachTiles",
+      "side": "first",
+      "targetPlacementId": "ford_witness",
+      "exitTiles": [
+        {
+          "x": 6,
+          "y": 1
+        },
+        {
+          "x": 6,
+          "y": 5
+        }
+      ]
     }
   ],
   "dialogues": [
@@ -1883,6 +1971,10 @@
         {
           "speaker": "Rowan",
           "text": "Then this is not a border mistake. The courier trail enters Cedar Deepwood."
+        },
+        {
+          "speaker": "Tomas",
+          "text": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand."
         }
       ],
       "backgroundId": "night_camp"
@@ -1970,7 +2062,7 @@
     },
     {
       "id": "watch_orders",
-      "name": "Twenty Rounds",
+      "name": "Twelve Rounds",
       "cast": [
         {
           "speaker": "Rowan",
@@ -1984,11 +2076,11 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The relay needs twenty rounds to reach both capitals."
+          "text": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long."
         },
         {
           "speaker": "Rowan",
-          "text": "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path."
+          "text": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat."
         }
       ]
     },
@@ -2062,6 +2154,10 @@
         {
           "speaker": "Tomas",
           "text": "The south lane is longer and safer. Keep the houses between us and their archers."
+        },
+        {
+          "speaker": "Rowan",
+          "text": "I can break a Gate Shield's guard. Check the attack forecast before you commit."
         }
       ]
     },
@@ -2085,7 +2181,7 @@
         },
         {
           "speaker": "Ren",
-          "text": "The square is our rendezvous. Until then, each army owns its own street fight."
+          "text": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there."
         }
       ]
     },
@@ -2123,6 +2219,10 @@
           "unitTypeId": "rowan_vale"
         },
         {
+          "speaker": "Tomas",
+          "unitTypeId": "tomas_reed"
+        },
+        {
           "speaker": "Masatora",
           "unitTypeId": "lord_masatora_unit"
         }
@@ -2135,6 +2235,10 @@
         {
           "speaker": "Rowan",
           "text": "That is fear made permanent. The gate opens for both realms, or for neither."
+        },
+        {
+          "speaker": "Tomas",
+          "text": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors."
         }
       ],
       "backgroundId": "throne_hall"
@@ -2237,6 +2341,40 @@
       "backgroundId": "star_field"
     },
     {
+      "id": "ending_ledger",
+      "name": "The Names in the Ledger",
+      "cast": [
+        {
+          "speaker": "Tomas",
+          "unitTypeId": "tomas_reed"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Tomas",
+          "text": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy."
+        }
+      ],
+      "backgroundId": "star_field"
+    },
+    {
+      "id": "ending_witness",
+      "name": "The Witness Speaks",
+      "cast": [
+        {
+          "speaker": "Rowan",
+          "unitTypeId": "rowan_vale"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Rowan",
+          "text": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone."
+        }
+      ],
+      "backgroundId": "star_field"
+    },
+    {
       "id": "storehouse_orders",
       "name": "The Hidden Dispatch",
       "cast": [
@@ -2248,7 +2386,7 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "That dispatch leads here. The guards are packing away the false seals. We need the ledger before it goes with them."
+          "text": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache."
         }
       ]
     },
@@ -2277,18 +2415,18 @@
           "unitTypeId": "rowan_vale"
         },
         {
-          "speaker": "Tomas",
-          "unitTypeId": "tomas_reed"
+          "speaker": "Witness",
+          "unitTypeId": "ford_witness"
         }
       ],
       "lines": [
         {
-          "speaker": "Rowan",
-          "text": "The courier kept his word. His escort is at the ford with the second copy of the orders."
+          "speaker": "Witness",
+          "text": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts."
         },
         {
-          "speaker": "Tomas",
-          "text": "There are two bridges. If we hold one, the escort can still use the other to get behind us."
+          "speaker": "Rowan",
+          "text": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear."
         }
       ]
     },
@@ -2304,7 +2442,7 @@
       "lines": [
         {
           "speaker": "Ren",
-          "text": "We'll cross downstream. The two companies can meet on the far bank."
+          "text": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first."
         }
       ]
     },
@@ -2371,7 +2509,9 @@
         "hold_watch",
         "protect_rowan",
         "fell_castellan",
-        "fell_masatora"
+        "fell_masatora",
+        "fell_seal_keeper",
+        "escort_witness"
       ],
       "dialogueIds": [
         "opening",
@@ -2392,6 +2532,8 @@
         "gate_coop",
         "gate_coop_victory",
         "ending",
+        "ending_ledger",
+        "ending_witness",
         "storehouse_orders",
         "storehouse_coop",
         "ford_orders",
@@ -2760,7 +2902,7 @@
             "transitions": [
               {
                 "id": "deepwood_detour",
-                "targetNodeId": "courier_ford",
+                "targetNodeId": "ford_rendezvous",
                 "priority": 0,
                 "when": {
                   "kind": "all",
@@ -2883,14 +3025,25 @@
                 "behavior": "pursue"
               },
               {
-                "id": "watch_wave_west_3",
+                "id": "watch_wave_west_2",
                 "unitTypeId": "march_sword",
                 "side": "second",
                 "x": 0,
                 "y": 5,
                 "behavior": "pursue",
                 "arrival": {
-                  "round": 3
+                  "round": 2
+                }
+              },
+              {
+                "id": "watch_wave_west_8",
+                "unitTypeId": "march_sword",
+                "side": "second",
+                "x": 3,
+                "y": 5,
+                "behavior": "pursue",
+                "arrival": {
+                  "round": 8
                 }
               },
               {
@@ -2899,119 +3052,65 @@
                 "side": "second",
                 "x": 0,
                 "y": 5,
-                "behavior": "pursue",
+                "behavior": "hold",
                 "arrival": {
                   "round": 11
                 }
               },
               {
-                "id": "watch_wave_west_7",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 0,
-                "y": 5,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 7
-                }
-              },
-              {
-                "id": "watch_wave_west_15",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 0,
-                "y": 5,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 15
-                }
-              },
-              {
-                "id": "watch_wave_west_19",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 0,
-                "y": 5,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 19
-                }
-              },
-              {
-                "id": "watch_wave_east_5",
+                "id": "watch_wave_east_4",
                 "unitTypeId": "red_retainer",
                 "side": "second",
                 "x": 15,
                 "y": 6,
                 "behavior": "pursue",
                 "arrival": {
-                  "round": 5
+                  "round": 4
                 }
               },
               {
                 "id": "watch_wave_east_9",
                 "unitTypeId": "red_retainer",
                 "side": "second",
-                "x": 15,
+                "x": 10,
                 "y": 6,
-                "behavior": "hold",
+                "behavior": "pursue",
                 "arrival": {
                   "round": 9
                 }
               },
               {
-                "id": "watch_wave_east_13",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 15,
-                "y": 6,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 13
-                }
-              },
-              {
-                "id": "watch_wave_east_17",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 15,
-                "y": 6,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 17
-                }
-              },
-              {
                 "id": "watch_wave_north_6",
-                "unitTypeId": "cedar_archer",
+                "unitTypeId": "gate_mystic",
                 "side": "second",
                 "x": 8,
-                "y": 0,
+                "y": 2,
                 "behavior": "pursue",
                 "arrival": {
                   "round": 6
                 }
               },
               {
-                "id": "watch_wave_north_12",
+                "id": "watch_wave_north_10",
                 "unitTypeId": "cedar_archer",
                 "side": "second",
                 "x": 8,
-                "y": 0,
-                "behavior": "hold",
+                "y": 1,
+                "behavior": "pursue",
                 "arrival": {
-                  "round": 12
+                  "round": 10
                 }
               },
               {
-                "id": "watch_wave_north_18",
-                "unitTypeId": "cedar_archer",
+                "id": "watch_wave_south_5",
+                "unitTypeId": "gate_mystic",
                 "side": "second",
-                "x": 8,
-                "y": 0,
-                "behavior": "hold",
+                "x": 7,
+                "y": 11,
+                "behavior": "pursue",
+                "minimumPlayers": 2,
                 "arrival": {
-                  "round": 18
+                  "round": 5
                 }
               },
               {
@@ -3020,26 +3119,14 @@
                 "side": "second",
                 "x": 7,
                 "y": 11,
-                "behavior": "pursue",
+                "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 10
                 }
               },
               {
-                "id": "watch_wave_south_16",
-                "unitTypeId": "gate_mystic",
-                "side": "second",
-                "x": 7,
-                "y": 11,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 16
-                }
-              },
-              {
-                "id": "watch_coop_east_4",
+                "id": "watch_coop_east_3",
                 "unitTypeId": "march_sword",
                 "side": "second",
                 "x": 15,
@@ -3047,59 +3134,47 @@
                 "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 4
+                  "round": 3
                 }
               },
               {
-                "id": "watch_coop_east_9",
+                "id": "watch_coop_east_8",
                 "unitTypeId": "march_sword",
                 "side": "second",
                 "x": 15,
                 "y": 3,
                 "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 9
-                }
-              },
-              {
-                "id": "watch_coop_east_14",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 15,
-                "y": 3,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 14
-                }
-              },
-              {
-                "id": "watch_coop_east_19",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 15,
-                "y": 3,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 19
-                }
-              },
-              {
-                "id": "watch_coop_west_8",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 0,
-                "y": 8,
-                "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 8
                 }
               },
               {
-                "id": "watch_coop_west_13",
+                "id": "watch_coop_east_11",
+                "unitTypeId": "march_sword",
+                "side": "second",
+                "x": 15,
+                "y": 3,
+                "behavior": "hold",
+                "minimumPlayers": 2,
+                "arrival": {
+                  "round": 11
+                }
+              },
+              {
+                "id": "watch_coop_west_6",
+                "unitTypeId": "red_retainer",
+                "side": "second",
+                "x": 0,
+                "y": 8,
+                "behavior": "pursue",
+                "minimumPlayers": 2,
+                "arrival": {
+                  "round": 6
+                }
+              },
+              {
+                "id": "watch_coop_west_10",
                 "unitTypeId": "red_retainer",
                 "side": "second",
                 "x": 0,
@@ -3107,23 +3182,11 @@
                 "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 13
+                  "round": 10
                 }
               },
               {
-                "id": "watch_coop_west_18",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 0,
-                "y": 8,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 18
-                }
-              },
-              {
-                "id": "watch_coop_south_12",
+                "id": "watch_coop_south_7",
                 "unitTypeId": "march_archer",
                 "side": "second",
                 "x": 8,
@@ -3131,11 +3194,11 @@
                 "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 12
+                  "round": 7
                 }
               },
               {
-                "id": "watch_coop_south_18",
+                "id": "watch_coop_south_11",
                 "unitTypeId": "march_archer",
                 "side": "second",
                 "x": 8,
@@ -3143,7 +3206,7 @@
                 "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 18
+                  "round": 11
                 }
               }
             ],
@@ -3281,7 +3344,7 @@
               },
               {
                 "id": "village_south_flank",
-                "unitTypeId": "march_sword",
+                "unitTypeId": "gate_shield",
                 "side": "second",
                 "x": 6,
                 "y": 7,
@@ -3289,7 +3352,7 @@
               },
               {
                 "id": "village_square_guard",
-                "unitTypeId": "red_retainer",
+                "unitTypeId": "gate_shield",
                 "side": "second",
                 "x": 10,
                 "y": 5,
@@ -3427,6 +3490,22 @@
             "kind": "encounter",
             "mapId": "twin_gate",
             "turnOrder": "sideBlocks",
+            "shop": {
+              "offers": [
+                {
+                  "id": "keep_tonics",
+                  "itemId": "field_tonic",
+                  "price": 3,
+                  "stock": 3
+                },
+                {
+                  "id": "keep_glaive",
+                  "weaponId": "gate_glaive",
+                  "price": 8,
+                  "stock": 1
+                }
+              ]
+            },
             "placements": [
               {
                 "id": "rowan_gate",
@@ -3645,7 +3724,8 @@
                 "side": "second",
                 "x": 5,
                 "y": 2,
-                "behavior": "pursue"
+                "behavior": "hold",
+                "name": "Seal Keeper"
               },
               {
                 "id": "storehouse_archer",
@@ -3665,8 +3745,17 @@
                 "minimumPlayers": 2
               }
             ],
+            "hiddenItems": [
+              {
+                "flagId": "recovered_orchard_ledger",
+                "itemId": "field_tonic",
+                "x": 4,
+                "y": 3,
+                "glint": true
+              }
+            ],
             "objectiveIds": [
-              "defeat_all",
+              "fell_seal_keeper",
               "protect_rowan"
             ],
             "moments": [
@@ -3696,7 +3785,7 @@
                   "conditions": [
                     {
                       "kind": "objectiveResult",
-                      "objectiveId": "defeat_all",
+                      "objectiveId": "fell_seal_keeper",
                       "result": "victory"
                     }
                   ]
@@ -3711,6 +3800,25 @@
                   "objectiveId": "protect_rowan",
                   "result": "defeat"
                 }
+              }
+            ]
+          },
+          {
+            "id": "ford_rendezvous",
+            "name": "The Witness Joins",
+            "kind": "story",
+            "recruits": [
+              {
+                "id": "ford_witness",
+                "name": "Cedar Witness",
+                "unitTypeId": "ford_witness"
+              }
+            ],
+            "transitions": [
+              {
+                "id": "rendezvous_ford",
+                "targetNodeId": "courier_ford",
+                "priority": 0
               }
             ]
           },
@@ -3757,12 +3865,20 @@
                 "minimumPlayers": 2
               },
               {
+                "id": "ford_witness",
+                "unitTypeId": "ford_witness",
+                "side": "first",
+                "x": 4,
+                "y": 3,
+                "memberId": "ford_witness"
+              },
+              {
                 "id": "ford_escort",
                 "unitTypeId": "red_retainer",
                 "side": "second",
                 "x": 7,
                 "y": 1,
-                "behavior": "pursue"
+                "behavior": "hold"
               },
               {
                 "id": "ford_archer",
@@ -3791,7 +3907,7 @@
               }
             ],
             "objectiveIds": [
-              "defeat_all",
+              "escort_witness",
               "protect_rowan"
             ],
             "moments": [
@@ -3817,20 +3933,25 @@
                 "targetNodeId": "deepwood_camp",
                 "priority": 0,
                 "when": {
-                  "kind": "all",
-                  "conditions": [
-                    {
-                      "kind": "objectiveResult",
-                      "objectiveId": "defeat_all",
-                      "result": "victory"
-                    }
-                  ]
+                  "kind": "objectiveResult",
+                  "objectiveId": "escort_witness",
+                  "result": "victory"
                 }
               },
               {
                 "id": "ford_lost",
                 "targetNodeId": "campaign_defeat",
                 "priority": 1,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "escort_witness",
+                  "result": "defeat"
+                }
+              },
+              {
+                "id": "ford_lost_rowan",
+                "priority": 2,
+                "targetNodeId": "campaign_defeat",
                 "when": {
                   "kind": "objectiveResult",
                   "objectiveId": "protect_rowan",
@@ -3849,6 +3970,80 @@
             "transitions": [
               {
                 "id": "epilogue_next",
+                "targetNodeId": "epilogue_witness_check",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "epilogue_witness_check",
+            "name": "Testimony",
+            "kind": "story",
+            "transitions": [
+              {
+                "id": "remember_witness",
+                "priority": 0,
+                "targetNodeId": "epilogue_witness",
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "escort_witness",
+                  "result": "victory"
+                }
+              },
+              {
+                "id": "skip_witness",
+                "priority": 1,
+                "targetNodeId": "epilogue_ledger_check"
+              }
+            ]
+          },
+          {
+            "id": "epilogue_witness",
+            "name": "The Witness Speaks",
+            "kind": "story",
+            "dialogueIds": [
+              "ending_witness"
+            ],
+            "transitions": [
+              {
+                "id": "epilogue_witness_next",
+                "targetNodeId": "epilogue_ledger_check",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "epilogue_ledger_check",
+            "name": "Evidence",
+            "kind": "story",
+            "transitions": [
+              {
+                "id": "remember_ledger",
+                "priority": 0,
+                "targetNodeId": "epilogue_ledger",
+                "when": {
+                  "kind": "worldFlagEquals",
+                  "flagId": "recovered_orchard_ledger",
+                  "value": true
+                }
+              },
+              {
+                "id": "skip_ledger",
+                "priority": 1,
+                "targetNodeId": "campaign_complete"
+              }
+            ]
+          },
+          {
+            "id": "epilogue_ledger",
+            "name": "The Names in the Ledger",
+            "kind": "story",
+            "dialogueIds": [
+              "ending_ledger"
+            ],
+            "transitions": [
+              {
+                "id": "epilogue_ledger_next",
                 "targetNodeId": "campaign_complete",
                 "priority": 0
               }
@@ -3979,6 +4174,31 @@
           "id": "campaigns.steel_and_cedar.nodes.epilogue.name",
           "source": "An Open Gate",
           "text": "Um Portão Aberto"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Os nomes no livro-caixa"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger_check.name",
+          "source": "Evidence",
+          "text": "Provas"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness.name",
+          "source": "The Witness Speaks",
+          "text": "A testemunha fala"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness_check.name",
+          "source": "Testimony",
+          "text": "Depoimento"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.ford_rendezvous.name",
+          "source": "The Witness Joins",
+          "text": "A testemunha se junta ao grupo"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.gate_parley.name",
@@ -4226,14 +4446,34 @@
           "text": "Um Portão Aberto"
         },
         {
+          "id": "dialogues.ending_ledger.lines.0.text",
+          "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
+          "text": "O livro-caixa dá o nome dos oficiais que pagaram pelos selos falsos. Os juízes das duas cortes têm suas próprias cópias."
+        },
+        {
+          "id": "dialogues.ending_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Os nomes no livro-caixa"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.text",
+          "source": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone.",
+          "text": "Nossa testemunha depôs nas duas cortes. Ninguém pôde dizer que o outro reino tinha escrito as ordens sozinho."
+        },
+        {
+          "id": "dialogues.ending_witness.name",
+          "source": "The Witness Speaks",
+          "text": "A testemunha fala"
+        },
+        {
           "id": "dialogues.ford_coop.lines.0.speaker",
           "source": "Ren",
           "text": "Ren"
         },
         {
           "id": "dialogues.ford_coop.lines.0.text",
-          "source": "We'll cross downstream. The two companies can meet on the far bank.",
-          "text": "Vamos atravessar rio abaixo. As duas companhias podem se encontrar na outra margem."
+          "source": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first.",
+          "text": "Cedro vai atrair os arqueiros rio abaixo. Rowan, atravesse com a testemunha pela primeira ponte que ficar livre."
         },
         {
           "id": "dialogues.ford_coop.name",
@@ -4242,23 +4482,23 @@
         },
         {
           "id": "dialogues.ford_orders.lines.0.speaker",
+          "source": "Witness",
+          "text": "Testemunha"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.0.text",
+          "source": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts.",
+          "text": "Guardei uma cópia das ordens. Levem-me até a outra ponta de qualquer uma das pontes e eu entrego a cópia às cortes."
+        },
+        {
+          "id": "dialogues.ford_orders.lines.1.speaker",
           "source": "Rowan",
           "text": "Rowan"
         },
         {
-          "id": "dialogues.ford_orders.lines.0.text",
-          "source": "The courier kept his word. His escort is at the ford with the second copy of the orders.",
-          "text": "O mensageiro cumpriu a palavra. A escolta dele está na travessia com a segunda cópia das ordens."
-        },
-        {
-          "id": "dialogues.ford_orders.lines.1.speaker",
-          "source": "Tomas",
-          "text": "Tomas"
-        },
-        {
           "id": "dialogues.ford_orders.lines.1.text",
-          "source": "There are two bridges. If we hold one, the escort can still use the other to get behind us.",
-          "text": "Há duas pontes. Se segurarmos uma, a escolta ainda pode usar a outra para nos pegar pelas costas."
+          "source": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear.",
+          "text": "Liberem uma passagem e levem-na até um poste de sinal na margem leste. Mantenham-na fora do alcance dos arcos até abrir o caminho."
         },
         {
           "id": "dialogues.ford_orders.name",
@@ -4359,6 +4599,11 @@
           "id": "dialogues.gate_parley.lines.1.text",
           "source": "That is fear made permanent. The gate opens for both realms, or for neither.",
           "text": "Isso é o medo feito permanente. O portão se abre para os dois reinos, ou para nenhum."
+        },
+        {
+          "id": "dialogues.gate_parley.lines.2.text",
+          "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
+          "text": "Quando Masatora ergue a glaive, a Queda do Portão atinge o alvo e as quatro casas ao redor. Deixem espaço entre vocês ao passar por aquelas portas."
         },
         {
           "id": "dialogues.gate_parley.name",
@@ -4481,6 +4726,11 @@
           "text": "Então isto não é um engano na fronteira. O rastro dos mensageiros entra no Bosque Profundo de Cedro."
         },
         {
+          "id": "dialogues.orchard_won.lines.2.text",
+          "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
+          "text": "Com a espada do sargento, bato mais forte de perto. Com o sino, alcanço inimigos a duas casas. Posso curar com qualquer um dos dois na mão."
+        },
+        {
           "id": "dialogues.orchard_won.name",
           "source": "A Paid Lie",
           "text": "Uma Mentira Paga"
@@ -4507,8 +4757,8 @@
         },
         {
           "id": "dialogues.storehouse_orders.lines.0.text",
-          "source": "That dispatch leads here. The guards are packing away the false seals. We need the ledger before it goes with them.",
-          "text": "O despacho nos trouxe até aqui. Os guardas estão guardando os selos falsos. Precisamos do livro de registros antes que o levem."
+          "source": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache.",
+          "text": "O guardião do selo está juntando as coisas. Procure o brilho dentro do pátio antes de derrotá-lo. O livro-caixa está escondido entre os remédios."
         },
         {
           "id": "dialogues.storehouse_orders.name",
@@ -4532,8 +4782,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.1.text",
-          "source": "The square is our rendezvous. Until then, each army owns its own street fight.",
-          "text": "A praça é nosso ponto de encontro. Até lá, cada exército cuida de sua própria luta nas ruas."
+          "source": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there.",
+          "text": "Eu cuido do Escudo do Portão ao sul. Rowan, pegue o da praça e a gente se encontra lá."
         },
         {
           "id": "dialogues.village_coop.name",
@@ -4559,6 +4809,11 @@
           "id": "dialogues.village_orders.lines.1.text",
           "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
           "text": "A viela sul é mais longa e segura. Mantenham as casas entre nós e os arqueiros deles."
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.text",
+          "source": "I can break a Gate Shield's guard. Check the attack forecast before you commit.",
+          "text": "Posso romper a guarda de um Escudo do Portão. Veja a previsão de ataque antes de decidir."
         },
         {
           "id": "dialogues.village_orders.name",
@@ -4622,8 +4877,8 @@
         },
         {
           "id": "dialogues.watch_orders.lines.0.text",
-          "source": "The relay needs twenty rounds to reach both capitals.",
-          "text": "O sinal precisa de vinte rodadas para chegar às duas capitais."
+          "source": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long.",
+          "text": "Doze rodadas até o último farol responder. Primeiro, a estrada a oeste. Depois, a escadaria a leste. A crista ao norte não vai ficar quieta por muito tempo."
         },
         {
           "id": "dialogues.watch_orders.lines.1.speaker",
@@ -4632,13 +4887,13 @@
         },
         {
           "id": "dialogues.watch_orders.lines.1.text",
-          "source": "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path.",
-          "text": "Eu fico com o sinal. Vigiem cada acesso marcado e nunca persigam uma leva além da próxima rota de entrada."
+          "source": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat.",
+          "text": "Mantenham o sinal aceso e fiquem perto para enfrentar a próxima onda. Não precisamos perseguir cada inimigo que recuar."
         },
         {
           "id": "dialogues.watch_orders.name",
-          "source": "Twenty Rounds",
-          "text": "Vinte Rodadas"
+          "source": "Twelve Rounds",
+          "text": "Doze rodadas"
         },
         {
           "id": "dialogues.watch_won.lines.0.speaker",
@@ -4726,6 +4981,11 @@
           "text": "Derrote todos os oponentes"
         },
         {
+          "id": "objectives.escort_witness.name",
+          "source": "Escort the witness across either bridge",
+          "text": "Escolte a testemunha por uma das pontes"
+        },
+        {
           "id": "objectives.fell_castellan.name",
           "source": "Defeat Castellan Vere",
           "text": "Derrote o castelão Vere"
@@ -4736,9 +4996,14 @@
           "text": "Derrote o lorde Masatora"
         },
         {
+          "id": "objectives.fell_seal_keeper.name",
+          "source": "Defeat the seal keeper",
+          "text": "Derrote o guardião do selo"
+        },
+        {
           "id": "objectives.hold_watch.name",
-          "source": "Hold Cedar Watch for twenty rounds",
-          "text": "Defenda a Vigia de Cedro por vinte rodadas"
+          "source": "Hold Cedar Watch for twelve rounds",
+          "text": "Defenda a Vigia do Cedro por doze rodadas"
         },
         {
           "id": "objectives.protect_rowan.name",
@@ -4786,9 +5051,19 @@
           "text": "Lâmina da Corte"
         },
         {
+          "id": "unit_types.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testemunha de Cedro"
+        },
+        {
           "id": "unit_types.gate_mystic.name",
           "source": "Gate Mystic",
           "text": "Místico do Portão"
+        },
+        {
+          "id": "unit_types.gate_shield.name",
+          "source": "Gate Shield",
+          "text": "Escudo do Portão"
         },
         {
           "id": "unit_types.lord_masatora_unit.name",
@@ -4994,6 +5269,31 @@
           "id": "campaigns.steel_and_cedar.nodes.epilogue.name",
           "source": "An Open Gate",
           "text": "Una Puerta Abierta"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Los nombres del registro"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger_check.name",
+          "source": "Evidence",
+          "text": "Pruebas"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness.name",
+          "source": "The Witness Speaks",
+          "text": "Habla la testigo"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness_check.name",
+          "source": "Testimony",
+          "text": "Testimonio"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.ford_rendezvous.name",
+          "source": "The Witness Joins",
+          "text": "Se une la testigo"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.gate_parley.name",
@@ -5241,14 +5541,34 @@
           "text": "Una Puerta Abierta"
         },
         {
+          "id": "dialogues.ending_ledger.lines.0.text",
+          "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
+          "text": "El registro nombra a los oficiales que pagaron por los sellos falsos. Los jueces de ambas cortes tienen su propia copia."
+        },
+        {
+          "id": "dialogues.ending_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Los nombres del registro"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.text",
+          "source": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone.",
+          "text": "Nuestra testigo declaró ante las dos cortes. Nadie pudo decir que el otro reino había escrito las órdenes por su cuenta."
+        },
+        {
+          "id": "dialogues.ending_witness.name",
+          "source": "The Witness Speaks",
+          "text": "Habla la testigo"
+        },
+        {
           "id": "dialogues.ford_coop.lines.0.speaker",
           "source": "Ren",
           "text": "Ren"
         },
         {
           "id": "dialogues.ford_coop.lines.0.text",
-          "source": "We'll cross downstream. The two companies can meet on the far bank.",
-          "text": "Cruzaremos río abajo. Las dos compañías pueden reunirse en la otra orilla."
+          "source": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first.",
+          "text": "Cedro atraerá a los arqueros río abajo. Rowan, cruza con la testigo por el primer puente que quede libre."
         },
         {
           "id": "dialogues.ford_coop.name",
@@ -5257,23 +5577,23 @@
         },
         {
           "id": "dialogues.ford_orders.lines.0.speaker",
+          "source": "Witness",
+          "text": "Testigo"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.0.text",
+          "source": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts.",
+          "text": "Guardé una copia de las órdenes. Llévenme al otro extremo de cualquiera de los puentes y se la llevaré a las cortes."
+        },
+        {
+          "id": "dialogues.ford_orders.lines.1.speaker",
           "source": "Rowan",
           "text": "Rowan"
         },
         {
-          "id": "dialogues.ford_orders.lines.0.text",
-          "source": "The courier kept his word. His escort is at the ford with the second copy of the orders.",
-          "text": "El mensajero cumplió su palabra. Su escolta está en el vado con la segunda copia de las órdenes."
-        },
-        {
-          "id": "dialogues.ford_orders.lines.1.speaker",
-          "source": "Tomas",
-          "text": "Tomas"
-        },
-        {
           "id": "dialogues.ford_orders.lines.1.text",
-          "source": "There are two bridges. If we hold one, the escort can still use the other to get behind us.",
-          "text": "Hay dos puentes. Si defendemos uno, la escolta aún puede usar el otro para atacarnos por la espalda."
+          "source": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear.",
+          "text": "Abran un paso y llévenla a un poste de señales en la orilla este. Manténganla fuera del alcance de los arcos hasta despejar el camino."
         },
         {
           "id": "dialogues.ford_orders.name",
@@ -5374,6 +5694,11 @@
           "id": "dialogues.gate_parley.lines.1.text",
           "source": "That is fear made permanent. The gate opens for both realms, or for neither.",
           "text": "Eso es el miedo hecho permanente. La puerta se abre para ambos reinos, o para ninguno."
+        },
+        {
+          "id": "dialogues.gate_parley.lines.2.text",
+          "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
+          "text": "Cuando Masatora alza su guja, Caída de la Puerta golpea su objetivo y las cuatro casillas de al lado. Dejemos espacio entre nosotros dentro de esas puertas."
         },
         {
           "id": "dialogues.gate_parley.name",
@@ -5496,6 +5821,11 @@
           "text": "Entonces esto no es un error fronterizo. El rastro de los mensajeros entra en el Bosque Profundo de Cedro."
         },
         {
+          "id": "dialogues.orchard_won.lines.2.text",
+          "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
+          "text": "Con la espada del sargento pego más fuerte de cerca. Con la campana alcanzo a enemigos a dos casillas. Puedo curar con cualquiera de las dos en mano."
+        },
+        {
           "id": "dialogues.orchard_won.name",
           "source": "A Paid Lie",
           "text": "Una Mentira Pagada"
@@ -5522,8 +5852,8 @@
         },
         {
           "id": "dialogues.storehouse_orders.lines.0.text",
-          "source": "That dispatch leads here. The guards are packing away the false seals. We need the ledger before it goes with them.",
-          "text": "El despacho nos trajo hasta aquí. Los guardias están guardando los sellos falsos. Necesitamos el libro de cuentas antes de que se lo lleven."
+          "source": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache.",
+          "text": "El guardián del sello está recogiendo sus cosas. Busca el destello dentro del patio antes de derrotarlo. El registro está escondido entre sus medicinas."
         },
         {
           "id": "dialogues.storehouse_orders.name",
@@ -5547,8 +5877,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.1.text",
-          "source": "The square is our rendezvous. Until then, each army owns its own street fight.",
-          "text": "La plaza es nuestro punto de encuentro. Hasta entonces, cada ejército se encarga de su propia lucha callejera."
+          "source": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there.",
+          "text": "Yo me encargo del Escudo de la Puerta al sur. Rowan, ve por el de la plaza y nos vemos allí."
         },
         {
           "id": "dialogues.village_coop.name",
@@ -5574,6 +5904,11 @@
           "id": "dialogues.village_orders.lines.1.text",
           "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
           "text": "La calle sur es más larga y segura. Mantened las casas entre nosotros y sus arqueros."
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.text",
+          "source": "I can break a Gate Shield's guard. Check the attack forecast before you commit.",
+          "text": "Puedo romper la guardia de un Escudo de la Puerta. Mira el pronóstico de ataque antes de decidir."
         },
         {
           "id": "dialogues.village_orders.name",
@@ -5637,8 +5972,8 @@
         },
         {
           "id": "dialogues.watch_orders.lines.0.text",
-          "source": "The relay needs twenty rounds to reach both capitals.",
-          "text": "La señal necesita veinte rondas para llegar a ambas capitales."
+          "source": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long.",
+          "text": "Doce rondas hasta que responda la última almenara. Primero, el camino del oeste. Luego, las escaleras del este. La cresta del norte no tardará en agitarse."
         },
         {
           "id": "dialogues.watch_orders.lines.1.speaker",
@@ -5647,13 +5982,13 @@
         },
         {
           "id": "dialogues.watch_orders.lines.1.text",
-          "source": "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path.",
-          "text": "Me quedaré junto a la señal. Vigilad cada acceso marcado y nunca persigáis una oleada más allá de la siguiente ruta de entrada."
+          "source": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat.",
+          "text": "Mantengan la señal encendida y quédense cerca para recibir la próxima oleada. No hace falta perseguir a cada enemigo que se retire."
         },
         {
           "id": "dialogues.watch_orders.name",
-          "source": "Twenty Rounds",
-          "text": "Veinte Rondas"
+          "source": "Twelve Rounds",
+          "text": "Doce rondas"
         },
         {
           "id": "dialogues.watch_won.lines.0.speaker",
@@ -5741,6 +6076,11 @@
           "text": "Derrota a todos los adversarios"
         },
         {
+          "id": "objectives.escort_witness.name",
+          "source": "Escort the witness across either bridge",
+          "text": "Escolta a la testigo por uno de los puentes"
+        },
+        {
           "id": "objectives.fell_castellan.name",
           "source": "Defeat Castellan Vere",
           "text": "Derrota al alcaide Vere"
@@ -5751,9 +6091,14 @@
           "text": "Derrota al señor Masatora"
         },
         {
+          "id": "objectives.fell_seal_keeper.name",
+          "source": "Defeat the seal keeper",
+          "text": "Derrota al guardián del sello"
+        },
+        {
           "id": "objectives.hold_watch.name",
-          "source": "Hold Cedar Watch for twenty rounds",
-          "text": "Defiende la Atalaya de Cedro durante veinte rondas"
+          "source": "Hold Cedar Watch for twelve rounds",
+          "text": "Defiende la Vigía del Cedro durante doce rondas"
         },
         {
           "id": "objectives.protect_rowan.name",
@@ -5801,9 +6146,19 @@
           "text": "Hoja de la corte"
         },
         {
+          "id": "unit_types.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testigo de Cedro"
+        },
+        {
           "id": "unit_types.gate_mystic.name",
           "source": "Gate Mystic",
           "text": "Místico de la Puerta"
+        },
+        {
+          "id": "unit_types.gate_shield.name",
+          "source": "Gate Shield",
+          "text": "Escudo de la Puerta"
         },
         {
           "id": "unit_types.lord_masatora_unit.name",

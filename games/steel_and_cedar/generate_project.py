@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 
 
+WATCH_ROUNDS = 12
+
 TERRAIN_CODES = {
     "F": "forest", "A": "farmland", "R": "road", "G": "grass",
     "H": "hills", "W": "water", "B": "bridge", "C": "bamboo",
@@ -48,11 +50,11 @@ MAP_ROWS = {
     ),
     "courier_ford": (
         "FFFGRWFFFH",
-        "GGRRRBRRRG",
+        "GGRRRBERRG",
         "FFGFRWGRGF",
         "HGGRRWHHGR",
         "GGRGFWGRRG",
-        "GRRRRBRRFG",
+        "GRRRRBERFG",
         "FFHGRWFFFH",
     ),
     "cedar_deepwood": (),
@@ -369,7 +371,7 @@ def build_project() -> dict:
         class_record("rogue", "Rogue", "blade", stat_block(11, 5, 4, 2, 2, 8, 8)),
         class_record("vanguard_rogue", "Rogue", "blade", stat_block(18, 6, 6, 4, 4, 10, 9)),
         class_record("mage", "Mage", "focus", stat_block(11, 4, 2, 2, 5, 6, 6, 6)),
-        class_record("castellan", "Commander", "blade", stat_block(19, 4, 6, 5, 3, 6, 5)),
+        class_record("castellan", "Commander", "blade", stat_block(22, 4, 6, 5, 3, 6, 5)),
         class_record("warlord", "Commander", "blade", stat_block(27, 4, 7, 6, 5, 7, 6, 4)),
     ]
     unit_types = [
@@ -395,6 +397,10 @@ def build_project() -> dict:
         ),
     ]
     by_id = {role["id"]: role for role in unit_types}
+    by_id["rowan_vale"]["growthRates"] = {"health": 75, "strength": 35, "defense": 30}
+    by_id["tomas_reed"].update(healingExperience=18, growthRates={"health": 70, "resistance": 45, "magic": 40})
+    by_id["akari_mori"]["growthRates"] = {"health": 65, "strength": 30, "skill": 45}
+    by_id["ren_sato"]["growthRates"] = {"health": 65, "strength": 35, "evasion": 40}
     by_id["march_sword"].update(dropWeaponId="march_blade", dropWeaponChance=15)
     by_id["gate_mystic"].update(dropWeaponId="war_focus", dropWeaponChance=15)
     by_id["castellan_vere_unit"]["dropGold"] = 10
@@ -407,6 +413,8 @@ def build_project() -> dict:
         by_id["march_sword"], id="march_sergeant", name="March Sergeant",
         dropWeaponChance=100,
     ))
+    unit_types.append(dict(by_id["red_retainer"], id="gate_shield", name="Gate Shield"))
+    unit_types.append(unit("ford_witness", "Cedar Witness", "rogue", "concord", "scout_blade", "sengoku", "second"))
     maps = [
         map_record("bell_orchard", "The Bell Orchard"),
         map_record("cedar_deepwood", "Cedar Deepwood"),
@@ -420,6 +428,7 @@ def build_project() -> dict:
         "Rowan": "rowan_vale", "Akari": "akari_mori",
         "Tomas": "tomas_reed", "Ren": "ren_sato",
         "Vere": "castellan_vere_unit", "Masatora": "lord_masatora_unit",
+        "Witness": "ford_witness",
     }
     dialogues = [
         dialogue("opening", "The Orchard Bell", (
@@ -439,6 +448,7 @@ def build_project() -> dict:
         dialogue("orchard_won", "A Paid Lie", (
             ("Tomas", "Their purses carry coins from both courts."),
             ("Rowan", "Then this is not a border mistake. The courier trail enters Cedar Deepwood."),
+            ("Tomas", "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand."),
         ), cast, "night_camp"),
         dialogue("deepwood_orders", "Under the Cedar", (
             ("Tomas", "The old track is narrow. The archers can watch a clearing without standing inside it."),
@@ -454,9 +464,9 @@ def build_project() -> dict:
             ("Tomas", "The courier's orders bear Masatora's seal. Each court is feeding the other's fear."),
             ("Rowan", "Cedar Watch can show both capitals the same signal. We hold it long enough for both to answer."),
         ), cast, "open_sea"),
-        dialogue("watch_orders", "Twenty Rounds", (
-            ("Tomas", "The relay needs twenty rounds to reach both capitals."),
-            ("Rowan", "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path."),
+        dialogue("watch_orders", "Twelve Rounds", (
+            ("Tomas", "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long."),
+            ("Rowan", "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat."),
         ), cast),
         dialogue("watch_coop", "Two Fronts", (
             ("Akari", "Cedar holds the eastern steps. Rowan, keep the western court and the commander line intact."),
@@ -469,10 +479,11 @@ def build_project() -> dict:
         dialogue("village_orders", "The Village Gate", (
             ("Rowan", "The north gate reaches the square quickly, but the alleys leave no room to turn."),
             ("Tomas", "The south lane is longer and safer. Keep the houses between us and their archers."),
+            ("Rowan", "I can break a Gate Shield's guard. Check the attack forecast before you commit."),
         ), cast),
         dialogue("village_coop", "Streets Apart", (
             ("Akari", "Cedar enters by the south lane and cuts off Vere's escape."),
-            ("Ren", "The square is our rendezvous. Until then, each army owns its own street fight."),
+            ("Ren", "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there."),
         ), cast),
         dialogue("village_won", "The Last Banner", (
             ("Vere", "Masatora never wanted a partner. He has sealed himself inside Twin Gate Keep."),
@@ -481,6 +492,7 @@ def build_project() -> dict:
         dialogue("gate_parley", "What Peace Costs", (
             ("Masatora", "One gate, one law, one hand on the sword. That is peace that lasts."),
             ("Rowan", "That is fear made permanent. The gate opens for both realms, or for neither."),
+            ("Tomas", "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors."),
         ), cast, "throne_hall"),
         dialogue("gate_orders", "The Twin Gate", (
             ("Tomas", "The outer routes avoid the glaive, but his reserves can close them before we reach the keep."),
@@ -498,18 +510,24 @@ def build_project() -> dict:
             ("Tomas", "The March sent a new bell for the gate tower."),
             ("Rowan", "Hang it beside Cedar's drum. One signal should never command two realms in secret again."),
         ), cast, "star_field"),
+        dialogue("ending_ledger", "The Names in the Ledger", (
+            ("Tomas", "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy."),
+        ), cast, "star_field"),
+        dialogue("ending_witness", "The Witness Speaks", (
+            ("Rowan", "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone."),
+        ), cast, "star_field"),
         dialogue("storehouse_orders", "The Hidden Dispatch", (
-            ("Tomas", "That dispatch leads here. The guards are packing away the false seals. We need the ledger before it goes with them."),
+            ("Tomas", "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache."),
         ), cast),
         dialogue("storehouse_coop", "Around the Garden", (
             ("Akari", "Cedar takes the lower path around the garden wall. Keep them busy at the front."),
         ), cast),
         dialogue("ford_orders", "Across the Ford", (
-            ("Rowan", "The courier kept his word. His escort is at the ford with the second copy of the orders."),
-            ("Tomas", "There are two bridges. If we hold one, the escort can still use the other to get behind us."),
+            ("Witness", "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts."),
+            ("Rowan", "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear."),
         ), cast),
         dialogue("ford_coop", "Split Crossing", (
-            ("Ren", "We'll cross downstream. The two companies can meet on the far bank."),
+            ("Ren", "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first."),
         ), cast),
         dialogue("defeat", "The Signal Fades", (
             ("Tomas", "The road is still here, even if we lost it today."),
@@ -598,7 +616,7 @@ def build_project() -> dict:
         ],
         "objectiveIds": ["defeat_all"],
         "moments": moments("deepwood_begins", "deepwood_orders", "deepwood_cedar_front", "deepwood_coop"),
-        "transitions": detour_on_win("deepwood", "deepwood_camp", "courier_ford", "courier_reply", 1),
+        "transitions": detour_on_win("deepwood", "deepwood_camp", "ford_rendezvous", "courier_reply", 1),
     })
     nodes.append(story_node("deepwood_camp", "The False Order", "deepwood_won", "cedar_watch"))
     nodes.append({
@@ -611,22 +629,23 @@ def build_project() -> dict:
             placement("ren_watch", "ren_sato", "first", 11, 6, member="ren", player=2, coop=True),
             placement("watch_open_west", "court_knife", "second", 1, 3, behavior="pursue"),
             placement("watch_open_east", "march_archer", "second", 14, 8, behavior="pursue"),
-            *wave("watch_wave_west", "march_sword", 0, 5, (3, 11)),
-            *wave("watch_wave_west", "march_sword", 0, 5, (7, 15, 19), behavior="hold"),
-            *wave("watch_wave_east", "red_retainer", 15, 6, (5,)),
-            *wave("watch_wave_east", "red_retainer", 15, 6, (9, 13, 17), behavior="hold"),
-            *wave("watch_wave_north", "cedar_archer", 8, 0, (6,)),
-            *wave("watch_wave_north", "cedar_archer", 8, 0, (12, 18), behavior="hold"),
+            *wave("watch_wave_west", "march_sword", 0, 5, (2,)),
+            *wave("watch_wave_west", "march_sword", 3, 5, (8,)),
+            *wave("watch_wave_west", "march_sword", 0, 5, (11,), behavior="hold"),
+            *wave("watch_wave_east", "red_retainer", 15, 6, (4,)),
+            *wave("watch_wave_east", "red_retainer", 10, 6, (9,)),
+            *wave("watch_wave_north", "gate_mystic", 8, 2, (6,)),
+            *wave("watch_wave_north", "cedar_archer", 8, 1, (10,)),
             # The southern mystics answer Cedar's second army. Keeping them
             # out of solo leaves Rowan and Tomas three readable approaches to
             # manage instead of asking two units to cover all four edges.
-            *wave("watch_wave_south", "gate_mystic", 7, 11, (10,), coop=True),
-            *wave("watch_wave_south", "gate_mystic", 7, 11, (16,), coop=True, behavior="hold"),
-            *wave("watch_coop_east", "march_sword", 15, 3, (4,), coop=True),
-            *wave("watch_coop_east", "march_sword", 15, 3, (9, 14, 19), coop=True, behavior="hold"),
-            *wave("watch_coop_west", "red_retainer", 0, 8, (8,), coop=True),
-            *wave("watch_coop_west", "red_retainer", 0, 8, (13, 18), coop=True, behavior="hold"),
-            *wave("watch_coop_south", "march_archer", 8, 11, (12, 18), coop=True, behavior="hold"),
+            *wave("watch_wave_south", "gate_mystic", 7, 11, (5,), coop=True),
+            *wave("watch_wave_south", "gate_mystic", 7, 11, (10,), coop=True, behavior="hold"),
+            *wave("watch_coop_east", "march_sword", 15, 3, (3,), coop=True),
+            *wave("watch_coop_east", "march_sword", 15, 3, (8, 11), coop=True, behavior="hold"),
+            *wave("watch_coop_west", "red_retainer", 0, 8, (6,), coop=True),
+            *wave("watch_coop_west", "red_retainer", 0, 8, (10,), coop=True, behavior="hold"),
+            *wave("watch_coop_south", "march_archer", 8, 11, (7, 11), coop=True, behavior="hold"),
         ],
         "objectiveIds": ["hold_watch", "protect_rowan"],
         "moments": moments("watch_begins", "watch_orders", "watch_cedar_front", "watch_coop"),
@@ -649,8 +668,8 @@ def build_project() -> dict:
             placement("ren_village", "ren_sato", "first", 2, 9, member="ren", player=2, coop=True),
             placement("castellan_vere", "castellan_vere_unit", "second", 15, 5, behavior="hold", name="Castellan Vere"),
             placement("village_north_flank", "court_knife", "second", 6, 2, behavior="pursue"),
-            placement("village_south_flank", "march_sword", "second", 6, 7, behavior="pursue"),
-            placement("village_square_guard", "red_retainer", "second", 10, 5, behavior="pursue"),
+            placement("village_south_flank", "gate_shield", "second", 6, 7, behavior="pursue"),
+            placement("village_square_guard", "gate_shield", "second", 10, 5, behavior="pursue"),
             placement("village_north_bow", "cedar_archer", "second", 13, 1, behavior="hold"),
             placement("village_south_bow", "march_archer", "second", 13, 10, behavior="hold"),
             placement("village_coop_north", "gate_mystic", "second", 14, 3, behavior="hold", coop=True),
@@ -669,6 +688,10 @@ def build_project() -> dict:
     nodes.append({
         "id": "twin_gate", "name": "V — Twin Gate Keep", "kind": "encounter",
         "mapId": "twin_gate", "turnOrder": "sideBlocks",
+        "shop": {"offers": [
+            {"id": "keep_tonics", "itemId": "field_tonic", "price": 3, "stock": 3},
+            {"id": "keep_glaive", "weaponId": "gate_glaive", "price": 8, "stock": 1},
+        ]},
         "placements": [
             # The two companies still own separate high and low approaches,
             # but both start beyond the empty outer apron. This preserves the
@@ -709,14 +732,20 @@ def build_project() -> dict:
                 placement("tomas_storehouse", "tomas_reed", "first", 1, 1, member="tomas"),
                 placement("akari_storehouse", "akari_mori", "first", 1, 4, member="akari", player=2, coop=True),
                 placement("ren_storehouse", "ren_sato", "first", 2, 5, member="ren", player=2, coop=True),
-                placement("storehouse_guard", "march_sword", "second", 5, 2, behavior="pursue"),
+                placement("storehouse_guard", "march_sword", "second", 5, 2, behavior="hold", name="Seal Keeper"),
                 placement("storehouse_archer", "march_archer", "second", 6, 1, behavior="hold"),
                 placement("storehouse_coop", "red_retainer", "second", 6, 4, behavior="pursue", coop=True),
             ],
-            "objectiveIds": ["defeat_all", "protect_rowan"],
+            "hiddenItems": [{"flagId": "recovered_orchard_ledger", "itemId": "field_tonic", "x": 4, "y": 3, "glint": True}],
+            "objectiveIds": ["fell_seal_keeper", "protect_rowan"],
             "moments": moments("storehouse_open", "storehouse_orders", "storehouse_flank", "storehouse_coop"),
             "transitions": outcome_transitions("storehouse", "protect_rowan", "orchard_camp",
-                                               compound=("defeat_all",)),
+                                               compound=("fell_seal_keeper",)),
+        },
+        {
+            "id": "ford_rendezvous", "name": "The Witness Joins", "kind": "story",
+            "recruits": [{"id": "ford_witness", "name": "Cedar Witness", "unitTypeId": "ford_witness"}],
+            "transitions": [{"id": "rendezvous_ford", "targetNodeId": "courier_ford", "priority": 0}],
         },
         {
             "id": "courier_ford", "name": "Courier Ford", "kind": "encounter",
@@ -726,17 +755,38 @@ def build_project() -> dict:
                 placement("tomas_ford", "tomas_reed", "first", 3, 2, member="tomas"),
                 placement("akari_ford", "akari_mori", "first", 3, 5, member="akari", player=2, coop=True),
                 placement("ren_ford", "ren_sato", "first", 2, 5, member="ren", player=2, coop=True),
-                placement("ford_escort", "red_retainer", "second", 7, 1, behavior="pursue"),
+                placement("ford_witness", "ford_witness", "first", 4, 3, member="ford_witness"),
+                placement("ford_escort", "red_retainer", "second", 7, 1, behavior="hold"),
                 placement("ford_archer", "cedar_archer", "second", 7, 3, behavior="hold"),
                 placement("ford_sentry", "court_knife", "second", 8, 5, behavior="pursue"),
                 placement("ford_coop", "march_sword", "second", 7, 5, behavior="pursue", coop=True),
             ],
-            "objectiveIds": ["defeat_all", "protect_rowan"],
+            "objectiveIds": ["escort_witness", "protect_rowan"],
             "moments": moments("ford_open", "ford_orders", "ford_split", "ford_coop"),
-            "transitions": outcome_transitions("ford", "protect_rowan", "deepwood_camp",
-                                               compound=("defeat_all",)),
+            "transitions": outcome_transitions("ford", "escort_witness", "deepwood_camp") + [
+                {"id": "ford_lost_rowan", "priority": 2, "targetNodeId": "campaign_defeat",
+                 "when": {"kind": "objectiveResult", "objectiveId": "protect_rowan", "result": "defeat"}},
+            ],
         },
-        story_node("epilogue", "An Open Gate", "ending", "campaign_complete"),
+        story_node("epilogue", "An Open Gate", "ending", "epilogue_witness_check"),
+        {
+            "id": "epilogue_witness_check", "name": "Testimony", "kind": "story",
+            "transitions": [
+                {"id": "remember_witness", "priority": 0, "targetNodeId": "epilogue_witness",
+                 "when": {"kind": "objectiveResult", "objectiveId": "escort_witness", "result": "victory"}},
+                {"id": "skip_witness", "priority": 1, "targetNodeId": "epilogue_ledger_check"},
+            ],
+        },
+        story_node("epilogue_witness", "The Witness Speaks", "ending_witness", "epilogue_ledger_check"),
+        {
+            "id": "epilogue_ledger_check", "name": "Evidence", "kind": "story",
+            "transitions": [
+                {"id": "remember_ledger", "priority": 0, "targetNodeId": "epilogue_ledger",
+                 "when": {"kind": "worldFlagEquals", "flagId": "recovered_orchard_ledger", "value": True}},
+                {"id": "skip_ledger", "priority": 1, "targetNodeId": "campaign_complete"},
+            ],
+        },
+        story_node("epilogue_ledger", "The Names in the Ledger", "ending_ledger", "campaign_complete"),
         {"id": "campaign_complete", "name": "Both Banners Fly", "kind": "terminal", "transitions": []},
         story_node("campaign_defeat", "The Signal Fades", "defeat", "campaign_failed"),
         {"id": "campaign_failed", "name": "Try the Road Again", "kind": "terminal", "transitions": []},
@@ -748,13 +798,17 @@ def build_project() -> dict:
         "packageId": "751d322d-dc60-4c6d-a1e1-821e4dd7c617",
         "gameId": "grandleon.steel_and_cedar",
         "title": "Steel and Cedar",
-        "contentRevision": "0.5.0",
+        "contentRevision": "0.6.0",
         "showEndStatistics": True,
         "themeId": "temperate",
         "characterStyleId": "medieval",
         "characterFigureId": "first",
         "defaultTurnOrder": "sideBlocks",
         "characterLoss": "recoverable",
+        "roleMatchups": {"damage": 2, "pairs": [
+            {"strongRoleId": "rowan_vale", "weakRoleId": "gate_shield"},
+            {"strongRoleId": "ren_sato", "weakRoleId": "gate_shield"},
+        ]},
         "weaponTypes": [
             {"id": "blade", "name": "Blade"},
             {"id": "bow", "name": "Bow"},
@@ -793,10 +847,12 @@ def build_project() -> dict:
         "maps": maps,
         "objectives": [
             {"id": "defeat_all", "name": "Defeat every opponent", "kind": "defeatAllOpponents", "side": "first"},
-            {"id": "hold_watch", "name": "Hold Cedar Watch for twenty rounds", "kind": "surviveRounds", "side": "first", "rounds": 20},
+            {"id": "hold_watch", "name": "Hold Cedar Watch for twelve rounds", "kind": "surviveRounds", "side": "first", "rounds": WATCH_ROUNDS},
             {"id": "protect_rowan", "name": "Keep Commander Rowan standing", "kind": "protectTarget", "side": "first", "targetPlacementId": "rowan"},
             {"id": "fell_castellan", "name": "Defeat Castellan Vere", "kind": "defeatTarget", "side": "first", "targetPlacementId": "castellan_vere"},
             {"id": "fell_masatora", "name": "Defeat Lord Masatora", "kind": "defeatTarget", "side": "first", "targetPlacementId": "lord_masatora"},
+            {"id": "fell_seal_keeper", "name": "Defeat the seal keeper", "kind": "defeatTarget", "side": "first", "targetPlacementId": "storehouse_guard"},
+            {"id": "escort_witness", "name": "Escort the witness across either bridge", "kind": "reachTiles", "side": "first", "targetPlacementId": "ford_witness", "exitTiles": [{"x": 6, "y": 1}, {"x": 6, "y": 5}]},
         ],
         "dialogues": dialogues,
         "campaigns": [{
@@ -809,7 +865,7 @@ def build_project() -> dict:
                 {"id": "akari", "name": "Akari Mori", "unitTypeId": "akari_mori"},
                 {"id": "ren", "name": "Ren Sato", "unitTypeId": "ren_sato"},
             ],
-            "objectiveIds": ["defeat_all", "hold_watch", "protect_rowan", "fell_castellan", "fell_masatora"],
+            "objectiveIds": ["defeat_all", "hold_watch", "protect_rowan", "fell_castellan", "fell_masatora", "fell_seal_keeper", "escort_witness"],
             "dialogueIds": [scene["id"] for scene in dialogues],
             "flow": {"contractVersion": "1.0.0", "entryNodeId": "prologue", "nodes": nodes},
         }],
@@ -820,9 +876,7 @@ def build_project() -> dict:
     assert all(any(p.get("player") == 2 and p.get("minimumPlayers") == 2 and
                        p["side"] == "first"
                    for p in node["placements"]) for node in encounters)
-    # Cedar Watch writes each arrival separately so every wave owns a real AI
-    # policy. Its 29 total placements remain well below the 48-unit console
-    # package budget validated by the native campaign test.
+    # Every reinforcement has a policy and the console working set is bounded.
     assert all(len(node["placements"]) <= 32 for node in encounters)
     assert all(
         any(moment.get("minimumPlayers") == 2 for moment in node["moments"])

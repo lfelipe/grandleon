@@ -1601,7 +1601,7 @@ func _export_campaign_from_center() -> void:
 	var exported := _export_campaign_package(export_project_id, export_campaign_id)
 	if not exported.get("ok", false):
 		var code := str(exported.get("code", "project_not_playable"))
-		if code not in ["native_compiler_unavailable", "campaign_selection_required", "player_two_ownership_missing", "unsupported_assets", "project_not_playable", "package_too_large", "storage_error"]:
+		if code not in ["native_compiler_unavailable", "campaign_selection_required", "solo_army_missing", "player_one_ownership_missing", "player_two_ownership_missing", "unsupported_assets", "project_not_playable", "package_too_large", "storage_error"]:
 			code = "project_not_playable"
 		_set_export_status(_t("creator.export.error." + code), true)
 		return

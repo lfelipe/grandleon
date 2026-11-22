@@ -7,6 +7,7 @@
 #include <grandleon/package_runtime/campaign.hpp>
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/package_runtime/manifest.hpp>
+#include <grandleon/package_runtime/progression.hpp>
 #include <grandleon/simulation/encounter.hpp>
 #include <grandleon/tactics/policy.hpp>
 #include <grandleon/view/landmark.hpp>
@@ -56,10 +57,12 @@ struct Stage final {
     std::size_t coop_moments;
 };
 
+constexpr std::uint32_t watch_rounds = 12U;
+
 constexpr std::array<Stage, 5> stages{{
     {"bell_orchard", 8, 6, 3, 4, 2},
     {"cedar_deepwood", 14, 9, 5, 7, 2},
-    {"cedar_watch", 16, 12, 14, 25, 2},
+    {"cedar_watch", 16, 12, 9, 18, 2},
     {"gate_village", 18, 12, 6, 9, 2},
     {"twin_gate", 20, 14, 4, 7, 3},
 }};
@@ -516,22 +519,23 @@ int main() {
     expect(source.campaigns.size() == 1U, "there is one focused campaign");
     expect(source.encounters.size() == stages.size() + 2U, "it has five main battles and two detours");
     expect(source.maps.size() == source.encounters.size(), "every battle has its own map");
-    expect(source.unit_types.size() == 13U, "the original cast adds only a reusable March Sergeant");
+    expect(source.unit_types.size() == 15U, "the cast includes the Orchard sergeant, village shields, and Ford witness");
     if (!source.campaigns.empty()) {
         const gc::Campaign& campaign = source.campaigns.front();
         expect(
             campaign.player_mode == gc::LocalPlayerMode::choice,
             "the campaign explicitly offers one or two local players"
         );
-        expect(campaign.roster.size() == 4U, "both armies have stable identities");
+        expect(campaign.roster.size() == 5U, "both armies have stable identities and the Ford has a recruit");
         expect(
             std::all_of(
                 campaign.roster.begin(), campaign.roster.end(),
                 [](const gc::CampaignMember& member) {
-                    return member.join_node_id == 0U;
+                    return member.join_node_id == (member.id == core::stable_content_id_v1("ford_witness")
+                        ? core::stable_content_id_v1("ford_rendezvous") : 0U);
                 }
             ),
-            "the four identities are founded once rather than duplicated by mode"
+            "four heroes are founded once, and the witness only joins the courier route"
         );
         std::set<std::uint64_t> members;
         for (const gc::CampaignMember& member : campaign.roster) {
@@ -563,8 +567,8 @@ int main() {
         }
     }
     expect(
-        styles[0] == 7 && styles[1] == 6,
-        "the original balanced cast adds one Medieval sword variant"
+        styles[0] == 7 && styles[1] == 8,
+        "the new shield and witness keep the eastern campaign style"
     );
 
     const auto content = [](const char* key) { return core::stable_content_id_v1(key); };
@@ -861,9 +865,10 @@ int main() {
     expect(
         objective_count(gc::ObjectiveKind::defeat_all_opponents) == 1 &&
         objective_count(gc::ObjectiveKind::survive_rounds) == 1 &&
-        objective_count(gc::ObjectiveKind::defeat_target) == 2 &&
-        objective_count(gc::ObjectiveKind::protect_target) == 1,
-        "the campaign introduces four objective shapes deliberately"
+        objective_count(gc::ObjectiveKind::defeat_target) == 3 &&
+        objective_count(gc::ObjectiveKind::protect_target) == 1 &&
+        objective_count(gc::ObjectiveKind::reach_tiles) == 1,
+        "the campaign uses targeted kills, a timed defense, and an escort"
     );
     const std::uint64_t hold_id = core::stable_content_id_v1("hold_watch");
     const std::uint64_t protect_id = core::stable_content_id_v1("protect_rowan");
@@ -878,8 +883,8 @@ int main() {
         }
     );
     expect(
-        hold != source.objectives.end() && hold->rounds == 20U,
-        "Cedar Watch is a substantial twenty-round defense"
+        hold != source.objectives.end() && hold->rounds == watch_rounds,
+        "Cedar Watch is a twelve-round relay defense"
     );
     expect(
         protect != source.objectives.end() &&
@@ -1092,7 +1097,7 @@ int main() {
                 );
             } else {
                 expect(
-                    played.round >= 6U,
+                    played.round >= 5U && played.combat_rounds >= 4U,
                     std::string(stage.key) + " " + mode +
                         " does not collapse into an immediate clear"
                 );
@@ -1113,7 +1118,7 @@ int main() {
             }
             if (index == 2U) {
                 expect(
-                    played.round == 20U,
+                    played.round == watch_rounds,
                     std::string(stage.key) + " " + mode +
                         " resolves at the authored defense limit"
                 );
@@ -1279,11 +1284,8 @@ int main() {
     }
     expect(opening_enemies == 2U, "Cedar Watch opens readably instead of as an enemy blob");
     expect(
-        first_arrival_rounds == std::set<std::uint32_t>{
-            3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U,
-            14U, 15U, 16U, 17U, 18U, 19U,
-        } &&
-            explicit_arrivals == 23U && recurring_waves == 0U &&
+        first_arrival_rounds == std::set<std::uint32_t>{2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U} &&
+            explicit_arrivals == 16U && recurring_waves == 0U &&
             every_enemy_has_behavior,
         "its explicit staggered arrivals span every front and each keeps an "
         "authored hold-or-advance order"
@@ -1306,10 +1308,9 @@ int main() {
     };
     expect(
         solo_watch_created && coop_watch_created &&
-            expanded_enemies(solo_watch_created.encounter.snapshot()) == 14U &&
-            expanded_enemies(coop_watch_created.encounter.snapshot()) == 25U,
-        "Cedar Watch keeps a lighter three-front solo defense and a "
-        "seven-group, four-front co-op defense"
+            expanded_enemies(solo_watch_created.encounter.snapshot()) == stages[2].solo_enemies &&
+            expanded_enemies(coop_watch_created.encounter.snapshot()) == stages[2].coop_enemies,
+        "Cedar Watch keeps a lighter three-front solo defense and a four-front co-op defense"
     );
 
     for (const Stage& stage : stages) {
@@ -1371,10 +1372,10 @@ int main() {
                           ? "war_host" : "concord")
                   << " round=" << passive.round
                   << " survivors=" << passive.first_survivors << '/'
-                  << passive.second_survivors << '\n';
+                  << passive.second_survivors << " allied_health=" << passive.first_health << '\n';
         expect(
             passive.outcome == sim::Outcome::second_side_won &&
-                passive.round < 20U,
+                passive.round < watch_rounds,
             std::string("Cedar Watch ") + std::to_string(players) +
                 "P cannot win by passively waiting through the defense"
         );
@@ -1384,6 +1385,14 @@ int main() {
         loaded.package,
         core::stable_content_id_v1("steel_and_cedar/twin_gate"), {2}
     );
+    const auto tomas_progression = pr::load_unit_progression(loaded.package, tomas_id);
+    expect(tomas_progression && tomas_progression.progression.healing_experience == 18U,
+           "Tomas earns XP for effective healing in the portable package");
+    const auto village = pr::load_encounter(loaded.package, content("steel_and_cedar/gate_village"), {2});
+    expect(village && village.definition.role_matchups.modifier(rowan_id, content("gate_shield")) == 2 &&
+           village.definition.role_matchups.modifier(ren_id, content("gate_shield")) == 2 &&
+           village.definition.role_matchups.modifier(rowan_id, content("red_retainer")) == 0,
+           "both companies can use the village matchup without changing the earlier battles");
     expect(
         finale && std::any_of(
             finale.definition.units.begin(), finale.definition.units.end(),
@@ -1452,26 +1461,51 @@ int main() {
     );
     expect(static_cast<bool>(campaign), "the campaign flow loads");
     if (campaign) {
+        const auto keep = std::find_if(campaign.definition.nodes.begin(), campaign.definition.nodes.end(),
+            [&content](const auto& node) { return node.id == content("twin_gate"); });
+        const auto has_offer = [&](const char* key, unsigned price, unsigned stock) {
+            return std::any_of(keep->shop_offers.begin(), keep->shop_offers.end(),
+                [&](const auto& offer) { return offer.content_id == content(key) && offer.price == price && offer.stock == stock; });
+        };
+        expect(keep != campaign.definition.nodes.end() && keep->shop_offers.size() == 2U &&
+               has_offer("field_tonic", 3U, 3U) && has_offer("gate_glaive", 8U, 1U),
+               "Vere's gold can buy limited stock just before the final battle");
         const auto graph = cr::build_campaign_graph(loaded.package.game_id,
             core::stable_content_id_v1("steel_and_cedar"), campaign.definition);
         expect(static_cast<bool>(graph), "the persistent graph loads both authored detours");
         if (graph) {
-            for (const auto& [battle, detour, rejoin, flag, kind, value] : std::array{
-                std::tuple{"bell_orchard", "orchard_storehouse", "orchard_camp",
-                    "found_orchard_dispatch", camp::WorldValueType::boolean, 1},
-                std::tuple{"cedar_deepwood", "courier_ford", "deepwood_camp",
-                    "courier_reply", camp::WorldValueType::integer, 1},
+            const auto ref = [&](core::ContentCategory category, const char* key) {
+                return camp::DefinitionRef{loaded.package.game_id, category, content(key)};
+            };
+            const auto node = [&](const char* key) {
+                return ref(core::ContentCategory::campaign_node, key);
+            };
+            const auto find_node = [&](camp::DefinitionRef id) -> const camp::CampaignGraphNode& {
+                return *std::find_if(graph.graph.nodes.begin(), graph.graph.nodes.end(),
+                    [id](const auto& entry) { return entry.node == id; });
+            };
+            camp::CampaignState evidence;
+            const auto& witness_check = find_node(node("epilogue_witness_check"));
+            const auto& ledger_check = find_node(node("epilogue_ledger_check"));
+            expect(camp::select_transition(witness_check, evidence).target == node("epilogue_ledger_check") &&
+                   camp::select_transition(ledger_check, evidence).target == node("campaign_complete"),
+                   "the main route can finish without either piece of evidence");
+            evidence.objectives.push_back({ref(core::ContentCategory::objective, "escort_witness"),
+                                          camp::ObjectiveOutcome::satisfied});
+            evidence.world.push_back({ref(core::ContentCategory::world_flag, "recovered_orchard_ledger"),
+                                      {camp::WorldValueType::boolean, 1}});
+            expect(camp::select_transition(witness_check, evidence).target == node("epilogue_witness") &&
+                   camp::select_transition(ledger_check, evidence).target == node("epilogue_ledger"),
+                   "successful escort and optional ledger each unlock independent ending scenes");
+            for (const auto& [battle, detour, entrance, rejoin, goal, flag, kind, value] : std::array{
+                std::tuple{"bell_orchard", "orchard_storehouse", "orchard_storehouse", "orchard_camp",
+                    "fell_seal_keeper", "found_orchard_dispatch", camp::WorldValueType::boolean, 1},
+                std::tuple{"cedar_deepwood", "courier_ford", "ford_rendezvous", "deepwood_camp",
+                    "escort_witness", "courier_reply", camp::WorldValueType::integer, 1},
             }) {
-                const auto ref = [&](core::ContentCategory category, const char* key) {
-                    return camp::DefinitionRef{loaded.package.game_id, category, core::stable_content_id_v1(key)};
-                };
                 const auto encounter = ref(core::ContentCategory::campaign_node, battle);
                 const auto room = ref(core::ContentCategory::campaign_node, detour);
                 const auto next = ref(core::ContentCategory::campaign_node, rejoin);
-                const auto find_node = [&](camp::DefinitionRef id) -> const camp::CampaignGraphNode& {
-                    return *std::find_if(graph.graph.nodes.begin(), graph.graph.nodes.end(),
-                        [id](const auto& node) { return node.node == id; });
-                };
                 camp::CampaignState state;
                 const auto objective = ref(core::ContentCategory::objective, "defeat_all");
                 const auto protected_hero = ref(core::ContentCategory::objective, "protect_rowan");
@@ -1479,13 +1513,18 @@ int main() {
                 expect(camp::select_transition(find_node(encounter), state).target == next,
                        std::string(battle) + " follows the main route without the detour trigger");
                 state.world.push_back({ref(core::ContentCategory::world_flag, flag), {kind, value}});
-                expect(camp::select_transition(find_node(encounter), state).target == room,
+                expect(camp::select_transition(find_node(encounter), state).target == ref(core::ContentCategory::campaign_node, entrance),
                        std::string(battle) + " takes the detour when its trigger is recorded");
                 if (kind == camp::WorldValueType::integer) {
                     state.world.front().value.value = 2;
                     expect(camp::select_transition(find_node(encounter), state).target == next,
                            "declining the courier's offer follows the main route");
                 }
+                if (std::string_view(entrance) != detour) {
+                    expect(camp::select_transition(find_node(ref(core::ContentCategory::campaign_node, entrance)), state).target == room,
+                           "the rendezvous advances into the escort battle");
+                }
+                state.objectives.push_back({ref(core::ContentCategory::objective, goal), camp::ObjectiveOutcome::satisfied});
                 state.objectives.push_back({protected_hero, camp::ObjectiveOutcome::satisfied});
                 std::sort(state.objectives.begin(), state.objectives.end(), [](const auto& a, const auto& b) {
                     return camp::definition_ref_less(a.objective, b.objective);
@@ -1501,10 +1540,30 @@ int main() {
                         expect(every_enemy_has_a_route_from(loaded_board, 1U) &&
                                (players == 1U || every_enemy_has_a_route_from(loaded_board, 2U)),
                                std::string(detour) + " gives each army a route to the opposition");
-                        const auto played = autoplay(loaded_board, false, {}, 0U, true);
-                        expect(played.outcome == sim::Outcome::first_side_won,
-                               std::string(detour) + " has a playable victory in " +
-                               std::to_string(players) + "P");
+                        if (std::string_view(detour) == "courier_ford") {
+                            const auto* witness = unit_from_source_key(loaded_board, content("ford_witness"));
+                            expect(witness != nullptr, "the Ford fields a controllable witness");
+                            if (witness == nullptr) continue;
+                            for (const sim::Position exit : std::array<sim::Position, 2>{{{6, 1}, {6, 5}}}) {
+                                auto played = sim::create_encounter(loaded_board.definition);
+                                expect(static_cast<bool>(played), "the Ford goal loads for the native simulation");
+                                if (!played) continue;
+                                const sim::Position approach{4, exit.y};
+                                expect(static_cast<bool>(played.encounter.apply({sim::CommandType::move, witness->id, approach})),
+                                       "the witness approaches either bridge from the west bank");
+                                expect(played.encounter.snapshot().outcome == sim::Outcome::ongoing,
+                                       "the approach does not count as escaping");
+                                std::size_t actions = 0;
+                                expect(wait_until_completed_round(played.encounter, 1U, actions), "the witness can begin another round");
+                                expect(static_cast<bool>(played.encounter.apply({sim::CommandType::move, witness->id, exit})) &&
+                                       played.encounter.snapshot().outcome == sim::Outcome::first_side_won,
+                                       "each signal post completes a real witness escort in both modes");
+                            }
+                        } else {
+                            const auto played = autoplay(loaded_board, false, {}, 0U, true);
+                            expect(played.outcome == sim::Outcome::first_side_won,
+                                   std::string(detour) + " has a playable victory in " + std::to_string(players) + "P");
+                        }
                     }
                 }
             }

@@ -135,14 +135,14 @@ func _run() -> void:
 
 	var hold := _record_by_id(map_editor.project.get("objectives", []), "hold_watch")
 	var protect := _record_by_id(map_editor.project.get("objectives", []), "protect_rowan")
-	_expect("Watch remains a twenty-round defense", int(hold.get("rounds", 0)), 20)
+	_expect("Watch is a twelve-round relay defense", int(hold.get("rounds", 0)), 12)
 	_expect("Watch still protects Rowan's placement", String(protect.get("targetPlacementId", "")), "rowan")
 	_expect("Watch uses survival and commander objectives together", encounter.get("objectiveIds", []), ["hold_watch", "protect_rowan"])
 
 	map_editor._open_forces()
 	await process_frame
 	_expect("real Watch force setup opens", map_editor.forces_layer.visible, true)
-	_expect("force setup lists both opening threats and every arrival", map_editor.force_candidates.size(), 25)
+	_expect("force setup lists both opening threats and every arrival", map_editor.force_candidates.size(), 18)
 	var waves: Array[Dictionary] = []
 	var solo_rounds: Array[int] = []
 	var coop_rounds: Array[int] = []
@@ -161,11 +161,11 @@ func _run() -> void:
 			solo_rounds.append(round_number)
 		_expect("%s is one explicit editable arrival" % placement.id, arrival_value.has("every"), false)
 		_expect("%s has one explicit editable count" % placement.id, arrival_value.has("times"), false)
-	_expect("Watch exposes all 23 timed arrivals", waves.size(), 23)
-	_expect("1P arrivals span the defense", _sorted_unique(solo_rounds), [3, 5, 6, 7, 9, 11, 12, 13, 15, 17, 18, 19])
-	_expect("2P adds its own staggered pressure", _sorted_unique(coop_rounds), [4, 8, 9, 10, 12, 13, 14, 16, 18, 19])
-	_verify_force_draft(map_editor, "watch_wave_west_3", 3, "pursue", 1)
-	_verify_force_draft(map_editor, "watch_coop_south_18", 18, "hold", 2)
+	_expect("Watch exposes all sixteen timed arrivals", waves.size(), 16)
+	_expect("1P arrivals span the defense", _sorted_unique(solo_rounds), [2, 4, 6, 8, 9, 10, 11])
+	_expect("2P adds its own staggered pressure", _sorted_unique(coop_rounds), [3, 5, 6, 7, 8, 10, 11])
+	_verify_force_draft(map_editor, "watch_wave_west_2", 2, "pursue", 1)
+	_verify_force_draft(map_editor, "watch_coop_south_11", 11, "hold", 2)
 	_expect("read-only preview and force audit preserve source", String(map_editor.source), campaign_source)
 	map_editor.queue_free()
 	await process_frame

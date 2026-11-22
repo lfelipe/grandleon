@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const TranslationPO = preload("res://scripts/creator/translation_po.gd")
 const LANGUAGE_PATTERN := "^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
 const FILTERS := ["all", "missing", "outdated"]
@@ -494,6 +495,9 @@ func _refresh_languages() -> void:
 func _refresh_preview_campaigns() -> void:
 	if preview_campaign_select == null:
 		return
+	var preferred := CreatorContext.campaign_id
+	if preview_campaign_select.selected >= 0:
+		preferred = str(preview_campaign_select.get_selected_metadata())
 	preview_campaign_select.clear()
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
@@ -506,19 +510,21 @@ func _refresh_preview_campaigns() -> void:
 		preview_campaign_select.set_item_metadata(
 			preview_campaign_select.item_count - 1, campaign_id
 		)
-	preview_campaign_select.disabled = preview_campaign_select.item_count == 0
-	if preview_campaign_select.item_count > 0:
-		preview_campaign_select.select(0)
+		if campaign_id == preferred:
+			preview_campaign_select.select(preview_campaign_select.item_count - 1)
+	preview_campaign_select.disabled = preview_campaign_select.item_count <= 1
 	_refresh_preview_players()
 
 
 func _select_preview_campaign(_index: int) -> void:
+	CreatorContext.choose_campaign(str(_selected_preview_campaign().get("id", "")))
 	_refresh_preview_players()
 
 
 func _refresh_preview_players() -> void:
 	if preview_player_select == null:
 		return
+	var previous := int(preview_player_select.get_selected_metadata()) if preview_player_select.selected >= 0 else CreatorContext.map_preview_players
 	preview_player_select.clear()
 	var campaign := _selected_preview_campaign()
 	var mode := str(campaign.get("playerMode", "one"))
@@ -532,6 +538,8 @@ func _refresh_preview_players() -> void:
 	for count: int in players:
 		preview_player_select.add_item(_t("translations.preview.player_count", {"count": count}))
 		preview_player_select.set_item_metadata(preview_player_select.item_count - 1, count)
+		if count == previous:
+			preview_player_select.select(preview_player_select.item_count - 1)
 	preview_player_select.disabled = preview_player_select.item_count <= 1
 
 
@@ -922,6 +930,9 @@ func _language_preview_request() -> Dictionary:
 	var players := 1
 	if preview_player_select != null and preview_player_select.selected >= 0:
 		players = int(preview_player_select.get_item_metadata(preview_player_select.selected))
+	var guidance := CampaignReadiness.guidance(campaign, players, _t)
+	if not guidance.is_empty():
+		return {"ok": false, "error": "army", "detail": guidance}
 	return {
 		"ok": true,
 		"package": compiled.get("package", PackedByteArray()),
@@ -937,6 +948,9 @@ func _preview_selected_language() -> void:
 		var error := str(request.get("error", "compile"))
 		if error == "pending_translation":
 			return # Keep the actionable save error and the unsaved text visible.
+		if error == "army":
+			_set_status(str(request.detail), true)
+			return
 		_set_status(_t("translations.preview.error.%s" % error), true)
 		return
 	LaunchContext.stage_package(

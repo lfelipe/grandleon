@@ -2048,12 +2048,14 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     result.kind = ObjectiveKind::protect_target;
                 } else if (*kind == "surviveRounds") {
                     result.kind = ObjectiveKind::survive_rounds;
+                } else if (*kind == "reachTiles") {
+                    result.kind = ObjectiveKind::reach_tiles;
                 } else {
                     mapper.error(
                         SourceDiagnosticCode::invalid_value,
                         path + ".kind",
                         "expected 'defeatAllOpponents', 'defeatTarget', "
-                        "'protectTarget', or 'surviveRounds'"
+                        "'protectTarget', 'surviveRounds', or 'reachTiles'"
                     );
                 }
                 const auto side = mapper.string(value, "side", path, false);
@@ -2069,14 +2071,15 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                 }
                 const bool needs_target =
                     result.kind == ObjectiveKind::defeat_target ||
-                    result.kind == ObjectiveKind::protect_target;
+                    result.kind == ObjectiveKind::protect_target ||
+                    result.kind == ObjectiveKind::reach_tiles;
                 const auto target =
                     mapper.string(value, "targetPlacementId", path, false);
                 if (needs_target && !target) {
                     mapper.error(
                         SourceDiagnosticCode::missing_value,
                         path + ".targetPlacementId",
-                        "defeatTarget and protectTarget need a target placement"
+                        "this objective needs a target placement"
                     );
                 }
                 // Placements are not a top-level registry, so this is hashed
@@ -2109,6 +2112,22 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                 }
                 if (counts && rounds) {
                     result.rounds = static_cast<std::uint16_t>(*rounds);
+                }
+                const Array* exits = mapper.array(value, "exitTiles", path, false);
+                const bool reaches = result.kind == ObjectiveKind::reach_tiles;
+                if ((reaches && (exits == nullptr || exits->empty() || exits->size() > 16U)) ||
+                    (!reaches && exits != nullptr)) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, path + ".exitTiles",
+                        "reachTiles needs between one and sixteen exits; other goals omit them");
+                } else if (exits != nullptr) {
+                    for (std::size_t index = 0; index < exits->size(); ++index) {
+                        const auto cell_path = path + ".exitTiles[" + std::to_string(index) + "]";
+                        const Object* cell = mapper.object((*exits)[index], cell_path);
+                        if (cell == nullptr) continue;
+                        const auto x = mapper.integer(*cell, "x", cell_path, 0, 4095);
+                        const auto y = mapper.integer(*cell, "y", cell_path, 0, 4095);
+                        if (x && y) result.exit_tiles.push_back({static_cast<std::uint16_t>(*x), static_cast<std::uint16_t>(*y)});
+                    }
                 }
                 return result;
             }

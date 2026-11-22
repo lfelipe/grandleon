@@ -663,6 +663,7 @@ const char* objective_name(sim::ObjectiveKind kind) noexcept {
         case sim::ObjectiveKind::defeat_target: return "DEFEAT TARGET";
         case sim::ObjectiveKind::protect_target: return "PROTECT TARGET";
         case sim::ObjectiveKind::survive_rounds: return "SURVIVE ROUNDS";
+        case sim::ObjectiveKind::reach_tiles: return "REACH SAFETY";
     }
     return "OBJECTIVE";
 }

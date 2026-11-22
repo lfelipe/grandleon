@@ -36,6 +36,7 @@ var objective_button: Button
 var next_battle_button: Button
 var shop_button: Button
 var story_button: Button
+var projects_button: Button
 var story_layer: Control
 var story_choices_column: VBoxContainer
 var story_choice_buttons: Array[Button] = []
@@ -48,6 +49,10 @@ func _ready() -> void:
 	_fit_mobile_canvas()
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	_load_project()
+	var first_control: Control = projects_button
+	if not campaign.is_empty():
+		first_control = campaign_select if not campaign_select.disabled else (battle_select if not battle_select.disabled else edit_heroes_button)
+	first_control.call_deferred("grab_focus")
 
 func _load_project() -> void:
 	var loaded: Dictionary = library.load_source(CreatorContext.project_id)
@@ -101,22 +106,9 @@ func _refresh_facts() -> void:
 	if not later_heroes.is_empty(): hero_summary.text += "\n" + "\n".join(later_heroes)
 	var map := _record(project.get("maps", []), str(encounter.get("mapId", "")))
 	map_summary.text = _t("first_battle.map_summary", {"name": str(map.get("name", "")), "width": int(map.get("width", 0)), "height": int(map.get("height", 0))})
-	var solo_allies := 0
-	var solo_enemies := 0
-	var coop_allies := 0
-	var coop_enemies := 0
-	var player_two := false
-	for value: Variant in encounter.get("placements", []):
-		if not value is Dictionary: continue
-		var ally := str(value.get("side", "second")) == "first"
-		if ally:
-			coop_allies += 1
-			player_two = player_two or int(value.get("player", 1)) == 2
-			if int(value.get("minimumPlayers", 1)) <= 1: solo_allies += 1
-		else:
-			coop_enemies += 1
-			if int(value.get("minimumPlayers", 1)) <= 1: solo_enemies += 1
-	sides_summary.text = _t("first_battle.sides_summary", {"solo_allies": solo_allies, "solo_enemies": solo_enemies, "coop_allies": coop_allies, "coop_enemies": coop_enemies})
+	var solo := CampaignReadiness.opening_sides(encounter, 1)
+	var coop := CampaignReadiness.opening_sides(encounter, 2)
+	sides_summary.text = _t("first_battle.sides_summary", {"solo_allies": solo.player_one, "solo_enemies": solo.opponents, "coop_allies": coop.player_one + coop.player_two, "coop_enemies": coop.opponents})
 	var objectives: Array[String] = []
 	for identity: Variant in encounter.get("objectiveIds", []):
 		var objective := _record(project.get("objectives", []), str(identity))
@@ -124,22 +116,23 @@ func _refresh_facts() -> void:
 	objective_summary.text = "\n\n".join(objectives) if not objectives.is_empty() else _t("first_battle.no_objective")
 	if objectives.size() > 1: objective_summary.text += "\n" + _t("goals.independent")
 	var mode := str(campaign.get("playerMode", "one"))
-	solo_button.disabled = encounter.is_empty() or mode == "two"
-	coop_button.disabled = encounter.is_empty() or mode == "one" or not player_two
+	solo_button.disabled = not CampaignReadiness.allows_mode(mode, 1) or solo.player_one == 0
+	coop_button.disabled = not CampaignReadiness.allows_mode(mode, 2) or coop.player_one == 0 or coop.player_two == 0
 	solo_button.tooltip_text = _t("campaign.test.solo_unavailable_tooltip" if mode == "two" else "campaign.test.solo_tooltip")
 	coop_button.tooltip_text = _t("campaign.test.coop_unavailable_tooltip" if coop_button.disabled else "campaign.test.coop_tooltip")
 	test_summary.text = _t("first_battle.test_help")
-	assign_player_two_button.visible = not encounter.is_empty() and mode != "one" and not player_two
+	assign_player_two_button.visible = not encounter.is_empty() and mode != "one" and coop.player_two == 0
 	if assign_player_two_button.visible:
 		test_summary.text += "\n" + _t("first_battle.needs_player_two")
-	var campaign_gaps := CampaignReadiness.two_player_ownership_gaps(campaign)
-	campaign_solo_button.disabled = campaign.is_empty() or mode == "two"
-	campaign_coop_button.disabled = campaign.is_empty() or mode == "one" or not campaign_gaps.is_empty()
+	var solo_guidance := CampaignReadiness.guidance(campaign, 1, _t)
+	var coop_guidance := CampaignReadiness.guidance(campaign, 2, _t)
+	campaign_solo_button.disabled = campaign.is_empty() or mode == "two" or not solo_guidance.is_empty()
+	campaign_coop_button.disabled = campaign.is_empty() or mode == "one" or not coop_guidance.is_empty()
 	campaign_solo_button.tooltip_text = _t("campaign.test.solo_unavailable_tooltip" if mode == "two" else "campaign.test.whole_one_tooltip")
 	campaign_coop_button.tooltip_text = _t("campaign.test.coop_unavailable_tooltip" if campaign_coop_button.disabled else "campaign.test.whole_two_tooltip")
 	campaign_test_summary.text = _t("first_battle.adventure_help")
-	if mode != "one" and not campaign_gaps.is_empty():
-		campaign_test_summary.text += "\n" + _t("campaign.players.assign_two", {"battles": ", ".join(campaign_gaps)})
+	if mode != "two" and not solo_guidance.is_empty(): campaign_test_summary.text += "\n" + solo_guidance
+	if mode != "one" and not coop_guidance.is_empty(): campaign_test_summary.text += "\n" + coop_guidance
 	for button: Button in [map_button, sides_button, objective_button, next_battle_button, story_button, shop_button]:
 		button.disabled = encounter.is_empty()
 	create_hero_button.disabled = campaign.is_empty()
@@ -350,7 +343,7 @@ func _build_interface() -> void:
 	_button(tools_row, "first_battle.outline", _open_outline)
 	_button(tools_row, "first_battle.translations", _open_translations)
 	_button(tools_row, "first_battle.export", _open_export)
-	_button(tools_row, "first_battle.projects", _open_projects)
+	projects_button = _button(tools_row, "first_battle.projects", _open_projects)
 	status_label = _label("", 18)
 	column.add_child(status_label)
 	story_layer = Control.new()

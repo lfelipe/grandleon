@@ -2,6 +2,7 @@
 # Start from the actual New Campaign action and follow the guided editor path.
 extends SceneTree
 const Layout = preload("res://scripts/creator/mobile_creator_layout.gd")
+const Readiness = preload("res://scripts/creator/campaign_readiness.gd")
 var checks := 0
 var failures := 0
 func _init() -> void: call_deferred("run")
@@ -35,6 +36,7 @@ func run() -> void:
 	var project_id: String = context.project_id
 	var library = current_scene.library
 	var original: Dictionary = library.load_source(project_id)
+	check(current_scene.edit_heroes_button.has_focus(), "Battle Guide starts with a usable controller focus")
 	check(current_scene.hero_summary.text.contains("Aren") and current_scene.hero_summary.text.contains("Mira"), "guide shows existing authored heroes")
 	check(current_scene.sides_summary.text.contains("2 allies / 2 enemies") and current_scene.sides_summary.text.contains("2 allies / 3 enemies"), "guide describes real solo and co-op forces")
 	current_scene.create_hero_button.pressed.emit()
@@ -134,6 +136,13 @@ func run() -> void:
 						await settle()
 						await RenderingServer.frame_post_draw
 						root.get_texture().get_image().save_png(argument.trim_prefix("--screenshot="))
+	current_scene.shop_button.pressed.emit()
+	await settle()
+	check(current_scene.scene_file_path == "res://shop_editor.tscn" and current_scene.enabled.has_focus(), "Shop opens with enabled controller focus")
+	if current_scene.scene_file_path == "res://shop_editor.tscn":
+		current_scene.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		await settle()
+	check(current_scene.scene_file_path == "res://first_battle.tscn", "Android Back from Shop returns to the guide")
 	current_scene._open_translations()
 	await settle()
 	check(current_scene.scene_file_path == "res://translations_editor.tscn", "translations remain directly accessible")
@@ -171,6 +180,20 @@ func check_campaign_launch_choices(project_id: String, library) -> void:
 			current_scene._play_campaign(2 if mode == "one" else 1)
 			await settle()
 			check(current_scene.scene_file_path == "res://first_battle.tscn", "unsupported player count cannot start a preview")
+	var no_solo: Dictionary = copy.duplicate(true)
+	for placement: Dictionary in no_solo.campaigns[1].flow.nodes[1].placements:
+		if placement.side == "first":
+			placement.player = 2
+			placement.minimumPlayers = 2
+	check(Readiness.playable_export(no_solo, "another_adventure").code == "solo_army_missing", "portable export catches an empty solo army")
+	check(library.save_source(project_id, JSON.stringify(integer_numbers(no_solo))).ok, "incomplete draft remains editable")
+	current_scene._load_project()
+	current_scene.battle_select.select(0)
+	current_scene._select_battle(0)
+	check(current_scene.solo_button.disabled and current_scene.coop_button.disabled and current_scene.campaign_solo_button.disabled and current_scene.campaign_coop_button.disabled, "a battle with no solo army or co-op Player 1 blocks both tests")
+	check(current_scene.campaign_test_summary.text.contains("Player 1"), "guide names the missing co-op owner")
+	no_solo.campaigns[1].playerMode = "two"
+	check(Readiness.playable_export(no_solo, "another_adventure").code == "player_one_ownership_missing", "fixed 2p export catches an absent Player 1")
 	# The selected opening battle has Player 2; a different battle does not.
 	# A whole-adventure test must check every battle instead of the selected row.
 	var later: Dictionary = copy.campaigns[1].flow.nodes.filter(func(value): return value.id == "chapter_1_battle")[0]

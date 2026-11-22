@@ -1171,25 +1171,9 @@ func _campaign_node(node_id: String) -> Dictionary:
 	return {}
 
 
-func _encounter_has_player_two(node: Dictionary) -> bool:
-	for placement_value: Variant in node.get("placements", []):
-		if not placement_value is Dictionary:
-			continue
-		var placement: Dictionary = placement_value
-		if (
-			str(placement.get("side", "first")) == "first"
-			and int(placement.get("player", 1)) == 2
-			and int(placement.get("minimumPlayers", 1)) <= 2
-		):
-			return true
-	return false
-
-
 func _battle_player_count_allowed(node: Dictionary, players: int) -> bool:
 	var mode := str(campaign.get("playerMode", "one"))
-	if players == 1:
-		return mode != "two"
-	return mode != "one" and _encounter_has_player_two(node)
+	return CampaignReadiness.allows_mode(mode, players) and CampaignReadiness.can_test_battle(node, players)
 
 
 func _refresh_battle_test_button(
@@ -1345,13 +1329,10 @@ func _play_campaign(players: int) -> void:
 	if (mode == "one" and players != 1) or (mode == "two" and players != 2):
 		_set_status(_t("campaign.error.campaign_player_count"), true)
 		return
-	if players == 2:
-		var gaps := _two_player_ownership_gaps()
-		if not gaps.is_empty():
-			_set_status(_t("campaign.error.assign_player_two", {
-				"battles": ", ".join(gaps).to_upper()
-			}), true)
-			return
+	var guidance := CampaignReadiness.guidance(campaign, players, _t)
+	if not guidance.is_empty():
+		_set_status(guidance, true)
+		return
 	if dirty and not _save():
 		return
 	var loaded: Dictionary = library.load_source(project_id)
@@ -1427,33 +1408,36 @@ func _refresh_player_mode() -> void:
 		return
 	var mode := str(campaign.get("playerMode", "one"))
 	_select_metadata(player_mode_select, mode)
-	var gaps := _two_player_ownership_gaps()
+	var solo_guidance := CampaignReadiness.guidance(campaign, 1, _t)
+	var coop_guidance := CampaignReadiness.guidance(campaign, 2, _t)
 	match mode:
 		"two":
 			player_mode_help.text = _t("campaign.players.two_help", {
-				"guidance": _two_player_guidance(gaps)
+				"guidance": _two_player_guidance(coop_guidance)
 			})
 		"choice":
 			player_mode_help.text = _t("campaign.players.choice_help", {
-				"guidance": _two_player_guidance(gaps)
+				"guidance": _two_player_guidance(coop_guidance)
 			})
 		_:
 			player_mode_help.text = _t("campaign.players.one_help")
+	if mode != "two" and not solo_guidance.is_empty():
+		player_mode_help.text += "\n" + solo_guidance
 	if test_one_button != null:
-		test_one_button.disabled = mode == "two"
+		test_one_button.disabled = mode == "two" or not solo_guidance.is_empty()
 	if test_two_button != null:
-		test_two_button.disabled = mode == "one" or not gaps.is_empty()
+		test_two_button.disabled = mode == "one" or not coop_guidance.is_empty()
 	_refresh_battle_test_buttons()
 
 
-func _two_player_guidance(gaps: Array[String]) -> String:
-	if gaps.is_empty():
+func _two_player_guidance(ownership_guidance: String) -> String:
+	if ownership_guidance.is_empty():
 		var guidance := _t("campaign.players.coop_ready")
 		var sameness := _two_player_variant_gaps()
 		if not sameness.is_empty():
 			guidance += _t("campaign.players.coop_distinct", {"battles": ", ".join(sameness)})
 		return guidance
-	return _t("campaign.players.assign_two", {"battles": ", ".join(gaps)})
+	return ownership_guidance
 
 
 func _two_player_variant_gaps() -> Array[String]:
@@ -1479,10 +1463,6 @@ func _two_player_variant_gaps() -> Array[String]:
 		if not distinct:
 			gaps.append(str(node_value.get("name", node_value.get("id", _t("campaign.fallback.unnamed_battle")))))
 	return gaps
-
-
-func _two_player_ownership_gaps() -> Array[String]:
-	return CampaignReadiness.two_player_ownership_gaps(campaign)
 
 
 func _player_mode_label(mode: String) -> String:

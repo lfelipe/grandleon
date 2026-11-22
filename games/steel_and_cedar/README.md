@@ -1,8 +1,8 @@
 # Steel and Cedar
 
-Steel and Cedar is Grandleon's built-in demonstration campaign. Its maps,
-scenery and pacing are being reworked for 0.6; the current layouts remain
-playtest material.
+Steel and Cedar is Grandleon's built-in campaign. It follows two armies on
+the road from an orchard to a fortified keep, with five main battles and two
+optional detours.
 
 A false treaty signal sends Commander Rowan Vale to stop the March and Cedar
 from stumbling into war. The one-player campaign is Rowan's complete story,
@@ -16,11 +16,11 @@ front and when to rendezvous.
 
 | Battle | One player | Two players |
 |---|---|---|
-| **The Bell Orchard** (8×6) | A short Rowan-and-Tomas opening that teaches moving, attacking, counter-attacking, terrain, and ending the turn. | Rowan and Tomas take the upper orchard road while Akari and Ren answer the signal on the lower road, with another enemy covering the gap. |
+| **The Bell Orchard** (8×6) | Learn to move, fight and heal. The March Sergeant drops a sword that Tomas can use for a stronger adjacent attack, while his bell reaches two tiles. | Rowan and Tomas take the upper orchard road while Akari and Ren answer the signal on the lower road, with another enemy covering the gap. |
 | **Cedar Deepwood** (14×9) | Rowan begins farther along the old track so the forest does not become a long empty walk. Ambushes guard clearings, rocks, and narrow paths. | The March starts on the northern trail and Cedar on the southern trail. Each army must win its route before meeting at the watch road. |
-| **Cedar Watch** (16×12) | Survive 20 rounds and keep Commander Rowan standing. Only two enemies begin on the board; explicit arrivals pressure the west, east, and north without asking two units to cover every edge. | Rowan holds the western command court while Akari owns the eastern steps. Additional eastern, western, and southern arrivals use all four approaches, with room to warn and reinforce one another. |
-| **Gate Village** (18×12) | Rowan pushes from a closer start through the gate, alleys, and village square to defeat Castellan Vere without losing the commander. | The March takes the north gate while Cedar takes the south lane. The companies fight separate street battles before meeting in the square and closing Vere's escape. |
-| **Twin Gate Keep** (20×14) | Rowan's outer approach and Tomas's stronger field healing are tested before the company opens the keep and fights Lord Masatora inside its throne room. | Akari takes the lower court while Rowan takes the high approach. Both companies start beyond the empty outer apron; a second guard line and two reserves pressure their separate routes before they converge at the keep doors. |
+| **Cedar Watch** (16×12) | Keep Rowan standing for 12 rounds as waves come from the west, east and north. | Rowan holds the western court while Akari takes the eastern steps. Cedar's presence adds a southern front and more pressure on both roads. |
+| **Gate Village** (18×12) | Find your way through the alleys and market to defeat Castellan Vere. Rowan has an advantage against Gate Shields, visible in the attack forecast. | The March takes the north gate and Cedar takes the south lane. Ren can break the south Gate Shield while Rowan takes the one by the market square. |
+| **Twin Gate Keep** (20×14) | Spend your gold on limited supplies before opening the keep and facing Lord Masatora. His Gatefall attack catches units next to its target. | Akari takes the lower court and Rowan takes the high approach. The companies face separate guards and reserves before converging at the keep doors. |
 
 The main battles after the tutorial are larger than one console view. Enemies are
 placed as route guards, flank threats, ranged pressure, command posts, and wave
@@ -31,11 +31,13 @@ without creating a second copy of the character.
 ## Optional battles
 
 - **Orchard Storehouse** opens if you stop on the glint beside the orchard
-  bell. Follow the dispatch it reveals to a walled storehouse.
+  bell. Look for the ledger in the walled yard before defeating the seal keeper.
 - **Courier Ford** opens if you talk to the courier in Cedar Deepwood and ask
-  him to show you the way. The two bridges give each army its own approach in 2P.
+  him to show you the way. Get the witness to a signal post across either
+  bridge. In 2p, Cedar can draw the archers away from the crossing.
 
-Both detours rejoin the main story. The end screen shows the battles you played,
+Both detours rejoin the main story. The ledger and the witness each add a
+scene to the ending. The end screen shows the battles you played,
 the share of enemies defeated, allied falls, hidden finds, and conversations.
 
 A separate [castle study](prototypes/README.md) explores a 32×24 layout for
@@ -67,8 +69,8 @@ room without moving the board or units; it stays open once explored.
 All seven battles support 1P and 2P. Automated checks cover legal routes,
 reinforcements, and both companies contributing to the main campaign.
 
-This demo update adds stages and changes the campaign flow. Start a new
-playthrough to use the new routes and collect statistics from the first battle.
+Campaign revision `0.6.0` changes the battles and story routes. Start a new
+playthrough to use them and collect statistics from the first battle.
 
 Maintainers can regenerate the source and its overhead plans with:
 

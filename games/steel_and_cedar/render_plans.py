@@ -13,7 +13,7 @@ COLOURS = {'forest':'#63835b', 'farmland':'#c1ab73', 'road':'#d8b78a',
 NOTES = {
     'bell_orchard': ('Orchard rows and bell court', ['A compact first battle.', 'Upper and lower approaches.', 'Sixteen orchard trees.', 'Bell spans two walkable cells.']),
     'cedar_deepwood': ('Woodland, groves and brook', ['Two irregular clearings.', 'Old trees mark the bends.', 'A wooded far bank.', 'Three short crossings.']),
-    'cedar_watch': ('A ruined command court', ['One low-walled court.', 'Four approach roads.', 'Six signal beacons.', 'Survive twenty rounds.']),
+    'cedar_watch': ('A ruined command court', ['One low-walled court.', 'Four approach roads.', 'Six signal beacons.', 'Hold the relay for twelve rounds.']),
     'gate_village': ('A working market village', ['Staggered homes and workshops.', 'Market well and cottage garden.', 'Cart in the loading yard.', 'Tower joins the eastern wall.']),
     'twin_gate': ('A fortified seat above town', ['Connected tower and curtain wall.', 'Clear high and low approaches.', 'Loading bay off the main ward.', 'Enter the keep to reveal its room.']),
     'orchard_storehouse': ('A walled orchard yard', ['A glint opens this detour.', 'The March takes the front entrance.', 'Cedar circles the garden wall in 2P.']),
