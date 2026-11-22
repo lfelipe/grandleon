@@ -37,6 +37,8 @@ from, or built against another game's content can be accepted here.
 reproducible console toolchains, and the specification workflow.
 [docs/SETUP.md](docs/SETUP.md) takes a bare machine to a green gate.
 
+For an editor usability session, follow one author as they make [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md).
+
 ## Changing the source schema
 
 Any change to `schemas/source/v1/` bumps `schemaVersion` and registers a

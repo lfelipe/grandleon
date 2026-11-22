@@ -1,14 +1,10 @@
-# Setting up
+# Build and run Grandleon from source
 
-## Making or playing a game
+For a published build, follow the [player’s guide](PLAYING.md). Campaign authors can start
+with [their first battle](CREATING_A_GAME.md). This guide covers building the 0.6
+development version and setting up optional console builders.
 
-Get Grandleon from [Downloads](https://github.com/lfelipe/grandleon/releases).
-The Linux and Windows bundles include the player and creator. Extract the
-archive and run `launch-pc.sh` on Linux or `launch-pc.cmd` on Windows. The
-Android preview includes both tools too. Choose **Create / Edit Games** and
-follow [Creating a game](CREATING_A_GAME.md).
-
-To build that application from a checkout:
+## Linux desktop bundle
 
 ```sh
 platform/godot/scripts/build-steamos.sh --output out/grandleon-pc
@@ -254,7 +250,7 @@ For build conventions and contribution checks, continue with
 [Coding](../CODING.md).
 
 
-### Checking LAN co-op
+## Checking LAN co-op
 
 Use matching 0.6 development builds on the same network. Host a campaign on
 one device and select it from **Join a LAN game** on the other. The host stores
@@ -270,7 +266,7 @@ platform/godot/scripts/smoke-lan.sh build-godot
 ```
 
 
-### Checking touch layouts
+## Checking touch layouts
 
 Run the local input, phone/tablet layout and touch-player checks with:
 
@@ -284,7 +280,7 @@ creates equipment, story scenes and roles with accented names and compiles the
 results. Desktop layout checks complement Android emulator and physical-device
 testing.
 
-### Checking interrupted local games
+## Checking interrupted local games
 
 The Godot player keeps automatic recovery for local solo and same-device
 co-op separately. Manual save slots remain between-battle checkpoints.

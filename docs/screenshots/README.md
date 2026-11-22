@@ -1,74 +1,60 @@
-# Documentation screenshots
+# Capturing Grandleon for the guides
 
-Every image in this directory comes from a runnable project build or a
-committed source asset. Rebuild the relevant capture after a visual change so
-the documentation continues to show what people will actually use.
+The public guides use the images and recordings in `showcase/`. The game and
+editor supply the art, board state and UI. Keep filenames stable when replacing
+a capture so links in the guides and release discussions keep working.
 
-## Godot application
+## Godot gameplay, terrain and editor
 
-`godot/` contains the gameplay animation and Voxel + Sprites image used by the
-main README. Rebuild both with:
-
-```sh
-platform/godot/scripts/capture-readme-media.sh
-```
-
-The script builds the Godot project, runs the real Emberbound package with
-isolated user data, captures the supported presentation, records the guided
-demo through its close-combat turns, and creates the compact attack-heavy
-`gameplay.gif` used on GitHub. Internal renderer captures remain available
-through `capture-graphics-prototypes.sh`.
-
-The standalone combat-cinematic review clip is recorded from the same
-production controller, without capturing the desktop or Godot boot screen:
+From the repository root on Linux, run:
 
 ```sh
-platform/godot/scripts/record-combat-cinematic.sh \
-  build-godot out/godot-combat-cinematic.mp4
+platform/godot/scripts/capture-readme-media.sh build-godot docs/screenshots/showcase
 ```
 
-`native-guide/` belongs to [Creating a game](../CREATING_A_GAME.md). Its six
-short GIFs are built from real creator interactions under fresh per-capture
-user data:
+The script builds the native player, imports the staged Godot project, compiles
+the current Steel and Cedar source and records with isolated user data. It uses
+Xvfb, jq and FFmpeg with H.264, AAC and animated WebP support.
 
-```sh
-platform/godot/scripts/capture-creator-guide.sh
-```
+| Files | What was captured |
+| --- | --- |
+| `bell-orchard.mp4`, `bell-orchard.webp` | Rowan crosses the bell court, hits the swordsman for six, takes one on the counter and returns to the tactical board. The normal player resolves the move, forecast and attack. Godot's Movie Maker records at 30 frames per game second with game audio. The animated WebP is a silent 10 fps preview. |
+| `bell-coop.webp` | The same Bell Orchard in two-player mode. The player selects Rowan to show his reach and both companies’ starting positions. |
+| `cedar-deepwood.webp` | The built-in Deepwood encounter rendered at the three river crossings. The capture centers the camera on the bridges. |
+| `keep-exterior.webp`, `keep-interior.webp` | The Twin Gate reveal test loads the built-in encounter and positions Rowan on either side of the doorway. Both frames use the same camera and the game's roof visibility code. |
+| `battle-guide.webp`, `workshop.webp` | A new campaign, Orchard Workshop, with trees, a bell and masonry placed through the map editor's stamp tools. |
 
-Pass `--player-shell path/to/pc-bundle` after building the PC bundle to show an
-enabled Linux target in the final Export Center frame.
+The older six-part editor guide under `native-guide/` consists of UI stills
+assembled into GIFs. Regenerate those with
+`platform/godot/scripts/capture-creator-guide.sh`. The character previews are rebuilt from the Godot
+sheets by `platform/godot/scripts/generate-art-roster.sh`. The historical Android screenshots and the newer phone battle capture have per-device metadata in [their capture record](android/captures.json).
 
-## Artwork roster
+## Gate Village on three players
 
-`art-roster/` belongs to [Artwork](../ARTWORK.md). Its animated previews and
-the root README's compact theme-and-role sampler are rebuilt directly from the
-committed Godot character sheets:
+The `gate-village-*.mp4` recordings show the one-player opening sweep of the
+18×12 Gate Village map. For the Godot clip, the script compiles a temporary
+copy of Steel and Cedar with Gate Village as its entry stage. The production
+camera plays the complete opening, and the capture checks the encounter state
+before and after the sweep. The console emulators ran independently. The
+PlayStation footage samples the stage-overview probe; all three presentation
+clips are silent. To record another pass, start a one-player Gate Village
+stage build and allow the whole camera sweep to finish.
 
-```sh
-platform/godot/scripts/generate-art-roster.sh
-```
+- **Nintendo 64.** The [ares runner](../../platform/nintendo64/ares/run-ares.sh) records emulator video using its checkpoint or controller film options. The capture log identifies Gate Village and the completed overview.
+- **PlayStation.** On a Gate Village stage build, run `PSN00BSDK_ROOT=/path/to/sdk platform/playstation/mipsync/tests/run-stage-overview-probe.sh BUILD_DIR NEW_OUTPUT_DIR`. The `full` sequence contains the unskipped view. The log records the map dimensions, one player and matching encounter hashes before and after the sweep.
 
-## Console and terminal captures
+The 0.6 preview footage selected on 21 November 2026 came from the following
+camera-review recordings. These are the input movie SHA-256 digests, before
+trimming the N64 menu lead-in and encoding for the guides.
 
-The README currently shows independent Bell Orchard clips from the Pyrite
-and Mipsync players. The Nintendo 64 clip uses the solo formation; PlayStation
-uses co-op. They are real emulator output, but do not form a synchronized
-comparison. The older renderer comparison has been removed.
+| Input | SHA-256 |
+| --- | --- |
+| Nintendo 64 Gate Village | `9e779d3fb7b07c1c646e9b7952fcf0b92c2ac0b4ba1a8a0b5916c572fb0b6c7f` |
+| PlayStation Gate Village | `e57707055eb5318da3b70f8bd6ba2948f4ebdca1593cb37eab28d608532d3405` |
 
-For a future matched capture, use the scene and timing contract in
-[renderer_comparison](../../tools/renderer_comparison/README.md), record all
-three current players, then compose them with its helper. Do not retime
-unrelated campaign footage to imply a shared scene.
-
-| File | Source |
-|---|---|
-| `godot/gameplay.gif` | close combat from a recorded run of the Godot guided demo |
-| `godot/voxel-sprites.png` | the supported Godot presentation |
-| `native-guide/*.gif` | the visual creator walkthrough, captured under Xvfb |
-| `art-roster/*.gif` | the committed 4×2 character sheets |
-| `art-roster/readme-art-sampler.png` | a compact sample of the seven themes and eight roles |
-| `nintendo64-console-renderer.gif` | Bell Orchard solo movement and close combat in the current Pyrite/Tiny3D player, captured under ares |
-| `playstation-console-renderer.gif` | Bell Orchard co-op movement, attack and counterattack in the current Mipsync player, captured under PCSX-Redux |
-
-See [CODING.md](../../CODING.md) for the reproducible toolchains needed by the
-console captures.
+The older [Godot](godot/gameplay.gif), [Nintendo 64](nintendo64-console-renderer.gif)
+and [PlayStation](playstation-console-renderer.gif) clips preserve a matched
+solo Bell Orchard exchange from 10 November 2026. Its [scene record](../../tools/renderer_comparison/bell-orchard.json)
+lists the five units, coordinates and combat outcome. It remains available for
+historical comparisons. The isolated cinematic in `scene.json` uses a separate
+fixture.

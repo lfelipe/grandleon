@@ -13,6 +13,8 @@ The current Godot character and terrain art lives under
   `tools/placeholder_art/check_provided.py`. Examples are deliberately not
   loaded as shipped replacements.
 
+The [character artwork guide](../docs/ARTWORK_GENERATION.md) describes the high-resolution character sheets and links their [source prompt notes](prompts/).
+
 The current release does not provide an in-app external-art importer. This
 filesystem contract remains useful to developers and gives future editor work
 a tested foundation if that feature is added later.

@@ -1,4 +1,4 @@
-# The Last Ferry
+# The Last Ferry editor usability session
 
 Read the quoted parts as the author’s brief. Try each task before looking at
 **Where to look**. This is a script for reviewing Grandleon’s editor with one
@@ -180,7 +180,7 @@ starter. Keep the same project through export.
 
 ## Rebuild Steel and Cedar
 
-Create a blank campaign and use the [Steel and Cedar map and route guide](../games/steel_and_cedar/README.md)
+Create a blank campaign and use the [Steel and Cedar map and route guide](../../../games/steel_and_cedar/README.md)
 as a reference. Keep the published game open separately to compare play.
 Use your new project for every editing step and record any tool you have
 to look for or any part you cannot author.
@@ -188,7 +188,7 @@ to look for or any part you cannot author.
 1. Name Rowan and Tomas, then add Akari and Ren for 2P. Set their teams and
    equipment before painting the first map. Test that picking 2P changes
    the formation, opposition and opening conversation.
-2. Add Deepwood and the Watch. Set the Watch to 20 rounds with Rowan
+2. Add Deepwood and the Watch. Set the Watch to 12 rounds with Rowan
    required to survive. Enter the waves and verify that the extra
    reinforcements appear only in 2P. Use the shop before a battle and make
    a purchase for each army.
@@ -223,8 +223,8 @@ The automated five-battle check builds a fresh starter project, exports and
 reopens both an editable backup and a playable game, then finishes the
 installed game in 1P and 2P. It checks the different starting positions,
 earned XP and HP growth, gold and purchases (using a blade), co-op shop
-readiness, the 20-round defense with leveled waves, the castle reveal and
-the victory scene. Track the remaining author review in the [0.6 checklist](../TODO.md#first-battle-and-named-characters).
+readiness, the Last Ferry’s 20-round Pump House defense with leveled waves, the castle reveal and
+the victory scene. Track the remaining author review in the [0.6 checklist](../../../TODO.md#first-battle-and-named-characters).
 
 ## Lessons from the references
 

@@ -226,12 +226,12 @@ tracked above.
 - [x] Put **Assign Player 2** beside a blocked 2P battle test. Open the selected
   map's 2P formation with ownership selected. Let authors make Player 2 allies
   and enemies appear only in 2P from **Battle Setup**.
-- [ ] Walk one author through [The Last Ferry](docs/CREATOR_WALKTHROUGH.md) from
+- [ ] Walk one author through [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md) from
   a new project. Record where they look for each tool, where they get stuck
   and what they see in play. Turn those findings into editor improvements and
   checks using the normal authoring and play paths.
 - [x] Prototype role matchups with the Flood Market battle in
-  [The Last Ferry](docs/CREATOR_WALKTHROUGH.md#grow-it-into-a-campaign).
+  [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md#grow-it-into-a-campaign).
   Let authors set strengths from **Edit Heroes → Tune Role**, see the reciprocal
   weakness and review the full set. Try one shared damage adjustment with
   unassigned pairs neutral. Check that a role matchup survives a weapon swap
@@ -241,7 +241,7 @@ tracked above.
 - [x] Make XP awards, level thresholds and stat growth chances directly
   editable. Open **Growth & Rewards** from a selected enemy in **Opening
   Forces & Waves** and return to that enemy after saving.
-- [x] Try the progression exercise in [The Last Ferry](docs/CREATOR_WALKTHROUGH.md#grow-it-into-a-campaign).
+- [x] Try the progression exercise in [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md#grow-it-into-a-campaign).
   Give each role exact starting stats or optional per-stat ranges around its
   baseline. Preview the ranges side by side so an author can keep a physical
   role's Strength above a healer's. Let named characters override the role
@@ -367,7 +367,7 @@ a worthwhile visual improvement. RAM and VRAM allocations must still fit.
   branching orchard trees and named landmarks to both consoles. Draw continuous
   PS1 ground independently of nearby scenery so highlights stay over terrain;
   calibrate N64 colours and texture the surrounding landscape.
-- [ ] Human-playtest the revised `0.3.0` campaign layouts in solo and co-op,
+- [ ] Playtest the revised campaign layouts with people in 1p and 2p,
   checking cover, approach time, pressure, retreats and both players' roles.
   Extend related orchard varieties, fences, service buildings and fortifications
   where the design calls for them. Add restrained foliage, cloth, water and
@@ -602,18 +602,20 @@ the frame budget. The strict performance checks remain open.
   changing rendering or packaging. Continue hardware listening and controller
   feedback, and run the Windows and console export acceptance checks.
 
-Campaign design, creator audio customization, AI translation suggestions and
-iOS exports remain later milestones; they are not part of the 0.6 scope.
+A polished campaign, creator audio customization, AI translation suggestions and
+iOS exports remain later milestones.
 
 ## 0.7
 
 - [ ] Let players inspect and pin the threat range of a visible enemy.
   Keep allied move highlights readable and update the preview when the
   board changes.
-- [ ] Let creators paint and name areas in the Map Editor. Use them for
-  reach or escape objectives, with exits that can lead to different
-  campaign routes. Support one-time entry events for conversations and
-  reinforcement waves. Test a short escape battle in 1p and 2p.
+- [ ] Extend the [current escort goal](docs/CAMPAIGN_DESIGN.md#escort-a-character-to-safety),
+  which accepts one or more safe tile coordinates for a character. Let creators
+  paint and name areas in the Map Editor for reach or escape objectives, with
+  exits that can lead to different campaign routes. Support one-time entry
+  events for conversations and reinforcement waves. Test a short escape battle
+  in 1p and 2p.
 - [ ] Let creators offer **Retry Battle** on defeat alongside the authored
   loss route. Restore the post-deployment save, including its random seed,
   and roll back rewards, casualties and route decisions from the attempt.

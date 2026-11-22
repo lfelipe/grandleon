@@ -1,6 +1,6 @@
-# Grandleon 0.6
+# Grandleon 0.6 development preview
 
-Grandleon is a creator and player for tactical RPGs. This release brings the
+Grandleon is a creator and player for tactical RPGs. This development version brings the
 creator and player to Windows and Android, makes a first campaign easier to
 build, and adds LAN co-op and downloadable campaigns on PC and Android.
 
@@ -10,16 +10,17 @@ build, and adds LAN co-op and downloadable campaigns on PC and Android.
   a campaign. Edit 1P and 2P formations in separate map tabs.
 - Equip heroes with personal packs. Authors can define loot, set up shops
   before battles, tune progression and add optional story routes.
-- Play **Steel and Cedar** alone or in local co-op. The demo includes hidden
-  finds, optional battles and a castle whose rooms open as you explore.
+- Play **Steel and Cedar** alone or in local co-op. The demo includes an
+  optional escort, hidden evidence that can change the ending, and a castle
+  whose rooms open as you explore.
 - Host a LAN game on Android or PC and join with a second device. The host
   keeps the save, so both players can resume the campaign.
 - Use **Browse Campaigns** to install and update games. Downloaded games also
   work offline.
 
-## Run the downloads
+## Run a 0.6 build
 
-| Download | How to start |
+| Build | How to start |
 | --- | --- |
 | Linux x86-64 | Extract and run `launch-pc.sh`. |
 | Windows x64 | Extract and run `launch-pc.cmd`. |
@@ -37,4 +38,4 @@ Back up your editable projects before upgrading. See
 [Setting up](../../docs/SETUP.md) and
 [Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md).
 
-[Downloads and checksums](https://github.com/lfelipe/grandleon/releases)
+The published 0.5 release includes the Linux desktop and console games. [Published downloads and checksums](https://github.com/lfelipe/grandleon/releases)

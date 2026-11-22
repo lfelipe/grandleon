@@ -1,10 +1,10 @@
 # The Tarnholt Line
 
 A six-map solo campaign with a small story, a branch that reconverges, and an
-end. Grandleon 0.4 includes it on the Godot home screen as **The Tarnholt Line
-— one player**. It is also the project's **worked campaign**: the place where
-every authoring capability the engine offers is used by shipped content rather
-than only by a fixture. The section at the end names what it found
+end. Grandleon 0.4 included it on the Godot home screen as **The Tarnholt Line
+— one player**. This worked example shows what could be authored for that release. The
+current included game is [Steel and Cedar](../steel_and_cedar/README.md). The section at
+the end names what it found
 inexpressible.
 
 ## The campaign

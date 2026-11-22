@@ -24,7 +24,7 @@ this device, and the campaign browser. **Create / Edit Games** opens the creator
 Each local player has their own cursor and units. Campaigns can provide distinct
 solo and co-op formations and offer a player-count choice at launch. The 0.6
 development build also supports LAN co-op between Android devices and PCs;
-see [Setting up](../../docs/SETUP.md#checking-lan-co-op).
+see [playing with someone else](../../docs/PLAYING.md#play-with-someone-else).
 
 The battlefield gives most of the window to the map. Unit details appear only
 while a character is selected, and action menus choose a clear position rather
@@ -63,13 +63,12 @@ already playable and can be changed a piece at a time. The creator supports:
 covered and choose how far a friendly unit reveals after entering. The map
 preview shows the covered cells before testing. This is deliberately visual:
 it makes building exploration easier to read without silently changing legal
-moves, targets, enemies, objectives, or AI behavior. Gameplay fog of war and
-matching console presentation are still future work. Larger castle layouts now
+moves, targets, enemies, objectives, or AI behavior. Room covers and reveals also work on Nintendo 64 and PlayStation. Larger castle layouts now
 use cell-based masonry walls and individually fading stone roof sections in
 Godot; the [32×24 castle study](../../games/steel_and_cedar/prototypes/README.md)
 provides an editable example without replacing the built-in campaign.
 
-[Creating a game](../../docs/CREATING_A_GAME.md) is the short visual tour. The
+[Creating a game](../../docs/CREATING_A_GAME.md) walks through a first playable battle. The
 [artwork roster](../../docs/ARTWORK.md) shows the included themes, characters,
 animations, team colours, and terrain coverage.
 
@@ -78,7 +77,8 @@ animations, team colours, and terrain coverage.
 **Finish & Export** offers the targets installed on the current machine:
 
 - **Portable Project** creates an editable `.grandleon.zip`.
-- **Linux PC** creates a standalone player-only folder.
+- **Playable Campaign** creates a portable `.grandleon.game.zip` for PC or Android.
+- The desktop PC target creates a standalone player-only folder.
 - **Nintendo 64** creates a `.z64` when its optional builder is installed.
 - **PlayStation** creates a `.bin` and `.cue` when its optional builder is
   installed.
@@ -106,8 +106,7 @@ not include usernames, computer paths, credentials, controller identities,
 local settings, recovery data, or player saves.
 
 Export a `.grandleon.zip` at useful milestones while the creator is still
-evolving. Projects from 0.2 and 0.3 are migrated when imported into 0.4, but a
-backup remains the safest way to try a newer editor.
+evolving. The project card explains any update required for an older project. [Project updates and recovery](../../docs/CAMPAIGN_DESIGN.md#keep-projects-safe)
 
 ## Work on the application
 

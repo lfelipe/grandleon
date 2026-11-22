@@ -20,12 +20,12 @@ label the artwork as having come from a particular `gpt-image-*` API model.
 
 The original text prompts are preserved for the eight female sci-fi characters:
 
-- [knight](screenshots/art-roster/scifi-knight-female.prompt.txt),
-  [archer](screenshots/art-roster/scifi-archer-female.prompt.txt), and
-  [mage](screenshots/art-roster/scifi-mage-female.prompt.txt);
-- [rogue](screenshots/art-roster/scifi-rogue-female.prompt.txt) and
-  [beast](screenshots/art-roster/scifi-beast-female.prompt.txt); and
-- [stormcaller, healer, and commander](screenshots/art-roster/scifi-female-prompts.md).
+- [knight](../art/prompts/scifi-knight-female.prompt.txt),
+  [archer](../art/prompts/scifi-archer-female.prompt.txt), and
+  [mage](../art/prompts/scifi-mage-female.prompt.txt);
+- [rogue](../art/prompts/scifi-rogue-female.prompt.txt) and
+  [beast](../art/prompts/scifi-beast-female.prompt.txt); and
+- [stormcaller, healer, and commander](../art/prompts/scifi-female-prompts.md).
 
 The exact prompts for the other 104 sheets were not saved. Their final PNGs,
 their paired body designs, and the style and role guides below are the available
@@ -107,8 +107,7 @@ knight is `mythical_knight_hd.png`, and its female archer is
    not independently stretch poses.
 5. Save the accepted source over its existing filename. Regenerate its team
    mask instead of painting faction colours into the source.
-6. Add a prompt note beside the review material in
-   `docs/screenshots/art-roster/`. Record the fields below, including any failed
+6. Keep prompt notes in [the art provenance folder](../art/prompts/). Record the fields below, including any failed
    or corrective pass that materially influenced the final result.
 7. Rebuild the previews and colour gallery, then inspect the character both at
    portrait size and at the real board size before accepting it.

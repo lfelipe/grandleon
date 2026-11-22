@@ -1,6 +1,7 @@
 # Sevenfold Gate
 
-Sevenfold Gate is the compact console showcase campaign. Its seven stages use
+Sevenfold Gate is the compact console showcase from Grandleon 0.4. The current included
+campaign is [Steel and Cedar](../steel_and_cedar/README.md). Its seven stages use
 the medieval, sci-fi, mythical, nature, Sengoku, Undead and Pirates styles in
 order. Across the campaign it fields every archetype, mixes male and female
 characters on both sides, and uses every terrain kind.

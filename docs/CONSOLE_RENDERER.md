@@ -29,7 +29,7 @@ Select a unit to see its movement range. Attack highlights legal enemies and
 shows health, damage, hit chance and possible counterattacks before you commit.
 Confirm skips the opening stage sweep. Toggle **Battle Close-ups** and adjust
 **Music** and **Sound Effects** independently in **Settings**. You can enable
-the FPS counter from the in-game menu.
+the FPS counter from the in-game menu. In the 0.6 preview, **Board Zoom** changes your view of the battlefield. PlayStation uses the normal framing on maps where the wider view would exceed its drawing budget.
 
 Games that include translations offer **Language** in Settings. **Steel and
 Cedar** ships with English, Spanish and Brazilian Portuguese. When a campaign
@@ -44,7 +44,7 @@ for each console you want to target. Nintendo 64 produces a `.z64` ROM.
 PlayStation produces a `.bin` and matching `.cue`.
 
 - [Set up the optional console builders](SETUP.md#console-builds)
-- [See the map and hardware limits while creating a game](CREATING_A_GAME.md#share-a-playable-game)
+- [See the map and hardware limits while creating a game](CAMPAIGN_DESIGN.md#console-map-limits)
 
 Nintendo 64 uses Pyrite/Tiny3D. PlayStation uses Mipsync. Both use art adapted
 from the Godot player and target 30 FPS. PlayStation can still scroll slowly

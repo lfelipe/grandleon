@@ -2,7 +2,7 @@
 
 Authoring model: Codex (GPT-5), using built-in image generation. The internal
 image-renderer name and dated snapshot were not exposed. See the
-[artwork generation and tweak guide](../../ARTWORK_GENERATION.md) for the full
+[artwork generation and tweak guide](../../docs/ARTWORK_GENERATION.md) for the full
 provenance note.
 
 Mode: built-in image generation with a genuinely transparent background.

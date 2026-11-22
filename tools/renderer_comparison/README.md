@@ -1,6 +1,6 @@
-# README gameplay captures
+# Renderer capture references
 
-The current comparison records the same real **Steel and Cedar** opening on
+The archived 10 November 2026 comparison records the same real **Steel and Cedar** opening on
 Godot, Nintendo 64 and PlayStation. [bell-orchard.json](bell-orchard.json)
 identifies the one-player map, units, move and expected combat result.
 
@@ -10,8 +10,7 @@ damage, receives one damage from the counterattack and returns to the board.
 Record ordinary production controls and preserve each player's actual timing.
 The clips show the same exchange; they are not synchronized or sped up.
 
-The README uses GIFs generated from those recordings. Keep build hashes and
-probe logs with local release evidence so a clip can be traced to its build.
+The [documentation media guide](../../docs/screenshots/README.md) links the three original GIFs and describes the current Bell Orchard and Gate Village captures. Keep build hashes and probe logs with local release evidence so each clip can be traced to its build.
 
 `scene.json` and `compose-renderer-comparison.sh` are an older isolated
 cinematic fixture with fixed timing. They do not represent the campaign or
@@ -19,7 +18,7 @@ supply the current README captures.
 
 [android-performance-06.json](android-performance-06.json) records 30-second
 phone/tablet LAN samples at each graphics setting. These use the two-player
-opening with eight units; they are separate from the one-player README clips.
+opening with eight units; they are separate from the one-player comparison.
 
 [mipsync-followups-06.json](mipsync-followups-06.json) records the texture-safety
 and projection follow-ups, matched PS1 frame comparisons and unchanged campaign

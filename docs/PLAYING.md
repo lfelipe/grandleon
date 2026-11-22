@@ -1,0 +1,58 @@
+# Play Grandleon
+
+[Download the release](https://github.com/lfelipe/grandleon/releases) and
+extract the archive for your system. For the published 0.5 Linux game, run
+`launch-pc.sh`. The same release includes Steel and Cedar for Nintendo 64 and
+PlayStation. Windows (`launch-pc.cmd`) and Android (APK) are part of the
+[0.6 development preview](../release/0.6.0/README.md).
+
+## Play your first turn
+
+Choose **Steel and Cedar** on the home screen, choose **1 Player**, and select
+a language when prompted. After the opening scene, find Rowan and Tomas
+beside the orchard road. Confirm or tap to skip the opening camera sweep.
+
+1. Select Rowan to see the tiles he can reach. Choose a highlighted tile beside
+   an enemy to move there.
+2. Choose **Attack** or the name of a weapon from the actions. Select an enemy
+   and read the forecast. It shows the hit chance, damage and possible
+   counterattack. Confirm to commit. Choose **Wait** to finish without attacking.
+3. Select your next hero. Use the game menu when you want to change the
+   language, adjust sound or turn off **Battle Close-ups**.
+
+| Action | PC keyboard | Default controller |
+| --- | --- | --- |
+| Move the cursor | Arrow keys or WASD | D-pad or left stick |
+| Confirm | Enter or Space | A |
+| Cancel | Escape | B |
+| Cycle allies | Q / E | Left / right shoulder |
+| Open the menu | Escape with no unit selected | Start |
+
+On Android, tap a unit or tile, then use its on-screen actions. Drag the board
+to pan and pinch to zoom. Console button layouts are in the [Nintendo 64 and PlayStation guide](CONSOLE_RENDERER.md).
+
+![Bell Orchard on Android with large text and the Brazilian Portuguese end-turn button](screenshots/android/phone-battle.webp)
+
+## Play with someone else
+
+Choose **2 Players** on one system for local co-op. Each player has a cursor
+and controls their own allies. In Steel and Cedar, Rowan and Tomas take one
+route while Akari and Ren take another. On consoles, connect two controllers.
+
+![The two-player Bell Orchard opening, with both companies and an extra guard on the lower road](screenshots/showcase/bell-coop.webp)
+
+In the **0.6 preview**, two devices can play on the same network. Choose
+**Host on LAN** on one PC or Android device. On the second device choose
+**Join a LAN game** and select the host. The host keeps the save, including
+progress in the current battle.
+
+## Keep playing
+
+The 0.6 PC and Android player can resume a local battle when you reopen the
+campaign. Manual save slots hold between-battle checkpoints. Nintendo 64 saves
+to SRAM, and PlayStation uses a memory card.
+
+Choose **Browse Campaigns** in the 0.6 player to install another game. Installed
+campaigns work offline. For an update that needs a fresh save, you can keep
+the installed version and continue your existing campaign.
+[Campaign catalogue](https://github.com/lfelipe/grandleon-campaigns) · [Steel and Cedar battle guide, including optional paths](../games/steel_and_cedar/README.md)

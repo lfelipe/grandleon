@@ -15,6 +15,10 @@ func _run() -> void:
 		quit(1)
 		return
 	var before := JSON.stringify(player.snapshot)
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--capture-village="):
+			await _capture_village(player, before, argument.trim_prefix("--capture-village="))
+			return
 	var selected: Array = player.selected_units.duplicate()
 	var skip := InputEventKey.new()
 	skip.keycode = KEY_SPACE
@@ -35,3 +39,29 @@ func _run() -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	quit(0)
+
+# Record the unskipped production opening on the same Gate Village map as
+# the console previews. Movie-frame markers exclude the loading screen.
+func _capture_village(player, snapshot_before: String, frame_path: String) -> void:
+	if player.snapshot.width != 18 or player.snapshot.height != 12 or player.player_count != 1:
+		push_error("Expected the solo, 18×12 Gate Village encounter")
+		quit(1)
+		return
+	player.board_preview = false
+	var frames := {"first": Engine.get_process_frames()}
+	var timeout := create_timer(12)
+	while player._stage_overview_active():
+		if timeout.time_left <= 0:
+			push_error("Gate Village opening did not reach the party")
+			quit(1)
+			return
+		await process_frame
+	if JSON.stringify(player.snapshot) != snapshot_before:
+		push_error("The stage overview changed the encounter")
+		quit(1)
+		return
+	await create_timer(0.3).timeout
+	frames["last"] = Engine.get_process_frames()
+	FileAccess.open(frame_path, FileAccess.WRITE).store_string(JSON.stringify(frames))
+	print("Recorded the solo Gate Village opening without changing the encounter")
+	root.get_node("PCAudio").request_quit()

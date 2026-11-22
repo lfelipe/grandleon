@@ -1,5 +1,5 @@
 {
-  "status": "0.6 development screenshots prepared for documentation review",
+  "status": "0.6 development screenshots",
   "date": "2026-11-12",
   "captures": [
     {
@@ -67,6 +67,16 @@
       "dpi": 240,
       "capture": "Android emulator, adb screencap; unmodified UI, WebP encoding only",
       "original_png_sha256": "97373b0e4b1c4476e2ef7506ba266502975c2d24092e1dbbd1a8dfeb79e06e4c"
+    },
+    {
+      "file": "phone-battle.webp",
+      "date": "2026-11-15",
+      "alt": "Bell Orchard on a phone, with the end-turn touch control and Brazilian Portuguese interface.",
+      "width": 1280,
+      "height": 720,
+      "device_mode": "phone",
+      "capture": "Android emulator, compact phone with large text. WebP encoding of the unmodified player screenshot.",
+      "original_png_sha256": "2eba75f06b97c46da8e71e6f89eff3b5286670902f61bd574ac1c5eff6b0da32"
     }
   ]
 }

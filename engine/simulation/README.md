@@ -16,7 +16,7 @@ semantic events.
 - [What a character carries in its pack](#what-a-character-carries-in-its-pack)
 - [Talking somebody off the board](#talking-somebody-off-the-board)
 - [Counterattacks](#counterattacks)
-- [What the ground allows](#what-the-ground-allows)
+- [What the ground allows](#what-the-ground-allows-and-what-it-charges)
 - [The dice](#the-dice)
 - [What a defeated character leaves behind](#what-a-defeated-character-leaves-behind)
 - [A character who cannot be felled](#a-character-who-cannot-be-felled)
@@ -196,7 +196,7 @@ Pure queries over a snapshot; none changes state or any hash.
 - `danger_tiles` is the danger zone: every tile a side's living units could
   strike in their coming activation, movement plus weapon band, honouring
   minimum reach, budgeted by what each unit can still do (see
-  [What the ground allows](#what-the-ground-allows)). The overload taking the
+  [What the ground allows](#what-the-ground-allows-and-what-it-charges)). The overload taking the
   weapon and ability registries unions the band of every carried weapon and
   every *damaging* ability. A restoring ability is not a danger. The
   registry-free overload answers for one band per unit.
