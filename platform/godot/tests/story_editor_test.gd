@@ -162,6 +162,21 @@ func _run() -> void:
 	await process_frame
 	_expect("an exact-scene handoff focuses the dialogue line", editor.dialogue_text.has_focus(), true)
 	_expect("an exact-scene handoff explains the immediate action", editor.status_label.text, "PRONTO  /  ESCREVA ESTA CONVERSA")
+	var handoff_scene: Dictionary = editor.dialogues[0].duplicate(true)
+	for index in editor.dialogues.size():
+		if editor.dialogues[index].id != "unused_safety_scene":
+			continue
+		editor._select_dialogue(index)
+		for revised_line in ["First revision in this conversation.", "Second revision in this conversation."]:
+			editor.dialogue_text.text = revised_line
+			editor._mark_line_form_dirty()
+			_expect("the selected conversation saves", editor._save(), true)
+			_expect("saving preserves the selected conversation", str(editor._current_dialogue().id), "unused_safety_scene")
+		var saved_story: Dictionary = library.load_source(created.id).project
+		_expect("both writes stay in the selected conversation", saved_story.dialogues[index].lines[0].text, "Second revision in this conversation.")
+		_expect("the conversation used to enter Story keeps its original text", saved_story.dialogues[0], handoff_scene)
+		editor._select_dialogue(0)
+		break
 	creator_context.choose_dialogue("")
 	editor.dialogue_select.grab_focus()
 	editor._apply_diagnostic_focus({"line_index": 1, "field": "text"})
@@ -172,6 +187,7 @@ func _run() -> void:
 	editor.line_index = 0
 	editor._refresh_line()
 	var before := _parse(editor.source)
+	var history_before_edit: int = editor.undo_stack.size()
 	var original_text := str(before.dialogues[0].lines[0].text)
 	var second_text := str(before.dialogues[0].lines[1].text)
 	editor.dialogue_text.text = "The relay answers through portable story source."
@@ -189,7 +205,7 @@ func _run() -> void:
 		second_text
 	)
 	_expect("dialogue edit marks project dirty", editor.dirty, true)
-	_expect("dialogue edit creates undo history", editor.undo_stack.size(), 1)
+	_expect("dialogue edit creates undo history", editor.undo_stack.size(), history_before_edit + 1)
 	editor._undo()
 	_expect(
 		"dialogue undo restores original text",

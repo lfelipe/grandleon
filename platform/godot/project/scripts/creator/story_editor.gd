@@ -136,7 +136,7 @@ func _load_project() -> void:
 		return
 	source = str(loaded.source)
 	saved_source = source
-	if not _read_source():
+	if not _read_source(CreatorContext.dialogue_id):
 		return
 	title_label.text = _t("story.project_title", {
 		"project": str(project.get("title", _t("story.untitled_game"))).to_upper(),
@@ -189,18 +189,20 @@ func _apply_diagnostic_focus(diagnostic: Dictionary) -> void:
 	)
 
 
-func _read_source() -> bool:
+func _read_source(selected_scene := "") -> bool:
 	var parsed := JSON.new()
 	if parsed.parse(source) != OK or not parsed.data is Dictionary:
 		_set_status(_t("story.error.source_unreadable"), true)
 		return false
+	if selected_scene.is_empty():
+		selected_scene = str(_current_dialogue().get("id", ""))
 	project = parsed.data
 	var value: Variant = project.get("dialogues", [])
 	dialogues = value if value is Array else []
-	if not CreatorContext.dialogue_id.is_empty():
+	if not selected_scene.is_empty():
 		for index in dialogues.size():
 			var candidate: Variant = dialogues[index]
-			if candidate is Dictionary and str(candidate.get("id", "")) == CreatorContext.dialogue_id:
+			if candidate is Dictionary and str(candidate.get("id", "")) == selected_scene:
 				dialogue_index = index
 				break
 	_collect_story_options()
