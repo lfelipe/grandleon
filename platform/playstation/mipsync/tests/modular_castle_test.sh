@@ -22,6 +22,13 @@ if [[ "$cue" == game.cue ]]; then
     variant=one
     if [[ "$players" == 2 ]]; then variant=two; fi
     cmp "$scene" "$build/stages/01/$variant.json"
+    python3 - "$scene" "$build/stages/01/build-manifest.json" <<'PYCACHE'
+import json, sys
+with open(sys.argv[1]) as source, open(sys.argv[2]) as manifest:
+    unit_count = len(json.load(source)["units"])
+    reserved = json.load(manifest)["scene"]["visible"]["units"]
+assert reserved >= unit_count, f"mobile actors can cluster: {unit_count} units, {reserved} reserved"
+PYCACHE
 fi
 read -r initial_x initial_y < <(python3 - "$scene" <<'PYINITIAL'
 import json,sys

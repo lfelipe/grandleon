@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -587,6 +588,9 @@ def main() -> int:
     player_mode = int(campaign.get("player_mode", 0))
     if player_mode not in (1, 2, 3):
         raise ValueError("campaign has no valid local-player policy")
+    package_id = bytes.fromhex(document.get("game_id", "0" * 32))
+    card_identity = package_id + int(campaign["id"]).to_bytes(8, "big")
+    card_filename = "BEGL" + hashlib.sha256(card_identity).hexdigest()[:16].upper()
     stage_names = campaign_stage_names(campaign)
     current_node_id = int(campaign.get("current_node_id", 0))
     if current_node_id not in stage_names:
@@ -948,7 +952,8 @@ const char* grandleon_generated_campaign_member_name_for(unsigned language, std:
 inline constexpr std::uint64_t grandleon_generated_canonical_hash(unsigned local_players) {{
     return local_players > 1 ? {int(document['canonical_hash'])}ULL : {int(one_player['canonical_hash']) if one_player else int(document['canonical_hash'])}ULL;
 }}
-inline constexpr unsigned char grandleon_generated_game_id[16] = {{{','.join(str(int(document.get('game_id', '0' * 32)[i:i+2], 16)) for i in range(0, 32, 2))}}};
+inline constexpr char grandleon_generated_card_filename[] = {cpp_string(card_filename)};
+inline constexpr unsigned char grandleon_generated_game_id[16] = {{{','.join(map(str, package_id))}}};
 inline constexpr unsigned grandleon_generated_content_revision = {int(document.get('content_revision', 0))}U;
 inline constexpr unsigned grandleon_generated_local_players = {int(document.get('local_players', 2))}U;
 inline constexpr unsigned grandleon_generated_player_mode = {player_mode}U;

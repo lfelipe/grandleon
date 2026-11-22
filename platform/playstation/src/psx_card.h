@@ -135,20 +135,12 @@ inline constexpr std::size_t window_bytes = window_frames * frame_bytes;
 // two consoles present a player with the same choice.
 inline constexpr std::size_t save_slots = 4U;
 
-// What the card's own file manager calls this save, and what the campaign
-// recognises its own file by when it finds one.
-//
-// The convention is two bytes of region, ten of product code and eight the game
-// chooses, and the whole name is exactly twenty bytes. It is not enforced,
-// because the card does not parse it, but a name that does not follow it is a
-// name every card manager in the world displays oddly, and a name *longer*
-// than twenty is a name silently cut in the directory, which is how a game
-// stops recognising its own save. The length is asserted below so it can only
-// be got wrong once.
-inline constexpr char save_file_name[] = "BESLES-00000CAMPAIGN";
+// Older campaigns all used this twenty-byte directory name. Current exports
+// derive their own name from the package and campaign IDs.
+inline constexpr char legacy_file_name[] = "BESLES-00000CAMPAIGN";
 inline constexpr std::size_t file_name_bytes = 20U;
 static_assert(
-    sizeof save_file_name == file_name_bytes + 1U,
+    sizeof legacy_file_name == file_name_bytes + 1U,
     "a card file name is exactly twenty bytes and the directory cuts a longer "
     "one"
 );
@@ -192,13 +184,15 @@ enum class Fault : std::uint8_t {
 
 [[nodiscard]] const char* fault_name(Fault fault) noexcept;
 
+using FileName = char[file_name_bytes + 1U];
+
 // The region of the card the campaign keeps its slots in, as a byte window.
 class MemoryCardWindow final : public grandleon::storage::ByteWindow {
 public:
     // Reads the region off the card. A card that is not there leaves the
     // window unavailable rather than empty, which is the distinction
     // `ByteWindowSlotStorage` needs to tell "no save yet" from "no device".
-    MemoryCardWindow();
+    explicit MemoryCardWindow(const FileName& name = legacy_file_name);
 
     [[nodiscard]] std::size_t size() const noexcept override;
     [[nodiscard]] bool read(
@@ -238,6 +232,7 @@ public:
         return microseconds_;
     }
     [[nodiscard]] std::uint32_t commits() const noexcept { return commits_; }
+    [[nodiscard]] bool has_legacy_file() const noexcept { return has_legacy_file_; }
     // Whether the file was already on the card when this window opened, and
     // which block it starts in. Reported so a run says where it put itself.
     [[nodiscard]] bool adopted() const noexcept { return adopted_; }
@@ -260,6 +255,8 @@ private:
     // What the card was last known to hold, frame for frame. `commit` writes
     // the frames where the two disagree and nothing else.
     std::uint8_t landed_[window_bytes]{};
+    const FileName& name_;
+    bool has_legacy_file_{};
     bool present_{false};
     bool adopted_{false};
     bool directory_written_{false};

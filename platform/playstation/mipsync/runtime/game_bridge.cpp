@@ -42,7 +42,6 @@ extern "C" {
 #include <optional>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <vector>
 
 namespace sim = grandleon::simulation;
@@ -258,17 +257,11 @@ bool s_campaign_completion_handled{};
 bool s_campaign_victory{true};
 camp::CampaignSave s_campaign_save{};
 camp::CampaignGraph s_campaign_graph{};
-using CardStorage = typename std::aligned_storage<sizeof(card::MemoryCardWindow),
-                                                  alignof(card::MemoryCardWindow)>::type;
-using DeviceStorage = typename std::aligned_storage<sizeof(storage::ByteWindowSlotStorage),
-                                                    alignof(storage::ByteWindowSlotStorage)>::type;
-CardStorage s_card_bytes;
-DeviceStorage s_device_bytes;
-card::MemoryCardWindow* s_card{};
-storage::ByteWindowSlotStorage* s_device{};
+std::optional<card::MemoryCardWindow> s_card;
+std::optional<storage::ByteWindowSlotStorage> s_device;
 
-constexpr char campaign_slot[] = "steel-cedar";
-constexpr char settings_slot[] = "steel-settings";
+constexpr char campaign_slot[] = "campaign";
+constexpr char settings_slot[] = "settings";
 
 constexpr std::uint16_t pad_start = 1U << 3U;
 constexpr std::uint16_t pad_up = 1U << 4U;
@@ -484,17 +477,6 @@ bool save_campaign() {
         .decimal(static_cast<unsigned>(bytes.size())).text(" status=")
         .decimal(static_cast<unsigned>(result)).flush();
     return result == storage::StorageError::none;
-}
-
-unsigned saved_player_count() {
-    const auto key = keyed_ref(
-        grandleon::core::ContentCategory::world_flag, "local_players"
-    );
-    const camp::WorldValue* value = camp::find_world_value(
-        s_campaign_save.state, key
-    );
-    return value && value->type == camp::WorldValueType::integer &&
-           value->value == 2 ? 2U : 1U;
 }
 
 void route_active_campaign_node();
@@ -764,16 +746,17 @@ void begin_new_campaign(unsigned players) {
     route_after_player_names();
 }
 
-bool load_saved_campaign() {
-    if (!s_device || !s_device->contains(campaign_slot)) return false;
-    const storage::StorageRead stored = s_device->read(campaign_slot);
+bool load_saved_campaign(const storage::StorageRead& stored) {
     if (!stored) return false;
     camp::SaveLoadOptions options;
     options.limits.maximum_bytes = static_cast<std::uint32_t>(
         card::card_budget().maximum_slot_bytes
     );
-    const camp::SaveLoadResult loaded = camp::load_campaign(stored.bytes, options);
-    if (!loaded) return false;
+    auto loaded = camp::load_campaign(stored.bytes, options);
+    if (!loaded || loaded.save.packages.size() != 1U ||
+        loaded.save.packages.front().package != s_campaign_graph.campaign.package_id ||
+        loaded.save.packages.front().content_revision != grandleon_generated_content_revision ||
+        !(loaded.save.state.progress.campaign == s_campaign_graph.campaign)) return false;
     if (loaded.save.carried_inventory != grandleon_generated_carried_inventory()) return false;
     for (const camp::PlayerName& name : loaded.save.state.player_names) {
         const auto* member = grandleon_generated_campaign_member_for(
@@ -781,17 +764,56 @@ bool load_saved_campaign() {
         );
         if (!member || !member->player_nameable) return false;
     }
-    s_campaign_save = loaded.save;
+    const auto* players = camp::find_world_value(loaded.save.state,
+        keyed_ref(grandleon::core::ContentCategory::world_flag, "local_players"));
+    if (!players || players->type != camp::WorldValueType::integer ||
+        (players->value != 1 && players->value != 2) ||
+        (grandleon_generated_player_mode != 3U &&
+         players->value != grandleon_generated_player_mode)) return false;
+    s_local_players = static_cast<unsigned>(players->value);
+    s_campaign_save = std::move(loaded.save);
     s_pending_player_names.clear();
     s_name_editor.reset();
     s_name_member = 0U;
-    s_local_players = saved_player_count();
     psx::Line().text("MIPSYNC_CAMPAIGN_RESUME node=")
         .hex64(s_campaign_save.state.progress.active_node.stable_id)
         .text(" players=").decimal(s_local_players).text(" names=")
         .decimal(static_cast<unsigned>(
             s_campaign_save.state.player_names.size()
         )).flush();
+    return true;
+}
+
+void open_campaign_card(const card::FileName& name) {
+    // Reuse the same two 16 KiB buffers while inspecting a legacy card.
+    s_device.reset();
+    s_card.emplace(name);
+    if (s_card->present()) s_device.emplace(*s_card, card::card_budget());
+    s_card_available = s_device && s_device->available();
+}
+
+bool restore_campaign_card() {
+    open_campaign_card(grandleon_generated_card_filename);
+    if (!s_card_available) return false;
+    if (s_device->contains(campaign_slot)) {
+        return load_saved_campaign(s_device->read(campaign_slot));
+    }
+    if (!s_card->has_legacy_file()) return false;
+
+    open_campaign_card(card::legacy_file_name);
+    storage::StorageRead campaign, settings;
+    bool compatible = false;
+    if (s_card_available && s_card->adopted()) {
+        campaign = s_device->read("steel-cedar");
+        compatible = load_saved_campaign(campaign);
+        if (compatible) settings = s_device->read("steel-settings");
+    }
+    open_campaign_card(grandleon_generated_card_filename);
+    if (!compatible || !s_card_available ||
+        s_device->write(campaign_slot, campaign.bytes) != storage::StorageError::none) return false;
+    if (settings && !s_device->contains(settings_slot)) {
+        (void)s_device->write(settings_slot, settings.bytes);
+    }
     return true;
 }
 
@@ -2369,12 +2391,14 @@ bool start_encounter() {
         }
     }
     std::vector<sim::UnitId> excluded;
+    const bool carried = grandleon_generated_carried_inventory();
     const auto starting_seed = character::starting_seed(s_campaign_save.state, s_campaign_graph.campaign.package_id);
     if (starting_seed != 0) definition.starting_stat_seed = grandleon::core::random_draw(starting_seed,
         grandleon::core::RandomStream::growth, definition.starting_stat_seed);
     for (auto& unit : definition.units) {
         if (!s_campaign_save.state.progress.active) break;
         const auto source_id = grandleon_generated_unit_source(unit.id);
+        const grandleon::package_runtime::MemberRules* permissions = nullptr;
         for (const auto& member : grandleon_generated_campaign_members()) {
             if (member.source_id != source_id) continue;
             const camp::PersistentEntityId persistent{member.persistent_id};
@@ -2391,13 +2415,15 @@ bool start_encounter() {
                 character::apply_roster_growth(unit, record->progression);
                 if (!character::apply_member_kit(unit, *record, &member.rules,
                         grandleon_generated_carried_inventory())) return false;
-                character::apply_member_permissions(unit, &member.rules, definition.weapons,
-                    grandleon_generated_carried_inventory());
+                permissions = &member.rules;
                 unit.endures = grandleon_generated_company_endures();
                 unit.drop_inventory_on_defeat = grandleon_generated_carried_inventory() &&
                     character::permanent_member_loss(member.rules.defeat_policy,
                                                      grandleon_generated_permanent_loss());
             }
+        }
+        if (permissions || (carried && unit.states_weapon_affinities)) {
+            character::apply_member_permissions(unit, permissions, definition.weapons, carried);
         }
     }
     for (const auto& objective : definition.objectives) {
@@ -2486,16 +2512,9 @@ int grandleon_game_init(void) {
 #else
     s_campaign_graph = make_campaign_graph();
     grandleon_platform_card_begin();
-    s_card = new (&s_card_bytes) card::MemoryCardWindow();
-    if (s_card->present()) {
-        s_device = new (&s_device_bytes) storage::ByteWindowSlotStorage(
-            *s_card, card::card_budget()
-        );
-        s_card_available = s_device->available();
-    }
+    s_continue_available = restore_campaign_card();
     grandleon_platform_card_end();
     load_display_settings();
-    s_continue_available = s_card_available && load_saved_campaign();
     hide_board();
     if (grandleon_generated_current_node_id == grandleon_generated_boot_node_id) {
         s_campaign_mode = CampaignMode::title;

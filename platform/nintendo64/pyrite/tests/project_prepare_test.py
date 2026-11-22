@@ -205,6 +205,22 @@ def main() -> None:
         assert "supports at most 9" in refused.stderr
         assert "export refused" in refused.stderr
 
+        # Both an explicit manual border and a fill material can introduce
+        # terrain absent from every playable tile.
+        outside_source = base / "outside.json"
+        outside = json.loads(demo_source.read_text())
+        board = outside["maps"][0]
+        for mode in ("fill", "blend", "manual"):
+            edges = (board["width"] + 2) * (board["height"] + 2) - len(board["terrain"])
+            board["surroundings"] = ({"mode": mode, "depth": 1, "terrain": ["snow"] * edges}
+                                     if mode == "manual" else
+                                     {"mode": mode, "depth": 1, "terrainId": "snow"})
+            outside_source.write_text(json.dumps(outside), encoding="utf-8")
+            prepare.prepare(outside_source, base / "demo/console-art/manifest.json", demo)
+            generated = (demo / "src/user/GeneratedProject.hpp").read_text()
+            slots = re.search(r"grandleon_project_terrain_slots\{\{([^}]+)", generated)[1]
+            assert int(re.findall(r"(\d+)U", slots)[prepare.terrain_kind("snow")]) != 255
+
         # Supported larger maps keep their authored size. Oversized layouts
         # still fail before staging a cartridge that could assert after boot.
         larger = json.loads(demo_source.read_text())
@@ -213,6 +229,14 @@ def main() -> None:
         larger_source.write_text(json.dumps(larger), encoding="utf-8")
         _large_log, large_staged = run_project(larger_source, base / "supported-large")
         assert (large_staged / "src/user/GeneratedProject.hpp").is_file()
+        larger["maps"][0]["surroundings"] = {"mode": "continue", "depth": 8}
+        larger_source.write_text(json.dumps(larger), encoding="utf-8")
+        try:
+            prepare.prepare(larger_source, base / "demo/console-art/manifest.json", large_staged)
+        except prepare.ProjectError as error:
+            assert "1152 exterior cells" in str(error) and "800" in str(error)
+        else:
+            raise AssertionError("an oversized exterior reached the cartridge")
         larger["maps"][0].update(width=33, height=24, terrain=["grass"] * 792)
         larger_source.write_text(json.dumps(larger), encoding="utf-8")
         larger_root = base / "larger-output"

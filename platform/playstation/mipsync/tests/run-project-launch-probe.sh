@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 set -eu
 
-test "$#" -eq 2 || {
-    echo "usage: PSN00BSDK_ROOT=/path/to/sdk $0 project-build-directory empty-output-directory" >&2
+test "$#" -ge 2 && test "$#" -le 3 || {
+    echo "usage: PSN00BSDK_ROOT=/path/to/sdk $0 project-build-directory empty-output-directory [other-project.mcd]" >&2
     exit 2
 }
 build=$(CDPATH= cd -- "$1" && pwd)
@@ -63,6 +63,9 @@ image=${GRANDLEON_PLAYSTATION_EMULATOR_IMAGE:-grandleon/playstation-emulator:$re
     exit 1
 }
 
+if test "$#" -eq 3; then
+    cp "$3" "$output/project.mcd"
+fi
 log=$output/project.log
 timeout --kill-after=10 90 \
     "$docker" run --rm --user "$(id -u):$(id -g)" \
@@ -96,6 +99,24 @@ require "$expected" "$label"
 if test "$mode" = one && grep -Eq 'MIPSYNC_SIM_READY .* players=2' "$log"; then
     echo "one-player project started a two-player simulation" >&2
     exit 1
+fi
+if test "$#" -eq 3; then
+    python3 - "$3" "$output/project.mcd" <<'PYTHON'
+from pathlib import Path
+import sys
+
+before, after = (Path(path).read_bytes() for path in sys.argv[1:])
+assert len(before) == len(after) == 131072
+occupied = 0
+for block in range(1, 16):
+    entry = slice(block * 128, (block + 1) * 128)
+    if before[entry][0] & 0xF0 == 0x50:
+        data = slice(block * 8192, (block + 1) * 8192)
+        assert before[entry] == after[entry] and before[data] == after[data], \
+            f"starting a different project overwrote card block {block}"
+        occupied += 1
+assert occupied and before != after, "both projects must have written a save"
+PYTHON
 fi
 printf 'Mipsync %s project launch passed: update=%s log=%s\n' \
     "$mode" "$update" "$log"

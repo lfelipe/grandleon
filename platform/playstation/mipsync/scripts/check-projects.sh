@@ -99,7 +99,7 @@ GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
 GRANDLEON_UPDATE_ADDRESS=$steel_update \
 GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
     "$mipsync_dir/tests/run-project-launch-probe.sh" \
-    "$work/steel" "$work/steel-probe"
+    "$work/steel" "$work/steel-probe" "$work/demo-probe/project.mcd"
 GRANDLEON_PLAYSTATION_TOOLCHAIN_IMAGE=$toolchain \
 GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
     "$mipsync_dir/tests/run-audio-probe.sh" "$work/steel" "$work/steel-audio"

@@ -646,6 +646,11 @@ func _check_campaign_atlas(compiler) -> void:
 	_expect("unreachable terrain does not take a slot in the campaign atlas",
 		before.campaign_terrain[0].terrain_kinds.size(), 4)
 
+	project.maps[0].surroundings = {"mode": "fill", "depth": 2, "terrainId": "snow"}
+	var outside: Dictionary = compiler.target_budget_report(JSON.stringify(_integer_numbers(project)))
+	_expect("an exterior fill uses a cartridge atlas slot",
+		outside.campaign_terrain[0].terrain_kinds.has("snow"), true)
+
 	entry_battle.transitions.append({
 		"id": "visit_detour", "targetNodeId": detour.id, "priority": 1,
 		"when": {"kind": "objectiveResult", "objectiveId": "defeat_all_opponents", "result": "victory"},

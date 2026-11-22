@@ -47,6 +47,7 @@ TERRAIN_KINDS = (
     (("pave", "cobble"), "paved", (116, 121, 117), (188, 191, 177)),
 )
 MAX_BOARD_CELLS = 32 * 24  # Matches ProjectBoard.cpp; arenas grow with loaded maps.
+MAX_APRON_CELLS = 800  # Matches the fixed exterior vertex arena in ProjectBoard.cpp.
 MAX_DRAWINGS = 16
 MAX_TERRAIN_KINDS = 9
 ATLAS_COLUMNS = 3
@@ -336,6 +337,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     maps = selected_maps(project, encounters)
     max_map_cells = 0
+    kinds_used = set()
     # Reject unsupported layouts before producing any cartridge assets. A
     # compiled package can be larger than this renderer's current buffers.
     for value in maps:
@@ -350,11 +352,23 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             )
         max_map_cells = max(max_map_cells, cells)
 
-    kinds = sorted({
-        terrain_kind(str(cell))
-        for map_value in maps
-        for cell in map_value.get("terrain", [])
-    })
+        kinds_used.update(terrain_kind(cell) for cell in value["terrain"])
+        outside = value.get("surroundings", {})
+        mode = outside.get("mode")
+        if mode in ("continue", "automatic", "manual", "fill", "blend"):
+            depth = outside["depth"]
+            apron = (width + 2 * depth) * (height + 2 * depth) - cells
+            if apron > MAX_APRON_CELLS:
+                raise ProjectError(
+                    f"map {value.get('name') or value.get('id')!r} needs {apron} exterior cells "
+                    f"at depth {depth}; Nintendo 64 supports at most {MAX_APRON_CELLS}. "
+                    "Reduce the surroundings depth."
+                )
+        if mode == "manual":
+            kinds_used.update(terrain_kind(cell) for cell in outside["terrain"])
+        elif mode in ("fill", "blend"):
+            kinds_used.add(terrain_kind(outside["terrainId"]))
+    kinds = sorted(kinds_used)
     if len(kinds) > MAX_TERRAIN_KINDS:
         labels = ", ".join(TERRAIN_KINDS[index][1] for index in kinds)
         raise ProjectError(

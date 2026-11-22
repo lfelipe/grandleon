@@ -285,9 +285,9 @@ void put_checksum(std::uint8_t* frame) noexcept {
     return step + 1U == save_blocks ? 0x53U : 0x52U;
 }
 
-[[nodiscard]] bool entry_is_ours(const std::uint8_t* entry) noexcept {
+[[nodiscard]] bool entry_has_name(const std::uint8_t* entry, const FileName& name) noexcept {
     for (std::size_t i = 0; i < file_name_bytes; ++i) {
-        if (entry[10U + i] != static_cast<std::uint8_t>(save_file_name[i])) {
+        if (entry[10U + i] != static_cast<std::uint8_t>(name[i])) {
             return false;
         }
     }
@@ -304,7 +304,7 @@ void put_checksum(std::uint8_t* frame) noexcept {
 // One directory entry for one of the file's blocks.
 void compose_directory_entry(
     std::uint8_t* frame, std::uint8_t state, std::uint32_t bytes,
-    std::uint16_t next
+    std::uint16_t next, const FileName& name
 ) noexcept {
     std::memset(frame, 0, frame_bytes);
     frame[0] = state;
@@ -315,7 +315,7 @@ void compose_directory_entry(
     frame[8] = static_cast<std::uint8_t>(next & 0xFFU);
     frame[9] = static_cast<std::uint8_t>((next >> 8) & 0xFFU);
     for (std::size_t i = 0; i < file_name_bytes; ++i) {
-        frame[10U + i] = static_cast<std::uint8_t>(save_file_name[i]);
+        frame[10U + i] = static_cast<std::uint8_t>(name[i]);
     }
     put_checksum(frame);
 }
@@ -392,7 +392,7 @@ void compose_icon_frame(std::uint8_t* frame) noexcept {
 
 // ---------------------------------------------------------------------------
 
-MemoryCardWindow::MemoryCardWindow() {
+MemoryCardWindow::MemoryCardWindow(const FileName& name) : name_(name) {
     transfer_microseconds = 0;
     present_ = claim_blocks() && fill();
     microseconds_ = transfer_microseconds;
@@ -440,12 +440,14 @@ bool MemoryCardWindow::claim_blocks() {
     bool intact[directory_blocks]{};
     for (std::size_t block = 0; block < directory_blocks; ++block) {
         intact[block] = entry_checksum_holds(entries[block]);
+        if (intact[block] && entry_is_first(entries[block]) &&
+            entry_has_name(entries[block], legacy_file_name)) has_legacy_file_ = true;
     }
 
     // This game's own file, if the card is holding one.
     for (std::size_t block = 0; block < directory_blocks; ++block) {
         if (!intact[block] || !entry_is_first(entries[block]) ||
-            !entry_is_ours(entries[block])) {
+            !entry_has_name(entries[block], name_)) {
             continue;
         }
         std::size_t at = block;
@@ -534,6 +536,8 @@ bool MemoryCardWindow::fill() {
     // What the card holds is now what the shadow holds, which is what makes
     // the first commit write only the frames a save actually changed.
     std::memcpy(landed_, shadow_, sizeof shadow_);
+    // Reused free card blocks can still contain a deleted game's slot image.
+    if (!directory_written_) std::memset(shadow_, 0, sizeof shadow_);
     return true;
 }
 
@@ -587,7 +591,7 @@ bool MemoryCardWindow::publish_directory() {
                        blocks_[block + 1U] - first_data_block
                    );
         compose_directory_entry(
-            frame, state, static_cast<std::uint32_t>(save_bytes), next
+            frame, state, static_cast<std::uint32_t>(save_bytes), next, name_
         );
         const Fault fault = write_frame(blocks_[block], frame);
         if (fault != Fault::none) {

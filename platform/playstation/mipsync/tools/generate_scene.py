@@ -2318,26 +2318,6 @@ def camera_focus(coordinate: int, extent: int, visible: int) -> int:
     return max(world_min + margin, min(world_max - margin, world))
 
 
-def visible_position_peak(
-    positions: list[tuple[int, int]], width: int, height: int,
-) -> int:
-    peak = 0
-    for cursor_y in range(height):
-        focus_z = -camera_focus(cursor_y, height, CAMERA_VIEW_TILES_Y)
-        for cursor_x in range(width):
-            focus_x = camera_focus(cursor_x, width, CAMERA_VIEW_TILES_X)
-            visible = sum(
-                focus_x - CAMERA_VIEW_TILES_X <= x * 2 + 1 - width
-                <= focus_x + CAMERA_VIEW_TILES_X
-                and focus_z - CAMERA_VIEW_TILES_Y
-                <= height - y * 2 - 1
-                <= focus_z + CAMERA_VIEW_TILES_Y
-                for x, y in positions
-            )
-            peak = max(peak, visible)
-    return peak
-
-
 def write_scene(
     output: Path, document: dict[str, object],
     unit_indices: dict[tuple[int, int, int, int], UnitTextureIndices],
@@ -2908,10 +2888,9 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         per_cell_roofs=per_cell_roofs, baked_ground=bool(baked_ground),
         wide_camera=not standard_camera_budget,
     )
-    visible_units = visible_position_peak(
-        [(int(unit["x"]), int(unit["y"])) for unit in typed_units],
-        width, height,
-    ) if standard_camera_budget else len(typed_units)
+    # Both armies can converge after deployment, even on stages restricted to
+    # normal framing. Starting positions are not a bound on visible actors.
+    visible_units = len(typed_units)
     # Modular roofs are already included in the visible scenery instance budget.
     visible_covers = 0 if per_cell_roofs else len(hidden_cells)
     simulation = document["simulation"]

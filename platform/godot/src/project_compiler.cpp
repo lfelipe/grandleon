@@ -392,8 +392,16 @@ gd::Array budget_campaign_terrain(const gc::GameSource& source) {
             if (encounter == encounter_maps.end() || !visited_maps.insert(encounter->second).second) continue;
             const auto map = maps.find(encounter->second);
             if (map == maps.end()) continue;
-            for (const auto kind : map->second->terrain_kinds) {
+            const auto add_kind = [&](std::uint8_t kind) {
                 if (kind <= gc::terrain_kind_unknown) kinds[kind] = true;
+            };
+            for (const auto kind : map->second->terrain_kinds) add_kind(kind);
+            const auto& outside = map->second->surroundings;
+            if (outside.mode == gc::MapSurroundingMode::manual) {
+                for (const auto kind : outside.terrain_kinds) add_kind(kind);
+            } else if (outside.mode == gc::MapSurroundingMode::fill ||
+                       outside.mode == gc::MapSurroundingMode::blend) {
+                add_kind(outside.fill_terrain_kind);
             }
         }
         gd::Array terrain;
