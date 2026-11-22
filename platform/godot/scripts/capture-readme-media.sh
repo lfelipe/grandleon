@@ -30,7 +30,7 @@ tests="${repo_root}/platform/godot/tests"
 "${runner[@]}" --write-movie "${scratch}/bell.avi" --fixed-fps 30 \
     --script "${tests}/matched_bell_gameplay_capture.gd" -- \
     "--package=${scratch}/game.gpk" --campaign=steel_and_cedar --players=1 \
-    --game-language=en "--capture-dir=${scratch}"
+    --game-language=en --battle-closeups=on "--capture-dir=${scratch}"
 # Start the ordinary campaign player directly at the village for the three-
 # platform comparison. Only the starting node in this temporary copy changes.
 jq '(.campaigns[] | select(.id == "steel_and_cedar").flow.entryNodeId) = "gate_village"' \

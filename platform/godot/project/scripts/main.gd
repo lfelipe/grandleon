@@ -154,6 +154,7 @@ var pending_company: Dictionary = {}
 var management_menu_suspended := false
 var pending_requests: Dictionary = {}
 var pending_combat_presentation: Dictionary = {}
+var combat_board_snapshots: Array[Dictionary] = []
 var hidden_item_glints: Control
 var pending_discoveries: Array[Dictionary] = []
 var next_request_id := 1
@@ -1514,6 +1515,7 @@ func _create_combat_cinematic(profile: Dictionary) -> void:
 	add_child(layer)
 	combat_cinematic = CombatCinematic.new()
 	combat_cinematic.combat_sound.connect(_on_combat_sound)
+	combat_cinematic.exchange_finished.connect(_settle_combat_board)
 	layer.add_child(combat_cinematic)
 	combat_cinematic.set_board_camera_host(board)
 	combat_cinematic.set_playback_paused(combat_cinematic_smoke)
@@ -1551,7 +1553,10 @@ func _set_graphics_profile(requested: String) -> void:
 		_update_session_labels()
 		_persist_presentation_settings()
 		return
+	var displayed_snapshot := snapshot
 	if board != null:
+		if not combat_board_snapshots.is_empty():
+			displayed_snapshot = board.snapshot
 		remove_child(board)
 		board.queue_free()
 	graphics_profile = resolved
@@ -1560,7 +1565,7 @@ func _set_graphics_profile(requested: String) -> void:
 	_create_board(graphics_profile)
 	if not snapshot.is_empty() and not battle_terrain.is_empty():
 		board.configure(
-			snapshot, battle_terrain, battle_theme, battle_surroundings,
+			displayed_snapshot, battle_terrain, battle_theme, battle_surroundings,
 			battle_terrain_features, battle_route_identity
 		)
 		board.set_visual_visibility(battle_visual_visibility)
@@ -1639,9 +1644,12 @@ func _toggle_battle_closeups() -> void:
 	battle_closeups_local_override = true
 	persistent_battle_closeups_enabled = battle_closeups_enabled
 	if not battle_closeups_enabled:
-		pending_combat_presentation.clear()
-		if combat_cinematic != null:
-			combat_cinematic.clear()
+		if not pending_combat_presentation.is_empty():
+			_present_combat_on_board(pending_combat_presentation)
+		var had_closeup := not combat_board_snapshots.is_empty()
+		_clear_combat_presentation()
+		if had_closeup:
+			_refresh_board_snapshot()
 	_update_session_labels()
 	_persist_presentation_settings()
 
@@ -1687,8 +1695,7 @@ func _apply_localized_runtime_state(state: Dictionary) -> void:
 	var snapshot_event: Dictionary = state.get("snapshot", {})
 	if not snapshot_event.is_empty() and snapshot_event.has("snapshot"):
 		snapshot = snapshot_event.snapshot
-		if board != null:
-			board.update_snapshot(snapshot)
+		_refresh_board_snapshot()
 	var campaign_event: Dictionary = state.get("campaign", {})
 	if not campaign_event.is_empty():
 		current_campaign_name = str(campaign_event.get("campaign_name", current_campaign_name))
@@ -2680,11 +2687,9 @@ func _clear_session_presentation() -> void:
 	if conversation_backdrop != null:
 		conversation_backdrop.clear()
 	pending_requests.clear()
-	pending_combat_presentation.clear()
+	_clear_combat_presentation()
 	pending_discoveries.clear()
 	hidden_item_glints.set_cells([])
-	if combat_cinematic != null:
-		combat_cinematic.clear()
 	pending_company.clear()
 	snapshot = {}
 	definitions = {"weapons": [], "abilities": [], "items": []}
@@ -3024,9 +3029,7 @@ func _handle_event(event: Dictionary) -> void:
 			if player_pack != null: player_pack.hide()
 			lan_waiting_for_host = false
 			PCAudio.play_music("banners_afar")
-			pending_combat_presentation.clear()
-			if combat_cinematic != null:
-				combat_cinematic.clear()
+			_clear_combat_presentation()
 			for seat in action_popups.size():
 				_close_action_popup(seat)
 			pending_company.clear()
@@ -3125,20 +3128,9 @@ func _handle_event(event: Dictionary) -> void:
 					pending_discoveries.append(effect)
 			if coop_smoke:
 				_verify_coop_motion(presentation_events)
-			var audio_events: Array = presentation_events
-			if battle_closeups_enabled and combat_cinematic != null and not snapshot.is_empty() and CombatPresentationPlan.has_combat(presentation_events):
-				audio_events = []
-			PCAudio.present_events(
-				audio_events, presentation_action,
-				int(event.get("action_content_id", 0)), definitions, snapshot
-			)
-			if board.has_method("present_events"):
-				board.present_events(
-					presentation_events, presentation_action,
-					int(event.get("action_content_id", 0))
-				)
+			var content_id := int(event.get("action_content_id", 0))
 			if (
-				battle_closeups_enabled
+				battle_closeups_enabled and combat_cinematic != null
 				and CombatPresentationPlan.has_combat(presentation_events)
 				and not snapshot.is_empty()
 			):
@@ -3146,13 +3138,15 @@ func _handle_event(event: Dictionary) -> void:
 					"before_snapshot": snapshot.duplicate(true),
 					"events": presentation_events.duplicate(true),
 					"action": presentation_action,
-					"content_id": int(event.get("action_content_id", 0)),
+					"content_id": content_id,
 				}
+			else:
+				_present_board_events(presentation_events, presentation_action, content_id, snapshot)
 		"snapshot":
 			snapshot = event.snapshot
-			board.update_snapshot(snapshot)
-			_update_hidden_glints()
 			_finalize_pending_combat_presentation(snapshot)
+			_refresh_board_snapshot()
+			_update_hidden_glints()
 			_complete_request(event)
 			_update_status()
 			_refresh_selected_panel()
@@ -3177,9 +3171,9 @@ func _handle_event(event: Dictionary) -> void:
 				_close_action_popup(seat)
 			snapshot = event.snapshot
 			final_outcome = String(snapshot.get("outcome", "ongoing"))
-			board.update_snapshot(snapshot)
-			hidden_item_glints.set_cells([])
 			_finalize_pending_combat_presentation(snapshot)
+			_refresh_board_snapshot()
+			hidden_item_glints.set_cells([])
 			status_label.text = _ui(
 				"player.result.battle_won"
 				if final_outcome == "first_side_won"
@@ -3234,12 +3228,38 @@ func _show_pending_discovery() -> void:
 	_show_toast(_ui(key, {"item": str(discovery.name)}))
 
 
-func _present_pending_combat_audio(pending: Dictionary) -> void:
-	PCAudio.present_events(
+func _present_board_events(events: Array, action: String, content_id: int, before: Dictionary) -> void:
+	PCAudio.present_events(events, action, content_id, definitions, before)
+	if board.has_method("present_events"):
+		board.present_events(events, action, content_id)
+
+
+func _present_combat_on_board(pending: Dictionary) -> void:
+	_present_board_events(
 		pending.get("events", []), String(pending.get("action", "")),
-		int(pending.get("content_id", 0)), definitions,
-		pending.get("before_snapshot", {})
+		int(pending.get("content_id", 0)), pending.get("before_snapshot", {})
 	)
+
+
+func _clear_combat_presentation() -> void:
+	pending_combat_presentation.clear()
+	combat_board_snapshots.clear()
+	if combat_cinematic != null:
+		combat_cinematic.clear()
+
+
+func _refresh_board_snapshot() -> void:
+	if board != null and combat_board_snapshots.is_empty():
+		board.update_snapshot(snapshot)
+
+
+func _settle_combat_board() -> void:
+	if combat_board_snapshots.is_empty():
+		return
+	combat_board_snapshots.pop_front()
+	# The session can advance while the camera is away. Show the board at the
+	# start of the next exchange, or catch up with the session after the last one.
+	board.update_snapshot(snapshot if combat_board_snapshots.is_empty() else combat_board_snapshots.front())
 
 
 func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
@@ -3248,7 +3268,7 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 	var pending := pending_combat_presentation.duplicate(true)
 	pending_combat_presentation.clear()
 	if not battle_closeups_enabled or combat_cinematic == null:
-		_present_pending_combat_audio(pending)
+		_present_combat_on_board(pending)
 		return
 	var plan := CombatPresentationPlan.build(
 		pending.get("before_snapshot", {}), after_snapshot,
@@ -3256,16 +3276,16 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 		int(pending.get("content_id", 0))
 	)
 	if plan.is_empty():
-		_present_pending_combat_audio(pending)
+		_present_combat_on_board(pending)
 		return
 	if combat_cinematic.enqueue(
 		plan, battle_terrain, battle_theme, _combat_cinematic_focus_points(plan),
 		battle_terrain_features, battle_route_identity
 	):
-		PCAudio.present_events(
+		combat_board_snapshots.append(pending.before_snapshot)
+		_present_board_events(
 			plan.get("passthrough_events", []), String(pending.get("action", "")),
-			int(pending.get("content_id", 0)), definitions,
-			pending.get("before_snapshot", {})
+			int(pending.get("content_id", 0)), pending.get("before_snapshot", {})
 		)
 		for seat in action_popups.size():
 			_close_action_popup(seat)
@@ -3273,7 +3293,7 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 		if combat_cinematic_smoke:
 			if (
 				not combat_cinematic.is_active()
-				or board.get("snapshot") != snapshot
+				or board.get("snapshot") != pending.before_snapshot
 				or combat_cinematic.focus_points().size() != 2
 			):
 				push_error("combat cinematic did not preserve the snapshot and board anchors")
@@ -3286,7 +3306,7 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 				return
 			combat_cinematic.skip_exchange()
 			combat_cinematic.set_playback_paused(false)
-			if combat_cinematic.is_active():
+			if combat_cinematic.is_active() or board.get("snapshot") != snapshot:
 				push_error("combat cinematic skip did not restore the settled board")
 				get_tree().quit(2)
 				return
@@ -3294,7 +3314,7 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 			print("combat cinematic native event, snapshot, fast-forward, and skip smoke passed")
 			get_tree().quit()
 	else:
-		_present_pending_combat_audio(pending)
+		_present_combat_on_board(pending)
 
 
 func _combat_cinematic_focus_points(plan: Dictionary) -> Array[Vector2]:
