@@ -438,8 +438,12 @@ view::ConversationMenu conversation_menu;
 sim::UnitId conversation_target{};
 std::string conversation_speaker;
 CameraPose current_camera{kTacticalCamera};
+std::optional<gp::BoardCameraWindow> board_camera_focus;
+unsigned board_zoom = 1U;
+constexpr std::array<float, 3> kBoardZoomScale{0.8F, 1.0F, 1.2F};
 grandleon::view::StageOverview stage_overview{};
 CameraPose overview_from{}, overview_to{};
+bool overview_full_map{};
 std::uint32_t frame_count = 0;
 // Pyrite presents every second NTSC retrace. Timings in the shared campaign
 // remain authored in 60 Hz ticks, so each 30 Hz update advances two ticks.
@@ -758,7 +762,7 @@ const char* campaign_slot() {
 void save_user_settings() {
     if (!board.saves) return;
     std::vector<std::uint8_t> bytes(kSettingsMagic.begin(), kSettingsMagic.end());
-    bytes.push_back(3U);
+    bytes.push_back(4U);
     std::uint8_t flags = 0U;
     if (combat.enabled) flags |= 1U << 0U;
     if (combat.reduced_motion) flags |= 1U << 1U;
@@ -775,6 +779,7 @@ void save_user_settings() {
     );
     bytes.push_back(static_cast<std::uint8_t>(music_volume));
     bytes.push_back(static_cast<std::uint8_t>(effects_volume));
+    bytes.push_back(static_cast<std::uint8_t>(board_zoom));
     assertf(
         board.saves->write(kSettingsSlot, bytes) == storage::StorageError::none,
         "Pyrite settings could not be saved"
@@ -792,7 +797,7 @@ void load_user_settings() {
         return;
     }
     const std::uint8_t version = saved.bytes[3];
-    if (version < 1U || version > 3U) return;
+    if (version < 1U || version > 4U) return;
     const std::uint8_t flags = saved.bytes[4];
     combat.enabled = (flags & (1U << 0U)) != 0U;
     combat.reduced_motion = (flags & (1U << 1U)) != 0U;
@@ -800,11 +805,16 @@ void load_user_settings() {
     if ((flags & (1U << 3U)) == 0U) music_volume = effects_volume = 0U;
     if (version < 2U || saved.bytes.size() < 6U) return;
     const std::size_t language_size = saved.bytes[5];
+    const unsigned tail_size = version >= 3U ? version - 1U : 0U;
     if (language_size == 0U || language_size > 15U ||
-        saved.bytes.size() != 6U + language_size + (version == 3U ? 2U : 0U)) return;
-    if (version == 3U) {
+        saved.bytes.size() != 6U + language_size + tail_size) return;
+    if (version >= 3U) {
         music_volume = std::min<unsigned>(100U, saved.bytes[6U + language_size]);
         effects_volume = std::min<unsigned>(100U, saved.bytes[7U + language_size]);
+    }
+    if (version == 4U && saved.bytes.back() < kBoardZoomScale.size()) {
+        board_zoom = saved.bytes.back();
+        debugf("PYRITE_BOARD_ZOOM_LOADED zoom=%u\n", board_zoom);
     }
     const std::string stored(
         saved.bytes.begin() + 6, saved.bytes.begin() + 6 + language_size
@@ -831,6 +841,30 @@ void adjust_volume(unsigned row, int direction) {
     apply_audio_setting();
     save_user_settings();
     debugf("PYRITE_AUDIO_SETTINGS music=%u effects=%u\n", music_volume, effects_volume);
+}
+
+void adjust_board_zoom(int direction) {
+    board_zoom = (board_zoom + (direction < 0 ? 2U : 1U)) % kBoardZoomScale.size();
+    board_camera_focus.reset();
+    save_user_settings();
+    debugf("PYRITE_BOARD_ZOOM zoom=%u\n", board_zoom);
+}
+
+unsigned title_zoom_row() {
+    return game_languages().size() > 1U ? 3U : 2U;
+}
+
+bool adjust_title_setting(int direction) {
+    if (shell.audio_row == title_zoom_row()) adjust_board_zoom(direction);
+    else if (shell.audio_row == 2U) return cycle_game_language();
+    else adjust_volume(shell.audio_row, direction);
+    return true;
+}
+
+const char* board_zoom_label() {
+    constexpr console::Message labels[]{console::Message::zoom_close,
+        console::Message::zoom_normal, console::Message::zoom_wide};
+    return ui(labels[board_zoom]);
 }
 
 void play_effect(wav64_t* cue) {
@@ -961,15 +995,15 @@ void apply_camera(const CameraPose& pose) {
     current_camera = pose;
 }
 
-CameraPose tactical_camera_for(sim::Position requested) {
-    constexpr float half_visible_x = 3.5F;
-    constexpr float half_visible_y = 2.5F;
+gp::BoardCameraWindow tactical_window_for(sim::Position requested) {
+    const float scale = kBoardZoomScale[board_zoom];
+    return gp::board_camera_window(requested.x, requested.y, board.content->definition.width,
+        board.content->definition.height, 3.5F * scale, 2.5F * scale);
+}
+
+CameraPose camera_for_window(const gp::BoardCameraWindow& window) {
     const int width = board.content->definition.width;
     const int height = board.content->definition.height;
-    const gp::BoardCameraWindow window = gp::board_camera_window(
-        requested.x, requested.y, width, height,
-        half_visible_x, half_visible_y
-    );
     assert(gp::board_camera_target_is_playable(window, width, height));
     const float render_scale = P64::Renderer::getRenderScale();
     const float centre_x = static_cast<float>(width - 1) * 0.5F;
@@ -981,7 +1015,20 @@ CameraPose tactical_camera_for(sim::Position requested) {
     result.target_x += offset_x;
     result.eye_z += offset_z;
     result.target_z += offset_z;
+    result.ortho *= kBoardZoomScale[board_zoom];
     return result;
+}
+
+CameraPose tactical_camera_for(sim::Position requested) {
+    return camera_for_window(tactical_window_for(requested));
+}
+
+CameraPose overview_camera_for_board() {
+    const float cell = kCell / P64::Renderer::getRenderScale();
+    const float width = board.content->definition.width * cell;
+    const float height = board.content->definition.height * cell;
+    return {0.0F, 9.0F, 0.05F, 0.0F, 0.0F, 0.0F,
+        std::max(width * 0.375F, height * 0.5F) + cell * 0.65F};
 }
 
 void update_tactical_camera() {
@@ -991,10 +1038,19 @@ void update_tactical_camera() {
             static_cast<float>(stage_overview.elapsed) / static_cast<float>(stage_overview.duration)));
         return;
     }
-    const CameraPose wanted = tactical_camera_for(
-        board.game.cursor(board.game.active_player())
-    );
-    constexpr float follow = 0.16F;
+    const auto cursor = board.game.cursor(board.game.active_player());
+    auto window = tactical_window_for(cursor);
+    const float scale = kBoardZoomScale[board_zoom];
+    if (board_camera_focus) {
+        if (std::abs(cursor.x - board_camera_focus->focus_x) <= 2.0F * scale)
+            window.focus_x = board_camera_focus->focus_x;
+        if (std::abs(cursor.y - board_camera_focus->focus_y) <= 1.5F * scale)
+            window.focus_y = board_camera_focus->focus_y;
+    }
+    board_camera_focus = window;
+    const CameraPose wanted = camera_for_window(window);
+    const float follow = std::abs(wanted.target_x - current_camera.target_x) > 3.6F * scale ||
+        std::abs(wanted.target_z - current_camera.target_z) > 2.6F * scale ? 1.0F : 0.45F;
     const CameraPose next{
         mix(current_camera.eye_x, wanted.eye_x, follow),
         mix(current_camera.eye_y, wanted.eye_y, follow),
@@ -2725,6 +2781,7 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
     conversation_menu = {};
     board.discovery = {};
     camera_configured = false;
+    board_camera_focus.reset();
     restore_checkpoint_delay = 0U;
     build_environment_vertices();
     build_cell_vertices();
@@ -3205,9 +3262,7 @@ bool confirm_shell_choice() {
             enter_shell_phase(ShellPhase::title);
             return true;
         case ShellPhase::settings:
-            if (shell.audio_row == 2U && game_languages().size() > 1U) return cycle_game_language();
-            adjust_volume(shell.audio_row, 1);
-            return true;
+            return adjust_title_setting(1);
         case ShellPhase::players:
             shell.second_connected = joypad_is_connected(JOYPAD_PORT_2);
             if (shell.player_choice == 1U && !shell.second_connected) {
@@ -3366,16 +3421,16 @@ void update_shell_input() {
             );
         }
     } else if (shell.phase == ShellPhase::settings) {
+        const unsigned rows = title_zoom_row() + 1U;
         if (pressed.b || pressed.start) enter_shell_phase(ShellPhase::title);
         else if (pressed.d_up || pressed.d_down) {
-            shell.audio_row = static_cast<std::uint8_t>((shell.audio_row + (pressed.d_up ? (game_languages().size() > 1U ? 2U : 1U) : 1U)) % (game_languages().size() > 1U ? 3U : 2U));
+            shell.audio_row = static_cast<std::uint8_t>(
+                (shell.audio_row + (pressed.d_up ? rows - 1U : 1U)) % rows);
         }
         else if (pressed.d_left || pressed.d_right) {
-            if (shell.audio_row == 2U) (void)cycle_game_language();
-            else adjust_volume(shell.audio_row, pressed.d_left ? -1 : 1);
+            (void)adjust_title_setting(pressed.d_left ? -1 : 1);
         } else if (pressed.a) {
-            if (shell.audio_row == 2U) (void)cycle_game_language();
-            else adjust_volume(shell.audio_row, 1);
+            (void)adjust_title_setting(1);
         }
         return;
     } else if (shell.phase == ShellPhase::complete && (pressed.a || pressed.b)) {
@@ -4594,13 +4649,14 @@ bool nudge_toward(sim::Position destination) {
 }
 
 std::uint8_t system_rows() {
-    return game_languages().size() > 1U ? 7U : 6U;
+    return game_languages().size() > 1U ? 8U : 7U;
 }
 
 void open_system_menu(std::uint8_t player) {
     battle_ui = {};
     battle_ui.phase = BattleUiPhase::system;
     battle_ui.player = player;
+    debugf("CHECKPOINT PYRITE_BATTLE_SETTINGS player=%u\n", static_cast<unsigned>(player + 1U));
     if (board.campaign) {
         for (const auto& stack : board.campaign->store()) {
             if (stack.item.category == grandleon::core::ContentCategory::currency &&
@@ -4623,6 +4679,10 @@ void open_system_menu(std::uint8_t player) {
 
 bool confirm_system_choice() {
     play_ui_cue();
+    if (battle_ui.row + 1U == system_rows()) {
+        adjust_board_zoom(1);
+        return true;
+    }
     switch (battle_ui.row) {
         case 0U:
             if (board.game.snapshot().collecting_loot) {
@@ -4792,6 +4852,8 @@ bool physical_input_for(
             battle_ui.row = static_cast<std::uint8_t>(
                 (battle_ui.row + 1U) % system_rows()
             );
+        } else if ((pressed.d_left || pressed.d_right) && battle_ui.row + 1U == system_rows()) {
+            adjust_board_zoom(pressed.d_left ? -1 : 1);
         } else if ((pressed.d_left || pressed.d_right) &&
                    (battle_ui.row == 2U || battle_ui.row == (game_languages().size() > 1U ? 5U : 4U))) {
             adjust_volume(battle_ui.row == 2U ? 0U : 1U, pressed.d_left ? -1 : 1);
@@ -5867,10 +5929,10 @@ void draw_battle_ui() {
         } else {
             const bool languages = game_languages().size() > 1U;
             const auto y = [](unsigned row) {
-                return 62 + static_cast<int>(row) * 18;
+                return 62 + static_cast<int>(row) * 16;
             };
-            for (unsigned row = 0U; row < (languages ? 7U : 6U); ++row) {
-                ui_focus(56, y(row) - 2, 208, 18, battle_ui.row == row, player_accent(battle_ui.player));
+            for (unsigned row = 0U; row < system_rows(); ++row) {
+                ui_focus(56, y(row) - 1, 208, 16, battle_ui.row == row, player_accent(battle_ui.player));
             }
             display_printf(94, 42, "%s P%u",
                 ui(console::Message::settings),
@@ -5914,7 +5976,9 @@ void draw_battle_ui() {
             display_printf(69, y(help_row), "%s %s",
                 " ",
                 ui(console::Message::help));
-            display_printf(69, 188, "%s %llu", ui(console::Message::gold),
+            display_printf(69, y(help_row + 1), "  %s: %s",
+                ui(console::Message::board_zoom), board_zoom_label());
+            display_printf(69, 192, "%s %llu", ui(console::Message::gold),
                 static_cast<unsigned long long>(battle_ui.wallet));
             ui_button_hint(63, 207, "A", ui(console::Message::confirm));
             ui_button_hint(172, 207, "B", ui(console::Message::resume));
@@ -6526,21 +6590,22 @@ void draw_shell() {
         case ShellPhase::title:
             break;
         case ShellPhase::settings:
-            ui_focus(54, 96, 212, 27, shell.audio_row == 0U);
-            ui_focus(54, 126, 212, 27, shell.audio_row == 1U);
-            ui_focus(54, 156, 212, 20, shell.audio_row == 2U);
+            ui_focus(54, 88, 212, 27, shell.audio_row == 0U);
+            ui_focus(54, 117, 212, 27, shell.audio_row == 1U);
             display_printf(91, 76, "%s", ui(console::Message::settings));
-            display_printf(65, 100, "%s %s: %u%%", " ",
+            display_printf(65, 92, "%s %s: %u%%", " ",
                 ui(console::Message::music_volume), music_volume);
-            display_printf(65, 130, "%s %s: %u%%", " ",
+            display_printf(65, 121, "%s %s: %u%%", " ",
                 ui(console::Message::effects_volume), effects_volume);
-            draw_volume_slider(65, 116, music_volume);
-            draw_volume_slider(65, 146, effects_volume);
-            if (game_languages().size() > 1U) {
-                display_printf(65, 160, "%s %s: %s", " ",
+            draw_volume_slider(65, 107, music_volume);
+            draw_volume_slider(65, 136, effects_volume);
+            if (title_zoom_row() == 3U) {
+                ui_focus(54, 145, 212, 19, shell.audio_row == 2U);
+                display_printf(65, 149, "%s %s: %s", " ",
                     ui(console::Message::language), console::language_code(game_language()));
             }
-            display_printf(43, 180, "%s", ui(console::Message::volume_controls));
+            ui_focus(54, 166, 212, 20, shell.audio_row == title_zoom_row());
+            display_printf(65, 170, "  %s: %s", ui(console::Message::board_zoom), board_zoom_label());
             ui_button_hint(65, 194, "B", ui(console::Message::back_button));
             break;
         case ShellPhase::help:
@@ -6861,7 +6926,8 @@ void onSceneUpdate() {
     if (!camera_configured) {
         const auto home = board.game.cursor();
         overview_to = tactical_camera_for(home);
-        overview_from = tactical_camera_for({
+        overview_full_map = board.content->visual_visibility.hidden_cells.empty();
+        overview_from = overview_full_map ? overview_camera_for_board() : tactical_camera_for({
             static_cast<std::int16_t>(grandleon::view::StageOverview::far_edge(board.content->definition.width, home.x)),
             static_cast<std::int16_t>(grandleon::view::StageOverview::far_edge(board.content->definition.height, home.y))});
         stage_overview.begin(board.content->definition.width, board.content->definition.height);
@@ -6931,12 +6997,16 @@ void onScenePreDraw3D() {
     if (!board.loaded || shell.phase != ShellPhase::battle) return;
     board_timing_begin_submission();
     animate_water_vertices();
-    board.keep.animate(frame_count / 2U, !combat.reduced_motion);
+    const auto overview_blend = overview_full_map ? stage_overview.blend() : 65536;
     draw_environment();
     draw_elevation();
     draw_board_cells();
+    // Keep the floor continuous and bring detail back in as the camera descends.
+    if (overview_blend < 36045) return;
     draw_terrain_forms();
     draw_landmark();
+    if (overview_blend < 45875) return;
+    board.keep.animate(frame_count / 2U, !combat.reduced_motion);
     board.settlement.draw();
     const auto& hidden = board.content->visual_visibility.hidden_cells;
     board.keep.draw(!hidden.empty() && !board.visibility_revealed[hidden.front()]);
@@ -6946,7 +7016,38 @@ void onScenePreDraw3D() {
     draw_visual_visibility();
     board.shadows.draw();
     if (!stage_overview.active()) draw_cursor();
-    draw_units();
+    if (overview_blend >= 55705) draw_units();
+}
+
+void draw_overview_guides() {
+    auto* camera = P64::SceneManager::getCurrent().getCamera();
+    if (!camera) return;
+    const float scale = P64::Renderer::getRenderScale();
+    const auto project = [camera](float x, float z) {
+        return camera->getScreenPos({x, 0.0F, z});
+    };
+    const float half_x = board.content->definition.width * (kCell * 0.5F) / scale;
+    const float half_z = board.content->definition.height * (kCell * 0.5F) / scale;
+    const auto first = project(-half_x, -half_z);
+    const auto last = project(half_x, half_z);
+    const int left = std::clamp(static_cast<int>(first.x), 0, 319);
+    const int right = std::clamp(static_cast<int>(last.x), 0, 319);
+    const int top = std::clamp(static_cast<int>(std::min(first.y, last.y)), 0, 239);
+    const int bottom = std::clamp(static_cast<int>(std::max(first.y, last.y)), 0, 239);
+    if (right <= left || bottom <= top) return;
+    ui_flat();
+    ui_rectangle(left, top, right - left, 1, kUiGold);
+    ui_rectangle(left, bottom, right - left, 1, kUiGold);
+    ui_rectangle(left, top, 1, bottom - top, kUiGold);
+    ui_rectangle(right, top, 1, bottom - top, kUiGold);
+    for (std::uint8_t player = 0; player < board.game.local_players(); ++player) {
+        const auto tile = board.game.cursor(player);
+        const auto start = project(world_x(tile.x, board.content->definition.width) / scale,
+            world_z(tile.y, board.content->definition.height) / scale);
+        const auto x = static_cast<int>(start.x), y = static_cast<int>(start.y);
+        ui_rectangle(x - 3, y - 3, 7, 7, {27, 30, 27, 255});
+        ui_rectangle(x - 2, y - 2, 5, 5, player_accent(player));
+    }
 }
 
 void onSceneDraw2D() {
@@ -6956,6 +7057,7 @@ void onSceneDraw2D() {
         return;
     }
     if (stage_overview.active()) {
+        if (overview_full_map && stage_overview.blend() < 16384) draw_overview_guides();
         ui_button_hint(232, 216, "A", ui(console::Message::begin));
         return;
     }
