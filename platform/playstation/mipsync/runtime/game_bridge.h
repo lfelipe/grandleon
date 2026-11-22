@@ -111,8 +111,12 @@ enum grandleon_ui_text_id {
     GRANDLEON_TEXT_COLLECTION,
     GRANDLEON_TEXT_SHOP, GRANDLEON_TEXT_PRICE, GRANDLEON_TEXT_STOCK,
     GRANDLEON_TEXT_READY, GRANDLEON_TEXT_SHOP_NAVIGATION, GRANDLEON_TEXT_BUY,
-    GRANDLEON_TEXT_GIVE, GRANDLEON_TEXT_TAKE, GRANDLEON_TEXT_PACK, GRANDLEON_TEXT_ROLE_MODIFIER
+    GRANDLEON_TEXT_GIVE, GRANDLEON_TEXT_TAKE, GRANDLEON_TEXT_PACK, GRANDLEON_TEXT_ROLE_MODIFIER,
+    GRANDLEON_TEXT_BOARD_ZOOM, GRANDLEON_TEXT_ZOOM_CLOSE, GRANDLEON_TEXT_ZOOM_NORMAL,
+    GRANDLEON_TEXT_ZOOM_WIDE
 };
+
+enum grandleon_board_zoom { GRANDLEON_ZOOM_CLOSE, GRANDLEON_ZOOM_NORMAL, GRANDLEON_ZOOM_WIDE };
 
 typedef struct grandleon_ui_state {
     uint8_t mode;
@@ -176,6 +180,9 @@ typedef struct grandleon_ui_state {
     uint16_t deployment_row, deployment_count, deployment_fielded, deployment_limit;
     uint8_t deployment_can_begin;
     int16_t role_damage, counter_role_damage;
+    uint8_t board_zoom;
+    uint8_t overview_width, overview_height, overview_players;
+    int16_t overview_start_x[2], overview_start_z[2];
 } grandleon_ui_state;
 
 enum grandleon_action_kind {

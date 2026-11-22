@@ -257,6 +257,9 @@ def test_scenery_cache_counts_only_simultaneously_enabled_instances() -> None:
     assert SCENE.scenery_cache_peak(far_apart, groups, 20, 14) == (40, 20)
     nearby = far_apart + [(1, 0, "test_prop", 1)]
     assert SCENE.scenery_cache_peak(nearby, groups, 20, 14) == (80, 40)
+    edge_of_wide_view = [(0, 0, "test_prop", 1), (11, 0, "test_prop", 1)]
+    assert SCENE.scenery_cache_peak(edge_of_wide_view, groups, 20, 14) == (40, 20)
+    assert SCENE.scenery_cache_peak(edge_of_wide_view, groups, 20, 14, wide_camera=True) == (80, 40)
 
 
 def test_forest_variation_preserves_topology_and_rooted_trunks() -> None:

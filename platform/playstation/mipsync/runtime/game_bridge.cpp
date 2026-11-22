@@ -153,6 +153,7 @@ std::uint64_t s_pack_ground{};
 sim::ContentId s_attack_weapon{};
 unsigned s_pause_menu_index{};
 unsigned s_settings_menu_index{};
+unsigned s_board_zoom{GRANDLEON_ZOOM_NORMAL};
 unsigned s_music_volume{45U};
 unsigned s_effects_volume{75U};
 unsigned s_language_index{};
@@ -217,7 +218,7 @@ unsigned s_baked_pan_ticks{};
 struct SceneryView final {
     int x{}, z{};
     unsigned page{};
-    bool close_combat{}, reduced_scenery{}, valid{};
+    bool close_combat{}, reduced_scenery{}, overview{}, valid{};
 };
 SceneryView s_scenery_view;
 view::StageOverview s_stage_overview{};
@@ -285,7 +286,12 @@ const char* ui(console::Message message) {
 }
 
 unsigned settings_menu_count() {
-    return grandleon_generated_language_count() > 1U ? 5U : 4U;
+    return grandleon_generated_language_count() > 1U ? 6U : 5U;
+}
+
+unsigned board_zoom() {
+    return s_board_zoom == GRANDLEON_ZOOM_WIDE && s_campaign_mode == CampaignMode::battle &&
+        !g_grandleon_camera_wide_available ? GRANDLEON_ZOOM_NORMAL : s_board_zoom;
 }
 
 camp::DefinitionRef content_ref(
@@ -345,7 +351,7 @@ bool save_display_settings() {
     if (!s_card_available || !s_device) return false;
     const std::string_view language = game_language();
     std::vector<std::uint8_t> bytes{
-        'G', 'S', 3U,
+        'G', 'S', 4U,
         static_cast<std::uint8_t>(
             (s_close_combat_enabled ? 1U : 0U) |
             (s_reduced_motion ? 2U : 0U) |
@@ -356,6 +362,7 @@ bool save_display_settings() {
     bytes.insert(bytes.end(), language.begin(), language.end());
     bytes.push_back(static_cast<std::uint8_t>(s_music_volume));
     bytes.push_back(static_cast<std::uint8_t>(s_effects_volume));
+    bytes.push_back(static_cast<std::uint8_t>(s_board_zoom));
     grandleon_platform_card_begin();
     const storage::StorageError result = s_device->write(settings_slot, bytes);
     grandleon_platform_card_end();
@@ -367,13 +374,14 @@ void load_display_settings() {
     const storage::StorageRead stored = s_device->read(settings_slot);
     if (!stored || stored.bytes.size() < 4U || stored.bytes[0] != 'G' ||
         stored.bytes[1] != 'S' ||
-        (stored.bytes[2] < 1U || stored.bytes[2] > 3U)) {
+        (stored.bytes[2] < 1U || stored.bytes[2] > 4U)) {
         return;
     }
     if (stored.bytes[2] == 1U && stored.bytes.size() != 4U) return;
     if (stored.bytes[2] >= 2U) {
+        const unsigned tail_size = stored.bytes[2] == 4U ? 3U : stored.bytes[2] == 3U ? 2U : 0U;
         if (stored.bytes.size() < 5U ||
-            stored.bytes.size() != 5U + stored.bytes[4] + (stored.bytes[2] == 3U ? 2U : 0U)) {
+            stored.bytes.size() != 5U + stored.bytes[4] + tail_size) {
             return;
         }
         const std::string_view selected(
@@ -391,9 +399,12 @@ void load_display_settings() {
     s_close_combat_enabled = (stored.bytes[3] & 1U) != 0U;
     s_reduced_motion = (stored.bytes[3] & 2U) != 0U;
     s_display_options.show_fps = (stored.bytes[3] & 4U) != 0U;
-    if (stored.bytes[2] == 3U) {
+    if (stored.bytes[2] >= 3U) {
         s_music_volume = std::min<unsigned>(100U, stored.bytes[5U + stored.bytes[4]]);
         s_effects_volume = std::min<unsigned>(100U, stored.bytes[6U + stored.bytes[4]]);
+    }
+    if (stored.bytes[2] == 4U && stored.bytes.back() <= GRANDLEON_ZOOM_WIDE) {
+        s_board_zoom = stored.bytes.back();
     }
     grandleon_audio_set_volumes(s_music_volume, s_effects_volume);
     psx::Line().text("MIPSYNC_SETTINGS_LOAD close=")
@@ -401,10 +412,21 @@ void load_display_settings() {
         .decimal(s_reduced_motion ? 1U : 0U).text(" fps=")
         .decimal(s_display_options.show_fps ? 1U : 0U).text(" language=")
         .text(game_language()).text(" music=").decimal(s_music_volume)
-        .text(" effects=").decimal(s_effects_volume).flush();
+        .text(" effects=").decimal(s_effects_volume).text(" zoom=").decimal(s_board_zoom).flush();
 }
 
 void toggle_setting(unsigned row, int direction = 1) {
+    if (row + 1U == settings_menu_count()) {
+        const unsigned count = s_campaign_mode == CampaignMode::battle &&
+            !g_grandleon_camera_wide_available ? 2U : 3U;
+        s_board_zoom = (board_zoom() + (direction > 0 ? 1U : count - 1U)) % count;
+        s_scenery_view.valid = false;
+        s_camera_settle_frames = 0U;
+        const bool saved = save_display_settings();
+        psx::Line().text("MIPSYNC_SETTING name=zoom value=").decimal(s_board_zoom)
+            .text(" saved=").decimal(saved ? 1U : 0U).flush();
+        return;
+    }
     const char* name = "close";
     bool value = false;
     if (row == 0U) {
@@ -433,6 +455,17 @@ void toggle_setting(unsigned row, int direction = 1) {
         .decimal(value ? 1U : 0U).text(" saved=")
         .decimal(saved ? 1U : 0U).text(" language=")
         .text(game_language()).flush();
+}
+
+void adjust_settings_menu(std::uint16_t pressed) {
+    const unsigned count = settings_menu_count();
+    if (pressed & pad_up) s_settings_menu_index = (s_settings_menu_index + count - 1U) % count;
+    if (pressed & pad_down) s_settings_menu_index = (s_settings_menu_index + 1U) % count;
+    if (pressed & pad_cross) toggle_setting(s_settings_menu_index);
+    else if ((s_settings_menu_index == 2U || s_settings_menu_index == 3U ||
+              s_settings_menu_index + 1U == count) && (pressed & (pad_left | pad_right))) {
+        toggle_setting(s_settings_menu_index, (pressed & pad_left) ? -1 : 1);
+    }
 }
 
 bool save_campaign() {
@@ -1258,13 +1291,15 @@ void animate_combat_units(const sim::EncounterSnapshot& snapshot) {
 }
 
 unsigned update_scenery_view(
-    int camera_x, int camera_z, bool close_combat, bool reduced_scenery
+    int camera_x, int camera_z, bool close_combat, bool reduced_scenery,
+    int half_x, int half_z, bool overview
 ) {
     // Camera interpolation often leaves the integer scenery window unchanged
     // across multiple ticks. Roof reveals invalidate the window independently.
     if (s_scenery_view.valid && s_scenery_view.x == camera_x &&
         s_scenery_view.z == camera_z && s_scenery_view.close_combat == close_combat &&
-        s_scenery_view.reduced_scenery == reduced_scenery) return s_scenery_view.page;
+        s_scenery_view.reduced_scenery == reduced_scenery &&
+        s_scenery_view.overview == overview) return s_scenery_view.page;
 
     unsigned closest_page = 0;
     std::uint32_t closest_distance = 0xffffffffU;
@@ -1281,24 +1316,22 @@ unsigned update_scenery_view(
         }
     }
     auto* baked_floor = grandleon_scene_mutable_entity(GRANDLEON_SCROLL_FLOOR_INDEX);
-    const bool show_baked = !close_combat && reduced_scenery && baked_floor;
+    const bool show_baked = !close_combat && (reduced_scenery || overview) && baked_floor;
     if (baked_floor) baked_floor->mesh_enabled = show_baked;
     for (unsigned index = 0; index < g_grandleon_board_surface_count; ++index) {
         ps1_entity* surface = grandleon_scene_mutable_entity(g_grandleon_board_surface_entity_indices[index]);
         if (surface) surface->mesh_enabled = !close_combat && !show_baked;
     }
-    s_active_terrain_chunks = g_grandleon_terrain_chunk_count ? 1U : 0U;
+    s_active_terrain_chunks = !overview && g_grandleon_terrain_chunk_count ? 1U : 0U;
     for (unsigned index = 0; index < g_grandleon_terrain_chunk_count; ++index) {
         ps1_entity* chunk = grandleon_scene_mutable_entity(
             g_grandleon_terrain_entity_indices[index]
         );
-        const bool enabled = !close_combat && index == closest_page;
+        const bool enabled = !overview && !close_combat && index == closest_page;
         if (chunk) chunk->mesh_enabled = enabled;
         ps1_entity* foliage = grandleon_scene_mutable_entity(g_grandleon_foliage_entity_indices[index]);
         if (foliage) foliage->mesh_enabled = enabled;
     }
-    const int half_x = g_grandleon_camera_view_tiles_x;
-    const int half_z = g_grandleon_camera_view_tiles_y;
     for (unsigned index = 0; index < g_grandleon_tree_count; ++index) {
         ps1_entity* tree = grandleon_scene_mutable_entity(
             g_grandleon_tree_entity_indices[index]
@@ -1315,13 +1348,27 @@ unsigned update_scenery_view(
             detail == (reduced ? GRANDLEON_SCENERY_DURING_SCROLL : GRANDLEON_SCENERY_FULL);
         const int margin = 2 + (detail == GRANDLEON_SCENERY_DURING_SCROLL
             ? g_grandleon_scroll_scenery_margin : 0U);
-        tree->mesh_enabled = !close_combat && on &&
+        tree->mesh_enabled = !overview && !close_combat && on &&
             tree_x >= camera_x - half_x - margin && tree_x <= camera_x + half_x + margin &&
             tree_z >= camera_z - half_z - margin && tree_z <= camera_z + half_z + margin;
     }
     sync_visibility_entities(close_combat);
-    s_scenery_view = {camera_x, camera_z, closest_page, close_combat, reduced_scenery, true};
+    s_scenery_view = {camera_x, camera_z, closest_page, close_combat, reduced_scenery, overview, true};
     return closest_page;
+}
+
+bool overview_wide_lens() {
+    return s_map_width > 24 || s_map_height > 18;
+}
+
+int overview_fit_height() {
+    if (g_grandleon_visibility_per_cell && g_grandleon_visibility_cell_count) return 0;
+    // Fit the playable rectangle and a margin using Mipsync's 240-line lens.
+    const int focal = overview_wide_lens() ? 92 : 131;
+    const int height = std::max({8, ((s_map_width + 3) * focal + 159) / 160,
+        ((s_map_height + 3) * focal + 119) / 120});
+    // Use a nearer sweep when a full-map shot would be lost in the board fog.
+    return height <= 28 ? height : 0;
 }
 
 void tick_camera() {
@@ -1333,8 +1380,17 @@ void tick_camera() {
     const sim::EncounterSnapshot& snapshot = s_snapshot;
     std::int32_t focus_x;
     std::int32_t focus_z;
-    std::int32_t desired_height = g_grandleon_camera_height;
-    std::int32_t desired_trailing = g_grandleon_camera_trailing_distance;
+    const unsigned zoom = board_zoom();
+    const int half_x = static_cast<int>(g_grandleon_camera_view_tiles_x) +
+        (zoom == GRANDLEON_ZOOM_CLOSE ? -2 : zoom == GRANDLEON_ZOOM_WIDE ? 2 : 0);
+    const int half_z = static_cast<int>(g_grandleon_camera_view_tiles_y) +
+        (zoom == GRANDLEON_ZOOM_CLOSE ? -1 : zoom == GRANDLEON_ZOOM_WIDE ? 2 : 0);
+    const int dolly = zoom == GRANDLEON_ZOOM_CLOSE ? 200 : zoom == GRANDLEON_ZOOM_WIDE ? 300 : 256;
+    std::int32_t desired_height = g_grandleon_camera_height * dolly / 256;
+    std::int32_t desired_trailing = g_grandleon_camera_trailing_distance * dolly / 256;
+    std::int32_t pitch = -40 * 65536;
+    std::int32_t fov = 45 * 65536;
+    bool overview = false;
     const bool close_combat =
         (s_result_frames || s_camera_return_frames) && s_result_close_combat;
     if (s_result_frames && s_result_close_combat) {
@@ -1351,29 +1407,44 @@ void tick_camera() {
     } else {
         focus_x = clamp_camera_focus(
             s_cursor.x * 2 + 1 - s_map_width,
-            s_map_width, g_grandleon_camera_view_tiles_x
+            s_map_width, half_x
         ) * 65536;
         focus_z = clamp_camera_focus(
             s_map_height - s_cursor.y * 2 - 1,
-            s_map_height, g_grandleon_camera_view_tiles_y
+            s_map_height, half_z
         ) * 65536;
     }
     if (s_stage_overview.active()) {
-        const auto far_x = view::StageOverview::far_edge(s_map_width, s_cursor.x);
-        const auto far_y = view::StageOverview::far_edge(s_map_height, s_cursor.y);
-        const auto from_x = clamp_camera_focus(far_x * 2 + 1 - s_map_width,
-            s_map_width, g_grandleon_camera_view_tiles_x) * 65536;
-        const auto from_z = clamp_camera_focus(s_map_height - far_y * 2 - 1,
-            s_map_height, g_grandleon_camera_view_tiles_y) * 65536;
         const auto blend = s_stage_overview.blend();
-        focus_x = from_x + static_cast<std::int32_t>(
-            static_cast<std::int64_t>(focus_x - from_x) * blend / 65536);
-        focus_z = from_z + static_cast<std::int32_t>(
-            static_cast<std::int64_t>(focus_z - from_z) * blend / 65536);
+        const auto lerp = [blend](std::int32_t from, std::int32_t to) {
+            return from + static_cast<std::int32_t>(
+                static_cast<std::int64_t>(to - from) * blend / 65536);
+        };
+        const int above = overview_fit_height();
+        if (!above) {
+            // Keep local roof culling on maps where a wide terrain-only shot
+            // would expose rooms the player hasn't entered.
+            const auto far_x = view::StageOverview::far_edge(s_map_width, s_cursor.x);
+            const auto far_y = view::StageOverview::far_edge(s_map_height, s_cursor.y);
+            focus_x = lerp(clamp_camera_focus(far_x * 2 + 1 - s_map_width,
+                s_map_width, half_x) * 65536, focus_x);
+            focus_z = lerp(clamp_camera_focus(s_map_height - far_y * 2 - 1,
+                s_map_height, half_z) * 65536, focus_z);
+        } else {
+            // Start top-down so the whole map fits before flying to the cursor.
+            focus_x = lerp(0, focus_x);
+            focus_z = lerp(0, focus_z);
+            desired_height = lerp(above * 65536, desired_height);
+            desired_trailing = lerp(0, desired_trailing);
+            pitch = lerp(-90 * 65536, pitch);
+            fov = lerp((overview_wide_lens() ? 105 : 85) * 65536, fov);
+            overview = blend < 55705;
+        }
     }
     const bool snap = s_reduced_motion || s_stage_overview.active() || s_overview_snap_home;
     s_overview_snap_home = false;
     const std::int32_t previous_camera_x = camera->position[0];
+    const std::int32_t previous_camera_y = camera->position[1];
     const std::int32_t previous_camera_z = camera->position[2];
     camera->position[0] = snap
         ? focus_x : approach(camera->position[0], focus_x);
@@ -1382,11 +1453,14 @@ void tick_camera() {
     camera->position[2] = snap
         ? focus_z + desired_trailing
         : approach(camera->position[2], focus_z + desired_trailing);
+    camera->rotation[0] = pitch;
+    camera->camera_fov = fov;
     s_static_camera_at_target = camera->position[0] == focus_x &&
         camera->position[1] == desired_height &&
         camera->position[2] == focus_z + desired_trailing;
     const bool camera_moved =
         camera->position[0] != previous_camera_x ||
+        camera->position[1] != previous_camera_y ||
         camera->position[2] != previous_camera_z;
     if (GRANDLEON_SCROLL_FLOOR_INDEX != UINT32_MAX && camera_moved && !snap && !close_combat)
         s_baked_pan_ticks = baked_pan_linger_ticks;
@@ -1403,11 +1477,11 @@ void tick_camera() {
             ? s_baked_pan_ticks != 0 : s_camera_settle_frames < 4U);
     s_scroll_scenery_active = scroll_scenery;
     const unsigned closest_page = update_scenery_view(
-        camera_x, camera_focus_z, close_combat, scroll_scenery);
+        camera_x, camera_focus_z, close_combat, scroll_scenery, half_x, half_z, overview);
     // Sample wind on the unit idle cadence, keeping packets reusable between
     // updates. Each page retains a fixed mesh so Mipsync can reserve the right
     // geometry-cache capacity, including after the opening camera sweep.
-    if (!close_combat && g_grandleon_terrain_chunk_count != 0) {
+    if (!overview && !close_combat && g_grandleon_terrain_chunk_count != 0) {
         ps1_entity* foliage = grandleon_scene_mutable_entity(
             g_grandleon_foliage_entity_indices[closest_page]);
         if (foliage) {
@@ -1435,8 +1509,6 @@ void tick_camera() {
                 !close_combat && player < s_local_players ? 1 : 0;
         }
     }
-    const std::int32_t half_x = g_grandleon_camera_view_tiles_x;
-    const std::int32_t half_z = g_grandleon_camera_view_tiles_y;
     animate_combat_units(snapshot);
     for (unsigned index = 0; index < g_grandleon_unit_count; ++index) {
         ps1_entity* unit = grandleon_scene_mutable_entity(
@@ -1449,7 +1521,7 @@ void tick_camera() {
             (g_grandleon_unit_ids[index] == s_combat_attacker ||
              g_grandleon_unit_ids[index] == s_combat_target);
         unit->mesh_enabled = close_combat ? combat_actor :
-            (s_unit_on_board[index] &&
+            (!overview && s_unit_on_board[index] &&
              s_unit_visible[index] &&
              unit_x >= camera_x - half_x && unit_x <= camera_x + half_x &&
              unit_z >= camera_focus_z - half_z && unit_z <= camera_focus_z + half_z);
@@ -2618,6 +2690,15 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         output->mode = GRANDLEON_UI_STAGE_OVERVIEW;
         output->show_fps = s_display_options.show_fps ? 1 : 0;
         output->measured_fps = s_measured_fps;
+        if (s_stage_overview.blend() < 16384 && overview_fit_height()) {
+            output->overview_width = s_map_width;
+            output->overview_height = s_map_height;
+            output->overview_players = s_local_players;
+            for (unsigned player = 0; player < s_local_players; ++player) {
+                output->overview_start_x[player] = s_player_cursors[player].x * 2 + 1 - s_map_width;
+                output->overview_start_z[player] = s_map_height - s_player_cursors[player].y * 2 - 1;
+            }
+        }
         return;
     }
     output->talking_phase = static_cast<std::uint8_t>((s_ambient_ticks / 12U) & 1U);
@@ -2658,6 +2739,7 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
     output->show_fps = s_display_options.show_fps ? 1 : 0;
     output->music_volume = static_cast<std::uint8_t>(s_music_volume);
     output->effects_volume = static_cast<std::uint8_t>(s_effects_volume);
+    output->board_zoom = static_cast<std::uint8_t>(board_zoom());
     output->measured_fps = s_measured_fps;
     output->language_code = console::language_code(game_language());
     if (s_campaign_mode != CampaignMode::battle) {
@@ -3184,6 +3266,14 @@ extern "C" const char* grandleon_game_text(uint8_t text_id) {
             return ui(console::Message::two_players);
         case GRANDLEON_TEXT_CLOSE_VIEW:
             return ui(console::Message::close_view);
+        case GRANDLEON_TEXT_BOARD_ZOOM:
+            return ui(console::Message::board_zoom);
+        case GRANDLEON_TEXT_ZOOM_CLOSE:
+            return ui(console::Message::zoom_close);
+        case GRANDLEON_TEXT_ZOOM_NORMAL:
+            return ui(console::Message::zoom_normal);
+        case GRANDLEON_TEXT_ZOOM_WIDE:
+            return ui(console::Message::zoom_wide);
         case GRANDLEON_TEXT_REDUCED_MOTION:
             return ui(console::Message::reduced_motion);
         case GRANDLEON_TEXT_SHOW_FPS:
@@ -3418,19 +3508,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
             return 0;
         }
         if (s_campaign_mode == CampaignMode::settings) {
-            const unsigned count = settings_menu_count();
-            if (pressed & pad_up) {
-                s_settings_menu_index = s_settings_menu_index == 0U
-                    ? count - 1U : s_settings_menu_index - 1U;
-            }
-            if (pressed & pad_down) {
-                s_settings_menu_index = (s_settings_menu_index + 1U) % count;
-            }
-            if (pressed & pad_cross) toggle_setting(s_settings_menu_index);
-            if ((s_settings_menu_index == 2U || s_settings_menu_index == 3U) &&
-                (pressed & (pad_left | pad_right))) {
-                toggle_setting(s_settings_menu_index, (pressed & pad_left) ? -1 : 1);
-            }
+            adjust_settings_menu(pressed);
             if (pressed & (pad_circle | pad_start)) {
                 s_campaign_menu_index = 0U;
                 s_campaign_mode = CampaignMode::title;
@@ -3753,19 +3831,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         return 0;
     }
     if (s_mode == InputMode::settings) {
-        const unsigned count = settings_menu_count();
-        if (player_one & pad_up) {
-            s_settings_menu_index = s_settings_menu_index == 0U
-                ? count - 1U : s_settings_menu_index - 1U;
-        }
-        if (player_one & pad_down) {
-            s_settings_menu_index = (s_settings_menu_index + 1U) % count;
-        }
-        if (player_one & pad_cross) toggle_setting(s_settings_menu_index);
-        if ((s_settings_menu_index == 2U || s_settings_menu_index == 3U) &&
-            (player_one & (pad_left | pad_right))) {
-            toggle_setting(s_settings_menu_index, (player_one & pad_left) ? -1 : 1);
-        }
+        adjust_settings_menu(player_one);
         if (player_one & (pad_circle | pad_start)) s_mode = InputMode::pause;
         return 0;
     }

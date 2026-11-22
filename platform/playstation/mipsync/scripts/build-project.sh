@@ -74,7 +74,7 @@ for library in psxgpu psxetc psxspu psxcd psxapi; do
 done
 
 standard_scroll_ground() {
-    python3 "$mipsync_dir/tools/generate_scene.py" "$1" "$repo_root" "$2"
+    python3 "$mipsync_dir/tools/generate_scene.py" "$1" "$repo_root" "$2" ${5:+--standard-camera-budget}
     python3 - "$2/scene-metrics.json" "$3" "${4:-}" <<'PY'
 import json
 from pathlib import Path
@@ -178,7 +178,31 @@ while IFS="$tab" read -r kind index encounter; do
     compile_stage
     generated=$stage/source/generated
     metrics=$generated/scene-metrics.json
+    primary=$stage/two.json
+    if test "$mode" = one; then primary=$stage/one.json; fi
     scroll_mode=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["mode"])' "$metrics")
+    standard_camera=$(python3 -c 'import json,sys; print("" if json.load(open(sys.argv[1]))["camera"]["wide_available"] else "yes")' "$metrics")
+    if test -z "$standard_camera"; then
+        budget_status=0
+        python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
+            --elf "$stage/build/grandleon_mipsync.elf" \
+            --size-tool "$psn_size" --nm-tool "$psn_nm" \
+            --output "$stage/wide-camera-budget.json" || budget_status=$?
+        case "$budget_status" in
+            0) ;;
+            3)
+                standard_camera=yes
+                set --
+                if test "$scroll_mode" = baked; then set -- --baked-scroll; fi
+                surface_reason=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["surface_bake"]["reason"] or "")' "$metrics")
+                if test -n "$surface_reason"; then set -- "$@" --surface-budget-reason "$surface_reason"; fi
+                python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" \
+                    --standard-camera-budget "$@"
+                compile_stage
+                ;;
+            *) exit "$budget_status" ;;
+        esac
+    fi
     if test "$scroll_mode" = baked; then
         budget_status=0
         python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
@@ -188,9 +212,7 @@ while IFS="$tab" read -r kind index encounter; do
         case "$budget_status" in
             0) ;;
             3)
-                primary=$stage/two.json
-                if test "$mode" = one; then primary=$stage/one.json; fi
-                standard_scroll_ground "$primary" "$generated" ram "$stage/baked-scroll-budget.json"
+                standard_scroll_ground "$primary" "$generated" ram "$stage/baked-scroll-budget.json" "$standard_camera"
                 compile_stage
                 ;;
             *) exit "$budget_status" ;;
@@ -206,12 +228,11 @@ while IFS="$tab" read -r kind index encounter; do
         case "$budget_status" in
             0) ;;
             3)
-                primary=$stage/two.json
-                if test "$mode" = one; then primary=$stage/one.json; fi
                 cp "$metrics" "$stage/scene-with-surface.json"
                 set --
+                if test -n "$standard_camera"; then set -- --standard-camera-budget; fi
                 if test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["mode"])' "$metrics")" = baked; then
-                    set -- --baked-scroll
+                    set -- "$@" --baked-scroll
                 fi
                 python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" \
                     --surface-budget-reason ram "$@"

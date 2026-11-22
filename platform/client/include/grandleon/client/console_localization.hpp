@@ -108,6 +108,10 @@ enum class Message : std::uint8_t {
     settings,
     resume,
     close_view,
+    board_zoom,
+    zoom_close,
+    zoom_normal,
+    zoom_wide,
     reduced_motion,
     show_fps,
     audio,
@@ -690,6 +694,18 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "VISTA CERCANA"
                  : selected == Language::portuguese_brazil ? "VISTA DE PERTO"
                  : "CLOSE VIEW";
+        case Message::board_zoom:
+            return selected == Language::spanish ? "ZOOM TABLERO"
+                 : selected == Language::portuguese_brazil ? "ZOOM DO MAPA"
+                 : "BOARD ZOOM";
+        case Message::zoom_close:
+            return selected == Language::english ? "CLOSE" : selected == Language::spanish ? "CERCA" : "PERTO";
+        case Message::zoom_normal:
+            return "NORMAL";
+        case Message::zoom_wide:
+            return selected == Language::spanish ? "AMPLIO"
+                 : selected == Language::portuguese_brazil ? "AMPLO"
+                 : "WIDE";
         case Message::reduced_motion:
             return selected == Language::spanish ? "MOVIMIENTO REDUCIDO"
                  : selected == Language::portuguese_brazil ? "MOVIMENTO REDUZIDO"

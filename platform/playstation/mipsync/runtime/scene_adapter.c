@@ -310,26 +310,66 @@ static void draw_settings_rows(uint32_t* ot, char** next, const char* end,
                                const grandleon_ui_state* state, int x, int y) {
     const unsigned labels[] = {GRANDLEON_TEXT_CLOSE_VIEW, GRANDLEON_TEXT_SHOW_FPS,
         GRANDLEON_TEXT_MUSIC, GRANDLEON_TEXT_EFFECTS, GRANDLEON_TEXT_LANGUAGE};
-    for (unsigned row = 0; row < state->settings_menu_count && row < 5; ++row) {
-        const int line = y + (row < 2 ? (int)row * 21 : row == 2 ? 42 : row == 3 ? 77 : 112);
+    const int offsets[] = {0, 19, 38, 67, 96, 115};
+    for (unsigned row = 0; row < state->settings_menu_count; ++row) {
+        const int line = y + offsets[row];
+        const int zoom = row + 1 == state->settings_menu_count;
         const int audio = row == 2 || row == 3;
         if (row == state->settings_menu_index) {
-            draw_focus(ot, next, end, x - 12, line - 3, 205, audio ? 32 : 19);
+            draw_focus(ot, next, end, x - 9, line - 2, 195, audio ? 28 : 17);
             draw_glyph(ot, next, end, x - 8, line, '>', 226, 190, 111);
         }
-        draw_text(ot, next, end, x, line, grandleon_game_text(labels[row]), 247, 239, 209);
-        if (row == 2 || row == 3) {
+        draw_text(ot, next, end, x, line,
+                  grandleon_game_text(zoom ? GRANDLEON_TEXT_BOARD_ZOOM : labels[row]), 247, 239, 209);
+        if (audio) {
             const unsigned value = row == 2 ? state->music_volume : state->effects_volume;
             draw_box_depth(ot, next, end, x + 5 + (int)(value * 120 / 100), line + 15, 3, 10, 247, 239, 209, 1);
             if (value) draw_box_depth(ot, next, end, x + 5, line + 18, (int)(value * 120 / 100), 4, 226, 190, 111, 1);
             draw_box_depth(ot, next, end, x + 5, line + 18, 123, 4, 31, 46, 57, 1);
             draw_number(ot, next, end, x + 147, line + 12, value, 226, 190, 111);
             draw_text(ot, next, end, x + 169, line + 12, "%", 226, 190, 111);
+        } else if (zoom) {
+            draw_text(ot, next, end, x + 143, line,
+                      grandleon_game_text(GRANDLEON_TEXT_ZOOM_CLOSE + state->board_zoom), 94, 206, 227);
         } else {
             const int enabled = row == 0 ? state->close_combat : state->show_fps;
             draw_text(ot, next, end, x + 143, line, row == 4 ? state->language_code
                 : grandleon_game_text(enabled ? GRANDLEON_TEXT_ON : GRANDLEON_TEXT_OFF), 94, 206, 227);
         }
+    }
+}
+
+static void draw_overview_guides(uint32_t* ot, char** next, const char* end,
+                                 const grandleon_ui_state* state) {
+    if (!state->overview_width) return;
+    const int32_t width = state->overview_width * 65536;
+    const int32_t height = state->overview_height * 65536;
+    const int32_t corners[][2] = {{-width, -height}, {width, -height},
+                                  {width, height}, {-width, height}};
+    int16_t x[4], y[4];
+    int32_t depth;
+    for (unsigned corner = 0; corner < 4; ++corner) {
+        if (!ps1_render_project_world(corners[corner][0], 0, corners[corner][1],
+                                      &x[corner], &y[corner], &depth)) return;
+    }
+    for (unsigned edge = 0; edge < 4; ++edge) {
+        if (*next + sizeof(LINE_F2) > end) return;
+        LINE_F2* line = (LINE_F2*)*next;
+        const unsigned last = (edge + 1) % 4;
+        setLineF2(line);
+        setXY2(line, x[edge], y[edge], x[last], y[last]);
+        setRGB0(line, 237, 213, 152);
+        addPrim(ot + 3, line);
+        *next = (char*)(line + 1);
+    }
+    for (unsigned player = 0; player < state->overview_players; ++player) {
+        int16_t start_x, start_y;
+        if (!ps1_render_project_world(state->overview_start_x[player] * 65536, 0,
+                                      state->overview_start_z[player] * 65536,
+                                      &start_x, &start_y, &depth)) continue;
+        draw_box_depth(ot, next, end, start_x - 2, start_y - 2, 5, 5,
+                       player ? 72 : 255, player ? 220 : 225, player ? 255 : 48, 3);
+        draw_box_depth(ot, next, end, start_x - 3, start_y - 3, 7, 7, 27, 30, 27, 3);
     }
 }
 
@@ -434,6 +474,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     }
 
     if (state.mode == GRANDLEON_UI_STAGE_OVERVIEW) {
+        draw_overview_guides(ordering_table, next_packet, packet_end, &state);
         draw_panel(ordering_table, next_packet, packet_end, 210, 210, 104, 25);
         draw_button(ordering_table, next_packet, packet_end, 218, 215, 'X', GRANDLEON_TEXT_BEGIN);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
@@ -670,7 +711,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             draw_text(ordering_table, next_packet, packet_end, 212, 192,
                       grandleon_game_text(GRANDLEON_TEXT_SAVE), 168, 181, 196);
         } else if (state.mode == GRANDLEON_UI_TITLE_SETTINGS) {
-            draw_settings_rows(ordering_table, next_packet, packet_end, &state, 60, 84);
+            draw_settings_rows(ordering_table, next_packet, packet_end, &state, 60, 72);
             draw_text(ordering_table, next_packet, packet_end, 60, 212,
                       grandleon_game_text(GRANDLEON_TEXT_BACK), 168, 181, 196);
         } else {

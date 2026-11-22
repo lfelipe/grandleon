@@ -142,6 +142,8 @@ def parse_args() -> argparse.Namespace:
                         help="Try a baked ground layer on larger modular castles.")
     parser.add_argument("--surface-budget-reason", choices=("geometry", "ram", "vram"),
                         help="Use standard ground materials when the optional lighting bake exceeds a budget.")
+    parser.add_argument("--standard-camera-budget", action="store_true",
+                        help="Reserve geometry for normal board framing on unusually dense scenes.")
     return parser.parse_args()
 
 
@@ -1577,7 +1579,8 @@ def scenery_position(repo: Path, x: int, y: int, kind: str, size: int, width: in
 
 def scenery_cache_peak(instances: list[tuple], groups: dict, width: int, height: int,
                        scroll_batches: list[tuple] | None = None,
-                       roof_groups: dict | None = None) -> tuple[int, int]:
+                       roof_groups: dict | None = None,
+                       wide_camera: bool = False) -> tuple[int, int]:
     # Match tick_camera's centre-based culling at every possible camera centre.
     # For each roof group reserve the larger of its reduced mesh and its
     # individual cells. A reveal can select the cells independently per group.
@@ -1593,7 +1596,8 @@ def scenery_cache_peak(instances: list[tuple], groups: dict, width: int, height:
         px, pz = scenery_position(repo, x, y, kind, SCROLL_SCENERY_BLOCK, width, height)
         costs.append((int(px / 64), int(pz / 64), len(groups[kind][0]), len(groups[kind][2]),
                       SCROLL_SCENERY_BLOCK, -roof))
-    half_x, half_z = CAMERA_VIEW_TILES_X + 2, CAMERA_VIEW_TILES_Y + 2
+    view_tiles = CAMERA_WIDE_TILES if wide_camera else (CAMERA_VIEW_TILES_X, CAMERA_VIEW_TILES_Y)
+    half_x, half_z = view_tiles[0] + 2, view_tiles[1] + 2
     peak_v = peak_t = 0
     for focus_x in range(-width - half_x, width + half_x + 1):
         for focus_z in range(-height - half_z, height + half_z + 1):
@@ -1706,6 +1710,7 @@ def write_meshes(
     ground_paint: dict[tuple[int, int], int] | None = None,
     surface_patches=None,
     river_channel=None,
+    wide_camera: bool = False,
 ) -> tuple[int, int, list[tuple[int, int, int, int, int, int, int]]]:
     ground_paint = ground_paint or {}
     surface_patches = surface_patches or {}
@@ -2009,7 +2014,7 @@ def write_meshes(
         verts, uvs, tris = compact_flat_mesh(verts, uvs, tris)
         scenery_groups[kind] = (verts, uvs, tris)
     scenery_vertices, scenery_triangles = scenery_cache_peak(
-        settlement_instances, scenery_groups, width, height,
+        settlement_instances, scenery_groups, width, height, wide_camera=wide_camera,
     )
     scroll_batches, roof_groups = [], {}
     if scroll_scenery:
@@ -2021,6 +2026,7 @@ def write_meshes(
             scroll_batches.append((x, y, kind, roof))
         scroll_vertices, scroll_triangles = scenery_cache_peak(
             settlement_instances, scenery_groups, width, height, scroll_batches, roof_groups,
+            wide_camera=wide_camera,
         )
         scenery_vertices = max(scenery_vertices, scroll_vertices)
         scenery_triangles = max(scenery_triangles, scroll_triangles)
@@ -2296,6 +2302,7 @@ def select_terrain_form_cells(
 
 CAMERA_VIEW_TILES_X = 8
 CAMERA_VIEW_TILES_Y = 6
+CAMERA_WIDE_TILES = (CAMERA_VIEW_TILES_X + 2, CAMERA_VIEW_TILES_Y + 2)
 CAMERA_HEIGHT = 11.5
 CAMERA_TRAILING_DISTANCE = 14.0
 
@@ -2344,6 +2351,7 @@ def write_scene(
     water_texture_index: int = 0,
     per_cell_roofs: bool = False,
     baked_ground: bool = False,
+    wide_camera: bool = False,
 ) -> int:
     foliage_metadata = foliage_metadata or [0] * len(terrain_chunks)
     if len(foliage_metadata) != len(terrain_chunks):
@@ -2597,6 +2605,7 @@ def write_scene(
         f"const int32_t g_grandleon_camera_trailing_distance = {fixed(CAMERA_TRAILING_DISTANCE)};",
         f"const unsigned int g_grandleon_camera_view_tiles_x = {CAMERA_VIEW_TILES_X}u;",
         f"const unsigned int g_grandleon_camera_view_tiles_y = {CAMERA_VIEW_TILES_Y}u;",
+        f"const unsigned int g_grandleon_camera_wide_available = {int(wide_camera)}u;",
         f"const unsigned int g_grandleon_ui_texture_index = {ui_texture_index}u;",
         "ps1_entity* grandleon_scene_mutable_entity(unsigned int index) {",
         "    return index < g_ps1_scene.entity_count ? &k_ps1_entities[index] : 0;",
@@ -2659,6 +2668,7 @@ extern const int32_t g_grandleon_camera_height;
 extern const int32_t g_grandleon_camera_trailing_distance;
 extern const unsigned int g_grandleon_camera_view_tiles_x;
 extern const unsigned int g_grandleon_camera_view_tiles_y;
+extern const unsigned int g_grandleon_camera_wide_available;
 extern const unsigned int g_grandleon_ui_texture_index;
 extern const unsigned int g_grandleon_combat_plate_indices[4];
 ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
@@ -2674,9 +2684,10 @@ ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
     return entity_index + 1  # plus the camera appended below the indexed entities
 
 
-def main(surface_budget_reason=None) -> int:
+def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
     args = parse_args()
     surface_budget_reason = surface_budget_reason or args.surface_budget_reason
+    standard_camera_budget = standard_camera_budget or args.standard_camera_budget
     document = load_manifest(args.manifest)
     repo = args.repo_root.resolve()
     output = args.output.resolve()
@@ -2841,7 +2852,7 @@ def main(surface_budget_reason=None) -> int:
         river_channel=river_channel,
     )
     if surface_pages and SURFACE_BAKE_MATERIAL not in terrain_indices:
-        return main("vram")
+        return main("vram", standard_camera_budget)
     if baked_ground and BAKED_SCROLL_MATERIAL not in terrain_indices:
         baked_ground = ()
         scroll_ground["reason"] = "vram"
@@ -2882,9 +2893,10 @@ def main(surface_budget_reason=None) -> int:
             ground_paint={corner: pack_vertex_tint(tint) for corner, tint in corner_colours.items()},
             surface_patches=surface_patches,
             river_channel=river_channel,
+            wide_camera=not standard_camera_budget,
         )
     except SurfaceBakeGeometryLimit:
-        return main("geometry")
+        return main("geometry", standard_camera_budget)
     entities = write_scene(
         output, document, unit_indices, terrain_chunks,
         ui_texture,
@@ -2894,11 +2906,12 @@ def main(surface_budget_reason=None) -> int:
         foliage_metadata=foliage_metadata,
         water_texture_index=terrain_indices.get(0, 0),
         per_cell_roofs=per_cell_roofs, baked_ground=bool(baked_ground),
+        wide_camera=not standard_camera_budget,
     )
     visible_units = visible_position_peak(
         [(int(unit["x"]), int(unit["y"])) for unit in typed_units],
         width, height,
-    )
+    ) if standard_camera_budget else len(typed_units)
     # Modular roofs are already included in the visible scenery instance budget.
     visible_covers = 0 if per_cell_roofs else len(hidden_cells)
     simulation = document["simulation"]
@@ -2919,8 +2932,10 @@ def main(surface_budget_reason=None) -> int:
     cache_vertex_limit = max(MAX_CACHE_TOTAL, (cache_vertices + 7) // 8 * 8)
     cache_triangle_limit = max(MAX_CACHE_TOTAL, (cache_triangles + 7) // 8 * 8)
     if cache_vertex_limit > MAX_CACHE_VERTEX_POOL or cache_triangle_limit > MAX_CACHE_TRIANGLE_POOL:
+        if not standard_camera_budget:
+            return main(surface_budget_reason, True)
         if surface_patches or river_channel:
-            return main("geometry")
+            return main("geometry", standard_camera_budget)
         error = BakedScrollGeometryLimit if baked_ground else ValueError
         raise error(f"authored scenery needs {cache_vertices} vertices and {cache_triangles} triangles; bounded static pools support {MAX_CACHE_VERTEX_POOL} vertices and {MAX_CACHE_TRIANGLE_POOL} triangles")
     if cache_vertices > cache_vertex_limit or cache_triangles > cache_triangle_limit:
@@ -2956,6 +2971,7 @@ def main(surface_budget_reason=None) -> int:
         "camera": {
             "clamp": "viewport_aware_playable_bounds", "static_probe": False,
             "visible_tiles": [CAMERA_VIEW_TILES_X, CAMERA_VIEW_TILES_Y],
+            "wide_available": not standard_camera_budget,
         },
     }
     (output / "scene-metrics.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
