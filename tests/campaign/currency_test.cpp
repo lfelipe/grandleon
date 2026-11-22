@@ -61,7 +61,10 @@ int main(int argc, char** argv) {
     check(bool(plain_decoded) && std::none_of(plain_decoded.decoded.sections.begin(),plain_decoded.decoded.sections.end(),
           [marker](const auto& section){return section.type==marker;}),"ordinary saves omit currency capability");
     check(bool(camp::load_campaign(plain_decoded.decoded.bytes,{})),"ordinary saves remain readable");
-    if(argc==2){std::ofstream f(argv[1],std::ios::binary);f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());}
+    if (argc == 2) {
+        std::ofstream file(argv[1], std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
     std::cout << "Campaign currency " << (failures?"FAIL":"PASS") << '\n';
     return failures?1:0;
 }

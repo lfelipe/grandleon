@@ -5,6 +5,13 @@
 #include <limits>
 
 namespace grandleon::simulation {
+[[nodiscard]] inline std::uint8_t widened_reach(
+    std::uint8_t maximum, std::uint8_t bonus
+) noexcept {
+    const auto total = static_cast<unsigned>(maximum) + static_cast<unsigned>(bonus);
+    return static_cast<std::uint8_t>(std::min(total, 255U));
+}
+
 enum class InventoryError : std::uint8_t {
     none, invalid_stack, unordered_stacks, over_capacity, unavailable,
     quantity_overflow, missing_ground_item, wrong_position, invalid_exchange,
@@ -141,6 +148,7 @@ inline void refresh_usable_inventory(UnitSnapshot& unit,const std::vector<Weapon
             unit.accuracy=equipped->accuracy;unit.weapon_type=equipped->weapon_type;
         }
     }
+    unit.maximum_reach = widened_reach(unit.maximum_reach, unit.reach_bonus);
 }
 
 }

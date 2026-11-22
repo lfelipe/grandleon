@@ -129,10 +129,7 @@
         {
           "id": "aren",
           "name": "Aren",
-          "unitTypeId": "first_hero",
-          "weaponAffinityTypeIds": [
-            "blade"
-          ]
+          "unitTypeId": "first_hero"
         },
         {
           "id": "mira",

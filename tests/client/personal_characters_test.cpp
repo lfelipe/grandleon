@@ -209,6 +209,38 @@ void personal_inventory_save_mode_is_checked_without_overwriting() {
 }
 
 
+void a_member_with_an_empty_pack_enters_battle_unarmed() {
+    auto authored = source();
+    auto& mage = authored.classes[1];
+    mage.allowed_weapon_types.clear();
+    mage.states_allowed_weapon_types = false;
+    authored.campaigns.front().grants.clear();
+    authored.campaigns.front().inventory_mode = gc::InventoryMode::carried;
+    authored.encounters.front().inventory_mode = gc::InventoryMode::carried;
+    const auto p = package(authored);
+
+    // Mira has no personal overrides. Her role starts with a focus worth two
+    // power, but the campaign no longer has that weapon in her pack.
+    const camp::PersistentEntityId mira{2};
+    camp::CampaignState state;
+    state.units.push_back({mira, {p.game_id, core::ContentCategory::unit_type, 60},
+                           camp::Availability::available});
+    auto board = cr::load_encounter_for_campaign(p, 110, 100, state, {{202, mira}});
+    check(bool(board), "the campaign accepts a carried hero with an empty pack");
+    if (!board) return;
+    const auto battle = sim::create_encounter(board.encounter.definition);
+    check(bool(battle), "the hero with an empty pack takes the field");
+    if (!battle) return;
+
+    const auto snapshot = battle.encounter.snapshot();
+    const auto id = board.binding.battle_of(mira).value;
+    const auto placed = std::find_if(snapshot.units.begin(), snapshot.units.end(),
+        [id](const auto& unit) { return unit.id == id; });
+    check(placed != snapshot.units.end() && placed->carried_inventory.empty() &&
+          placed->weapon_ids.empty() && placed->power == 0,
+          "losing the last weapon removes its power even when the class can use every family");
+}
+
 void malformed_personal_inventory_metadata_is_refused() {
     auto authored = source();
     authored.campaigns[0].grants.clear();
@@ -334,4 +366,4 @@ void starting_progression_and_resume() {
     check(!gc::compile(authored), "the compiler refuses reversed starting ranges");
 }
 
-int main(){starting_progression_and_resume();malformed_personal_inventory_metadata_is_refused();personal_inventory_save_mode_is_checked_without_overwriting();compiler_and_decoder();equipment_and_resume();defeat_commands_and_outcomes();return failures?1:0;}
+int main(){a_member_with_an_empty_pack_enters_battle_unarmed();starting_progression_and_resume();malformed_personal_inventory_metadata_is_refused();personal_inventory_save_mode_is_checked_without_overwriting();compiler_and_decoder();equipment_and_resume();defeat_commands_and_outcomes();return failures?1:0;}

@@ -55,6 +55,37 @@ void actual_commands(bool full){
  if(full) check(state.ground_items.front().stack.content_id==20 && state.ground_items.front().id!=id,"old weapon remains local under a fresh identity");
 }
 
+void reach_bonus_survives_inventory_changes() {
+    auto board = definition(false);
+    board.weapons.front().maximum_reach = 2;
+    board.items.front().kind = sim::ItemKind::restore;
+    board.items.front().power = 1;
+    auto& hero = board.units.front();
+    hero.reach_bonus = 1;
+    hero.acts_after_attacking = true;
+    hero.item_ids = {30};
+    hero.carried_inventory.push_back({core::ContentCategory::item, 30, 1});
+    board.units.back().position = {3, 0};
+
+    auto made = sim::create_encounter(board);
+    check(bool(made), "the equipped hero's board starts");
+    if (!made) return;
+    auto& battle = made.encounter;
+    sim::Command drink{sim::CommandType::use_item, 1};
+    drink.item_id = 30;
+    check(bool(battle.apply(drink)), "the hero uses a carried tonic");
+    check(bool(sim::forecast_attack(battle.snapshot(), 1, 3)),
+          "the equipped blade still reaches a target three tiles away after using a tonic");
+
+    sim::Command drop{sim::CommandType::drop_carried, 1};
+    drop.carried_category = core::ContentCategory::weapon;
+    drop.carried_content_id = 10;
+    check(bool(battle.apply(drop)), "the hero drops the blade");
+    const auto unarmed = battle.snapshot();
+    check(unarmed.units.front().weapon_ids.empty() && unarmed.units.front().maximum_reach == 2,
+          "the unarmed hero retains the personal bonus on the bare-hand reach");
+}
+
 void casualty_equipment_stays_local(bool permanent) {
  auto d=definition(false);
  d.units[0].health=1;d.units[0].drop_inventory_on_defeat=permanent;
@@ -110,6 +141,7 @@ void last_enemy_loot_can_be_collected() {
 }
 
 int main(){
+ reach_bonus_survives_inventory_changes();
  casualty_equipment_stays_local(false);casualty_equipment_stays_local(true);last_enemy_loot_can_be_collected();
  actual_commands(false);actual_commands(true);
  const sim::CarriedStack sword{core::ContentCategory::weapon,10,1};

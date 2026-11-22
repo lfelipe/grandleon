@@ -225,17 +225,6 @@ bool within_reach(
 // cannot reach the tile in front of her for having been written to shoot
 // further, and 255 is already further than any board is wide.
 //
-// The one place the bonus is applied, called from each of the three sites that
-// resolve a band, so that the weapon in hand, a weapon an attack names and the
-// danger overlay cannot come to different answers about the same archer.
-[[nodiscard]] std::uint8_t widened_reach(
-    std::uint8_t maximum,
-    std::uint8_t bonus
-) noexcept {
-    const auto total =
-        static_cast<std::uint32_t>(maximum) + static_cast<std::uint32_t>(bonus);
-    return static_cast<std::uint8_t>(total > 255U ? 255U : total);
-}
 
 // What one weapon strikes with: the power added to the attacker's strength and
 // the band the separation has to fall inside. Resolving a command's weapon into
@@ -2133,10 +2122,12 @@ void Encounter::evaluate_objectives(
     // decided by elimination would leave a wiped-out player on a board that
     // never ends.
     if (decided == Outcome::ongoing) {
-        if (!has_living_unit(state_.units, Side::second)) {
-            decided = Outcome::first_side_won;
-        } else if (!has_living_unit(state_.units, Side::first)) {
-            decided = Outcome::second_side_won;
+        const Side first_check = objectives_.empty() ? actor.side : Side::first;
+        const Side other = other_side(first_check);
+        if (!has_living_unit(state_.units, other)) {
+            decided = first_check == Side::first ? Outcome::first_side_won : Outcome::second_side_won;
+        } else if (!has_living_unit(state_.units, first_check)) {
+            decided = other == Side::first ? Outcome::first_side_won : Outcome::second_side_won;
         }
     }
 
@@ -3136,40 +3127,7 @@ CommandResult Encounter::apply(const Command& command) {
     }
 
     const UnitSnapshot actor = *unit;
-    const Side opponent = other_side(actor.side);
-
-    if (objectives_.empty()) {
-        // No authored objectives means the v0 rule: the acting side wins when
-        // the opposing side has no living unit. The second branch is new with
-        // counterattacks, and it is not a nicety: an activation can now fell
-        // the unit that made it, so for the first time the *acting* side can be
-        // the one emptied, and without this the survivor would be left on a
-        // board that never ends. Only one of the two can fire, because a
-        // counter needs a defender who lived.
-        Outcome decided = Outcome::ongoing;
-        if (!has_living_unit(state_.units, opponent)) {
-            decided = actor.side == Side::first ? Outcome::first_side_won
-                                                : Outcome::second_side_won;
-        } else if (!has_living_unit(state_.units, actor.side)) {
-            decided = actor.side == Side::first ? Outcome::second_side_won
-                                                : Outcome::first_side_won;
-        }
-        if (decided != Outcome::ongoing) {
-            state_.outcome = decided;
-            result.events.push_back(
-                {
-                    EventType::encounter_completed,
-                    actor.id,
-                    0,
-                    actor.position,
-                    0,
-                    state_.outcome
-                }
-            );
-        }
-    } else {
-        evaluate_objectives(actor, result);
-    }
+    evaluate_objectives(actor, result);
 
     if (state_.outcome != Outcome::ongoing) {
         start_collection_if_available(result);

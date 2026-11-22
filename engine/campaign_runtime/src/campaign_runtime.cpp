@@ -325,15 +325,21 @@ void apply_roster_join(
         result.load_error = package_runtime::EncounterLoadError::malformed_payload;
         return;
     }
+    const bool carried = result.encounter.definition.inventory_mode == simulation::InventoryMode::carried;
     for (auto& unit : result.encounter.definition.units) {
+        const package_runtime::MemberRules* permissions = nullptr;
         for (const auto& placement : result.encounter.placements) {
             if (placement.unit_id != unit.id) continue;
-            for (const auto& rules : result.encounter.member_rules) {
-                if (rules.member_id == placement.source_key_id)
-                    apply_member_permissions(unit, &rules, result.encounter.definition.weapons,
-                        result.encounter.definition.inventory_mode==simulation::InventoryMode::carried);
-            }
+            const auto rules = std::find_if(result.encounter.member_rules.begin(),
+                result.encounter.member_rules.end(), [&](const auto& entry) {
+                    return entry.member_id == placement.source_key_id;
+                });
+            if (rules != result.encounter.member_rules.end()) permissions = &*rules;
+            break;
         }
+        const bool roster_member = result.binding.persistent_of({unit.id}).value != 0U;
+        if (permissions || (carried && (roster_member || unit.states_weapon_affinities)))
+            apply_member_permissions(unit, permissions, result.encounter.definition.weapons, carried);
     }
 }
 

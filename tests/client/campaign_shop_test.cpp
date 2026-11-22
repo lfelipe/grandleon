@@ -124,8 +124,12 @@ int main() {
               "omitted capacity cannot overflow a battle stack into an unplayable kit");
         auto next=resumed.prepare_board();check(next.error==cl::CampaignSessionError::none,"purchased inventory starts next battle");
         const auto hero=next.encounter.binding.battle_of({1}).value;
-        for(const auto& unit:next.encounter.encounter.definition.units)if(unit.id==hero)
-            check(std::find(unit.weapon_ids.begin(),unit.weapon_ids.end(),focus.stable_id)==unit.weapon_ids.end(),"possession does not grant incompatible affinity");
+        const auto& units = next.encounter.encounter.definition.units;
+        const auto buyer = std::find_if(units.begin(), units.end(),
+            [hero](const auto& unit) { return unit.id == hero; });
+        check(buyer != units.end() && buyer->weapon_ids == std::vector<sim::ContentId>{
+            core::stable_content_id_v1("traveller_blade")
+        }, "a buyer inheriting class affinities can equip only the blade after acquiring a focus");
         check(resumed.buy_shop_offer({1},focus_id).error==cl::ManagementError::not_managing,"no shopping once battle is prepared");
     }
     return failures?1:0;

@@ -2365,6 +2365,27 @@ void restore_heals_enemies_in_the_area() {
     );
 }
 
+void a_required_unit_defeat_ends_a_battle_with_default_objectives() {
+    sim::EncounterDefinition board{3, 1, {
+        {10, 100, sim::Side::first, {0, 0}, 10, 10},
+        {20, 200, sim::Side::second, {1, 0}, 1, 1},
+        {30, 200, sim::Side::second, {2, 0}, 10, 1},
+    }};
+    board.units[1].defeat_ends_battle = true;
+    auto created = sim::create_encounter(board);
+    expect(bool(created), "default objectives allow a required unit");
+    if (!created) return;
+
+    const auto hit = created.encounter.apply({sim::CommandType::attack, 10, {}, 20});
+    const auto snapshot = created.encounter.snapshot();
+    expect(bool(hit) && unit(snapshot, 20)->health == 0 && unit(snapshot, 30)->health > 0,
+           "the required unit falls while its ally survives");
+    expect(snapshot.outcome == sim::Outcome::first_side_won && !hit.events.empty() &&
+           hit.events.back().type == sim::EventType::encounter_completed &&
+           hit.events.back().outcome == sim::Outcome::first_side_won,
+           "defeating the required unit completes the encounter for the attacking side");
+}
+
 // A battle is not won while an opponent is standing, and the last one is the
 // one that decides it.
 //
@@ -7379,6 +7400,7 @@ int main() {
     restore_skips_full_health_targets();
     restore_heals_the_wounded_up_to_maximum();
     restore_heals_enemies_in_the_area();
+    a_required_unit_defeat_ends_a_battle_with_default_objectives();
     a_battle_is_not_won_while_an_opponent_stands();
     a_blast_spares_the_caster_and_its_own_side();
     a_wiped_out_side_fails_its_own_objective();
