@@ -109,6 +109,19 @@ def main() -> None:
         assert count(steel_header, "grandleon_project_encounter_count") == 7
         assert count(demo_header, "grandleon_project_max_map_cells") == 24
         assert count(steel_header, "grandleon_project_max_map_cells") == 280
+        maps = json.loads(steel_source.read_text())["maps"]
+        for battle in maps:
+            prefix = f"surface_{prepare.stable_id(battle['id']):016x}_"
+            assert list((steel / "assets").glob(prefix + "*.png")), battle["id"]
+        village = next(battle for battle in maps if battle["id"] == "gate_village")
+        renamed = base / "renamed-ground"
+        renamed.mkdir()
+        prepare.write_surface_bakes(REPO, [{**village, "id": "new_market"}], 0,
+                                    renamed, renamed / "bake.hpp")
+        original_prefix = f"surface_{prepare.stable_id(village['id']):016x}_"
+        original_pages = sorted((steel / "assets").glob(original_prefix + "*.png"))
+        renamed_pages = sorted(renamed.glob("surface_*.png"))
+        assert [digest(path) for path in renamed_pages] == [digest(path) for path in original_pages]
         assert "6 drawings, 6 terrain kinds" in demo_log
         assert "12 drawings, 9 terrain kinds" in steel_log
         assert len(list((demo / "assets").glob("unit_*.png"))) == 66

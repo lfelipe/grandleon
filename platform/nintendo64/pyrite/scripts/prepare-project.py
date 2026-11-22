@@ -24,7 +24,7 @@ from scenery_style import document as scenery_document, write_n64_header as writ
 from settlement_scenery import write_n64_header as write_settlement_header
 from stone_keep import write_n64_header
 from keep_motion import write_n64_motion_header
-from surface_bake import bake_tiles, surface_profile
+from surface_bake import bake_tiles, channel_axis
 
 # The pinned builder uses Pillow 9.0; filter values are unchanged across APIs.
 RESAMPLING = getattr(Image, "Resampling", Image)
@@ -54,9 +54,10 @@ ATLAS_COLUMNS = 3
 # upper bank. Libdragon aligns each 60-pixel row to 32 bytes, so 20x20 cells
 # produce a 60x60 atlas occupying 1,920 texel bytes.
 ATLAS_CELL = 20
-# The painted pages use 16x16 cells to fit sixteen slices in a full CI4 page.
-SURFACE_ATLAS_COLUMNS = 4
-SURFACE_ATLAS_CELL = 16
+# A full CI4 page fits in the RDP's 2 KiB indexed-texel bank.
+SURFACE_PAGE_SIDE = 64
+SURFACE_TILE_SIDE = 16
+SURFACE_PAGE_LIMIT = 12
 
 
 class ProjectError(RuntimeError):
@@ -180,23 +181,19 @@ def draw_atlas(path: Path, kinds: list[int], theme: int = 0) -> None:
     image.quantize(colors=16, method=QUANTIZE.MEDIANCUT).convert("RGBA").save(path)
 
 
-def write_surface_bakes(repo, game_id, maps, theme, assets, output):
+def write_surface_bakes(repo, maps, theme, assets, output):
     lines = [
         "// Generated from the authored settlement and terrain. Do not edit.",
         "#pragma once", "#include <array>", "#include <cstddef>", "#include <cstdint>",
         "struct GrandleonSurfaceBake {",
         "    std::uint64_t map; const std::uint16_t* slots; std::size_t cells;",
-        "    const char* const* paths; std::size_t pages;",
+        "    const char* const* paths; std::size_t pages; int tile_side;",
         "};",
-        f"inline constexpr int grandleon_surface_columns = {SURFACE_ATLAS_COLUMNS};",
-        f"inline constexpr int grandleon_surface_cell = {SURFACE_ATLAS_CELL};",
+        f"inline constexpr int grandleon_surface_page_side = {SURFACE_PAGE_SIDE};",
     ]
     rows = []
     for selected in maps:
         map_id = stable_id(selected["id"])
-        profile = surface_profile(game_id, map_id, stable_id)
-        if not profile:
-            continue
         width, height = selected["width"], selected["height"]
         terrain = selected["terrain"]
         kinds = [terrain_kind(name) for name in terrain]
@@ -212,10 +209,17 @@ def write_surface_bakes(repo, game_id, maps, theme, assets, output):
                 return 0
             return kind
 
-        tiles = bake_tiles(repo, profile, width, height, authored_kind,
-                           list(map(stable_id, terrain)), stable_id, theme, SURFACE_ATLAS_CELL, n64=True)
+        tiles = bake_tiles(repo, width, height, authored_kind, list(map(stable_id, terrain)),
+                           stable_id, theme, SURFACE_TILE_SIDE, n64=True,
+                           water_axis=channel_axis(width, height, authored_kind))
         if not tiles:
             continue
+        tile_side = SURFACE_TILE_SIDE
+        if len(tiles) > SURFACE_PAGE_LIMIT * (SURFACE_PAGE_SIDE // tile_side)**2:
+            # In base 4 MiB, trade texel density for coverage on larger maps.
+            tile_side //= 2
+        columns = SURFACE_PAGE_SIDE // tile_side
+        page_slots = columns * columns
         key = f"surface_{map_id:016x}"
         names = []
         slots = [0] * (width * height)
@@ -226,34 +230,33 @@ def write_surface_bakes(repo, game_id, maps, theme, assets, output):
             if authored_kind(x, y) == 0:
                 water_cells.append((x, y))
                 continue
+            tile = tile.resize((tile_side, tile_side), RESAMPLING.BOX)
             pixels = tile.tobytes()
             if pixels in unique_tiles:
                 slots[y * width + x] = unique_tiles[pixels]
                 continue
             index = len(unique_tiles)
             unique_tiles[pixels] = index + 1
-            slot = index % SURFACE_ATLAS_COLUMNS ** 2
+            slot = index % page_slots
             if slot == 0:
                 if atlas is not None:
                     save_ci4_image(atlas, assets / f"{names[-1]}.png")
-                side = SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL
-                atlas = Image.new("RGBA", (side, side), (149, 150, 132, 255))
+                atlas = Image.new("RGBA", (SURFACE_PAGE_SIDE, SURFACE_PAGE_SIDE), (149, 150, 132, 255))
                 names.append(f"{key}_{len(names)}")
                 write_asset_config(assets / f"{names[-1]}.png.conf", names[-1], 4)
-            atlas.paste(tile, (slot % SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL,
-                               slot // SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL))
+            atlas.paste(tile, (slot % columns * tile_side, slot // columns * tile_side))
             slots[y * width + x] = index + 1
         if atlas is not None:
             save_ci4_image(atlas, assets / f"{names[-1]}.png")
         if water_cells:
             # A shared land palette threw away the river's teal ramp. The
             # whole channel reuses one animated slot on its own CI4 page.
-            first_slot = len(names) * SURFACE_ATLAS_COLUMNS ** 2 + 1
+            first_slot = len(names) * page_slots + 1
             name = f"{key}_{len(names)}"
             names.append(name)
-            side = SURFACE_ATLAS_COLUMNS * SURFACE_ATLAS_CELL
-            atlas = tiles[water_cells[0]].convert("RGBA").resize((side, side), RESAMPLING.NEAREST)
-            atlas.paste(tiles[water_cells[0]], (0, 0))
+            water = tiles[water_cells[0]].convert("RGBA").resize((tile_side, tile_side), RESAMPLING.BOX)
+            atlas = water.resize((SURFACE_PAGE_SIDE, SURFACE_PAGE_SIDE), RESAMPLING.NEAREST)
+            atlas.paste(water, (0, 0))
             save_ci4_image(atlas, assets / f"{name}.png")
             write_asset_config(assets / f"{name}.png.conf", name, 4)
             for x, y in water_cells:
@@ -261,7 +264,7 @@ def write_surface_bakes(repo, game_id, maps, theme, assets, output):
         lines.append(f"inline constexpr std::uint16_t {key}_slots[] = {{{','.join(map(str, slots))}}};")
         paths = ",".join(cpp_string(f"rom:/{name}.sprite") for name in names)
         lines.append(f"inline constexpr const char* {key}_paths[] = {{{paths}}};")
-        rows.append(f"    {{{map_id}ULL, {key}_slots, {len(slots)}, {key}_paths, {len(names)}}},")
+        rows.append(f"    {{{map_id}ULL, {key}_slots, {len(slots)}, {key}_paths, {len(names)}, {tile_side}}},")
     lines += [f"inline constexpr std::array<GrandleonSurfaceBake, {len(rows)}> grandleon_surface_bakes{{{{",
               *rows, "}};", ""]
     output.write_text("\n".join(lines))
@@ -415,7 +418,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     theme = ["temperate", "autumn", "winter", "ashland"].index(project.get("themeId", "temperate"))
     draw_atlas(assets / "material_atlas.png", kinds, theme)
     write_asset_config(assets / "material_atlas.png.conf", "material_atlas", 4)
-    write_surface_bakes(Path(__file__).resolve().parents[4], project.get("gameId"), maps,
+    write_surface_bakes(Path(__file__).resolve().parents[4], maps,
                        theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
     draw_surface_detail(assets / "surface_detail.png")
     write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 0)

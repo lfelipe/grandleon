@@ -196,6 +196,42 @@ while IFS="$tab" read -r kind index encounter; do
             *) exit "$budget_status" ;;
         esac
     fi
+    surface_in_use=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["surface_bake"]; print(int(bool(s["pages"] or s["river_current"])))' "$metrics")
+    if test "$surface_in_use" = 1; then
+        budget_status=0
+        python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
+            --elf "$stage/build/grandleon_mipsync.elf" \
+            --size-tool "$psn_size" --nm-tool "$psn_nm" \
+            --output "$stage/surface-budget.json" || budget_status=$?
+        case "$budget_status" in
+            0) ;;
+            3)
+                primary=$stage/two.json
+                if test "$mode" = one; then primary=$stage/one.json; fi
+                cp "$metrics" "$stage/scene-with-surface.json"
+                set --
+                if test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["mode"])' "$metrics")" = baked; then
+                    set -- --baked-scroll
+                fi
+                python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" \
+                    --surface-budget-reason ram "$@"
+                python3 - "$stage/scene-with-surface.json" "$metrics" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+previous, current = map(Path, sys.argv[1:])
+ground = json.loads(previous.read_text())["scroll_ground"]
+if ground.get("reason"):
+    scene = json.loads(current.read_text())
+    scene["scroll_ground"] = ground
+    current.write_text(json.dumps(scene, indent=2) + "\n")
+PY
+                compile_stage
+                ;;
+            *) exit "$budget_status" ;;
+        esac
+    fi
 done < "$plan"
 
 boot_file=
@@ -286,9 +322,15 @@ for line in stage_files.read_text().splitlines():
         f"vram={vram['texture_bytes']}/{704 * 512 * 2}"
     )
     ground = document["scene"]["scroll_ground"]
+    surface_reason = document["scene"]["surface_bake"].get("reason")
+    name = " ".join(names[encounter.split("/", 1)[1]].split())[:70]
+    if surface_reason:
+        limit = {"ram": "main RAM", "vram": "texture memory", "geometry": "the geometry budget"}[surface_reason]
+        message = f"{name} uses standard ground materials because the lighting bake exceeds {limit}."
+        warnings.append(message)
+        print(f"PlayStation export warning. {message}")
     reason = ground.get("reason")
     if reason:
-        name = " ".join(names[encounter.split("/", 1)[1]].split())[:70]
         message = f"{name} uses standard PlayStation scrolling. "
         if reason == "ram":
             amount = (ground["over_budget_bytes"] + 1023) // 1024

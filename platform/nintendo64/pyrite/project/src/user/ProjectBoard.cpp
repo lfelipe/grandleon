@@ -1069,13 +1069,14 @@ void terrain_uv(
     std::int16_t& t0,
     std::int16_t& s1,
     std::int16_t& t1,
-    int baked_slot = -1
+    int baked_slot = -1,
+    int baked_side = 0
 ) {
     const std::uint8_t kind = terrain_kind(id);
     const bool baked = baked_slot >= 0;
     const int slot = baked ? baked_slot : grandleon_project_terrain_slots[kind];
-    const int columns = baked ? grandleon_surface_columns : grandleon_project_atlas_columns;
-    const int side = baked ? grandleon_surface_cell : grandleon_project_atlas_cell;
+    const int columns = baked ? grandleon_surface_page_side / baked_side : grandleon_project_atlas_columns;
+    const int side = baked ? baked_side : grandleon_project_atlas_cell;
     const int base_s = (slot % columns) * side;
     const int base_t = (slot / columns) * side;
     const int variation = baked ? 0 : static_cast<int>((index * 5U + index / 8U) & 3U);
@@ -1169,6 +1170,7 @@ void build_cell_vertices() {
     const auto cell_count = board.content->terrain.size();
     std::size_t page_count = 0;
     const std::uint16_t* slots = nullptr;
+    int tile_side = grandleon_surface_page_side;
     for (const auto& previous : board.ground_batches) {
         if (previous.image != board.terrain) sprite_free(previous.image);
     }
@@ -1178,6 +1180,7 @@ void build_cell_vertices() {
         if (bake.map != board.content->map_id || bake.cells != cell_count) continue;
         slots = bake.slots;
         page_count = bake.pages;
+        tile_side = bake.tile_side;
         board.ground_batches[0].end = 0;
         for (std::size_t index = 0; index < page_count; ++index) {
             auto* image = sprite_load(bake.paths[index]);
@@ -1186,9 +1189,9 @@ void build_cell_vertices() {
         }
         break;
     }
-    constexpr unsigned atlas_slots =
-        grandleon_surface_columns * grandleon_surface_columns;
-    const auto page_of = [](unsigned slot) -> unsigned {
+    const unsigned columns = grandleon_surface_page_side / tile_side;
+    const unsigned atlas_slots = columns * columns;
+    const auto page_of = [atlas_slots](unsigned slot) -> unsigned {
         return slot ? 1U + (slot - 1U) / atlas_slots : 0U;
     };
     if (slots) {
@@ -1215,7 +1218,7 @@ void build_cell_vertices() {
         std::int16_t t1 = 0;
         const unsigned slot = slots ? slots[index] : 0U;
         const int baked_slot = slot ? static_cast<int>((slot - 1U) % atlas_slots) : -1;
-        terrain_uv(surface, index, s0, t0, s1, t1, baked_slot);
+        terrain_uv(surface, index, s0, t0, s1, t1, baked_slot, tile_side);
         const auto tint = [&](int gx, int gz) {
             const auto base = slot ? pack_rgba(225, 225, 225) : ground_corner_tint(surface, index, gx, gz);
             return paint_ground_corner(base, gx, gz);

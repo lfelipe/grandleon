@@ -3,22 +3,32 @@
 from functools import lru_cache
 from math import atan2, floor, hypot, pi, sin
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-from scenery_style import ground_image, house_at, n64_ground_palette
-from settlement_scenery import load_models, placements
+from scenery_style import HOUSE_FAMILIES, ground_image, house_at, n64_ground_palette
+from settlement_scenery import load_models, modular_castle_placements, placements
+from stone_keep import load_keep, part_mesh
 
 
-def surface_profile(game_id, map_id, content_id):
-    """Keep this comparison scoped to the two authored battlefields."""
-    # Pyrite sees the source ID. Mipsync reads the compiled package ID.
-    if game_id not in ("grandleon.steel_and_cedar", "751d322ddc604c6da1e1821e4dd7c617"):
-        return None
-    if map_id == content_id("gate_village"):
-        return "contact"
-    if map_id == content_id("cedar_deepwood"):
-        return "edges"
+def channel_axis(width, height, kind_at):
+    """Use a directed current where the water has a clear dominant axis."""
+    along_x = along_y = 0
+    for y in range(height):
+        for x in range(width):
+            if kind_at(x, y) == 0:
+                along_x += x + 1 < width and kind_at(x + 1, y) == 0
+                along_y += y + 1 < height and kind_at(x, y + 1) == 0
+    if along_y >= max(2, 2 * along_x):
+        return "vertical"
+    if along_x >= max(2, 2 * along_y):
+        return "horizontal"
     return None
+
+
+def house_family(kind):
+    if kind == "village_house":
+        return "medieval"
+    return next((family for family in HOUSE_FAMILIES[1:] if kind == f"{family}_house"), None)
 
 
 @lru_cache(maxsize=96)
@@ -42,18 +52,19 @@ def smooth(value):
     return value * value * (3 - 2 * value)
 
 
-def contact_footprints(repo, identities, width, height, content_id):
+def contact_footprints(repo, structures):
     footprint_size = {
         "village_house": (.76, .61), "village_well": (.49, .42),
         "abandoned_cart": (.72, .49), "walled_garden": (.84, .76),
         "watchtower": (.57, .56), "town_wall": (.67, .28),
-        "town_wall_join": (.62, .34),
+        "town_wall_join": (.62, .34), "orchard_bell": (.84, .41),
     }
-    for x, y, kind, size in placements(identities, width, height, content_id):
-        radius = footprint_size.get(kind)
+    for x, y, kind, size in structures:
+        family = house_family(kind)
+        radius = (.76, .61) if family else footprint_size.get(kind)
         if radius is None:
             continue
-        dx, dy = house_at(repo, x, y)["offset"] if kind == "village_house" else (0, 0)
+        dx, dy = house_at(repo, x, y, family)["offset"] if family else (0, 0)
         yield x + size / 2 + dx + .12, y + size / 2 + dy + .14, *radius
 
 
@@ -77,40 +88,55 @@ def light_filter(colour, shadow, sun):
                  for value, loss, gain in zip(colour, (.48, .36, .24), (.18, .09, .02)))
 
 
-def cast_shadows(repo, width, height, side, structures, theme):
+def cast_shadows(repo, width, height, side, structures, theme, keep_centre):
     """Project the actual landmark meshes onto the map along one sun angle."""
-    models = load_models(repo, theme)
     shadow = Image.new("L", (width * side, height * side))
+    if not structures and not keep_centre:
+        return shadow
+    models = load_models(repo, theme)
     painter = ImageDraw.Draw(shadow)
+
+    def project(vertices, faces, centre_x, centre_y):
+        projected = [((centre_x + x + h * .73) * side,
+                      (centre_y + y + h * .77) * side) for x, h, y in vertices]
+        for face in faces:
+            painter.polygon([projected[j] for j in face], fill=215)
+
     for x, y, kind, size in structures:
-        if kind not in models:
+        family = house_family(kind)
+        model = "village_house" if family else kind
+        if model not in models:
             continue
-        dx, dy = house_at(repo, x, y)["offset"] if kind == "village_house" else (0, 0)
-        centre_x, centre_y = x + size / 2 + dx, y + size / 2 + dy
-        for part in models[kind]:
-            projected = [((centre_x + px + h * .73) * side,
-                          (centre_y + py + h * .77) * side)
-                         for px, h, py in part["vertices"]]
+        dx, dy = house_at(repo, x, y, family)["offset"] if family else (0, 0)
+        for part in models[model]:
             indices = part["indices"]
-            for i in range(0, len(indices), 3):
-                painter.polygon([projected[j] for j in indices[i:i + 3]], fill=215)
+            faces = (indices[i:i + 3] for i in range(0, len(indices), 3))
+            project(part["vertices"], faces, x + size / 2 + dx, y + size / 2 + dy)
+    if keep_centre:
+        for part in load_keep(repo, "n64"):
+            # The roof disappears when the party enters. Only bake permanent
+            # geometry so the revealed room does not keep a roof's shadow.
+            if part["upper"]:
+                continue
+            vertices, faces = part_mesh(part)
+            project(vertices, faces, *keep_centre)
     return shadow.filter(ImageFilter.GaussianBlur(side * .075))
 
 
-def canopy_shadows(width, height, side, kind_at):
+def canopy_shadows(width, height, side, kind_at, occupied):
     shadow = Image.new("L", (width * side, height * side))
     painter = ImageDraw.Draw(shadow)
     for y in range(height):
         for x in range(width):
             kind = kind_at(x, y)
-            if kind not in (2, 3):
+            if kind not in (2, 3, 7, 11) or (x, y) in occupied:
                 continue
             jitter = grain(x, y, 1)
             cx, cy = x + 1.02 + jitter * .34, y + 1.09
-            radius = (.77 if kind == 2 else 1.09) + jitter * .21
+            radius = {2: .77, 3: 1.09, 7: .64, 11: .68}[kind] + jitter * .21
             painter.ellipse(tuple(side * value for value in
                                   (cx - radius, cy - radius * .7, cx + radius, cy + radius * .7)),
-                            fill=213 if kind == 2 else 242)
+                            fill={2: 213, 3: 242, 7: 108, 11: 177}[kind])
     return shadow.filter(ImageFilter.GaussianBlur(side * .20))
 
 
@@ -147,7 +173,7 @@ def village_ruts(colour, x, y, well):
 
 
 @lru_cache(maxsize=8)
-def cedar_water(side):
+def channel_water(side):
     """Longitudinal shoals and streaks survive the console's scroll animation."""
     image = Image.new("RGB", (side, side))
     pixels = image.load()
@@ -165,41 +191,60 @@ def cedar_water(side):
 
 
 def floor_edges(kind, x, y, kind_at):
-    if kind == 0:
-        return ()
     edges = []
     natural = (2, 6, 7, 9, 10, 11)
     for direction, (dx, dy) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
         neighbour = kind_at(x + dx, y + dy)
-        if neighbour == 0 or (kind == 1 and neighbour in natural):
+        if neighbour == 0 or (kind in (1, 12) and neighbour in (*natural, 8)):
             edges.append((direction, neighbour))
     return edges
 
 
-def bake_tiles(repo, profile, width, height, kind_at, identities, content_id,
-               theme, side, *, n64=False):
-    village = profile == "contact"
-    structures = placements(identities, width, height, content_id) if village else []
-    footprints = tuple(contact_footprints(repo, identities, width, height, content_id)) if village else ()
+def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side,
+               *, n64=False, water_axis=None):
+    structures = placements(identities, width, height, content_id)
+    footprints = tuple(contact_footprints(repo, structures))
     well = next(((x + size / 2, y + size / 2) for x, y, kind, size in structures
                  if kind == "village_well"), None)
-    light = (cast_shadows(repo, width, height, side, structures, theme) if village
-             else canopy_shadows(width, height, side, kind_at))
+    castle = modular_castle_placements(identities, width, height, (), content_id)
+    walls = [divmod(i, width) for i, tile in enumerate(identities)
+             if int(tile) == content_id("mountain_castle_wall")]
+    keep_centre = None
+    if len(walls) == 18:
+        rows, columns = zip(*walls)
+        if max(rows) - min(rows) == max(columns) - min(columns) == 5:
+            keep_centre = ((min(columns) + max(columns) + 1) / 2,
+                           (min(rows) + max(rows) + 1) / 2)
+    if not keep_centre:
+        structures.extend(castle)
+    light = cast_shadows(repo, width, height, side, structures, theme, keep_centre)
+    if well is None:
+        # The settlement mesh already supplies shadows for orchard trees,
+        # buildings and castle walls. General terrain shades the gaps.
+        occupied = {(x + dx, y + dy) for x, y, kind, size in structures + castle
+                    if kind != "ancient_grove"
+                    for dx in range(size) for dy in range(size)}
+        light = ImageChops.lighter(light, canopy_shadows(width, height, side, kind_at, occupied))
+    has_shade = light.getbbox() is not None
+    warm_route = 1.95 + max(0, height - 9) * .23
+    water = channel_water(side) if n64 and water_axis else None
+    if water is not None and water_axis == "horizontal":
+        water = water.transpose(Image.Transpose.TRANSPOSE)
     tiles = {}
     for y in range(height):
         for x in range(width):
             kind = kind_at(x, y)
             if kind == 0:
-                if not village and n64:
-                    tiles[x, y] = cedar_water(side)
+                if water is not None:
+                    tiles[x, y] = water
                 continue
-            edges = () if village else floor_edges(kind, x, y, kind_at)
+            edges = () if well else floor_edges(kind, x, y, kind_at)
             nearby = [(cx, cy, rx, ry) for cx, cy, rx, ry in footprints
                       if x - 1.25*rx < cx < x + 1 + 1.25*rx and
                          y - 1.25*ry < cy < y + 1 + 1.25*ry]
             mask = light.crop((x * side, y * side, (x + 1) * side, (y + 1) * side))
             square = well and kind in (1, 3, 12) and abs(x + .5 - well[0]) < 6 and abs(y + .5 - well[1]) < 4
-            clearing = not village and kind in (1, 9) and abs(y + .5 - 1.95 - .23*x) < 1.65
+            clearing = has_shade and well is None and kind in (1, 9) and abs(y + .5 - warm_route - .23*x) < 1.65
             if not (edges or nearby or square or clearing or mask.getextrema()[1] > 20):
                 continue
             base = material_tile(repo, kind, theme, side, n64)
@@ -235,7 +280,7 @@ def bake_tiles(repo, profile, width, height, kind_at, identities, content_id,
                             colour = blended(colour, (204, 182, 135), stone * .91)
                     contact = contact_shade(wx, wy, nearby)
                     shadow = max(contact * 1.64, mask.getpixel((px, py)) / 255)
-                    sun = smooth(1 - abs(wy - 1.95 - .23*wx) / 2.05) if clearing else 0
+                    sun = smooth(1 - abs(wy - warm_route - .23*wx) / 2.05) if clearing else 0
                     colour = light_filter(colour, shadow, sun)
                     pixels[px, py] = colour
                     changed |= colour != original

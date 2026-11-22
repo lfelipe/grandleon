@@ -25,7 +25,7 @@ from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES, document as scenery_s
 from settlement_scenery import load_models as load_settlement_models, placements as settlement_placements, modular_castle_placements
 from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, keep_vertex_tint
 from landscape_paint import CUTOUT_BASE, ground_tint, model_tint, raised_tint, shade_model
-from surface_bake import bake_tiles, cedar_water, material_tile, surface_profile
+from surface_bake import bake_tiles, channel_axis, channel_water, material_tile
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -98,6 +98,10 @@ class BakedScrollGeometryLimit(ValueError):
     """The optional ground layer exceeded the renderer's geometry budget."""
 
 
+class SurfaceBakeGeometryLimit(ValueError):
+    """Painted ground needs more projected vertices than the mesh can hold."""
+
+
 # Colour and proportions for the tiny low-poly forms embedded into each
 # terrain page. The same bounded topology reads as reeds, rubble, crops,
 # bamboo or rock. Forest crowns use a separate moving page batch.
@@ -136,6 +140,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--terrain-relief", choices=RELIEF_MODES, default="smooth")
     parser.add_argument("--baked-scroll", action="store_true",
                         help="Try a baked ground layer on larger modular castles.")
+    parser.add_argument("--surface-budget-reason", choices=("geometry", "ram", "vram"),
+                        help="Use standard ground materials when the optional lighting bake exceeds a budget.")
     return parser.parse_args()
 
 
@@ -661,7 +667,7 @@ def paint_ground_tile(tile, corners):
     return painted
 
 
-def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None):
+def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None, surface_tiles=None):
     # Use four indexed pages. Split on cell boundaries and fit each page
     # within the PS1's 128-texel limit for 8-bit textures.
     total_width, total_height = width + 2 * apron, height + 2 * apron
@@ -684,6 +690,8 @@ def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None):
                 for x in range(left, right):
                     tiles = mirrored if hash_cell(x, y, 797) & 1 else materials
                     tile = tiles[terrain[x, y]]
+                    if surface_tiles and (x, y) in surface_tiles:
+                        tile = surface_tiles[x, y].resize((pixels, pixels), Image.Resampling.BOX)
                     if paint:
                         tile = paint_ground_tile(tile, tuple(paint[point] for point in
                             ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1))))
@@ -724,7 +732,7 @@ def write_textures(
     house_drawings: tuple[int, ...] = (),
     baked_ground: tuple[ScrollGroundPage, ...] = (),
     surface_pages=(),
-    river_channel=False,
+    river_channel=None,
 ) -> tuple[
     dict[int, int], dict[tuple[int, int, int, int], UnitTextureIndices],
     int, dict[str, object], dict[int, int],
@@ -741,7 +749,7 @@ def write_textures(
     for kind in sorted(set(terrain_kinds)):
         texture = terrain_image(repo, kind, theme)
         if kind == 0 and river_channel:
-            water = cedar_water(32)
+            water = channel_water(32)
             for x in range(0, texture.width, water.width):
                 texture.paste(water, (x, 0))
         textures.append((f"terrain_{TERRAIN_NAMES[kind]}", texture, False, 0, 0))
@@ -907,14 +915,17 @@ def write_textures(
         placements[index] = placements[owner]
 
     surface_start = len(textures)
-    if surface_pages:
-        if surface_start + len(surface_pages) > 255:
-            raise ValueError("baked terrain exceeds the PlayStation texture index limit")
-        terrain_indices[SURFACE_BAKE_MATERIAL] = surface_start + 1
-        for index, page in enumerate(surface_pages):
-            texture_index = surface_start + index
-            placements[texture_index] = packer.place(*page.size)
-            textures.append((f"surface_bake_{index}", page, False, 0, 0))
+    if surface_pages and surface_start + len(surface_pages) <= 255:
+        original_usage = [row.copy() for row in packer.used]
+        try:
+            surface_placements = [packer.place(*page.size) for page in surface_pages]
+        except ValueError:
+            packer.used = original_usage
+        else:
+            terrain_indices[SURFACE_BAKE_MATERIAL] = surface_start + 1
+            for index, (page, position) in enumerate(zip(surface_pages, surface_placements)):
+                placements[surface_start + index] = position
+                textures.append((f"surface_bake_{index}", page, False, 0, 0))
 
     # Append the optional pages after the normal atlas so texture coordinates
     # in the full-detail view stay identical. A full atlas can keep its
@@ -949,7 +960,7 @@ def write_textures(
     baked_palette = shared_stage_palette(
         [page.image for page in baked_ground]
     ) if baked_start < len(textures) else None
-    surface_palette = shared_stage_palette(surface_pages) if surface_pages else None
+    surface_palette = shared_stage_palette(surface_pages) if SURFACE_BAKE_MATERIAL in terrain_indices else None
 
     lines = ["/* Generated from a real Grandleon scene manifest. Do not edit. */", '#include "../runtime/textures.h"', ""]
     image_vram_bytes = 0
@@ -1200,9 +1211,13 @@ def page_cells(
     return pages
 
 
-def surface_strips(cells: list[tuple], width: int, height: int, depth: int) -> list[tuple]:
+def surface_strips(cells: list[tuple], width: int, height: int, depth: int,
+                   *, painted_uvs=False) -> list[tuple]:
     """Continuous floor with each mesh below the engine's vertex limit."""
     rows = max(1, MAX_CACHE_VERTICES // (width + depth * 2 + 1) - 1)
+    if painted_uvs and width >= 24:
+        # Leave space for separate UVs along the border of a painted patch.
+        rows = max(1, rows // 2)
     strips = []
     for first_y in range(-depth, height + depth, rows):
         last_y = min(height + depth, first_y + rows)
@@ -1690,10 +1705,13 @@ def write_meshes(
     baked_ground: tuple[ScrollGroundPage, ...] = (),
     ground_paint: dict[tuple[int, int], int] | None = None,
     surface_patches=None,
-    river_channel=False,
+    river_channel=None,
 ) -> tuple[int, int, list[tuple[int, int, int, int, int, int, int]]]:
     ground_paint = ground_paint or {}
     surface_patches = surface_patches or {}
+    river_uv = ((0, 0), (0, 31), (31, 0), (31, 31)) if river_channel == "horizontal" else (
+        (0, 0), (31, 0), (0, 31), (31, 31)
+    )
     keep_parts = keep_parts or []
     bridges = bridges or {}
     settlement_instances = settlement_instances or []
@@ -1763,7 +1781,7 @@ def write_meshes(
                         page, uv = patch
                         texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
                     else:
-                        uv = ((0, 0), (31, 0), (0, 31), (31, 31))
+                        uv = river_uv
                     first = len(board_vertices)
                     board_vertices.extend(board_vertices[index] for index in
                                           (top_left, top_right, bottom_left, bottom_right))
@@ -1802,7 +1820,7 @@ def write_meshes(
                     page, uv = patch
                     texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
                 elif kind == 0 and river_channel and authored:
-                    uv = ((0, 0), (31, 0), (0, 31), (31, 31))
+                    uv = river_uv
                 else:
                     uv = ((u0, 31), (u1, 31), (u0, 0), (u1, 0))
                 board_uvs.extend(uv)
@@ -2211,7 +2229,8 @@ def write_meshes(
         "};", "const unsigned int g_ps1_mesh_count =", "    sizeof(g_ps1_meshes) / sizeof(g_ps1_meshes[0]);", ""))
     (output / "mesh_data.c").write_text("\n".join(lines), encoding="utf-8")
     if max(max(len(group[0]) for group in board_groups), len(visibility_vertices)) > mesh_vertex_limit:
-        raise ValueError(f"terrain page needs {vertex_count} vertices; per-mesh limit is {mesh_vertex_limit}")
+        error = SurfaceBakeGeometryLimit if surface_patches or river_channel else ValueError
+        raise error(f"terrain page needs {vertex_count} vertices; per-mesh limit is {mesh_vertex_limit}")
     return (
         max(vertex_count, len(combat_floor_vertices)) + scenery_vertices + 2 * len(cursor_vertices) + (len(visibility_vertices) - len(hidden_cells) * 4 if keep_parts else 0),
         max(triangle_count, len(combat_floor_triangles)) + scenery_triangles + 2 * len(cursor_triangles) + (len(visibility_triangles) - len(hidden_cells) * 2 if keep_parts else 0),
@@ -2655,8 +2674,9 @@ ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
     return entity_index + 1  # plus the camera appended below the indexed entities
 
 
-def main() -> int:
+def main(surface_budget_reason=None) -> int:
     args = parse_args()
+    surface_budget_reason = surface_budget_reason or args.surface_budget_reason
     document = load_manifest(args.manifest)
     repo = args.repo_root.resolve()
     output = args.output.resolve()
@@ -2785,16 +2805,20 @@ def main() -> int:
                       for y in range(-depth, height + depth + 1)
                       for x in range(-depth, width + depth + 1)}
     all_kinds = [kind for _x, _y, kind, _authored, _span_x, _span_y in cells]
-    floor_groups = surface_strips(cells, width, height, depth)
-    surface_pages, surface_patches = (), {}
-    profile = surface_profile(document.get("game_id"), int(document["map_id"]), content_id)
-    if profile:
-        tile_side = 9 if profile == "edges" else 16
-        tiles = bake_tiles(repo, profile, width, height, kind_at,
-                           document["terrain_ids"], content_id, theme, tile_side)
-        board_atlas = None
-        if profile == "edges" and width * tile_side <= 128 and height * tile_side <= 256:
-            board_atlas = (width * tile_side, height * tile_side)
+    floor_groups = surface_strips(cells, width, height, depth, painted_uvs=not surface_budget_reason)
+    surface_pages, surface_patches, tiles, river_channel = (), {}, {}, None
+    if not surface_budget_reason:
+        river_channel = channel_axis(width, height, kind_at)
+        has_well = any(int(tile) == content_id("mountain_village_well") for tile in document["terrain_ids"])
+        spatial_side = min(9 if river_channel else 16, 128 // width, 256 // height)
+        detailed_paving = (river_channel is None and width < 24 and spatial_side < 12
+                           and (terrain.count(8) + terrain.count(12)) * 8 >= width * height)
+        # Broad shadows still read at four texels per cell on wide maps.
+        # A spatial page avoids a unique UV seam at every ground patch.
+        spatial = not (has_well or detailed_paving) and spatial_side >= (4 if width >= 24 else 8)
+        tile_side = spatial_side if spatial else 16 if has_well else 12 if width * height <= 384 else 8
+        tiles = bake_tiles(repo, width, height, kind_at, document["terrain_ids"], content_id, theme, tile_side)
+        board_atlas = (width * tile_side, height * tile_side) if spatial else None
         surface_pages, surface_patches = bake_surface_patches(
             repo, floor_groups, tiles, theme, tile_side, board_atlas
         )
@@ -2806,15 +2830,18 @@ def main() -> int:
             scroll_ground["reason"] = "water"
         else:
             ground_kinds = {(x, y): kind_at(x, y) for x, y in cell_lifts}
-            baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds, theme, corner_colours)
+            baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds,
+                                              theme, corner_colours, tiles)
     terrain_indices, unit_indices, ui_texture, texture_metrics, speaker_indices = write_textures(
         output, repo, all_kinds, typed_units, str(document.get("map_id", "0")),
         document.get("speakers", []),
         castle=bool(keep_parts) or modular_castle, houses=any(k.startswith("house_cutout_") for _x,_y,k,_size in settlement_instances), theme=int(document.get("theme",0)), grove=any(k == "grove_cutout" for _x,_y,k,_size in settlement_instances),
         house_drawings=tuple(sorted({int(k.split("_")[2]) for _x,_y,k,_size in settlement_instances if k.startswith("house_cutout_")})),
         baked_ground=baked_ground, surface_pages=surface_pages,
-        river_channel=profile == "edges",
+        river_channel=river_channel,
     )
+    if surface_pages and SURFACE_BAKE_MATERIAL not in terrain_indices:
+        return main("vram")
     if baked_ground and BAKED_SCROLL_MATERIAL not in terrain_indices:
         baked_ground = ()
         scroll_ground["reason"] = "vram"
@@ -2842,19 +2869,22 @@ def main() -> int:
         surface_lifts[y * width + x] += 6
     scenery_metadata = []
     foliage_metadata = []
-    board_vertices, board_triangles, terrain_chunks = write_meshes(
-        output, terrain_groups, width, height, terrain_form_cells,
-        terrain_indices, args.surroundings_seed,
-        args.terrain_relief, cell_lifts, hidden_cells, castle_cells,
-        keep_parts, settlement_instances, settlement_models,
-        MAX_CACHE_VERTICES, scenery_metadata, surface_count=len(floor_groups),
-        foliage_metadata=foliage_metadata, bridges=bridges, per_cell_roofs=per_cell_roofs,
-        scroll_scenery=modular_castle and (width > 2 * CAMERA_VIEW_TILES_X or height > 2 * CAMERA_VIEW_TILES_Y),
-        theme=theme, baked_ground=baked_ground,
-        ground_paint={corner: pack_vertex_tint(tint) for corner, tint in corner_colours.items()},
-        surface_patches=surface_patches,
-        river_channel=profile == "edges",
-    )
+    try:
+        board_vertices, board_triangles, terrain_chunks = write_meshes(
+            output, terrain_groups, width, height, terrain_form_cells,
+            terrain_indices, args.surroundings_seed,
+            args.terrain_relief, cell_lifts, hidden_cells, castle_cells,
+            keep_parts, settlement_instances, settlement_models,
+            MAX_CACHE_VERTICES, scenery_metadata, surface_count=len(floor_groups),
+            foliage_metadata=foliage_metadata, bridges=bridges, per_cell_roofs=per_cell_roofs,
+            scroll_scenery=modular_castle and (width > 2 * CAMERA_VIEW_TILES_X or height > 2 * CAMERA_VIEW_TILES_Y),
+            theme=theme, baked_ground=baked_ground,
+            ground_paint={corner: pack_vertex_tint(tint) for corner, tint in corner_colours.items()},
+            surface_patches=surface_patches,
+            river_channel=river_channel,
+        )
+    except SurfaceBakeGeometryLimit:
+        return main("geometry")
     entities = write_scene(
         output, document, unit_indices, terrain_chunks,
         ui_texture,
@@ -2889,6 +2919,8 @@ def main() -> int:
     cache_vertex_limit = max(MAX_CACHE_TOTAL, (cache_vertices + 7) // 8 * 8)
     cache_triangle_limit = max(MAX_CACHE_TOTAL, (cache_triangles + 7) // 8 * 8)
     if cache_vertex_limit > MAX_CACHE_VERTEX_POOL or cache_triangle_limit > MAX_CACHE_TRIANGLE_POOL:
+        if surface_patches or river_channel:
+            return main("geometry")
         error = BakedScrollGeometryLimit if baked_ground else ValueError
         raise error(f"authored scenery needs {cache_vertices} vertices and {cache_triangles} triangles; bounded static pools support {MAX_CACHE_VERTEX_POOL} vertices and {MAX_CACHE_TRIANGLE_POOL} triangles")
     if cache_vertices > cache_vertex_limit or cache_triangles > cache_triangle_limit:
@@ -2910,6 +2942,8 @@ def main() -> int:
         "terrain_relief": args.terrain_relief,
         "terrain_material": "relay",
         "scroll_ground": scroll_ground,
+        "surface_bake": {"pages": len(surface_pages), "river_current": river_channel,
+                         "reason": surface_budget_reason},
         "visibility": {
             "cells": len(hidden_cells),
             "entities": len(hidden_cells) if per_cell_roofs else (1 if hidden_cells else 0),
