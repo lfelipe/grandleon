@@ -3,6 +3,7 @@
 extends SceneTree
 const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 var Transport
 var Campaign
 var failures := 0
@@ -234,9 +235,68 @@ func run() -> void:
 	guest_net.queue_free()
 	host_net.queue_free()
 	await process_frame
+	await check_room_recovery(base, game_port + 2000)
 	await create_timer(0.15).timeout
 	print("LAN_SESSION_", "PASS" if failures == 0 else "FAIL", " checks=", checks, " real_discovery=true real_enet=true native_campaign=true save_resume=true")
 	quit(1 if failures else 0)
+
+func check_room_recovery(base: String, port: int) -> void:
+	var source: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/templates/starter_campaign.json"))
+	source.maps[0].visualVisibility = {"revealRadius": 0, "hiddenCells": [{"x": 2, "y": 4}]}
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var compiled: Dictionary = compiler.compile_source_json(JSON.stringify(ProjectLibrary.new()._integer_numbers(source)))
+	check(compiled.ok, "a campaign with a room along a movement route compiles")
+	if not compiled.ok: return
+	host_snapshot = {}
+	guest_snapshot = {}
+	host_net = Transport.new()
+	guest_net = Transport.new()
+	host_net.storage_root = base.path_join("room/host")
+	guest_net.storage_root = base.path_join("room/guest")
+	root.add_child(host_net)
+	root.add_child(guest_net)
+	check(host_net.host(compiled.package, "first_adventure", "Rooms", "", port, port + 1),
+		"start a host for room recovery")
+	guest_net.join("127.0.0.1", port)
+	check(await until(func() -> bool: return host_net.connected and guest_net.connected),
+		"connect the room recovery peers")
+	host_game = Campaign.new(host_net)
+	guest_game = Campaign.new(guest_net)
+	host_game.start_package(compiled.package, "first_adventure", 2, ProjectSettings.globalize_path(base.path_join("room/saves")), "en")
+	guest_game.start_package(compiled.package, "first_adventure", 2, "", "en")
+	check(await until(func() -> bool: return not unit(guest_snapshot, 2).is_empty()),
+		"the guest enters the room test battle")
+	var mira := unit(guest_snapshot, 2)
+	if not mira.is_empty():
+		guest_game.submit_intent("move", int(mira.id), 0, 3, 4, 0, 1)
+		check(await until(func() -> bool: return unit(guest_snapshot, 2).get("x") == 3),
+			"the guest moves through the covered cell and stops outside it")
+		check(host_game.save_checkpoint(1), "save shared exploration after the unit leaves the room")
+		guest_events.clear()
+		var previous_peer: int = host_net.remote_peer
+		guest_net.peer.close()
+		check(await until(func() -> bool:
+			return guest_net.connected and host_net.connected and host_net.remote_peer != previous_peer and _guest_room_is_open()
+		), "the room crossed earlier remains open after the guest reconnects")
+		guest_events.clear()
+		check(host_game.load_checkpoint(1), "load the checkpoint of the explored room")
+		check(await until(func() -> bool: return not host_game.is_restoring() and _guest_room_is_open()),
+			"the replay restores exploration from the movement path")
+	guest_game.stop()
+	host_game.stop()
+	guest_game = null
+	host_game = null
+	guest_net.queue_free()
+	host_net.queue_free()
+	await process_frame
+
+func _guest_room_is_open() -> bool:
+	for event: Dictionary in guest_events:
+		if event.get("type") != "battle_visual_visibility": continue
+		var visibility := VisualVisibility.new()
+		visibility.configure(event, [], 8, 6)
+		if visibility.visibility_at(34) == 1.0 and visibility.is_covered(34): return true
+	return false
 
 func check_other_project(save_root: String, base: String, record: Dictionary, game_port: int) -> void:
 	var library := ProjectLibrary.new(base.path_join("projects"))

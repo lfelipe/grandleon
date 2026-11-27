@@ -1755,7 +1755,7 @@ func _apply_localized_runtime_state(state: Dictionary) -> void:
 	if not management_event.is_empty():
 		var company: Dictionary = management_event.get("company", {})
 		if not company.is_empty():
-			current_stage_name = str(company.get("stage_name", current_stage_name))
+			_remember_campaign_stage(company)
 			if management_menu_suspended:
 				pending_company = company.duplicate(true)
 			elif _management_visible():
@@ -3266,6 +3266,7 @@ func _handle_event(event: Dictionary) -> void:
 			game_language = str(event.get("language", game_language))
 			_select_matching_interface_language(game_language)
 			_apply_localized_runtime_state(event.get("state", {}))
+			_refresh_live_interface_language()
 		"definitions":
 			definitions = event
 		"deployment_begins":
@@ -3522,6 +3523,9 @@ func _handle_management(company: Dictionary) -> void:
 	if company.is_empty():
 		_show_fatal(_ui("player.error.company_missing"))
 		return
+	if _lan_host_cannot_proceed():
+		pending_company = company.duplicate(true)
+		return
 	if campaign_management_smoke:
 		campaign_manager.present(company)
 		_run_campaign_management_smoke(company)
@@ -3597,11 +3601,15 @@ func _company_has_management_options(company: Dictionary) -> bool:
 
 
 func _show_pending_management() -> void:
-	if pending_company.is_empty() or _dialogue_visible() or _session_menu_visible() or (combat_cinematic != null and combat_cinematic.is_active()):
+	if pending_company.is_empty() or _lan_host_cannot_proceed() or _dialogue_visible() or _session_menu_visible() or (combat_cinematic != null and combat_cinematic.is_active()):
 		return
 	var company := pending_company.duplicate(true)
 	pending_company.clear()
 	_handle_management(company)
+
+
+func _lan_host_cannot_proceed() -> bool:
+	return LANSession.role == "host" and (not LANSession.connected or LANSession.game_paused)
 
 
 func _management_visible() -> bool:

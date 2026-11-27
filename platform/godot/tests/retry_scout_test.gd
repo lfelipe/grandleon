@@ -196,9 +196,29 @@ func _verify_lan(package: PackedByteArray) -> bool:
 		return false
 	if not await _wait_for(func() -> bool:
 		pump.call()
-		return not server.is_restoring() and client._snapshot == opening
+		return not server.is_restoring() and client._state_generation == server._state_generation and client._snapshot == opening
 	):
 		_fail("a saved retry could not resume on the same opening snapshot")
+		return false
+	for unit: Dictionary in opening.units:
+		if unit.side != "first" or not unit.on_board: continue
+		var owner = server if int(unit.player) == 1 else client
+		owner.submit_intent("wait", int(unit.id), 0, 0, 0, 0, 4)
+	if not await _wait_for(func() -> bool:
+		pump.call()
+		return client._bootstrap.has("battle_retry")
+	):
+		_fail("the shared battle did not offer the second defeat decision")
+		return false
+	client.vote_retry(false)
+	if not await _wait_for(func() -> bool:
+		pump.call()
+		return server._bootstrap.has("campaign_ended") and client._bootstrap.has("campaign_ended")
+	):
+		_fail("accepting defeat did not finish the shared campaign")
+		return false
+	if server.checkpoints.exists(0) or server.checkpoint_save_ready() or not server.checkpoints.exists(1):
+		_fail("a finished LAN campaign must clear its automatic replay and keep manual saves")
 		return false
 	server.stop()
 	client.stop()

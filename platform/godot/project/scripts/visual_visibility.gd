@@ -16,6 +16,29 @@ var _explored: Dictionary = {}
 var _progress: Dictionary = {}
 
 
+static func remember_exploration(visited: Dictionary, event: Dictionary, snapshot: Dictionary) -> void:
+	match event.get("type", ""):
+		"snapshot", "battle_begins", "deployment_begins":
+			for unit: Dictionary in snapshot.get("units", []):
+				if unit.get("side") == "first" and unit.get("on_board", false):
+					_visit(visited, unit)
+		"presentation":
+			for motion: Dictionary in event.get("events", []):
+				if motion.get("kind") != "unit_moved":
+					continue
+				for unit: Dictionary in snapshot.get("units", []):
+					if unit.id != motion.get("unit_id") or unit.side != "first":
+						continue
+					for cell: Dictionary in motion.get("route", []):
+						_visit(visited, cell)
+					break
+
+
+static func _visit(visited: Dictionary, cell: Dictionary) -> void:
+	var position := Vector2i(int(cell.x), int(cell.y))
+	visited[position] = {"x": position.x, "y": position.y}
+
+
 func configure(
 	value: Dictionary, terrain_features: Array, new_width: int, new_height: int,
 	allow_legacy_castle := false
@@ -46,7 +69,7 @@ func configure(
 	for index: int in _hidden:
 		_progress[index] = 0.0
 
-	# Local recovery supplies positions reconstructed by the native replay.
+	# Recovery supplies positions reconstructed by the native replay.
 	reveal_from_positions(value.get("recovered_positions", []))
 	advance(1.0)
 

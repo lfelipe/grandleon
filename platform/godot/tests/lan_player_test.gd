@@ -102,6 +102,11 @@ func run() -> void:
 	check(await wait_until(func(): return net.connected and host_net.connected and host_net.remote_peer != previous_peer and not player.snapshot.is_empty()), "guest UI reconnects automatically to its existing army")
 	check(player._session_menu_visible(), "reconnect preserves the explicit Resume menu")
 	player._close_session_menu()
+	check(host_game.set_language("es"), "host can switch the shared campaign to Spanish")
+	check(await wait_until(func(): return player.game_language == "es" and player.current_campaign_name == "Acero y Cedro"),
+		"guest receives the live campaign translation")
+	var translated_stage: String = player.current_stage_name
+	check(not translated_stage.is_empty() and translated_stage.contains("Huerto"), "guest receives the translated stage title")
 	# Recreate the entire guest scene/session as after closing the Android app.
 	# Native host has no new events to emit: the join bootstrap must be enough.
 	var resumed: Dictionary = player.snapshot.duplicate(true)
@@ -111,10 +116,12 @@ func run() -> void:
 	check(await wait_until(func(): return not host_net.connected), "host observes guest app closing")
 	net.join("127.0.0.1", port)
 	check(await wait_until(func(): return host_net.connected and net.connected), "fresh guest app reclaims its reserved army")
-	root.get_node("LaunchContext").stage_package(bytes, "steel_and_cedar", false, 2, "", "", "en", "network-test")
+	root.get_node("LaunchContext").stage_package(bytes, "steel_and_cedar", false, 2, "", "", str(net.metadata.language), "network-test")
 	player = load("res://main.tscn").instantiate()
 	root.add_child(player)
 	check(await wait_until(func(): return player.snapshot == resumed and player.board.visible), "fresh guest renders current battle without another native move")
+	check(await wait_until(func(): return player.game_language == "es" and player.current_campaign_name == "Acero y Cedro" and player.current_stage_name == translated_stage),
+		"fresh guest receives the host language, campaign and stage titles")
 	player.queue_free()
 	player = null
 	await process_frame
@@ -122,6 +129,7 @@ func run() -> void:
 	host_game = null
 	host_net.queue_free()
 	await process_frame
+	await reconnect_during_formation(net, transport, base, port + 2500)
 	var audio := root.get_node("PCAudio")
 	for stream_player in audio.get_children():
 		if stream_player is AudioStreamPlayer:
@@ -131,3 +139,41 @@ func run() -> void:
 	await create_timer(0.15).timeout
 	print("LAN_PLAYER_", "FAIL" if failed else "PASS", " checks=", checks, " real_guest_ui=true keyboard_seat2=true native_move_wait=true")
 	quit(1 if failed else 0)
+
+func reconnect_during_formation(host: Node, transport: Script, base: String, port: int) -> void:
+	var source := FileAccess.get_file_as_string("res://content/templates/starter_campaign.json")
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var compiled: Dictionary = compiler.compile_source_json(source)
+	check(compiled.ok, "formation reconnect fixture compiles")
+	if not compiled.ok: return
+	var guest: Node = transport.new()
+	host.storage_root = base.path_join("formation/host")
+	guest.storage_root = base.path_join("formation/guest")
+	root.add_child(guest)
+	check(host.host(compiled.package, "first_adventure", "Formation", "", port, port + 1),
+		"start a real host for automatic formation")
+	guest.join("127.0.0.1", port)
+	check(await wait_until(func(): return host.connected and guest.connected), "connect the formation guest")
+	root.get_node("LaunchContext").stage_package(compiled.package, "first_adventure", false, 2, "", "", "en", "formation-reconnect")
+	player = load("res://main.tscn").instantiate()
+	root.add_child(player)
+	var deadline := Time.get_ticks_msec() + 8000
+	while player.pending_company.is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(player._dialogue_visible() and not player.pending_company.is_empty() and not player._company_has_management_options(player.pending_company),
+		"opening dialogue defers a real fixed formation")
+	guest.leave()
+	deadline = Time.get_ticks_msec() + 8000
+	while host.connected and Time.get_ticks_msec() < deadline:
+		await process_frame
+	while player._dialogue_visible():
+		player._advance_dialogue()
+	await process_frame
+	check(not host.connected and not player.pending_company.is_empty(), "disconnect keeps the fixed formation queued")
+	guest.join("127.0.0.1", port)
+	check(await wait_until(func(): return host.connected and guest.connected and not player.snapshot.is_empty()),
+		"fixed formation starts after the guest returns")
+	player.queue_free()
+	player = null
+	guest.queue_free()
+	await process_frame

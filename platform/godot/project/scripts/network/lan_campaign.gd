@@ -5,6 +5,12 @@ extends RefCounted
 const REMOTE_REQUEST_BASE := 1000000000
 const REPLAY_REQUEST_BASE := 3000000000
 const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
+const VisualVisibility = preload("res://scripts/visual_visibility.gd")
+const BOOTSTRAP := [
+	"campaign_begun", "definitions", "battle_begins", "battle_surroundings",
+	"battle_visual_visibility", "deployment_begins", "snapshot", "management",
+	"campaign_ended", "battle_retry",
+]
 var net: Node
 var native
 var shop
@@ -14,6 +20,7 @@ var _shop_waiting_request := 0
 var _shop_last_remote_request := 0
 var _events: Array = []
 var _snapshot: Dictionary = {}
+var _visited: Dictionary = {}
 var _cache: Dictionary = {}
 var _bootstrap: Dictionary = {}
 var _queries: Dictionary = {}
@@ -93,9 +100,13 @@ func set_language(value: String) -> bool:
 		_error = Localization.text("lan.host_language")
 		return false
 	if not native.set_language(value): return false
-	net.metadata.language = value
-	net.send_message({"type": "language", "language": value, "state": native.localized_state()})
+	net.metadata.language = native.language()
+	_send_language_state()
 	return true
+
+func _send_language_state() -> void:
+	var state: Dictionary = native.localized_state()
+	net.send_message({"type": "language", "language": state.get("language", language()), "state": state})
 
 func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save_root := "", chosen_language := "") -> bool:
 	net.attach(self)
@@ -148,6 +159,7 @@ func _clear_state() -> void:
 	_shop_waiting_request = 0
 	_bootstrap.clear()
 	_snapshot.clear()
+	_visited.clear()
 	_retry_in_flight = false
 	_queries.clear()
 	_forecasts.clear()
@@ -166,9 +178,10 @@ func _remember(event: Dictionary) -> void:
 		_retry_sequence += 1
 		event.token = _retry_sequence
 		event.votes = [false, false]
-	if kind in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]:
+	if kind in BOOTSTRAP:
 		_bootstrap[kind] = event.duplicate(true)
 	if kind == "battle_begins":
+		_visited.clear()
 		if not _replaying and net.role == "host":
 			if _retry_in_flight:
 				# Replay only the original deployment. A fixed formation has
@@ -189,8 +202,14 @@ func _remember(event: Dictionary) -> void:
 	if kind == "battle_ended":
 		_retry_in_flight = false
 		_bootstrap.erase("battle_retry")
+	if kind == "campaign_ended" and net.role == "host" and not _replaying:
+		_journal.clear()
+		_journal_base.clear()
+		_pending_journal.clear()
+		if checkpoints != null: checkpoints.erase_auto()
 	if kind == "management":
 		_snapshot.clear()
+		_visited.clear()
 		if not _replaying:
 			_journal.clear()
 			_journal_base = native.campaign_checkpoint_bytes()
@@ -201,6 +220,8 @@ func _remember(event: Dictionary) -> void:
 		if not _snapshot.get("deploying", false): _bootstrap.erase("deployment_begins")
 	if net.role == "host" and kind in ["snapshot", "battle_begins", "deployment_begins", "management", "campaign_ended"]:
 		_invalidate_threats(_threat_revision + 1)
+	if net.role == "host":
+		VisualVisibility.remember_exploration(_visited, event, _snapshot)
 
 func _refresh_queries() -> void:
 	_queries.clear()
@@ -331,7 +352,7 @@ func submit_management(kind: String, member := 0, item := 0, stage := 0) -> bool
 	# same callback simply waits for the host's result instead of issuing it twice.
 	if net.role != "host": return kind == "proceed"
 	if kind == "proceed" and shop.active() and not shop.finished: return false
-	return net.connected and native.submit_management(kind, member, item, stage)
+	return net.connected and not net.game_paused and native.submit_management(kind, member, item, stage)
 func submit_player_name(id: int, value: String) -> bool:
 	return net.role == "host" and native.submit_player_name(id, value)
 
@@ -400,21 +421,29 @@ func _shop_connection_changed() -> void:
 		_shop_state.clear()
 		_events.append({"type":"shop_disconnected"})
 
-func send_bootstrap() -> void:
-	if _replaying: return
+func _bootstrap_events() -> Array:
 	var events: Array = [{"type": "network_resync"}]
-	for kind: String in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]:
+	for kind: String in BOOTSTRAP:
 		if _bootstrap.has(kind):
 			var event: Dictionary = _bootstrap[kind].duplicate(true)
-			# Rejoin at the latest board state, not at the stage-opening positions.
-			if kind == "battle_begins" and not _snapshot.is_empty(): event.snapshot = _snapshot.duplicate(true)
+			if kind == "battle_visual_visibility":
+				event.recovered_positions = _visited.values()
+			if kind == "battle_begins" and not _snapshot.is_empty():
+				event.snapshot = _snapshot.duplicate(true)
+				event.recovered = true
 			event.request_id = 0
 			events.append(event)
+	return events
+
+func send_bootstrap() -> void:
+	if _replaying: return
+	var events := _bootstrap_events()
 	if shop.active(): events.append(shop.state())
 	net.send_message({
 		"type": "events", "events": events, "queries": _queries, "forecasts": _forecasts,
 		"generation": _state_generation, "threat_revision": _threat_revision,
 	})
+	_send_language_state()
 
 func _shop_response(request: int, token: String, successful: bool) -> void:
 	var event := {"type":"shop_result", "player":2, "request":request, "token":token, "successful":successful}
@@ -562,14 +591,9 @@ func _finish_restore() -> void:
 	if checkpoints != null and not checkpoints.write(0, _journal_base, _journal, _snapshot):
 		_events.append({"type": "network_save_failed"})
 	_refresh_queries()
-	var host_bootstrap: Array = [{"type": "network_resync"}]
-	for kind: String in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]:
-		if _bootstrap.has(kind):
-			var event: Dictionary = _bootstrap[kind].duplicate(true)
-			if kind == "battle_begins" and not _snapshot.is_empty(): event.snapshot = _snapshot.duplicate(true)
-			event.request_id = 0
-			shop.observe(event)
-			host_bootstrap.append(event)
+	var host_bootstrap := _bootstrap_events()
+	for event: Dictionary in host_bootstrap:
+		shop.observe(event)
 	host_bootstrap.append_array(shop.drain())
 	_events.append_array(host_bootstrap)
 	send_bootstrap()

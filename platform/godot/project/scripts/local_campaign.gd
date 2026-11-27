@@ -3,6 +3,7 @@
 # recorded; recovery rebuilds the battle through those same rules and RNG.
 extends RefCounted
 const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
+const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const REPLAY_REQUEST_BASE := 3000000000
 const BOOTSTRAP := ["campaign_begun", "definitions", "recovery_stage", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended"]
 var native
@@ -130,25 +131,13 @@ func _remember(event: Dictionary) -> void:
 		if not _snapshot.get("deploying", false): _bootstrap.erase("deployment_begins")
 	# Rebuild exploration from real friendly snapshots and native motion routes.
 	# No extra gameplay state or alternate visibility rules are saved.
-	if kind in ["snapshot", "battle_begins", "deployment_begins"]:
-		for unit: Dictionary in _snapshot.get("units", []):
-			if unit.get("side") == "first" and unit.get("on_board", false):
-				_visit(unit)
-	if kind == "presentation":
-		for motion: Dictionary in event.get("events", []):
-			if motion.get("kind") != "unit_moved": continue
-			for unit: Dictionary in _snapshot.get("units", []):
-				if unit.id != motion.get("unit_id") or unit.side != "first": continue
-				for cell: Dictionary in motion.get("route", []): _visit(cell)
+	VisualVisibility.remember_exploration(_visited, event, _snapshot)
 	if kind == "checkpoint_saved" and event.get("successful", false) and not _replaying and _snapshot.is_empty():
 		_base = native.campaign_checkpoint_bytes()
 	if kind == "campaign_ended" and not _replaying:
 		_base.clear()
 		_commands.clear()
 		if checkpoints != null: checkpoints.erase_auto()
-
-func _visit(cell: Dictionary) -> void:
-	_visited[Vector2i(int(cell.x), int(cell.y))] = {"x": int(cell.x), "y": int(cell.y)}
 
 func poll() -> Array:
 	var events: Array = native.poll()
