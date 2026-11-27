@@ -3997,7 +3997,8 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         return 1;
     }
     if (s_battle_moment.active) {
-        if (player_one & (pad_cross | pad_start)) advance_battle_moment();
+        const auto buttons = s_local_players == 2U ? player_one | player_two : player_one;
+        if (buttons & (pad_cross | pad_start)) advance_battle_moment();
         return 0;
     }
     if (s_snapshot.deploying) {

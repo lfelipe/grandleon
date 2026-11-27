@@ -25,4 +25,4 @@ timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" \
     -iso /disc/grandleon-mipsync.cue > "$out/emulator.log" 2>&1
 rg -q 'MIPSYNC_SIM_READY .*players=2' "$out/emulator.log"
 rg -q 'MIPSYNC_DIALOGUE_PAGING_PASS same_speaker_offset=[1-9].*next_line=1' "$out/emulator.log"
-echo "PS1 authored translated dialogue keeps its speaker until all pages are shown."
+echo "PS1 co-op dialogue accepts player two and keeps its speaker until all pages are shown."
