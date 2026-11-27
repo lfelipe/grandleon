@@ -2,6 +2,7 @@
 extends SceneTree
 
 const ROWAN := 7543913367842920562
+const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const MotionPath = preload("res://scripts/motion_path.gd")
 var player: Node
 var failed := false
@@ -67,11 +68,13 @@ func _run() -> void:
 	# not dimensions copied from the landmark implementation.
 	var sprite: Dictionary = board.profile_config.get("sprite", {})
 	var animation: Dictionary = board.profile_config.get("animation", {})
-	var height := float(sprite.get("worldHeight", 0.8)) + float(sprite.get("groundOffset", 0.118)) + float(animation.get("moveBobHeight", 0.045))
+	var figure_scale := GraphicsProfiles.MAP_FIGURE_SCALE
+	var height := float(sprite.get("worldHeight", 0.8)) * figure_scale + float(sprite.get("groundOffset", 0.118)) + float(animation.get("moveBobHeight", 0.045))
+	var half_width := 0.25 * figure_scale
 	for elapsed in range(0, int(state.duration_msec) + 1, 8):
 		var sampled := MotionPath.sample(state, int(state.started_msec) + elapsed)
 		var position: Vector3 = board._motion_world_position(sampled)
-		var body := AABB(position + Vector3(-0.25, 0, -0.25), Vector3(0.5, height, 0.5))
+		var body := AABB(position + Vector3(-half_width, 0, -half_width), Vector3(half_width * 2.0, height, half_width * 2.0))
 		for bell: Node3D in landmarks:
 			for child: Node in bell.get_children():
 				if child is MeshInstance3D:
@@ -118,7 +121,7 @@ func _verify_scenery_fade(board: Node, bell: Node3D, capture: String) -> void:
 	var unit: Node3D = board._unit_nodes[ROWAN]
 	unit.visible = true
 	var camera: Camera3D = board._camera
-	var body_height := float(board.profile_config.get("sprite", {}).get("worldHeight", 0.8))
+	var body_height := float(board.profile_config.get("sprite", {}).get("worldHeight", 0.8)) * GraphicsProfiles.MAP_FIGURE_SCALE
 	var endpoint := post.global_position - camera.global_basis.z
 	unit.global_position = endpoint - Vector3.UP * body_height * 0.85
 	if not capture.is_empty():

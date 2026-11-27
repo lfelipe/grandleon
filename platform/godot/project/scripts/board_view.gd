@@ -5,6 +5,7 @@ extends Node2D
 const ArtLibrary = preload("res://scripts/art_library.gd")
 const Locomotion = preload("res://scripts/locomotion.gd")
 const MotionPath = preload("res://scripts/motion_path.gd")
+const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const PresentationFacing = preload("res://scripts/presentation_facing.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const TILE_SOURCE := 32
@@ -742,7 +743,7 @@ func _draw_units() -> void:
 			tile_size * 0.88 / maxf(1.0, float(cell_size.x)),
 			tile_size * 0.88 / maxf(1.0, float(cell_size.y))
 		)
-		var sprite_dimensions := Vector2(cell_size) * scale
+		var sprite_dimensions := Vector2(cell_size) * scale * GraphicsProfiles.MAP_FIGURE_SCALE
 		var sprite_size := maxf(sprite_dimensions.x, sprite_dimensions.y)
 		if int(unit.get("archetype", -1)) == 5:
 			# Keep the faction colour on the character itself. A gold command ring

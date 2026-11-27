@@ -1141,8 +1141,8 @@ void apply_unit_art(
         : (facing_left ? g_grandleon_mirrored_billboard_mesh_index
                        : g_grandleon_board_billboard_mesh_index));
     const bool plate = close_view && g_grandleon_combat_plate_indices[0];
-    entity.scale[0] = plate ? 235930 : close_view ? 157286 : 88474;
-    entity.scale[1] = plate ? 334234 : close_view ? 222822 : 124518;
+    entity.scale[0] = plate ? 235930 : close_view ? 157286 : GRANDLEON_BOARD_UNIT_SCALE_X;
+    entity.scale[1] = plate ? 334234 : close_view ? 222822 : GRANDLEON_BOARD_UNIT_SCALE_Y;
     entity.scale[2] = 65536;
 }
 

@@ -522,8 +522,8 @@ func unit_cell_at(screen_position: Vector2) -> Vector2i:
 		var node: Node3D = _unit_nodes[id]
 		if not _is_unit_figure_visible(id):
 			continue
-		var centre := node.global_position + Vector3.UP * 0.45
-		var half_size := Vector2(0.25, 0.4)
+		var centre := node.global_position + Vector3.UP * 0.45 * GraphicsProfiles.MAP_FIGURE_SCALE
+		var half_size := Vector2(0.25, 0.4) * GraphicsProfiles.MAP_FIGURE_SCALE
 		if _unit_sprites.has(id):
 			var sprite: Sprite3D = _unit_sprites[id]
 			centre = sprite.global_position
@@ -1635,8 +1635,8 @@ func _update_scenery_occlusion(delta: float) -> void:
 	var rays: Array = []
 	if refresh:
 		var sprite_config: Dictionary = profile_config.get("sprite", {})
-		var body_height := float(sprite_config.get("worldHeight", 0.8))
-		var right := _camera.global_basis.x * 0.18
+		var body_height := float(sprite_config.get("worldHeight", 0.8)) * GraphicsProfiles.MAP_FIGURE_SCALE
+		var right := _camera.global_basis.x * 0.18 * GraphicsProfiles.MAP_FIGURE_SCALE
 		for id: int in _unit_nodes:
 			if not _is_unit_figure_visible(id):
 				continue
@@ -1817,7 +1817,7 @@ func _build_medieval_orchard_bell(parent: Node3D, top: float) -> void:
 	var stone := _material("medieval_orchard_bell_stone", Color("817869"), 1.0)
 	var bronze := _material("medieval_orchard_bell_bronze", Color("aa7537"), 0.74)
 	for post_x in [-0.90, 0.90]:
-		_box(bell, Vector3(post_x, top + 0.10, 0), Vector3(0.24, 0.16, 0.22), stone)
+		_box(bell, Vector3(post_x, top + 0.10, 0), Vector3(0.24, 0.16, 0.18), stone)
 		_box(bell, Vector3(post_x, top + 0.92, 0), Vector3(0.12, 1.60, 0.12), timber)
 	_box(bell, Vector3(0, top + 1.75, 0), Vector3(2.04, 0.14, 0.16), timber_light)
 	_box(bell, Vector3(0, top + 1.57, 0), Vector3(0.07, 0.28, 0.07), timber)
@@ -1986,7 +1986,10 @@ func _create_unit(unit: Dictionary, target: Vector3) -> void:
 	if _create_authored_character(root, unit):
 		pass
 	elif String(profile_config.get("characterRenderer", render_profile)) == "voxel":
-		_create_voxel_figure(root, unit)
+		var figure := Node3D.new()
+		figure.scale = Vector3.ONE * GraphicsProfiles.MAP_FIGURE_SCALE
+		root.add_child(figure)
+		_create_voxel_figure(figure, unit)
 	else:
 		_create_sprite_figure(root, unit, id)
 	var sprite_config: Dictionary = profile_config.get("sprite", {})
@@ -2053,7 +2056,7 @@ func _apply_sprite_frame(
 	var sprite_config: Dictionary = profile_config.get("sprite", {})
 	var world_height := float(sprite_config.get(
 		"worldHeight", float(cell_size.y) * float(sprite_config.get("pixelSize", 0.025))
-	))
+	)) * GraphicsProfiles.MAP_FIGURE_SCALE
 	sprite.pixel_size = world_height / maxf(1.0, float(cell_size.y))
 	var ground_offset := float(sprite_config.get("groundOffset", 0.118))
 	var world_width := float(cell_size.x) * sprite.pixel_size
@@ -2076,7 +2079,8 @@ func _apply_sprite_frame(
 func _create_health_bar(root: Node3D, id: int) -> void:
 	var sprite_config: Dictionary = profile_config.get("sprite", {})
 	var health := Sprite3D.new()
-	health.position = Vector3(0, float(sprite_config.get("healthBarHeight", 1.03)), 0)
+	var height := float(sprite_config.get("healthBarHeight", 1.03)) * GraphicsProfiles.MAP_FIGURE_SCALE
+	health.position = Vector3(0, height, 0)
 	health.pixel_size = float(sprite_config.get("healthBarScale", 0.011))
 	health.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	health.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
@@ -2374,7 +2378,7 @@ func _create_authored_character(parent: Node3D, unit: Dictionary) -> bool:
 		return false
 	var node3d := instance as Node3D
 	var scene_scale := float(binding.get("scale", assets.get("sceneScale", 1.0))) if binding is Dictionary else float(assets.get("sceneScale", 1.0))
-	node3d.scale = Vector3.ONE * scene_scale
+	node3d.scale = Vector3.ONE * scene_scale * GraphicsProfiles.MAP_FIGURE_SCALE
 	parent.add_child(node3d)
 	var id := int(unit.id)
 	_authored_units[id] = true

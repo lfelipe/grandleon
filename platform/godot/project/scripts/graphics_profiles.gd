@@ -4,6 +4,7 @@ extends RefCounted
 
 const BUILTIN_PATH := "res://content/graphics_profiles.json"
 const CONTRACT_MAJOR := "1"
+const MAP_FIGURE_SCALE := 1.1
 
 var _document: Dictionary = {}
 var _warning := ""

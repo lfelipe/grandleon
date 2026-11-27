@@ -238,8 +238,8 @@ static void panel_position(int width, int height, int bottom, int* x, int* y) {
             if (!grandleon_game_focus_point(focus, &wx, &wy, &wz) ||
                 !ps1_render_project_world(wx, wy, wz, &sx, &sy, &depth)) continue;
             // Reserve the full unit silhouette, including weapons and the cursor.
-            if (sx + 24 >= px && sx - 24 <= px + width &&
-                sy + 32 >= py && sy - 48 <= py + height) score += 100;
+            if (sx + 26 >= px && sx - 26 <= px + width &&
+                sy + 32 >= py && sy - 53 <= py + height) score += 100;
             if (sx >= px && sx <= px + width) score += 2;
         }
         if (score < best) { best = score; *x = px; *y = py; }

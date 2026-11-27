@@ -82,6 +82,7 @@ UNIT_POSES = (
     ("hurt", 7, False, 64),
 )
 UnitTextureIndices = tuple[int, int, int, int, int, int, int, int, int]
+BOARD_UNIT_SCALE = (1.485, 2.09)
 MAX_CACHE_VERTICES = 1024
 MAX_CACHE_TOTAL = 1280  # Minimum pools; stage audits size them within hard limits.
 MAX_CACHE_VERTEX_POOL = 4352  # Modular room grids; final 2 MiB reserves are checked at link time.
@@ -2401,7 +2402,7 @@ def write_scene(
         world_z = (height / 2 - y - 0.5) * 2
         world_y = fixed((surface_lifts[y * width + x] + 3) / 64)
         lines.append(
-            f"    {{ .id={next_id}u, .name=\"unit\", .parent_entity_index=-1, .position={{{fixed(world_x)},{world_y},{fixed(world_z)}}}, .scale={{{fixed(1.35)},{fixed(1.9)},65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index=1, .mesh_size=65536, .mesh_enabled=1, .color_r=255, .color_g=255, .color_b=255, .texture_index={texture}, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_CHARACTER, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
+            f"    {{ .id={next_id}u, .name=\"unit\", .parent_entity_index=-1, .position={{{fixed(world_x)},{world_y},{fixed(world_z)}}}, .scale={{GRANDLEON_BOARD_UNIT_SCALE_X,GRANDLEON_BOARD_UNIT_SCALE_Y,65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index=1, .mesh_size=65536, .mesh_enabled=1, .color_r=255, .color_g=255, .color_b=255, .texture_index={texture}, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_CHARACTER, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
         )
         next_id += 1
         entity_index += 1
@@ -2659,7 +2660,9 @@ ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
 """
     header = header.replace("#define GRANDLEON_GENERATED_SCENE_H",
         f"#define GRANDLEON_GENERATED_SCENE_H\n#define GRANDLEON_WATER_TEXTURE_INDEX {water_texture_index}u"
-        f"\n#define GRANDLEON_SCROLL_FLOOR_INDEX {baked_floor_index}u", 1)
+        f"\n#define GRANDLEON_SCROLL_FLOOR_INDEX {baked_floor_index}u"
+        f"\n#define GRANDLEON_BOARD_UNIT_SCALE_X {fixed(BOARD_UNIT_SCALE[0])}"
+        f"\n#define GRANDLEON_BOARD_UNIT_SCALE_Y {fixed(BOARD_UNIT_SCALE[1])}", 1)
     (output / "grandleon_scene.h").write_text(header, encoding="utf-8")
     return entity_index + 1  # plus the camera appended below the indexed entities
 

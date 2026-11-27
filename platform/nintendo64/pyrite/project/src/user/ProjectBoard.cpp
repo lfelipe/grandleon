@@ -95,6 +95,8 @@ constexpr std::size_t kTerrainFormVertexCount = 8U;
 constexpr std::size_t kMaxTerrainForms = 384U;
 constexpr std::size_t kUnitVertexCount = 4U;
 constexpr std::size_t kMaxUnits = 48U;
+constexpr std::int16_t kBoardFigureHalfWidth = 26;
+constexpr std::int16_t kBoardFigureHeight = 80;
 constexpr std::size_t kCursorVerticesPerPlayer = 32U;
 constexpr std::size_t kThreatVerticesPerCell = 4U;
 constexpr std::size_t kReachVerticesPerCell = 20U;
@@ -2293,6 +2295,15 @@ const sim::UnitSnapshot& presented_unit(const sim::UnitSnapshot& unit) {
     return unit;
 }
 
+bool board_figure_visible(const sim::UnitSnapshot& unit) {
+    if (!sim::on_board(unit)) return false;
+    const auto cell = static_cast<std::size_t>(
+        unit.position.y * board.content->definition.width + unit.position.x
+    );
+    return board.visibility_revealed[cell] || !visibility_hidden(cell) ||
+        (motion.active && motion.unit == unit.id);
+}
+
 void build_unit_vertices() {
     const auto width = board.content->definition.width;
     const auto height = board.content->definition.height;
@@ -2305,15 +2316,7 @@ void build_unit_vertices() {
     board.rowan_health = 0;
     for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
-        if (!sim::on_board(unit) || board.unit_count >= kMaxUnits) continue;
-        const std::size_t unit_cell = static_cast<std::size_t>(
-            unit.position.y * width + unit.position.x
-        );
-        if (visibility_hidden(unit_cell) &&
-            !board.visibility_revealed[unit_cell] &&
-            !(motion.active && motion.unit == unit.id)) {
-            continue;
-        }
+        if (board.unit_count >= kMaxUnits || !board_figure_visible(unit)) continue;
         if (sprite_for_unit(unit) == nullptr) continue;
         const std::size_t terrain_index = static_cast<std::size_t>(unit.position.y) * width +
             static_cast<std::size_t>(unit.position.x);
@@ -2381,17 +2384,17 @@ void build_unit_vertices() {
         const float yaw_x = current_camera.eye_z - current_camera.target_z;
         const float yaw_z = current_camera.target_x - current_camera.eye_x;
         const float yaw_length = std::max(0.01F, std::sqrt(yaw_x * yaw_x + yaw_z * yaw_z));
-        const std::int16_t right_x = static_cast<std::int16_t>(24.0F * yaw_x / yaw_length);
-        const std::int16_t right_z = static_cast<std::int16_t>(24.0F * yaw_z / yaw_length);
+        const std::int16_t right_x = static_cast<std::int16_t>(kBoardFigureHalfWidth * yaw_x / yaw_length);
+        const std::int16_t right_z = static_cast<std::int16_t>(kBoardFigureHalfWidth * yaw_z / yaw_length);
         const auto idle = view::idle_pose(
             frame_count / 2U, unit.id,
             !combat.reduced_motion && !combat.active &&
                 !(motion.active && motion.unit == unit.id)
         );
         const std::int16_t sprite_height = static_cast<std::int16_t>(
-            (72 * idle.stretch_q12 + 2048) / 4096
+            (kBoardFigureHeight * idle.stretch_q12 + 2048) / 4096
         );
-        const std::int32_t lean = idle.lean_q12 * 72;
+        const std::int32_t lean = idle.lean_q12 * kBoardFigureHeight;
         const std::int16_t top_sway = static_cast<std::int16_t>(
             lean >= 0 ? (lean + 2048) / 4096 : -((-lean + 2048) / 4096)
         );
@@ -2413,7 +2416,7 @@ void build_unit_vertices() {
         set_vertex(board.units, first + 1U, cx + right_x, bottom, cz + right_z, white, right_u, uv_end, normal);
         set_vertex(board.units, first + 2U, cx + right_x + top_sway, bottom + sprite_height, cz + right_z + top_sway, white, right_u, 0, normal);
         set_vertex(board.units, first + 3U, cx - right_x + top_sway, bottom + sprite_height, cz - right_z + top_sway, white, left_u, 0, normal);
-        board.shadows.add(cx, static_cast<std::int16_t>(lift + 2), cz, 11);
+        board.shadows.add(cx, static_cast<std::int16_t>(lift + 2), cz, 12);
         if (unit.id == board.rowan_id) {
             board.rowan_x = unit.position.x;
             board.rowan_y = unit.position.y;
@@ -3847,7 +3850,7 @@ void draw_units() {
     std::size_t visual_index = 0;
     for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
-        if (!sim::on_board(unit)) continue;
+        if (!board_figure_visible(unit)) continue;
         // The authored 84px close poses are composed in screen space because
         // they exceed one CI4 TMEM load. Keep board sprites resident beneath
         // the eight-frame stage crossfade.
@@ -6243,8 +6246,8 @@ void draw_battle_ui() {
     for (const PanelCorner corner : corners) {
         unsigned score = 0U;
         const auto overlaps = [corner, menu_height](PanelCorner point) {
-            return point.x + 16 > corner.x && point.x - 16 < corner.x + menu_width &&
-                point.y > corner.y && point.y - 52 < corner.y + menu_height;
+            return point.x + 18 > corner.x && point.x - 18 < corner.x + menu_width &&
+                point.y > corner.y && point.y - 58 < corner.y + menu_height;
         };
         for (const sim::UnitSnapshot& unit : board.game.snapshot().units) {
             if (!sim::on_board(unit)) continue;
