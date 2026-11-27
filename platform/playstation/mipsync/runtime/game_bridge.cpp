@@ -3721,8 +3721,12 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 }
             }
             if (s_shop_controller.all_ready()) {
-                if (!start_encounter()) { s_campaign_mode=CampaignMode::save_error; return 0; }
-                s_shop_company={};
+                s_shop_company = {};
+                if (open_company_deployment()) return 0;
+                if (!start_encounter()) {
+                    s_campaign_mode = CampaignMode::save_error;
+                    return 0;
+                }
                 return 2;
             }
             return 0;

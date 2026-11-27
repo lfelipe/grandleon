@@ -3,6 +3,8 @@
 local ffi, bit = require('ffi'), require('bit')
 local modules = dofile('/out/ps1-shop-bindings.lua')
 local resume = os.getenv('GRANDLEON_SHOP_RESUME') == '1'
+-- Set on the resume run when second_battle has deployment.capacity = 1.
+local check_deployment = os.getenv('GRANDLEON_SHOP_WITH_DEPLOYMENT') == '1'
 local B={cross=0x4000,circle=0x2000,up=0x10,down=0x40,start=8}
 local tonic, focus
 local offer_ids={tonic='3d94ac0b9038052f',focus='f984df7ec67d7916'}
@@ -114,9 +116,32 @@ local function update(m)
       if campaign==0 and step==0 then press(B.down,0,1)
       elseif campaign==0 then press(B.cross,0,2)
       else press(B.cross,0,step) end
-    elseif resume and step==202 and m.name=='02' and campaign==5 then
+    elseif resume and check_deployment and m.name=='02' and step==202 then
+      assert(campaign==12 and observed.mode==28,'shop ready must respect authored deployment')
+      assert(observed.deployment_count==2 and observed.deployment_limit==1
+        and observed.deployment_fielded==2 and observed.deployment_can_begin==0,'over-capacity company must be blocked')
+      press(B.start,0,204)
+    elseif resume and check_deployment and m.name=='02' and step==204 then
+      assert(campaign==12,'Start bypassed the company limit')
+      press(B.down,0,205)
+    elseif resume and check_deployment and m.name=='02' and step==205 then
+      assert(observed.deployment_row==1,'reserve choice is selectable')
+      press(B.cross,0,206)
+    elseif resume and check_deployment and m.name=='02' and step==206 then
+      assert(observed.deployment_fielded==1 and observed.deployment_can_begin==1,'one chosen member can deploy')
+      press(B.start,0,207)
+    elseif resume and m.name=='02' and campaign==5 and
+        ((not check_deployment and step==202) or (check_deployment and step==207)) then
       local current=state(m)
       assert(current.gold==4 and current.bags[1]==3 and current.bags[2]==3)
+      if check_deployment then
+        local L=m.layout
+        local first,count=vector(S.s_snapshot+L.EncounterSnapshot.units,L.UnitSnapshot.size)
+        assert(count==2,'battle should field the chosen member and the raider')
+        assert(id(first+L.UnitSnapshot.id)==m.hero_id or
+          id(first+L.UnitSnapshot.size+L.UnitSnapshot.id)==m.hero_id,'the chosen member must reach the board')
+        print('PS1_SHOP_DEPLOYMENT_PASS limit=1 chosen_member=1')
+      end
       capture('ps1-shop-coop-next-board');step=203;next_input=frame+12
     elseif resume and step==203 then print('PS1_SHOP_RESUME_PASS players=2 gold=4 both_ready=1');PCSX.quit(0)
     elseif campaign==1 and step==0 then press(B.down,0,10)
@@ -151,6 +176,13 @@ for _,m in ipairs(modules) do
         if ret==address then
           local L=m.layout.grandleon_ui_state
           observed={mode=num(output+L.mode,'const uint8_t*'),players=num(output+L.shop_players,'const uint8_t*'),members={},ready={},confirm={},buy={}}
+          if check_deployment and observed.mode==28 then
+            observed.deployment_row=num(output+L.deployment_row,'const uint16_t*')
+            observed.deployment_count=num(output+L.deployment_count,'const uint16_t*')
+            observed.deployment_fielded=num(output+L.deployment_fielded,'const uint16_t*')
+            observed.deployment_limit=num(output+L.deployment_limit,'const uint16_t*')
+            observed.deployment_can_begin=num(output+L.deployment_can_begin,'const uint8_t*')
+          end
           for p=1,2 do
             observed.members[p]=num(output+L.shop_members+(p-1)*8,'const uint32_t*')
             observed.ready[p]=num(output+L.shop_ready+p-1,'const uint8_t*')
