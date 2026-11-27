@@ -418,6 +418,10 @@ a worthwhile visual improvement. RAM and VRAM allocations must still fit.
   and movement highlights. Keep text readable with translations and panels
   clear of relevant units. Add compact non-controller icons only when a player
   test shows they communicate faster than the existing concise labels.
+  - [x] Show each ability by its authored name. Godot uses the selected spell's
+    range for targeting, and PlayStation shares one row list between the menu
+    count and renderer. Median PlayStation action menu preparation dropped from
+    134,640 to 53,832 emulated CPU cycles in a two-ability fixture.
 - [x] Complete a first console interface pass: illustrated main menus,
   framed popups, stronger focus rows, controller badges, health forecasts
   and clearer unit/movement markers. Review six matched before/after views
@@ -532,6 +536,8 @@ a worthwhile visual improvement. RAM and VRAM allocations must still fit.
     Co-op scrolling in PCSX-Redux improved from 7.2 to 14.2 FPS horizontally
     and 13.0 to 20.3 FPS vertically. Peak submitted packets use 38,520 of
     57,344 bytes, and the settled room captures match before and after reveal.
+  - [x] Halve scroll-only ground triangles on level sections of compact bakes.
+    Preserve the finer surface where the neighbouring rows bend.
 - [x] Restore complete tested PS1 orchard and castle geometry with one larger
   command arena and ordering table. Retire GPU reads before reusing storage;
   keep display double buffering and all audio, stack and gameplay-heap reserves.

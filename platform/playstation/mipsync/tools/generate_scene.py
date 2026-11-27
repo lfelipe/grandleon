@@ -750,14 +750,28 @@ def baked_floor_mesh(pages, first_texture, width, height, relief, lifts):
         # the same height samples along the edges of adjoining pages.
         xs = list(range(left, right, 4)) + [right]
         ys = list(range(top, bottom, 2)) + [bottom]
+        row_heights = [tuple(corner_relief(x, y, lifts) if relief == "smooth" else 0 for x in xs)
+                       for y in ys]
+        rows = list(range(len(ys)))
+        if pixels <= 4:
+            # At compact texture density, merge two rows wherever the new
+            # quads describe the same plane. Keep the old sampling on banks
+            # and slopes, where larger triangles could bury unit feet.
+            for middle in range(1, len(ys) - 1, 2):
+                if ys[middle] - ys[middle - 1] != ys[middle + 1] - ys[middle]:
+                    continue
+                low, mid, high = row_heights[middle - 1:middle + 2]
+                rise = high[0] - low[0]
+                if all(c - a == rise and 2 * b == a + c for a, b, c in zip(low, mid, high)):
+                    rows.remove(middle)
         first = len(vertices)
-        for y in ys:
-            for x in xs:
-                lift = corner_relief(x, y, lifts) if relief == "smooth" else 0
+        for row in rows:
+            y = ys[row]
+            for x, lift in zip(xs, row_heights[row]):
                 vertices.append(((x * 2 - width) * 64, lift, (height - y * 2) * 64, 0))
                 uvs.append((min((x - left) * pixels, (right - left) * pixels - 1),
                             min((y - top) * pixels, (bottom - top) * pixels - 1)))
-        for row in range(len(ys) - 1):
+        for row in range(len(rows) - 1):
             for col in range(len(xs) - 1):
                 a = first + row * len(xs) + col
                 b = a + len(xs)

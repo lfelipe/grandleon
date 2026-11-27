@@ -523,9 +523,17 @@ def test_optional_ground_pages_keep_the_standard_texture_bank() -> None:
         compact_pages = SCENE.bake_scroll_ground(ROOT.parents[2], width, height, 0, terrain, 0, max_texels=4)
         assert all(page.pixels_per_cell == 4 for page in compact_pages)
         first_texture = baked[0][SCENE.BAKED_SCROLL_MATERIAL]
-        full_mesh = SCENE.baked_floor_mesh(pages, first_texture, width, height, "flat", {})
-        compact_mesh = SCENE.baked_floor_mesh(compact_pages, first_texture, width, height, "flat", {})
-        assert full_mesh[::2] == compact_mesh[::2], "texture density changes neither footprints nor geometry"
+        level_ground = {cell: 3 for cell in terrain}
+        full_mesh = SCENE.baked_floor_mesh(pages, first_texture, width, height, "smooth", level_ground)
+        compact_mesh = SCENE.baked_floor_mesh(compact_pages, first_texture, width, height, "smooth", level_ground)
+        assert set(compact_mesh[0]) <= set(full_mesh[0]), "compact ground keeps a subset of the same height samples"
+        for axis in (0, 2):
+            assert min(row[axis] for row in full_mesh[0]) == min(row[axis] for row in compact_mesh[0])
+            assert max(row[axis] for row in full_mesh[0]) == max(row[axis] for row in compact_mesh[0])
+        assert len(compact_mesh[2]) * 2 == len(full_mesh[2]), "flat ground needs half the triangles"
+        lifts = {(x, y): 44 if 2 <= y < 7 else 0 for x, y in terrain}
+        raised_mesh = SCENE.baked_floor_mesh(compact_pages, first_texture, width, height, "smooth", lifts)
+        assert len(raised_mesh[2]) > len(compact_mesh[2]), "height changes retain the finer triangles"
         compact = SCENE.write_textures(output, ROOT.parents[2], [9, 12], [], castle=True,
                                       baked_ground=compact_pages)
         assert compact[3]["embedded_texture_bytes"] < baked[3]["embedded_texture_bytes"]
