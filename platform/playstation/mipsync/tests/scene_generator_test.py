@@ -117,6 +117,21 @@ def test_cutout_keeps_grounding_inside_existing_texture() -> None:
     assert edge_alpha == {0, 255}
 
 
+def test_walk_poses_share_body_scale_and_ground_despite_a_long_weapon() -> None:
+    colour = (220, 180, 120, 255)
+    contact = Image.new("RGBA", (100, 100))
+    passing = contact.copy()
+    for frame in (contact, passing):
+        ImageDraw.Draw(frame).rectangle((40, 21, 57, 87), fill=colour)
+    ImageDraw.Draw(passing).rectangle((58, 20, 92, 25), fill=colour)
+    registrations = SCENE.walk_registration([contact, passing], 64)
+    assert registrations[0][1:] == registrations[1][1:]
+    figures = [SCENE.fitted_cutout(frame, 64, registration)
+               for frame, registration in zip((contact, passing), registrations)]
+    assert all(figure.size == (64, 64) for figure in figures)
+    assert [figure.getpixel((32, 63))[3] for figure in figures] == [255, 255]
+
+
 def test_stage_palette_keeps_transparency_and_uses_8bpp_tim() -> None:
     opaque = Image.new("RGBA", (64, 64), (210, 48, 36, 255))
     cutout = opaque.copy()
@@ -148,6 +163,13 @@ def test_stage_palette_keeps_transparency_and_uses_8bpp_tim() -> None:
     )
     shared_payload = struct.pack(f"<{len(shared_words)}I", *shared_words)
     assert struct.unpack_from("<II", shared_payload) == (0x10, 0x1)
+
+
+def test_team_accents_keep_the_same_palette_capacity() -> None:
+    image = Image.new("RGB", (16, 16), (101, 145, 80))
+    accents = ((34, 95, 178), (198, 75, 51))
+    colours, _ = SCENE.shared_stage_palette([image], accents)
+    assert len(colours) == 255 and colours[-2:] == accents
 
 
 def test_texture_packer_reserves_shared_clut_row() -> None:
@@ -585,7 +607,9 @@ if __name__ == "__main__":
     test_console_font_has_complete_pixel_cells()
     test_accented_font_uses_complete_cells_and_dedicated_four_bit_clut()
     test_cutout_keeps_grounding_inside_existing_texture()
+    test_walk_poses_share_body_scale_and_ground_despite_a_long_weapon()
     test_stage_palette_keeps_transparency_and_uses_8bpp_tim()
+    test_team_accents_keep_the_same_palette_capacity()
     test_texture_packer_reserves_shared_clut_row()
     test_four_bit_material_packs_texels_and_owns_palette()
     test_hidden_cover_faces_the_same_way_as_the_floor()

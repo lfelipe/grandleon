@@ -227,20 +227,39 @@ static void draw_portrait(uint32_t* ot, char** next, const char* end,
 }
 
 static void panel_position(int width, int height, int bottom, int* x, int* y) {
+    struct { int left, right, top, bottom; } bounds[2];
+    unsigned count = 0;
+    for (unsigned focus = 0; focus < 2; ++focus) {
+        int32_t wx, wy, wz, depth;
+        if (!grandleon_game_focus_point(focus, &wx, &wy, &wz)) continue;
+        const int32_t floor = wy - 65536 + 3072;
+        int left = 32767, right = -32768, top = 32767, foot = -32768;
+        for (unsigned corner = 0; corner < 4; ++corner) {
+            int16_t sx, sy;
+            const int32_t xx = wx + ((corner & 1) ? 1 : -1) * (GRANDLEON_BOARD_UNIT_SCALE_X / 2);
+            const int32_t yy = floor + ((corner & 2) ? GRANDLEON_BOARD_UNIT_SCALE_Y : 0);
+            if (!ps1_render_project_world(xx, yy, wz, &sx, &sy, &depth)) continue;
+            if (sx < left) left = sx;
+            if (sx > right) right = sx;
+            if (sy < top) top = sy;
+            if (sy > foot) foot = sy;
+        }
+        if (left > right) continue;
+        bounds[count].left = left - 5;
+        bounds[count].right = right + 5;
+        bounds[count].top = top - 5;
+        bounds[count++].bottom = foot + 8;
+    }
     int best = 0x7fffffff;
     for (int candidate = 0; candidate < 4; ++candidate) {
         const int px = candidate & 1 ? 314 - width : 6;
         const int py = candidate & 2 ? bottom - height : 8;
         int score = 0;
-        for (unsigned focus = 0; focus < 2; ++focus) {
-            int32_t wx, wy, wz, depth;
-            int16_t sx, sy;
-            if (!grandleon_game_focus_point(focus, &wx, &wy, &wz) ||
-                !ps1_render_project_world(wx, wy, wz, &sx, &sy, &depth)) continue;
-            // Reserve the full unit silhouette, including weapons and the cursor.
-            if (sx + 26 >= px && sx - 26 <= px + width &&
-                sy + 32 >= py && sy - 53 <= py + height) score += 100;
-            if (sx >= px && sx <= px + width) score += 2;
+        for (unsigned focus = 0; focus < count; ++focus) {
+            if (bounds[focus].right >= px && bounds[focus].left <= px + width &&
+                bounds[focus].bottom >= py && bounds[focus].top <= py + height) score += 100;
+            const int centre = (bounds[focus].left + bounds[focus].right) / 2;
+            if (centre >= px && centre <= px + width) score += 2;
         }
         if (score < best) { best = score; *x = px; *y = py; }
     }
@@ -414,9 +433,10 @@ static void draw_ground_equipment(uint32_t* ot, char** next, const char* end,
             !ps1_render_project_world(x, y, z, &sx, &sy, &depth) ||
             sx < 0 || sx > 320 || sy < 0 || sy > 240) continue;
         /* A small closed chest marks a tile, never an unseen room. */
-        draw_box(ot, next, end, sx - 5, sy - 7, 11, 8, 56, 37, 20);
-        draw_box(ot, next, end, sx - 4, sy - 6, 9, 3, 222, 179, 79);
+        // The ordering table prepends packets. Submit the latch first.
         draw_box(ot, next, end, sx - 1, sy - 3, 3, 3, 255, 221, 115);
+        draw_box(ot, next, end, sx - 4, sy - 6, 9, 3, 222, 179, 79);
+        draw_box(ot, next, end, sx - 5, sy - 7, 11, 8, 56, 37, 20);
     }
     for (unsigned index = 0; index < grandleon_game_glint_count(); ++index) {
         int32_t x, y, z, depth;

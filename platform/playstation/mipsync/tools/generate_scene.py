@@ -316,6 +316,7 @@ def opaque_psx_pixel(red: int, green: int, blue: int) -> int:
 
 def shared_stage_palette(
     images: list[Image.Image],
+    accents: tuple[tuple[int, int, int], ...] = (),
 ) -> tuple[tuple[tuple[int, int, int], ...], Image.Image]:
     """Build one deterministic 8-bpp palette for the complete stage.
 
@@ -337,19 +338,20 @@ def shared_stage_palette(
     sample_height = math.ceil(len(visible) / sample_width)
     sample = Image.new("RGB", (sample_width, sample_height), visible[-1])
     sample.putdata(visible + [visible[-1]] * (sample_width * sample_height - len(visible)))
+    learned_count = CLUT_COLOURS - 1 - len(accents)
     quantized = sample.quantize(
-        colors=CLUT_COLOURS - 1,
+        colors=learned_count,
         method=Image.Quantize.MEDIANCUT,
         dither=Image.Dither.NONE,
     )
     raw = list(quantized.getpalette() or [])
     fallback = raw[-3:] if len(raw) >= 3 else [255, 255, 255]
-    while len(raw) < (CLUT_COLOURS - 1) * 3:
+    while len(raw) < learned_count * 3:
         raw.extend(fallback)
     colours = tuple(
         (raw[index], raw[index + 1], raw[index + 2])
-        for index in range(0, (CLUT_COLOURS - 1) * 3, 3)
-    )
+        for index in range(0, learned_count * 3, 3)
+    ) + accents
     palette_image = Image.new("P", (1, 1))
     palette_image.putpalette(
         [channel for colour in colours for channel in colour] + list(colours[-1])
@@ -439,13 +441,43 @@ def c_words(words: list[int]) -> str:
     return "\n".join(lines)
 
 
-def fitted_cutout(image: Image.Image, side: int = 64) -> Image.Image:
+def walk_registration(images: list[Image.Image], side: int):
+    anchors = []
+    for image in images:
+        alpha = image.getchannel("A").point(lambda value: 255 if value >= 40 else 0)
+        bounds = alpha.getbbox()
+        if bounds is None:
+            raise ValueError("walking pose has no visible pixels")
+        left, top, right, bottom = bounds
+        height = bottom - top
+        torso = alpha.crop((left, top + height // 3, right, top + height * 2 // 3))
+        columns = list(torso.resize((torso.width, 1), Image.Resampling.BOX).getdata())
+        half_mass = sum(columns) / 2
+        mass = 0
+        centre = (left + right) / 2
+        for x, coverage in enumerate(columns):
+            mass += coverage
+            if mass >= half_mass and coverage:
+                centre = left + x + 0.5
+                break
+        anchors.append((bounds, centre))
+    max_half_width = max(max(centre - bounds[0], bounds[2] - centre) for bounds, centre in anchors)
+    max_height = max(bounds[3] - bounds[1] for bounds, _ in anchors)
+    scale = min((side - 4) / (2 * max_half_width), (side - 2) / max_height)
+    return [(bounds, centre, scale) for bounds, centre in anchors]
+
+
+def fitted_cutout(image: Image.Image, side: int = 64, registration=None) -> Image.Image:
     source = image.convert("RGBA")
-    bounds = source.getchannel("A").getbbox()
-    if bounds is None:
-        raise ValueError("cutout source has no visible pixels")
+    if registration is None:
+        bounds = source.getchannel("A").getbbox()
+        if bounds is None:
+            raise ValueError("cutout source has no visible pixels")
+        scale = min((side - 4) / (bounds[2] - bounds[0]), (side - 2) / (bounds[3] - bounds[1]))
+        centre = (bounds[0] + bounds[2]) / 2
+    else:
+        bounds, centre, scale = registration
     crop = source.crop(bounds)
-    scale = min((side - 4) / crop.width, (side - 2) / crop.height)
     crop = crop.resize(
         (max(1, round(crop.width * scale)), max(1, round(crop.height * scale))),
         Image.Resampling.LANCZOS,
@@ -480,7 +512,7 @@ def fitted_cutout(image: Image.Image, side: int = 64) -> Image.Image:
                 or y == shadow_top or y == shadow_bottom
             ) and (x + y) % 2:
                 pixels[x, y] = (0, 0, 0, 0)
-    placement = ((side - crop.width) // 2, side - crop.height)
+    placement = (round(side / 2 - (centre - bounds[0]) * scale), side - crop.height)
     # A one-pixel silhouette survives affine nearest-neighbour sampling much
     # better than the soft alpha fringe in the high-resolution source art.
     outline = Image.new("RGBA", crop.size, (18, 22, 29, 255))
@@ -586,9 +618,9 @@ def bake_surface_patches(repo, floor_groups, tiles, theme, side, board_atlas=Non
     return pages, placements
 
 
-def unit_image(
+def unit_cutout(
     repo: Path, unit: dict[str, object], profiles: dict[str, object],
-    pose: int, directional: bool = False, side: int = 64,
+    pose: int, directional: bool = False,
 ) -> Image.Image:
     style_index = require_int(unit.get("style"), "unit style", 0, len(STYLE_NAMES) - 1)
     archetype_index = require_int(unit.get("archetype"), "unit archetype", 0, len(ARCHETYPE_NAMES) - 1)
@@ -622,7 +654,7 @@ def unit_image(
         tuple(min(255, channel + (255 - channel) * 3 // 4) for channel in team),
     ).convert("RGBA")
     tinted.putalpha(source.getchannel("A"))
-    return fitted_cutout(Image.composite(tinted, source, mask), side)
+    return Image.composite(tinted, source, mask)
 
 
 class ScrollGroundPage(NamedTuple):
@@ -695,6 +727,9 @@ def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None, s
                     tile = tiles[terrain[x, y]]
                     if surface_tiles and (x, y) in surface_tiles:
                         tile = surface_tiles[x, y].resize((pixels, pixels), Image.Resampling.BOX)
+                        # Keep narrow banks and lane edges legible in motion
+                        # without reintroducing fine material noise.
+                        tile = tile.filter(ImageFilter.UnsharpMask(radius=0.7, percent=95, threshold=10))
                     if paint:
                         tile = paint_ground_tile(tile, tuple(paint[point] for point in
                             ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1))))
@@ -808,10 +843,14 @@ def write_textures(
             continue
         drawing = len(unit_indices)
         pose_indices = []
-        for pose_name, pose_index, directional, side in UNIT_POSES:
-            texture = unit_image(
-                repo, unit, profiles, pose_index, directional, side
-            )
+        cutouts = [unit_cutout(repo, unit, profiles, pose, directional)
+                   for _name, pose, directional, _side in UNIT_POSES]
+        # Board idle and the six directional walk poses share a body scale.
+        # Close portraits retain their individual fit.
+        registrations = walk_registration(cutouts[:7], UNIT_POSES[0][3])
+        for index, (pose_name, _pose, _directional, side) in enumerate(UNIT_POSES):
+            registration = registrations[index] if index < len(registrations) else None
+            texture = fitted_cutout(cutouts[index], side, registration)
             textures.append((
                 f"unit_{drawing}_{pose_name}", texture, True, 0, 0,
             ))
@@ -830,7 +869,7 @@ def write_textures(
         elif key in portrait_variants:
             texture_index = portrait_variants[key]
         else:
-            texture = unit_image(repo, speaker, profiles, 0, side=32)
+            texture = fitted_cutout(unit_cutout(repo, speaker, profiles, 0), side=32)
             textures.append((f"speaker_{len(portrait_variants)}", texture, True, 0, 0))
             texture_index = len(textures)
             portrait_variants[key] = texture_index
@@ -952,10 +991,17 @@ def write_textures(
         (name, image, cutout, *placements[index])
         for index, (name, image, cutout, _x, _y) in enumerate(textures)
     ]
+    team_accents = tuple(dict.fromkeys(
+        tuple(channel * 3 // 4 if light == 0 else (3 * channel + 255) // 4
+              for channel in TEAM_COLOURS[team])
+        for team in sorted({key[3] for key in (*unit_indices, *portrait_variants)})
+        for light in range(2)
+    ))
     palette_colours, palette_image = shared_stage_palette(
         [image.crop((0, 0, 64, 96)) if name == "compact_ui_font" else image
          for name, image, _cutout, _x, _y in textures
-        if not name.startswith(("combat_plate_", "baked_scroll_ground_", "surface_bake_"))]
+        if not name.startswith(("combat_plate_", "baked_scroll_ground_", "surface_bake_"))],
+        team_accents,
     )
     backdrop_palette = shared_stage_palette(
         [textures[index - 1][1] for index in backdrop_indices]
