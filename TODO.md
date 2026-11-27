@@ -610,6 +610,8 @@ iOS exports remain later milestones.
 - [ ] Let players inspect and pin the threat range of a visible enemy.
   Keep allied move highlights readable and update the preview when the
   board changes.
+  - [x] Compute one enemy's threat from the shared movement, equipment and
+    ability rules. The Godot player bridge can query it by unit.
 - [ ] Extend the [current escort goal](docs/CAMPAIGN_DESIGN.md#escort-a-character-to-safety),
   which accepts one or more safe tile coordinates for a character. Let creators
   paint and name areas in the Map Editor for reach or escape objectives, with
@@ -624,6 +626,9 @@ iOS exports remain later milestones.
   Reuse the board and unit details to inspect terrain and visible enemies.
 - [ ] Show the next three actors during initiative battles using the
   shared turn scheduler.
+  - [x] Show **Next** in the Godot battle HUD. Covered characters stay hidden
+    until discovery, and the preview stops before a round with pending arrivals.
+  - [ ] Add the same preview to the Nintendo 64 and PlayStation HUDs.
 
 ## Co-op across devices
 

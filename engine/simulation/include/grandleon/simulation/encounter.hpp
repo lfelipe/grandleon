@@ -7,6 +7,7 @@
 #include <grandleon/core/role_matchups.hpp>
 #include <grandleon/core/starting_stats.hpp>
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -1802,6 +1803,13 @@ struct TalkForecast final {
 // standing on is in the result, because standing where you already stand is
 // accepted. Row-major order, like every other tile list this engine returns.
 
+// The next three initiative actors if the standing units and speeds stay the
+// same. Zero fills unused slots. Stop at a round boundary that may bring in
+// reinforcements. Callers apply their own presentation visibility.
+[[nodiscard]] std::array<UnitId, 3> upcoming_initiative(
+    const EncounterSnapshot& snapshot
+) noexcept;
+
 // Whether the player arranges this character before the first activation.
 //
 // **Derived rather than stored, and it is exact.** A first-side character who
@@ -1886,6 +1894,15 @@ struct TalkForecast final {
 [[nodiscard]] std::vector<Position> danger_tiles(
     const EncounterSnapshot& snapshot,
     Side side,
+    const std::vector<WeaponDefinition>& weapons,
+    const std::vector<AbilityDefinition>& abilities
+);
+
+// The same threat calculation for one standing unit. The front end decides
+// whether the unit and marked cells are visible to the player.
+[[nodiscard]] std::vector<Position> unit_threat_tiles(
+    const EncounterSnapshot& snapshot,
+    UnitId unit_id,
     const std::vector<WeaponDefinition>& weapons,
     const std::vector<AbilityDefinition>& abilities
 );

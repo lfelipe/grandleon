@@ -167,6 +167,7 @@ var action_popup_lists: Array[RichTextLabel] = []
 var title_label: Label
 var status_label: Label
 var turn_label: Label
+var initiative_label: Label
 var unit_panel: PanelContainer
 var help_panel: PanelContainer
 var unit_name: Label
@@ -414,6 +415,8 @@ func _process(delta: float) -> void:
 		return
 	for event: Dictionary in session.poll():
 		_handle_event(event)
+	if snapshot.has("upcoming_initiative"):
+		_update_initiative()
 	_show_pending_discovery()
 	_show_pending_management()
 	if stage_overview_pending and not _dialogue_visible() and not _management_visible() and not _session_menu_visible():
@@ -1926,6 +1929,13 @@ func _create_interface() -> void:
 		title_label.clip_text = true
 		title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	top_row.add_child(title_label)
+	initiative_label = _label("", 15, Color("e9f7ff"))
+	initiative_label.clip_text = true
+	initiative_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	initiative_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	initiative_label.custom_minimum_size.x = 440
+	initiative_label.hide()
+	top_row.add_child(initiative_label)
 	turn_label = _label(_ui("player.status.loading_campaign"), 17, Color("69d9ff"))
 	top_row.add_child(turn_label)
 	status_label = _label(_ui("player.hud.starting"), 16, Color("9db6c5"))
@@ -2692,6 +2702,7 @@ func _clear_session_presentation() -> void:
 	hidden_item_glints.set_cells([])
 	pending_company.clear()
 	snapshot = {}
+	_update_initiative()
 	definitions = {"weapons": [], "abilities": [], "items": []}
 	selected_units = [0, 0]
 	attack_weapons = [0, 0]
@@ -4509,6 +4520,31 @@ func _unit_by_id(id: int) -> Dictionary:
 	return {}
 
 
+func _update_initiative() -> void:
+	if initiative_label == null:
+		return
+	var names := PackedStringArray()
+	if (
+		board != null and board.visible and not battle_visual_visibility.is_empty()
+		and combat_board_snapshots.is_empty() and not _dialogue_visible()
+	):
+		for id: int in snapshot.get("upcoming_initiative", []):
+			var unit := _unit_by_id(id)
+			if unit.get("on_board", false) and board.cell_is_visible(Vector2i(unit.x, unit.y)):
+				names.append(str(unit.name))
+	var line := "" if names.is_empty() else _ui("player.hud.upcoming_initiative", {
+		"names": "  ›  ".join(names),
+	})
+	if initiative_label.text != line:
+		initiative_label.text = line
+		initiative_label.tooltip_text = line
+	var show_preview := not line.is_empty()
+	if initiative_label.visible != show_preview:
+		initiative_label.visible = show_preview
+		if OS.has_feature("android"):
+			_layout_mobile_controls()
+
+
 func _update_status() -> void:
 	if snapshot.is_empty():
 		return
@@ -4524,6 +4560,7 @@ func _update_status() -> void:
 		"font_color",
 		Color("69d9ff") if String(snapshot.active_side) == "first" else Color("ff7182")
 	)
+	_update_initiative()
 	status_label.text = _ui("player.pack.collection_help") if _collecting_loot() else phase
 	_update_context_help()
 
@@ -4837,8 +4874,12 @@ func _layout_mobile_controls() -> void:
 	if mobile_top_panel != null:
 		mobile_top_panel.position = safe.position + Vector2(16, 12)
 		title_label.visible = safe.size.x / density >= 720
+		var top_width := maxf(120, safe.size.x - menu_width - 52)
+		var turn_width := turn_label.get_combined_minimum_size().x + 24
+		initiative_label.custom_minimum_size.x = minf(300 * density, maxf(0, top_width - turn_width - 18))
+		var preview_width := initiative_label.custom_minimum_size.x + 18 if initiative_label.visible else 0.0
 		mobile_top_panel.size = Vector2(
-			maxf(120, safe.size.x - menu_width - 52) if title_label.visible else turn_label.get_combined_minimum_size().x + 24,
+			top_width if title_label.visible else turn_width + preview_width,
 			height + 12
 		)
 	if mobile_dialogue_panel != null:

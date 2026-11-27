@@ -1762,6 +1762,8 @@ gd::Array GrandleonSession::query_tiles(
         positions = sim::deployable_tiles(snapshot, unit_id);
     } else if (kind == "move") {
         positions = sim::reachable_tiles(snapshot, unit_id);
+    } else if (kind == "threat") {
+        positions = sim::unit_threat_tiles(snapshot, unit_id, weapons, abilities);
     } else if (kind == "attack") {
         positions = sim::aimable_tiles(
             snapshot, unit_id, {sim::Gesture::strike, content_id, 0}, weapons,
@@ -1963,6 +1965,13 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
     result["activation_count"] = signed_id(snapshot.activation_count);
     result["outcome"] = outcome_name(snapshot.outcome);
     result["turn_order"] = turn_order_name(snapshot.turn_order);
+    if (snapshot.turn_order == sim::TurnOrder::initiative) {
+        gd::Array upcoming;
+        for (const sim::UnitId id : sim::upcoming_initiative(snapshot)) {
+            if (id != 0) upcoming.push_back(signed_id(id));
+        }
+        result["upcoming_initiative"] = upcoming;
+    }
     result["deploying"] = snapshot.deploying;
     result["inventory_mode"] = snapshot.inventory_mode == sim::InventoryMode::carried ? "carried" : "legacy";
     result["collecting_loot"] = snapshot.collecting_loot;

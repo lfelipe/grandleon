@@ -1004,6 +1004,12 @@ void initiative_order_runs_fastest_first() {
         created.encounter.snapshot().active_unit_id == 11,
         "the fastest unit opens the round"
     );
+    const auto opening = created.encounter.snapshot();
+    const auto preview = sim::upcoming_initiative(opening);
+    expect(preview == std::array<sim::UnitId, 3>{20, 10, 11},
+        "preview excludes the current activation and continues into the next round");
+    expect(sim::canonical_hash(created.encounter.snapshot()) == sim::canonical_hash(opening),
+        "an initiative preview does not change the encounter");
     expect(
         static_cast<bool>(created.encounter.apply(
             {sim::CommandType::wait, 11, {}, 0, 0}
@@ -1013,9 +1019,12 @@ void initiative_order_runs_fastest_first() {
     // Speed five is next, and it belongs to the other side: initiative
     // interleaves rather than alternating.
     expect(
-        created.encounter.snapshot().active_unit_id == 20,
+        created.encounter.snapshot().active_unit_id == preview[0],
         "the second fastest acts next regardless of side"
     );
+    expect(sim::upcoming_initiative(created.encounter.snapshot()) ==
+               std::array<sim::UnitId, 3>{10, 11, 20},
+        "the preview advances when the next unit takes over");
     expect(
         static_cast<bool>(created.encounter.apply(
             {sim::CommandType::wait, 20, {}, 0, 0}
@@ -1023,7 +1032,7 @@ void initiative_order_runs_fastest_first() {
         "the second fastest acts"
     );
     expect(
-        created.encounter.snapshot().active_unit_id == 10,
+        created.encounter.snapshot().active_unit_id == preview[1],
         "the slowest closes the round"
     );
     expect(
@@ -1042,9 +1051,32 @@ void initiative_order_runs_fastest_first() {
         "a completed pass starts a new round"
     );
     expect(
-        created.encounter.snapshot().active_unit_id == 11,
+        created.encounter.snapshot().active_unit_id == preview[2],
         "the new round opens with the fastest again"
     );
+
+    auto uncertain = opening;
+    auto reinforcement = uncertain.units.back();
+    reinforcement.id = 21;
+    reinforcement.arrived = false;
+    reinforcement.arrival_round = 2;
+    uncertain.units.push_back(reinforcement);
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{20, 10, 0},
+        "the preview stops before a round that may change the standing units");
+    uncertain.units.front().departed = true;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{20, 0, 0},
+        "a departed unit never appears in the preview");
+    uncertain.deploying = true;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{},
+        "the preview is hidden while deploying");
+    uncertain = opening;
+    uncertain.outcome = sim::Outcome::first_side_won;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{},
+        "the preview is hidden after battle");
+    uncertain = opening;
+    uncertain.turn_order = sim::TurnOrder::side_blocks;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{},
+        "free selection under side blocks never publishes an initiative preview");
 }
 
 void side_blocks_run_one_side_at_a_time() {
@@ -1761,6 +1793,24 @@ void a_narrowed_danger_zone_is_the_zone_it_narrows() {
     const std::vector<sim::Position> whole =
         sim::danger_tiles(snapshot, sim::Side::second, weapons, abilities);
     expect(!whole.empty(), "the opposing side threatens something");
+    const auto single = sim::unit_threat_tiles(snapshot, 10, weapons, abilities);
+    const auto far = sim::unit_threat_tiles(snapshot, 20, weapons, abilities);
+    expect(!single.empty() && !far.empty() && single != far && single.size() < whole.size(),
+        "individual enemies mark their own threat rather than the whole opposing side");
+    expect(std::all_of(single.begin(), single.end(), [&whole](sim::Position cell) {
+        return std::find(whole.begin(), whole.end(), cell) != whole.end();
+    }), "an individual threat uses the same rules as the side-wide warning");
+    expect(sim::unit_threat_tiles(snapshot, 99, weapons, abilities).empty(),
+        "an absent unit has no threat");
+    auto changed = snapshot;
+    auto enemy = std::find_if(changed.units.begin(), changed.units.end(),
+        [](const sim::UnitSnapshot& value) { return value.id == 10; });
+    enemy->has_moved = true;
+    expect(sim::unit_threat_tiles(changed, 10, weapons, abilities).size() < single.size(),
+        "an individual threat shrinks after movement");
+    enemy->has_acted = true;
+    expect(sim::unit_threat_tiles(changed, 10, weapons, abilities).empty(),
+        "a spent unit has no threat until its next round");
 
     // Asked about the whole board, the narrowed answer is the whole answer.
     std::vector<sim::Position> every_tile;
@@ -2215,6 +2265,9 @@ void initiative_breaks_speed_ties_by_identifier_across_sides() {
     };
     auto created = sim::create_encounter(tied);
     expect(static_cast<bool>(created), "tied-speed encounter is valid");
+    expect(sim::upcoming_initiative(created.encounter.snapshot()) ==
+               std::array<sim::UnitId, 3>{11, 20, 21},
+        "the preview inherits the scheduler's identifier tie-break across sides");
     const sim::UnitId expected[] = {10, 11, 20, 21};
     for (const sim::UnitId id : expected) {
         expect(

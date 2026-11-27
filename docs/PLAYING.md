@@ -31,6 +31,9 @@ beside the orchard road. Confirm or tap to skip the opening camera sweep.
 On Android, tap a unit or tile, then use its on-screen actions. Drag the board
 to pan and pinch to zoom. Console button layouts are in the [Nintendo 64 and PlayStation guide](CONSOLE_RENDERER.md).
 
+In initiative battles on PC and Android, **Next** in the battle header shows
+up to three upcoming characters. Only characters you can see are listed.
+
 ![Bell Orchard on Android with large text and the Brazilian Portuguese end-turn button](screenshots/android/phone-battle.webp)
 
 ## Play with someone else

@@ -21,6 +21,28 @@ bool valid_side(Side side) noexcept {
     return side == Side::first || side == Side::second;
 }
 
+bool initiative_precedes(const UnitSnapshot& left, const UnitSnapshot& right) noexcept {
+    return left.speed > right.speed ||
+           (left.speed == right.speed && left.id < right.id);
+}
+
+const UnitSnapshot* next_initiative_unit(
+    const EncounterSnapshot& snapshot,
+    const UnitSnapshot* after = nullptr,
+    bool new_round = false,
+    UnitId skip = 0
+) noexcept {
+    const UnitSnapshot* best = nullptr;
+    for (const UnitSnapshot& unit : snapshot.units) {
+        if (!on_board(unit) || unit.id == skip || (!new_round && unit.has_acted)) {
+            continue;
+        }
+        if (after != nullptr && !initiative_precedes(*after, unit)) continue;
+        if (best == nullptr || initiative_precedes(unit, *best)) best = &unit;
+    }
+    return best;
+}
+
 bool in_bounds(
     Position position,
     std::uint16_t width,
@@ -2316,18 +2338,7 @@ void Encounter::begin_next_activation(Side previous, CommandResult& result) {
                 return;
             }
         } else {
-            const UnitSnapshot* best = nullptr;
-            for (const UnitSnapshot& unit : state_.units) {
-                if (!on_board(unit) || unit.has_acted) continue;
-                if (best == nullptr) {
-                    best = &unit;
-                    continue;
-                }
-                if (unit.speed > best->speed ||
-                    (unit.speed == best->speed && unit.id < best->id)) {
-                    best = &unit;
-                }
-            }
+            const UnitSnapshot* best = next_initiative_unit(state_);
             if (best != nullptr) {
                 state_.active_unit_id = best->id;
                 state_.remaining_action_points = best->action_points;
@@ -2349,6 +2360,35 @@ void Encounter::begin_next_activation(Side previous, CommandResult& result) {
     // No living unit at all; the outcome check will have ended the encounter.
     state_.active_unit_id = 0;
     state_.remaining_action_points = 0;
+}
+
+std::array<UnitId, 3> upcoming_initiative(const EncounterSnapshot& snapshot) noexcept {
+    std::array<UnitId, 3> actors{};
+    if (snapshot.turn_order != TurnOrder::initiative || snapshot.deploying ||
+        snapshot.outcome != Outcome::ongoing || snapshot.collecting_loot ||
+        snapshot.active_unit_id == 0) return actors;
+
+    const UnitSnapshot* previous = nullptr;
+    const std::uint64_t current_round = static_cast<std::uint64_t>(snapshot.round) + 1U;
+    std::uint64_t round = current_round;
+    for (UnitId& actor : actors) {
+        const bool later_round = round > current_round;
+        const UnitSnapshot* next = next_initiative_unit(
+            snapshot, previous, later_round, later_round ? 0 : snapshot.active_unit_id);
+        if (next == nullptr) {
+            ++round;
+            const bool arrival_due = std::any_of(
+                snapshot.units.begin(), snapshot.units.end(), [round](const UnitSnapshot& unit) {
+                    return !unit.arrived && in_the_battle(unit) && unit.arrival_round <= round;
+                });
+            if (arrival_due) break;
+            next = next_initiative_unit(snapshot, nullptr, true);
+            if (next == nullptr) break;
+        }
+        actor = next->id;
+        previous = next;
+    }
+    return actors;
 }
 
 void Encounter::discover_hidden_item(UnitSnapshot& actor, CommandResult& result) {
@@ -3921,10 +3961,7 @@ std::uint8_t stance_allowance(
 // One character's whole contribution to a warning: where it could be standing,
 // and what each thing it carries covers from there.
 //
-// Factored out because two overloads make it. The one that answers about the
-// whole board and the one that answers about a caller's own tiles differ in
-// which characters they bother asking, and in nothing else; a second copy of
-// the sweep would be a second answer to what an archer threatens.
+// Individual, side-wide and narrowed warnings all use the same sweep.
 void sweep_threat(
     const EncounterSnapshot& snapshot,
     const UnitSnapshot& unit,
@@ -4134,6 +4171,28 @@ std::vector<Position> danger_tiles(
             scratch, threatened
         );
     }
+    return collect_threatened(snapshot, threatened);
+}
+
+std::vector<Position> unit_threat_tiles(
+    const EncounterSnapshot& snapshot,
+    UnitId unit_id,
+    const std::vector<WeaponDefinition>& weapons,
+    const std::vector<AbilityDefinition>& abilities
+) {
+    if (snapshot.width == 0 || snapshot.height == 0 ||
+        snapshot.outcome != Outcome::ongoing) return {};
+    const UnitSnapshot* unit = find_unit(snapshot.units, unit_id);
+    if (unit == nullptr || !on_board(*unit)) return {};
+    const std::uint8_t points = coming_action_points(snapshot, *unit);
+    if (points == 0U) return {};
+
+    std::vector<std::uint8_t> threatened(
+        static_cast<std::size_t>(snapshot.width) * snapshot.height, 0U
+    );
+    MovementScratch scratch;
+    sweep_threat(snapshot, *unit, stance_allowance(*unit, points), weapons, abilities,
+                 scratch, threatened);
     return collect_threatened(snapshot, threatened);
 }
 

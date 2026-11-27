@@ -175,6 +175,7 @@
     "player.hud.action_button": "ACCIÓN",
     "player.hud.confirm": "CONFIRMAR",
     "player.hud.round": "RONDA {round}  •  {phase}",
+    "player.hud.upcoming_initiative": "A continuación: {names}",
     "player.hud.phase.deploy": "DESPLIEGUE",
     "player.hud.phase.team": "EQUIPO",
     "player.hud.phase.enemy": "ENEMIGO",
