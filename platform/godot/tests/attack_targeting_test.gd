@@ -8,6 +8,9 @@ class FakeBoard:
 	var snapshot: Dictionary
 	var highlight_tiles := [[], []]
 	var displayed_forecast: Dictionary = {}
+	var covered: Array[Vector2i] = []
+	func cell_is_visible(cell: Vector2i) -> bool:
+		return cell not in covered
 	func set_selected(_seat: int, _unit: int, _mode: String) -> void:
 		pass
 	func set_seats(_seats: Array) -> void:
@@ -35,7 +38,12 @@ func _run() -> void:
 	campaign.flow.entryNodeId = "first_battle"
 	campaign.flow.nodes[1].placements[2].x = 2
 	campaign.flow.nodes[1].placements[1].erase("player")
+	campaign.flow.nodes[1].placements[1].y = 0
+	source.weapons[1].maximumRange = 1
 	source.weapons[2].accuracy = 100
+	source.abilities = [{"id": "mend", "name": "Mend", "kind": "restore", "damageType": "physical",
+		"areaShape": "single", "power": 8, "minimumRange": 1, "maximumRange": 2}]
+	source.unitTypes[1].abilityIds = ["mend"]
 	var compiled: Dictionary = compiler.compile_source_json(JSON.stringify(_integer_numbers(source)))
 	_expect("fixture compiles", bool(compiled.get("ok", false)))
 	if not bool(compiled.get("ok", false)):
@@ -107,6 +115,13 @@ func _run() -> void:
 		offered_modes.append(option.mode)
 	_expect("Attack is absent without a legal enemy", "attack" not in offered_modes)
 	player._close_action_popup(0)
+	var target_cell := Vector2i(int(target.x), int(target.y))
+	board.covered.append(target_cell)
+	player._open_action_popup(0, int(actor.id))
+	_expect("the hidden enemy does not make Attack available",
+		player.action_popups[0].options.all(func(option: Dictionary) -> bool: return option.mode != "attack"))
+	player._close_action_popup(0)
+	board.covered.clear()
 	player.selected_units[0] = int(actor.id)
 	player._cycle_mode(0, 1)
 	_expect("action cycling also focuses legal enemy", Vector2i(player.seats[0].cursor) == Vector2i(int(target.x), int(target.y)))
@@ -123,28 +138,57 @@ func _run() -> void:
 		board.displayed_forecast.get(int(target.id), -1) == int(forecast.target_health_after) and
 		board.displayed_forecast.get(int(actor.id), -1) == int(forecast.attacker_health_after))
 	_expect("querying forecast preserves battle state", session.forecast_attack(int(actor.id), int(target.id)) == forecast)
-	player._show_no_selection(0)
-	_expect("leaving the forecast clears the provisional board health", board.displayed_forecast.is_empty())
-	session.submit_intent("attack", int(actor.id), int(target.id), int(target.x), int(target.y), 0, 42)
-	var settled: Dictionary = {}
-	for _frame in 600:
-		await process_frame
-		for event: Dictionary in session.poll():
-			if event.type == "snapshot" and int(event.get("request_id", 0)) == 42:
-				settled = event.snapshot
-		if not settled.is_empty():
-			break
+	player._move_cursor(0, Vector2i.RIGHT)
+	_expect("leaving the target clears the provisional board health", board.displayed_forecast.is_empty())
+	player._accept_at(0)
+	_expect("confirming an empty tile while aiming never submits a move", player.pending_requests.is_empty())
+	player._move_cursor(0, Vector2i.LEFT)
+	board.covered.append(target_cell)
+	player._accept_at(0)
+	_expect("confirming a hidden target never submits an attack", player.pending_requests.is_empty())
+	board.covered.clear()
+	var request := int(player.next_request_id)
+	player._accept_at(0)
+	var settled := await _wait_for_snapshot(session, request)
 	_expect("attack is accepted", not settled.is_empty())
 	for unit: Dictionary in settled.get("units", []):
 		if int(unit.id) == int(target.id):
 			_expect("target HP matches real exchange", int(unit.health) == int(forecast.target_health_after))
 		elif int(unit.id) == int(actor.id):
 			_expect("counter HP matches real exchange", int(unit.health) == int(forecast.attacker_health_after))
+	if not settled.is_empty():
+		player.pending_requests.clear()
+		player.snapshot = settled
+		board.snapshot = settled
+		player.selected_units[0] = int(out_of_reach_actor.id)
+		player.action_modes[0] = "ability"
+		player.seats[0].cursor = Vector2i(int(actor.x), int(actor.y))
+		request = int(player.next_request_id)
+		player._accept_at(0)
+		_expect("choosing an ally as a healing target keeps the healer selected",
+			player.selected_units[0] == int(out_of_reach_actor.id))
+		var healed := await _wait_for_snapshot(session, request)
+		_expect("the native session accepted the healing cast", not healed.is_empty())
+		for unit: Dictionary in healed.get("units", []):
+			if int(unit.id) == int(actor.id):
+				_expect("healing restores the ally's real health", int(unit.health) > int(forecast.attacker_health_after))
 	session.stop()
 	player.free()
 	if failures == 0:
-		print("native attack forecast and target focus regression passed")
+		print("native attack forecast, target visibility and allied healing passed")
 	quit(1 if failures else 0)
+
+
+func _wait_for_snapshot(session: Object, request: int) -> Dictionary:
+	var settled: Dictionary = {}
+	for _frame in 600:
+		await process_frame
+		for event: Dictionary in session.poll():
+			if event.type == "snapshot" and int(event.get("request_id", 0)) == request:
+				settled = event.snapshot
+		if not settled.is_empty():
+			break
+	return settled
 
 func _expect(label: String, value: bool) -> void:
 	if not value:

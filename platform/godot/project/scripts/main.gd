@@ -3882,8 +3882,12 @@ func _move_cursor(seat: int, delta: Vector2i) -> void:
 	if scouting:
 		_scout_cell(seat)
 		return
-	var hovered: Dictionary = board.unit_at(cursor)
-	if not hovered.is_empty() and board.cell_is_visible(cursor):
+	if selected_units[seat] != 0 and action_modes[seat] != "move":
+		_update_highlights(seat)
+	var hovered := _visible_unit_at(cursor)
+	if selected_units[seat] != 0 and action_modes[seat] == "attack":
+		_refresh_selected_panel(seat)
+	elif not hovered.is_empty():
 		_show_unit(hovered, seat)
 	elif selected_units[seat] == 0:
 		_show_no_selection(seat)
@@ -3903,8 +3907,11 @@ func _accept_at(seat: int) -> void:
 	if scouting:
 		_scout_cell(seat)
 		return
-	var occupant: Dictionary = board.unit_at(cursor)
+	var occupant := _visible_unit_at(cursor)
 	var selected := selected_units[seat]
+	if selected != 0 and not snapshot.get("deploying", false) and action_modes[seat] != "move":
+		_accept_target(seat, selected, cursor, occupant)
+		return
 	if not occupant.is_empty() and String(occupant.side) == "first":
 		if not _unit_owned_by_seat(occupant, seat):
 			_show_toast(_ui("player.toast.other_army", {
@@ -3947,25 +3954,33 @@ func _accept_at(seat: int) -> void:
 	if snapshot.get("deploying", false):
 		_submit("deploy", selected, 0, cursor)
 		return
-	var mode := action_modes[seat]
-	if mode == "ability":
-		var actor := _unit_by_id(selected)
-		var abilities: Array = actor.get("abilities", [])
-		if abilities.is_empty():
-			_show_toast(_ui("player.toast.no_ability"))
-			return
-		_submit("ability", selected, 0, cursor, int(abilities[0]))
-		return
-	if not occupant.is_empty() and String(occupant.side) != "first":
-		if mode == "talk":
-			_open_map_conversation(selected, occupant, cursor, seat)
-		else:
-			_submit("attack", selected, int(occupant.id), cursor, _attack_weapon(seat) if mode == "attack" else 0, seat)
-		return
-	if mode == "talk":
-		_show_toast(_ui("player.toast.talk_adjacent"))
+	if not occupant.is_empty():
+		_submit("attack", selected, int(occupant.id), cursor, 0, seat)
 	else:
 		_submit("move", selected, 0, cursor)
+
+
+func _accept_target(seat: int, selected: int, cursor: Vector2i, occupant: Dictionary) -> void:
+	if _unit_is_pending(selected):
+		_show_toast(_ui("player.toast.already_moving"))
+		return
+	var mode := action_modes[seat]
+	var content := _action_content(selected, seat, mode)
+	if mode == "attack":
+		if not occupant.is_empty() and session.forecast_attack(selected, int(occupant.id), content).get("available", false):
+			_submit(mode, selected, int(occupant.id), cursor, content, seat)
+			return
+		_refresh_selected_panel(seat)
+	elif board.cell_is_visible(cursor):
+		for tile: Dictionary in session.query_tiles(mode, selected, content):
+			if Vector2i(tile.x, tile.y) != cursor:
+				continue
+			if mode == "ability":
+				_submit(mode, selected, 0, cursor, content, seat)
+			elif mode == "talk" and not occupant.is_empty():
+				_open_map_conversation(selected, occupant, cursor, seat)
+			return
+	_show_toast(_ui("player.toast.choose_target", {"action": _selected_action_text(seat)}))
 
 func _open_map_conversation(actor: int, target: Dictionary, cell: Vector2i, seat: int) -> void:
 	var target_id := int(target.id)
@@ -4073,10 +4088,10 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 	var abilities: Array = unit.get("abilities", [])
 	if (
 		not _collecting_loot() and not abilities.is_empty()
-		and not session.query_tiles("ability", unit_id, int(abilities[0])).is_empty()
+		and not _visible_target_tiles("ability", unit_id, int(abilities[0])).is_empty()
 	):
 		options.append({"mode": "ability", "label": _action_text("ability")})
-	if not _collecting_loot() and not session.query_tiles("talk", unit_id, 0).is_empty():
+	if not _collecting_loot() and not _visible_target_tiles("talk", unit_id, 0).is_empty():
 		options.append({"mode": "talk", "label": _action_text("talk")})
 	if snapshot.get("inventory_mode", "legacy") == "carried":
 		options.append({"mode": "pack", "label": _ui("player.pack.open")})
@@ -4370,7 +4385,7 @@ func _focus_attack_target(seat: int) -> void:
 func _legal_attack_targets(unit_id: int, weapon := 0) -> Array[Dictionary]:
 	var targets: Array[Dictionary] = []
 	for unit: Dictionary in snapshot.get("units", []):
-		if not unit.get("on_board", false):
+		if not unit.get("on_board", false) or unit.get("side", "") != "second" or not board.cell_is_visible(Vector2i(unit.x, unit.y)):
 			continue
 		if bool(session.forecast_attack(unit_id, int(unit.id), weapon).get("available", false)):
 			targets.append(unit)
@@ -4418,13 +4433,17 @@ func _cancel(seat: int) -> void:
 		return
 	if selected_units[seat] == 0:
 		pinned_threat = 0
+	_clear_unit_selection(seat)
+	_show_no_selection(seat)
+
+
+func _clear_unit_selection(seat: int) -> void:
 	selected_units[seat] = 0
 	action_modes[seat] = "move"
 	attack_weapons[seat] = 0
 	attack_weapon_actors[seat] = 0
 	board.set_selected(seat, 0, "move")
 	board.set_highlights(seat, [])
-	_show_no_selection(seat)
 
 
 func _cycle_mode(seat: int, direction: int) -> void:
@@ -4432,8 +4451,18 @@ func _cycle_mode(seat: int, direction: int) -> void:
 	if _collecting_loot():
 		_open_action_popup(seat, selected_units[seat])
 		return
-	var at := MODES.find(action_modes[seat])
-	action_modes[seat] = MODES[wrapi(at + direction, 0, MODES.size())]
+	var modes := ["move"]
+	var selected := selected_units[seat]
+	if selected != 0 and not snapshot.get("deploying", false):
+		if not _legal_attack_targets(selected, _attack_weapon(seat)).is_empty():
+			modes.append("attack")
+		var ability := _action_content(selected, seat, "ability")
+		if ability != 0 and not _visible_target_tiles("ability", selected, ability).is_empty():
+			modes.append("ability")
+		if not _visible_target_tiles("talk", selected, 0).is_empty():
+			modes.append("talk")
+	var at := modes.find(action_modes[seat])
+	action_modes[seat] = modes[wrapi(at + direction, 0, modes.size())]
 	_focus_attack_target(seat)
 	board.set_selected(seat, selected_units[seat], action_modes[seat])
 	_update_highlights(seat)
@@ -4458,12 +4487,28 @@ func _cycle_unit(seat: int, direction: int) -> void:
 			current = index
 			break
 	var chosen: Dictionary = available[wrapi(current + direction, 0, available.size())]
+	action_modes[seat] = "move"
 	selected_units[seat] = int(chosen.id)
 	seats[seat].cursor = Vector2i(int(chosen.x), int(chosen.y))
 	board.set_seats(seats)
 	board.set_selected(seat, selected_units[seat], action_modes[seat])
 	_update_highlights(seat)
 	_show_unit(chosen, seat)
+
+
+func _action_content(unit: int, seat: int, mode: String) -> int:
+	if mode == "attack":
+		return _attack_weapon(seat)
+	if mode == "ability":
+		var abilities: Array = _unit_by_id(unit).get("abilities", [])
+		return 0 if abilities.is_empty() else int(abilities[0])
+	return 0
+
+
+func _visible_target_tiles(mode: String, unit: int, content: int) -> Array:
+	return session.query_tiles(mode, unit, content).filter(
+		func(tile: Dictionary) -> bool: return board.cell_is_visible(Vector2i(tile.x, tile.y))
+	)
 
 
 func _update_highlights(seat: int) -> void:
@@ -4473,19 +4518,16 @@ func _update_highlights(seat: int) -> void:
 		return
 	var mode := "deploy" if snapshot.get("deploying", false) else action_modes[seat]
 	var style := mode
-	var content_id := _attack_weapon(seat) if mode == "attack" else 0
+	var unit := selected_units[seat]
+	var content_id := _action_content(unit, seat, mode)
 	if mode == "ability":
-		var actor := _unit_by_id(selected_units[seat])
-		var abilities: Array = actor.get("abilities", [])
-		if not abilities.is_empty():
-			content_id = int(abilities[0])
-			for ability: Dictionary in definitions.get("abilities", []):
-				if int(ability.get("id", 0)) == content_id and ability.get("kind", "") == "restore":
-					style = "restore"
-					break
-	board.set_highlights(
-		seat, session.query_tiles(mode, selected_units[seat], content_id), style
-	)
+		for ability: Dictionary in definitions.get("abilities", []):
+			if int(ability.get("id", 0)) == content_id and ability.get("kind", "") == "restore":
+				style = "restore"
+				break
+	var tiles: Array = (session.query_tiles(mode, unit, content_id) if mode in ["deploy", "move"]
+		else _visible_target_tiles(mode, unit, content_id))
+	board.set_highlights(seat, tiles, style)
 
 
 func _wait_selected(seat: int) -> void:
@@ -4542,10 +4584,14 @@ func _seed_cursors() -> void:
 	board.set_seats(seats)
 
 
-func _visible_enemy(cell: Vector2i) -> Dictionary:
-	if board == null or battle_visual_visibility.is_empty() or not board.cell_is_visible(cell):
+func _visible_unit_at(cell: Vector2i) -> Dictionary:
+	if board == null or not board.cell_is_visible(cell):
 		return {}
-	var unit: Dictionary = board.unit_at(cell)
+	return board.unit_at(cell)
+
+
+func _visible_enemy(cell: Vector2i) -> Dictionary:
+	var unit := _visible_unit_at(cell)
 	return unit if unit.get("side", "") == "second" else {}
 
 
@@ -4588,8 +4634,7 @@ func _toggle_scout(seat: int) -> void:
 		seat = mobile_seat if OS.has_feature("android") else hud_seat
 	scouting = not scouting
 	for index in selected_units.size():
-		selected_units[index] = 0
-		board.set_highlights(index, [])
+		_clear_unit_selection(index)
 	_update_scout_button()
 	if scouting: _scout_cell(seat)
 	else: _show_no_selection(seat)
@@ -4689,7 +4734,7 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 	)
 	var health_after := {}
 	if action_modes[seat] == "attack" and selected_units[seat] != 0:
-		var target: Dictionary = board.unit_at(Vector2i(seats[seat].cursor))
+		var target := _visible_unit_at(Vector2i(seats[seat].cursor))
 		if not target.is_empty():
 			var forecast: Dictionary = session.forecast_attack(selected_units[seat], int(target.id), _attack_weapon(seat))
 			if bool(forecast.get("available", false)):
@@ -5371,7 +5416,7 @@ func _mobile_tap(position: Vector2) -> void:
 			cell = figure_cell
 	if cell.x < 0:
 		return
-	var unit: Dictionary = board.unit_at(cell)
+	var unit := _visible_unit_at(cell)
 	if scouting:
 		seats[mobile_seat].cursor = cell
 		board.set_seats(seats)
@@ -5390,7 +5435,7 @@ func _mobile_tap(position: Vector2) -> void:
 	if (_mobile_unit_busy(selected) or _unit_finished(_unit_by_id(selected))) and (unit.is_empty() or unit.get("side", "") != "first"):
 		return
 	# Selecting the current unit a second time reveals its legal actions.
-	if selected != 0 and int(unit.get("id", 0)) == selected and not _mobile_unit_busy(selected):
+	if selected != 0 and action_modes[mobile_seat] == "move" and int(unit.get("id", 0)) == selected and not _mobile_unit_busy(selected):
 		_open_action_popup(mobile_seat, selected)
 		return
 	if selected != 0 and action_modes[mobile_seat] == "attack" and unit.get("side", "") == "second":

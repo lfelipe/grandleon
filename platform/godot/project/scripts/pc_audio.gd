@@ -250,7 +250,7 @@ func cue_length_msec(cue: String) -> int:
 
 func _on_node_added(node: Node) -> void:
 	if node is BaseButton:
-		call_deferred("_bind_button", node)
+		_bind_button(node)
 
 
 func _bind_existing_buttons() -> void:
@@ -266,7 +266,7 @@ func _bind_buttons_below(node: Node) -> void:
 
 func _bind_button(button: BaseButton) -> void:
 	var id := button.get_instance_id()
-	if _bound_buttons.has(id) or not is_instance_valid(button):
+	if _bound_buttons.has(id):
 		return
 	_bound_buttons[id] = true
 	# Reparenting keeps signal connections even though tree_exiting clears

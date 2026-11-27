@@ -4106,6 +4106,11 @@
           "text": "Akari Mori"
         },
         {
+          "id": "campaigns.steel_and_cedar.members.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testemunha de Cedro"
+        },
+        {
           "id": "campaigns.steel_and_cedar.members.ren.name",
           "source": "Ren Sato",
           "text": "Ren Sato"
@@ -4224,6 +4229,11 @@
           "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.name",
           "source": "Orchard Storehouse",
           "text": "Depósito do Pomar"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.placements.storehouse_guard.name",
+          "source": "Seal Keeper",
+          "text": "Guardião do Selo"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.prologue.name",
@@ -4446,6 +4456,11 @@
           "text": "Um Portão Aberto"
         },
         {
+          "id": "dialogues.ending_ledger.lines.0.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
           "id": "dialogues.ending_ledger.lines.0.text",
           "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
           "text": "O livro-caixa dá o nome dos oficiais que pagaram pelos selos falsos. Os juízes das duas cortes têm suas próprias cópias."
@@ -4454,6 +4469,11 @@
           "id": "dialogues.ending_ledger.name",
           "source": "The Names in the Ledger",
           "text": "Os nomes no livro-caixa"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
         },
         {
           "id": "dialogues.ending_witness.lines.0.text",
@@ -4601,6 +4621,11 @@
           "text": "Isso é o medo feito permanente. O portão se abre para os dois reinos, ou para nenhum."
         },
         {
+          "id": "dialogues.gate_parley.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
           "id": "dialogues.gate_parley.lines.2.text",
           "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
           "text": "Quando Masatora ergue a glaive, a Queda do Portão atinge o alvo e as quatro casas ao redor. Deixem espaço entre vocês ao passar por aquelas portas."
@@ -4726,6 +4751,11 @@
           "text": "Então isto não é um engano na fronteira. O rastro dos mensageiros entra no Bosque Profundo de Cedro."
         },
         {
+          "id": "dialogues.orchard_won.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
           "id": "dialogues.orchard_won.lines.2.text",
           "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
           "text": "Com a espada do sargento, bato mais forte de perto. Com o sino, alcanço inimigos a duas casas. Posso curar com qualquer um dos dois na mão."
@@ -4809,6 +4839,11 @@
           "id": "dialogues.village_orders.lines.1.text",
           "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
           "text": "A viela sul é mais longa e segura. Mantenham as casas entre nós e os arqueiros deles."
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
         },
         {
           "id": "dialogues.village_orders.lines.2.text",
@@ -5201,6 +5236,11 @@
           "text": "Akari Mori"
         },
         {
+          "id": "campaigns.steel_and_cedar.members.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testigo de Cedro"
+        },
+        {
           "id": "campaigns.steel_and_cedar.members.ren.name",
           "source": "Ren Sato",
           "text": "Ren Sato"
@@ -5319,6 +5359,11 @@
           "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.name",
           "source": "Orchard Storehouse",
           "text": "Almacén del Huerto"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.placements.storehouse_guard.name",
+          "source": "Seal Keeper",
+          "text": "Guardián del Sello"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.prologue.name",
@@ -5541,6 +5586,11 @@
           "text": "Una Puerta Abierta"
         },
         {
+          "id": "dialogues.ending_ledger.lines.0.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
           "id": "dialogues.ending_ledger.lines.0.text",
           "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
           "text": "El registro nombra a los oficiales que pagaron por los sellos falsos. Los jueces de ambas cortes tienen su propia copia."
@@ -5549,6 +5599,11 @@
           "id": "dialogues.ending_ledger.name",
           "source": "The Names in the Ledger",
           "text": "Los nombres del registro"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
         },
         {
           "id": "dialogues.ending_witness.lines.0.text",
@@ -5696,6 +5751,11 @@
           "text": "Eso es el miedo hecho permanente. La puerta se abre para ambos reinos, o para ninguno."
         },
         {
+          "id": "dialogues.gate_parley.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
           "id": "dialogues.gate_parley.lines.2.text",
           "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
           "text": "Cuando Masatora alza su guja, Caída de la Puerta golpea su objetivo y las cuatro casillas de al lado. Dejemos espacio entre nosotros dentro de esas puertas."
@@ -5821,6 +5881,11 @@
           "text": "Entonces esto no es un error fronterizo. El rastro de los mensajeros entra en el Bosque Profundo de Cedro."
         },
         {
+          "id": "dialogues.orchard_won.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
           "id": "dialogues.orchard_won.lines.2.text",
           "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
           "text": "Con la espada del sargento pego más fuerte de cerca. Con la campana alcanzo a enemigos a dos casillas. Puedo curar con cualquiera de las dos en mano."
@@ -5904,6 +5969,11 @@
           "id": "dialogues.village_orders.lines.1.text",
           "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
           "text": "La calle sur es más larga y segura. Mantened las casas entre nosotros y sus arqueros."
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
         },
         {
           "id": "dialogues.village_orders.lines.2.text",

@@ -61,7 +61,9 @@ func _run() -> void:
 		str(language_info.titles["pt-BR"]),
 		"Nova Aventura"
 	)
-	var player = load("res://scripts/main.gd").new()
+	var fixture_path: String = get_script().resource_path.get_base_dir().path_join("attack_targeting_player.gd")
+	var player = load(fixture_path).new()
+	root.add_child(player)
 	player.campaign_key = "first_adventure"
 	player.player_count = 1
 	player.call(

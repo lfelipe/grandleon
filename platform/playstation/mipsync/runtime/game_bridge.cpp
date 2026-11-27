@@ -2028,7 +2028,8 @@ ActionMenu action_menu(
         }
     }
     for (const sim::UnitSnapshot& target : snapshot.units) {
-        if (sim::forecast_talk(snapshot, actor->id, target.id)) {
+        if (unit_visible(target, snapshot.width) &&
+            sim::forecast_talk(snapshot, actor->id, target.id)) {
             menu.append(ActionKind::talk);
             break;
         }
@@ -3189,7 +3190,8 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
                 output->counter_role_damage = forecast.counter_role_damage;
             }
         }
-    } else if (s_mode == InputMode::ability && actor && s_action_content != 0U) {
+    } else if (s_mode == InputMode::ability && actor && s_action_content != 0U &&
+               cell_visible(s_cursor, snapshot.width)) {
         const auto ability = std::find(
             actor->ability_ids.begin(), actor->ability_ids.end(), s_action_content
         );
@@ -4398,7 +4400,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         }
     } else if ((pressed & pad_cross) && s_mode == InputMode::ability) {
         const sim::UnitSnapshot* actor = find_unit(snapshot, s_selected);
-        if (actor && s_action_content != 0U) {
+        if (actor && s_action_content != 0U && cell_visible(s_cursor, snapshot.width)) {
             const sim::ContentId ability = s_action_content;
             const sim::AbilityForecast gate = sim::forecast_ability(
                 snapshot, actor->id, ability, s_cursor, actor->id,
@@ -4422,7 +4424,8 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     } else if ((pressed & pad_cross) && s_mode == InputMode::talk) {
         const sim::UnitSnapshot* actor = find_unit(snapshot, s_selected);
         const sim::UnitSnapshot* target = unit_at(snapshot, s_cursor);
-        if (actor && target && sim::forecast_talk(snapshot, actor->id, target->id)) {
+        if (actor && target && unit_visible(*target, snapshot.width) &&
+            sim::forecast_talk(snapshot, actor->id, target->id)) {
             auto offer = grandleon_generated_conversation(s_language_index, target->id);
             if (!offer.conversation.questions.empty()) {
                 s_conversation_target = target->id;

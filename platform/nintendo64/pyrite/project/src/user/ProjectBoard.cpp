@@ -2474,7 +2474,7 @@ void reserve_cursor_vertices(std::size_t required) {
            static_cast<unsigned long>(capacity), static_cast<unsigned long>(bytes));
 }
 
-bool threat_cell_visible(sim::Position tile) {
+bool board_cell_visible(sim::Position tile) {
     const auto cell = static_cast<std::size_t>(tile.y) *
         board.content->definition.width + static_cast<std::size_t>(tile.x);
     return board.visibility_revealed[cell] || !visibility_hidden(cell);
@@ -2482,7 +2482,7 @@ bool threat_cell_visible(sim::Position tile) {
 
 sim::UnitId hovered_enemy(std::uint8_t player) {
     const auto cursor = board.game.cursor(player);
-    if (!threat_cell_visible(cursor)) return 0U;
+    if (!board_cell_visible(cursor)) return 0U;
     for (const auto& unit : board.game.snapshot().units) {
         if (unit.side == sim::Side::second && sim::on_board(unit) &&
             unit.position == cursor) return unit.id;
@@ -2523,7 +2523,7 @@ void build_cursor_vertices() {
         }
         const auto& encounter = board.game.encounter();
         board.threat.refresh(snapshot, hovered_enemy(active), encounter.weapons(),
-            encounter.abilities(), threat_cell_visible);
+            encounter.abilities(), board_cell_visible);
     }
     const auto& threat = board.threat.tiles();
     std::bitset<kMaxCells> highlighted_cells;
@@ -2548,7 +2548,7 @@ void build_cursor_vertices() {
     std::size_t first = 0U;
     if (show_threat) {
         for (const auto tile : threat) {
-            if (!threat_cell_visible(tile)) continue;
+            if (!board_cell_visible(tile)) continue;
             const std::size_t cell = static_cast<std::size_t>(tile.y) * width + static_cast<std::size_t>(tile.x);
             const auto floor = static_cast<std::int16_t>(
                 (cell < board.content->terrain.size() ? terrain_lift(board.content->terrain[cell]) : 0) + 2);
@@ -4453,7 +4453,8 @@ ActionMenu action_menu() {
     for (std::size_t index = 0; index < weapon_count; ++index) {
         const sim::ContentId weapon = named_weapons ? actor->weapon_ids[index] : 0U;
         for (const sim::UnitSnapshot& target : board.game.snapshot().units) {
-            if (sim::forecast_attack(board.game.snapshot(), actor->id, target.id,
+            if (sim::on_board(target) && board_cell_visible(target.position) &&
+                sim::forecast_attack(board.game.snapshot(), actor->id, target.id,
                     board.game.encounter().weapons(), weapon)) {
                 menu.append(ActionChoiceKind::attack, weapon);
                 break;
@@ -4476,7 +4477,8 @@ ActionMenu action_menu() {
         }
     }
     for (const sim::UnitSnapshot& target : board.game.snapshot().units) {
-        if (sim::forecast_talk(board.game.snapshot(), actor->id, target.id)) {
+        if (sim::on_board(target) && board_cell_visible(target.position) &&
+            sim::forecast_talk(board.game.snapshot(), actor->id, target.id)) {
             menu.append(ActionChoiceKind::talk);
             break;
         }
@@ -4654,7 +4656,8 @@ bool confirm_action_choice() {
         case ActionChoiceKind::attack:
             battle_ui.weapon = choice.content;
             for (const sim::UnitSnapshot& target : board.game.snapshot().units) {
-                if (!sim::forecast_attack(board.game.snapshot(), actor->id, target.id,
+                if (!sim::on_board(target) || !board_cell_visible(target.position) ||
+                    !sim::forecast_attack(board.game.snapshot(), actor->id, target.id,
                         board.game.encounter().weapons(), battle_ui.weapon)) continue;
                 // Cursor focus is presentation state; use directional gestures
                 // to preserve the gameplay boundary and multiplayer ownership.
@@ -4701,10 +4704,10 @@ bool confirm_action_choice() {
 bool confirm_target() {
     const sim::UnitSnapshot* actor = find_unit(battle_ui.actor);
     if (actor == nullptr) return false;
+    const auto cursor = board.game.cursor(battle_ui.player);
+    if (!board_cell_visible(cursor)) return false;
+    const auto* target = unit_at(cursor);
     if (battle_ui.phase == BattleUiPhase::attack_target) {
-        const sim::UnitSnapshot* target = unit_at(
-            board.game.cursor(battle_ui.player)
-        );
         if (target == nullptr) return false;
         const sim::AttackForecast forecast = sim::forecast_attack(
             board.game.snapshot(), actor->id, target->id,
@@ -4717,26 +4720,19 @@ bool confirm_target() {
         });
     }
     if (battle_ui.phase == BattleUiPhase::ability_target) {
-        const sim::UnitSnapshot* target = unit_at(
-            board.game.cursor(battle_ui.player)
-        );
         const sim::AbilityForecast forecast = sim::forecast_ability(
-            board.game.snapshot(), actor->id, battle_ui.ability,
-            board.game.cursor(battle_ui.player),
+            board.game.snapshot(), actor->id, battle_ui.ability, cursor,
             target != nullptr ? target->id : 0U,
             board.game.encounter().abilities()
         );
         if (!forecast) return false;
         return apply_battle_command({
             sim::CommandType::ability, actor->id,
-            board.game.cursor(battle_ui.player), 0U,
+            cursor, 0U,
             battle_ui.ability, 0U, 0U,
         });
     }
     if (battle_ui.phase == BattleUiPhase::talk_target) {
-        const sim::UnitSnapshot* target = unit_at(
-            board.game.cursor(battle_ui.player)
-        );
         if (target == nullptr ||
             !sim::forecast_talk(board.game.snapshot(), actor->id, target->id)) {
             return false;
@@ -5992,7 +5988,7 @@ bool draw_initiative() {
         std::optional<std::vector<client::RosterEntry>> roster;
         board.initiative = client::console_initiative(snapshot, ui(console::Message::initiative_next),
             [&](const sim::UnitSnapshot& unit) -> std::string_view {
-                if (!threat_cell_visible(unit.position)) return {};
+                if (!board_cell_visible(unit.position)) return {};
                 const auto person = board.battle_binding.persistent_of(campaign::BattleEntityId{unit.id});
                 if (person.value != 0U && board.campaign) {
                     if (!roster) roster = board.campaign->roster();
@@ -6116,7 +6112,7 @@ void draw_battle_ui() {
         const auto& snapshot = board.game.snapshot();
         const auto index = static_cast<std::size_t>(cursor.y) * snapshot.width + cursor.x;
         const auto terrain = snapshot.terrain.empty() ? sim::Terrain::open : snapshot.terrain[index];
-        const bool visible = threat_cell_visible(cursor);
+        const bool visible = board_cell_visible(cursor);
         const auto* unit = visible ? unit_at(cursor) : nullptr;
         ui_panel(71, 8, 178, 56, 20);
         display_printf(79, 14, "%s", ui(console::Message::scout));
@@ -6399,9 +6395,9 @@ void draw_battle_ui() {
         return;
     }
     const sim::UnitSnapshot* actor = find_unit(battle_ui.actor);
-    const sim::UnitSnapshot* target = unit_at(
-        board.game.cursor(battle_ui.player)
-    );
+    const auto cursor = board.game.cursor(battle_ui.player);
+    const bool visible = board_cell_visible(cursor);
+    const auto* target = visible ? unit_at(cursor) : nullptr;
     if (battle_ui.phase == BattleUiPhase::attack_target && actor != nullptr) {
         const sim::AttackForecast forecast = target != nullptr
             ? sim::forecast_attack(board.game.snapshot(), actor->id, target->id,
@@ -6449,12 +6445,11 @@ void draw_battle_ui() {
         }
     } else if (battle_ui.phase == BattleUiPhase::ability_target &&
                actor != nullptr) {
-        const sim::AbilityForecast forecast = sim::forecast_ability(
-            board.game.snapshot(), actor->id, battle_ui.ability,
-            board.game.cursor(battle_ui.player),
+        const sim::AbilityForecast forecast = visible ? sim::forecast_ability(
+            board.game.snapshot(), actor->id, battle_ui.ability, cursor,
             target != nullptr ? target->id : 0U,
             board.game.encounter().abilities()
-        );
+        ) : sim::AbilityForecast{sim::CommandError::unknown_target};
         display_printf(
             menu_x + 14, menu_y + 10, "%s", ui(console::Message::ability_target)
         );
