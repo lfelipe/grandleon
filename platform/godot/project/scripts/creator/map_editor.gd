@@ -3568,8 +3568,19 @@ func _objective_is_compatible(objective: Dictionary) -> bool:
 		return true
 	var target_id := str(objective.get("targetPlacementId", ""))
 	for target: Dictionary in objective_targets:
-		if str(target.get("id", "")) == target_id:
+		if str(target.get("id", "")) != target_id:
+			continue
+		if kind != "reachTiles":
 			return true
+		if target.get("side", "second") != objective.get("side", "first"):
+			return false
+		var map := _current_map()
+		var width := int(map.get("width", 0))
+		var height := int(map.get("height", 0))
+		var exits: Array = objective.get("exitTiles", [])
+		return not exits.is_empty() and exits.all(
+			func(tile: Dictionary) -> bool: return not _coordinate_is_clipped(tile, width, height)
+		)
 	return false
 
 
@@ -4937,10 +4948,7 @@ func _update_resize_preview() -> void:
 	var exit_clipped := 0
 	var encounters := 0
 	var map_id := str(map.get("id", ""))
-	var exit_tiles_by_id := {}
-	for objective: Dictionary in project.get("objectives", []):
-		if objective.get("kind") == "reachTiles":
-			exit_tiles_by_id[objective.id] = objective.get("exitTiles", [])
+	var definitions := _objective_definitions_by_id()
 	var checked_exits := {}
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
@@ -4965,7 +4973,10 @@ func _update_resize_preview() -> void:
 				if checked_exits.has(objective_id):
 					continue
 				checked_exits[objective_id] = true
-				for tile: Dictionary in exit_tiles_by_id.get(objective_id, []):
+				var objective: Dictionary = definitions.get(objective_id, {})
+				if objective.get("kind") != "reachTiles":
+					continue
+				for tile: Dictionary in objective.get("exitTiles", []):
 					if _coordinate_is_clipped(tile, resize_width, resize_height):
 						exit_clipped += 1
 			for discovery: Dictionary in node.get("hiddenItems", []):
@@ -5743,6 +5754,43 @@ func _copied_setup_placements(source_node: Dictionary) -> Array:
 	return placements
 
 
+func _keep_setup_conversations(placements: Array, target: Dictionary) -> bool:
+	var replaced := {}
+	for placement: Dictionary in placements:
+		replaced[placement.id] = placement
+	for original: Dictionary in target.get("placements", []):
+		if not original.has("talk"):
+			continue
+		var copied: Dictionary = replaced.get(original.id, {})
+		if copied.is_empty() or copied.get("side") != "second" or copied.has("arrival"):
+			return false
+		if copied.get("unitTypeId") != original.get("unitTypeId") or int(copied.get("minimumPlayers", 1)) != int(original.get("minimumPlayers", 1)):
+			return false
+		copied.talk = original.talk
+	return true
+
+
+func _copy_setup_entry_waves(source_node: Dictionary, target: Dictionary) -> void:
+	var areas: Array = target.get("entryAreas", [])
+	var already_triggered := {}
+	for area: Dictionary in areas:
+		for placement_id: String in area.get("wavePlacementIds", []):
+			already_triggered[placement_id] = true
+	for area: Dictionary in source_node.get("entryAreas", []):
+		var waves: Array = area.get("wavePlacementIds", []).filter(
+			func(id: String) -> bool: return not already_triggered.has(id)
+		)
+		if waves.is_empty():
+			continue
+		var copied := area.duplicate(true)
+		copied.id = _unique_battle_moment_id(str(area.id), areas)
+		copied.erase("dialogueId")
+		copied.wavePlacementIds = waves
+		areas.append(copied)
+	if not areas.is_empty():
+		target.entryAreas = areas
+
+
 func _apply_copy_setup() -> void:
 	if copy_setup_select.selected < 0 or copy_setup_select.selected >= copy_setup_candidates.size():
 		return
@@ -5765,13 +5813,15 @@ func _apply_copy_setup() -> void:
 			if not nodes[node_index] is Dictionary or str(nodes[node_index].get("id", "")) != target_node_id:
 				continue
 			var target: Dictionary = nodes[node_index].duplicate(true)
-			for field: String in ["placements", "objectiveIds", "turnOrder", "deployment", "enemyLevel", "enemyLevel2P"]:
+			var placements := _copied_setup_placements(source_node)
+			if not _keep_setup_conversations(placements, target):
+				_set_status(_t("map.error.copy_setup_conversations"), true)
+				return
+			target.placements = placements
+			_copy_setup_entry_waves(source_node, target)
+			for field: String in ["objectiveIds", "turnOrder", "deployment", "enemyLevel", "enemyLevel2P"]:
 				if source_node.has(field):
-					target[field] = (
-						_copied_setup_placements(source_node)
-						if field == "placements"
-						else source_node[field]
-					)
+					target[field] = source_node[field]
 				else:
 					target.erase(field)
 			nodes[node_index] = target

@@ -41,6 +41,9 @@ objectives, campaign encounter placements, dialogue, story nodes, conditional
 transitions, and the project's presentation choices. Encounter placements use
 `{id, unitTypeId, side, x, y}`.
 
+A missing boolean world flag compares as false. Integer comparisons require a
+recorded value, so an unanswered question cannot match a numeric reply.
+
 The compiler refuses anything the runtime cannot execute rather than dropping
 it, so an apparently valid package never silently loses gameplay. What it
 refuses today, all of it schema-valid and therefore unsupported rather than

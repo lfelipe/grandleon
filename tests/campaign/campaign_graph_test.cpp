@@ -648,6 +648,21 @@ void predicates_read_the_committed_campaign() {
         ),
         "and an integer seven is not a boolean one"
     );
+    const auto spoke_to_guide = campaign::world_flag_equals(
+        bridge_burned, {campaign::WorldValueType::boolean, 1}
+    );
+    const auto skipped_guide = campaign::world_flag_equals(
+        bridge_burned, {campaign::WorldValueType::boolean, 0}
+    );
+    const auto zero_reply = campaign::world_flag_equals(
+        bridge_burned, {campaign::WorldValueType::integer, 0}
+    );
+    expect(
+        campaign::predicate_holds(state, skipped_guide) &&
+            !campaign::predicate_holds(state, spoke_to_guide) &&
+            !campaign::predicate_holds(state, zero_reply),
+        "an unset event flag counts as false without inventing an integer reply"
+    );
 
     // Combinators, over a snapshot that satisfies exactly one of two.
     const campaign::TransitionPredicate yes =

@@ -3673,6 +3673,11 @@ const std::int64_t* integer_member(
                : std::get_if<std::int64_t>(&found->second.value);
 }
 
+const Array* array_member(const Object& owner, std::string_view key) {
+    const auto found = owner.find(key);
+    return found == owner.end() ? nullptr : std::get_if<Array>(&found->second.value);
+}
+
 std::string placement_talk_flag(
     std::string_view campaign_id,
     std::string_view node_id,
@@ -3692,6 +3697,35 @@ Array placements_without_talk(const Array& placements) {
         }
     }
     return result;
+}
+
+void copy_chapter_battle_setup(
+    const Object& source, const Array& placements, Object& battle
+) {
+    battle.emplace("placements", Json{placements_without_talk(placements)});
+    for (const std::string_view key : {
+             "objectiveIds", "turnOrder", "deployment", "enemyLevel", "enemyLevel2P",
+         }) {
+        const auto found = source.find(key);
+        if (found != source.end()) battle.emplace(std::string(key), found->second);
+    }
+    const auto* areas = array_member(source, "entryAreas");
+    if (areas == nullptr) return;
+    // A copied reinforcement still needs its trigger. Its original scene
+    // belongs to the previous chapter, just like the placements' Talk lines.
+    Array reinforcement_areas;
+    for (const Json& value : *areas) {
+        const auto* area = std::get_if<Object>(&value.value);
+        if (area == nullptr) continue;
+        const auto* ids = array_member(*area, "wavePlacementIds");
+        if (ids == nullptr || ids->empty()) continue;
+        Object copied = *area;
+        copied.erase("dialogueId");
+        reinforcement_areas.push_back(Json{std::move(copied)});
+    }
+    if (!reinforcement_areas.empty()) {
+        battle.emplace("entryAreas", Json{std::move(reinforcement_areas)});
+    }
 }
 
 bool reads_world_flag(const Json& value, std::string_view flag_id) {
@@ -3898,7 +3932,6 @@ bool placement_destination_is_valid(
     std::int64_t x,
     std::int64_t y,
     const Object* ignored,
-    bool allows_occupied,
     const std::string& path,
     SourceTextResult& result
 ) {
@@ -3911,11 +3944,29 @@ bool placement_destination_is_valid(
         );
         return false;
     }
-    if (allows_occupied) return true;
+    std::set<std::string_view> entry_waves;
+    if (const auto* areas = array_member(*editable.node, "entryAreas")) {
+        for (const Json& value : *areas) {
+            const auto* area = std::get_if<Object>(&value.value);
+            const auto* ids = area == nullptr ? nullptr : array_member(*area, "wavePlacementIds");
+            if (ids == nullptr) continue;
+            for (const Json& id : *ids) {
+                if (const auto* key = std::get_if<std::string>(&id.value)) {
+                    entry_waves.emplace(*key);
+                }
+            }
+        }
+    }
+    const auto is_later_arrival = [&entry_waves](const Object& placement) {
+        const auto* id = string_member(placement, "id");
+        return placement.find("arrival") != placement.end() ||
+            (id != nullptr && entry_waves.count(*id) != 0U);
+    };
+    if (ignored != nullptr && is_later_arrival(*ignored)) return true;
     for (const Json& value : *editable.placements) {
         const auto* other = std::get_if<Object>(&value.value);
         if (other == nullptr || other == ignored ||
-            other->find("arrival") != other->end()) {
+            is_later_arrival(*other)) {
             continue;
         }
         const std::int64_t* other_x = integer_member(*other, "x");
@@ -4727,20 +4778,7 @@ SourceTextResult add_source_campaign_chapter_json(
     battle.emplace("name", Json{std::string(battle_name)});
     battle.emplace("kind", Json{std::string{"encounter"}});
     battle.emplace("mapId", Json{std::string(map_id)});
-    for (const std::string_view key : {
-             "placements", "objectiveIds", "turnOrder", "deployment",
-             "enemyLevel", "enemyLevel2P",
-         }) {
-        const auto found = preceding->find(key);
-        if (found != preceding->end()) {
-            battle.emplace(
-                std::string(key),
-                key == "placements"
-                    ? Json{placements_without_talk(*preceding_placements)}
-                    : found->second
-            );
-        }
-    }
+    copy_chapter_battle_setup(*preceding, *preceding_placements, battle);
     battle.emplace(
         "transitions",
         Json{Array{transition(battle_complete_id, old_target)}}
@@ -5378,20 +5416,7 @@ SourceTextResult add_source_campaign_branch_json(
     battle.emplace("name", Json{std::string(battle_name)});
     battle.emplace("kind", Json{std::string{"encounter"}});
     battle.emplace("mapId", Json{std::string(map_id)});
-    for (const std::string_view key : {
-             "placements", "objectiveIds", "turnOrder", "deployment",
-             "enemyLevel", "enemyLevel2P",
-         }) {
-        const auto found = from->find(key);
-        if (found != from->end()) {
-            battle.emplace(
-                std::string(key),
-                key == "placements"
-                    ? Json{placements_without_talk(*from_placements)}
-                    : found->second
-            );
-        }
-    }
+    copy_chapter_battle_setup(*from, *from_placements, battle);
     battle.emplace(
         "transitions",
         Json{Array{transition(
@@ -5637,9 +5662,8 @@ SourceTextResult move_source_placement_json(
         return result;
     }
 
-    const bool moving_arrival = placement->find("arrival") != placement->end();
     if (!placement_destination_is_valid(
-            editable, x, y, placement, moving_arrival, placement_path, result
+            editable, x, y, placement, placement_path, result
         )) {
         return result;
     }
@@ -5718,7 +5742,7 @@ SourceTextResult add_source_placement_json(
         return result;
     }
     if (!placement_destination_is_valid(
-            editable, x, y, nullptr, false, placements_path, result
+            editable, x, y, nullptr, placements_path, result
         )) {
         return result;
     }

@@ -476,6 +476,32 @@ func _run() -> void:
 		_expect("saved alternate ending persists", str(stored.project.campaigns[0].flow.nodes[3].name), "The Road Falls")
 		_expect("saved outcome flow still compiles", editor.compiler.compile_source_json(stored.source).ok, true)
 
+	var out_of_order := _parse(editor.source)
+	var victory: Dictionary = out_of_order.campaigns[0].flow.nodes[1].transitions[0]
+	var defeat: Dictionary = out_of_order.campaigns[0].flow.nodes[1].transitions[1]
+	victory.priority = 20
+	defeat.priority = 30
+	var first_victory := victory.duplicate(true)
+	first_victory.id = "first_victory"
+	first_victory.priority = 10
+	var fallback := {"id": "default_fallback", "targetNodeId": str(victory.targetNodeId), "priority": 0}
+	out_of_order.campaigns[0].flow.nodes[1].transitions = [fallback, victory, first_victory, defeat]
+	editor.source = JSON.stringify(out_of_order)
+	editor._read_source()
+	editor._open_outcomes("first_battle", str(defeat.id))
+	_expect("the outcome picker lists actual priority first", editor.outcome_select.get_item_metadata(0), "first_victory")
+	_expect("fallback displays last even with a low numeric priority", editor.outcome_select.get_item_metadata(3), "default_fallback")
+	editor._remove_outcome()
+	var surviving_routes: Array = _parse(editor.source).campaigns[0].flow.nodes[1].transitions
+	_expect("removal keeps every surviving priority", surviving_routes.map(func(route: Dictionary) -> int: return int(route.priority)), [0, 20, 10])
+	editor._select_metadata(editor.outcome_select, "default_fallback")
+	editor._refresh_selected_outcome()
+	_expect("unconditional fallback cannot move before conditions", editor.outcome_earlier_button.disabled, true)
+	editor._undo()
+	editor.source = stored.source
+	editor._read_source()
+	editor._close_outcomes()
+
 	var branch_nodes: Array = [
 		{
 			"id": "battle",

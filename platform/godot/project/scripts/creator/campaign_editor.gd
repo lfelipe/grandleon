@@ -1929,10 +1929,8 @@ func _refresh_outcome_layer(preferred_id := "") -> void:
 	if previous_id.is_empty() and outcome_select.selected >= 0:
 		previous_id = str(outcome_select.get_item_metadata(outcome_select.selected))
 	outcome_select.clear()
-	var transitions: Array = node.get("transitions", [])
+	var transitions := _ordered_outcomes(node.get("transitions", []))
 	for index in transitions.size():
-		if not transitions[index] is Dictionary:
-			continue
 		var transition: Dictionary = transitions[index]
 		outcome_select.add_item(_outcome_text(transition, index))
 		outcome_select.set_item_metadata(
@@ -2031,9 +2029,13 @@ func _refresh_selected_outcome(_index: int = 0) -> void:
 	var has_transition := not transition.is_empty()
 	outcome_apply_button.disabled = not has_transition
 	outcome_remove_button.disabled = not has_transition or _outcome_transitions().size() <= 1
-	var transition_index := _selected_outcome_index()
-	outcome_earlier_button.disabled = transition_index <= 0
-	outcome_later_button.disabled = transition_index < 0 or transition_index >= _outcome_transitions().size() - 1
+	var ordered := _ordered_outcomes(_outcome_transitions())
+	var row := outcome_select.selected
+	outcome_earlier_button.disabled = not transition.has("when") or row <= 0
+	outcome_later_button.disabled = (
+		not transition.has("when") or row < 0 or row + 1 >= ordered.size()
+		or not ordered[row + 1].has("when")
+	)
 	outcome_refreshing = false
 	_refresh_outcome_fields()
 	_set_outcome_status(_t(
@@ -2085,6 +2087,19 @@ func _selected_outcome_index() -> int:
 
 func _outcome_transitions() -> Array:
 	return _current_outcome_node().get("transitions", [])
+
+
+func _ordered_outcomes(transitions: Array) -> Array[Dictionary]:
+	var ordered: Array[Dictionary] = []
+	for route: Variant in transitions:
+		if route is Dictionary:
+			ordered.append(route)
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.has("when") != b.has("when"):
+			return a.has("when")
+		return int(a.get("priority", 0)) < int(b.get("priority", 0))
+	)
+	return ordered
 
 
 func _outcome_condition_kind(transition: Dictionary) -> String:
@@ -2266,9 +2281,8 @@ func _create_event_detour(name: String) -> void:
 			candidate.project.dialogues = dialogues
 			terminal.dialogueIds = [dialogue_id]
 		candidate.nodes.append(terminal)
-	var routes: Array = candidate.node.transitions
+	var routes := _ordered_outcomes(candidate.node.transitions)
 	var route_id := _next_outcome_id(routes)
-	routes.sort_custom(func(a: Dictionary, b: Dictionary): return int(a.priority) < int(b.priority))
 	var index := 0
 	while index < routes.size() and routes[index].id != fallback.id:
 		index += 1
@@ -2278,6 +2292,7 @@ func _create_event_detour(name: String) -> void:
 	routes.insert(index, {"id": route_id, "targetNodeId": destination, "when": condition})
 	for order in routes.size():
 		routes[order].priority = order
+	candidate.node.transitions = routes
 	candidate.nodes[candidate.node_index] = candidate.node
 	candidate.flow.nodes = candidate.nodes
 	candidate.campaigns[candidate.campaign_index].flow = candidate.flow
@@ -2987,8 +3002,6 @@ func _remove_outcome() -> void:
 		_set_outcome_status(_t("campaign.error.keep_route"), true)
 		return
 	transitions.remove_at(transition_index)
-	for index in transitions.size():
-		transitions[index].priority = index * 10
 	node.transitions = transitions
 	candidate.node = node
 	_accept_outcome_candidate(candidate, _t("campaign.status.outcome_removed"))
@@ -2996,23 +3009,27 @@ func _remove_outcome() -> void:
 
 func _move_outcome(offset: int) -> void:
 	var candidate := _candidate_outcome_node()
-	var transition_index := _selected_outcome_index()
-	if candidate.is_empty() or transition_index < 0:
+	var row := outcome_select.selected
+	if candidate.is_empty() or row < 0:
 		return
 	var node: Dictionary = candidate.node
-	var transitions: Array = node.get("transitions", []).duplicate(true)
-	var target_index := transition_index + offset
-	if target_index < 0 or target_index >= transitions.size():
+	var source_order: Array = node.get("transitions", [])
+	var transitions := _ordered_outcomes(source_order)
+	var target_row := row + offset
+	if transitions.size() != source_order.size() or row >= transitions.size() or target_row < 0 or target_row >= transitions.size():
 		return
-	var transition_id := str(transitions[transition_index].get("id", ""))
-	var moved: Variant = transitions[transition_index]
-	transitions[transition_index] = transitions[target_index]
-	transitions[target_index] = moved
-	for index in transitions.size():
-		transitions[index].priority = index * 10
+	var moved := transitions[row]
+	var adjacent := transitions[target_row]
+	if not moved.has("when") or not adjacent.has("when"):
+		return
+	var priority: int = int(moved.get("priority", 0))
+	moved.priority = int(adjacent.get("priority", 0))
+	adjacent.priority = priority
+	transitions[row] = adjacent
+	transitions[target_row] = moved
 	node.transitions = transitions
 	candidate.node = node
-	_accept_outcome_candidate(candidate, _t("campaign.status.outcome_reordered"), transition_id)
+	_accept_outcome_candidate(candidate, _t("campaign.status.outcome_reordered"), str(moved.get("id", "")))
 
 
 func _accept_outcome_candidate(

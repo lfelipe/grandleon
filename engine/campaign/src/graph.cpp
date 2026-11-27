@@ -355,10 +355,15 @@ bool predicate_holds(
         case TransitionPredicateKind::world_flag_equals: {
             const WorldValue* const value =
                 find_world_value(snapshot, predicate.subject);
-            return value != nullptr &&
-                   static_cast<std::uint8_t>(value->type) ==
-                       predicate.selector &&
-                   value->value == predicate.amount;
+            if (value == nullptr) {
+                // Event flags are written when the event happens. A fresh
+                // campaign can take a route conditioned on it not happening.
+                return predicate.selector ==
+                           static_cast<std::uint8_t>(WorldValueType::boolean) &&
+                       predicate.amount == 0;
+            }
+            return static_cast<std::uint8_t>(value->type) == predicate.selector &&
+                value->value == predicate.amount;
         }
     }
     return false;

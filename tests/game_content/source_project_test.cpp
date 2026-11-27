@@ -2901,6 +2901,52 @@ void updates_one_dialogue_line_without_retyping_the_project() {
     );
 }
 
+void chapter_reuse_preserves_reinforcement_triggers() {
+    auto fixture = source_with(
+        R"json("placements":[)json",
+        R"json("entryAreas":[
+           {"id":"gate","name":"Gate","tiles":[{"x":1,"y":0}],
+            "wavePlacementIds":["wave"]}
+         ],
+         "placements":[
+           {"id":"wave","unitTypeId":"red_unit","side":"second","x":1,"y":0},)json"
+    );
+    const auto initial = gc::parse_source_project_json(fixture);
+    expect(initial && gc::compile(initial.source),
+        "an entry reinforcement can wait on an opening opponent's cell");
+    const auto moved = gc::move_source_placement_json(
+        fixture, "demo", "battle", "wave", 0, 0
+    );
+    expect(static_cast<bool>(moved),
+        "an entry reinforcement can move to another occupied opening cell");
+    const auto moved_opening = gc::move_source_placement_json(
+        fixture, "demo", "battle", "blue_1", 1, 0
+    );
+    expect(!moved_opening,
+        "two opening placements still cannot share a cell");
+    const auto next = gc::add_source_campaign_chapter_json(
+        fixture, "demo", "battle", "next_map", "Next Map", "next_story",
+        "Next Story", "next_battle", "Next Battle", "forest"
+    );
+    const auto alternate = gc::add_source_campaign_branch_json(
+        fixture, "demo", "battle", "end", "defeat_all_opponents", "defeat",
+        "alternate_map", "Alternate Map", "alternate_story", "Alternate Story",
+        "alternate_battle", "Alternate Battle", "forest"
+    );
+    for (const auto* chapter : {&next, &alternate}) {
+        const auto parsed = gc::parse_source_project_json(chapter->json);
+        expect(*chapter && parsed && parsed.source.encounters.size() == 2 &&
+            gc::compile(parsed.source),
+            "new chapters preserve playable entry-gated reinforcements");
+        if (!parsed || parsed.source.encounters.size() != 2) continue;
+        const auto& encounter = parsed.source.encounters.back();
+        expect(encounter.entry_areas.size() == 1 &&
+            encounter.entry_areas[0].arrivals ==
+                std::vector<gc::StableId>{encounter.placements.front().id},
+            "the copied trigger points to the new chapter's own wave");
+    }
+}
+
 void adds_and_renames_campaign_members_without_retyping_the_project() {
     const auto added = gc::add_source_campaign_member_json(
         source, "demo", "", "blue_two", "Blue Two", "blue_unit"
@@ -3897,6 +3943,7 @@ int main() {
     instantiates_a_template_without_float_round_tripping();
     updates_one_map_cell_without_retyping_the_project();
     updates_one_dialogue_line_without_retyping_the_project();
+    chapter_reuse_preserves_reinforcement_triggers();
     adds_and_renames_campaign_members_without_retyping_the_project();
     creates_a_role_from_a_known_good_template();
     authors_campaign_supplies_without_editing_grant_arrays();

@@ -1052,7 +1052,23 @@ func _run() -> void:
 	editor._open_objectives()
 	_expect("objective editor opens", editor.objective_layer.visible, true)
 	_expect("assigned objectives are listed", editor.objective_candidates.is_empty(), false)
+	var available_goals: Array = editor.project.objectives
+	var escort_target: Dictionary = editor.objective_targets[0]
+	var escort := {"id": "fitting_exit", "kind": "reachTiles", "side": escort_target.side,
+		"targetPlacementId": escort_target.id, "exitTiles": [{"x": 0, "y": 0}]}
+	var distant_exit := escort.duplicate(true)
+	distant_exit.id = "outside_exit"
+	distant_exit.exitTiles = [{"x": editor._current_map().width, "y": 0}]
+	var wrong_side := escort.duplicate(true)
+	wrong_side.id = "opposing_exit"
+	wrong_side.side = "second" if escort.side == "first" else "first"
+	available_goals.append_array([escort, distant_exit, wrong_side])
 	editor._cycle_objective_mode()
+	var shown_goals: Array = editor.objective_candidates.map(func(goal: Dictionary) -> String: return goal.id)
+	_expect("a compatible escape goal is available", shown_goals.has("fitting_exit"), true)
+	_expect("an escape goal for a larger map is omitted", shown_goals.has("outside_exit"), false)
+	_expect("an escape goal for a unit on the other team is omitted", shown_goals.has("opposing_exit"), false)
+	available_goals.resize(available_goals.size() - 3)
 	editor._cycle_objective_mode()
 	_expect("objective editor reaches new mode", editor.objective_mode, "new")
 	for step in 3:
@@ -1125,6 +1141,36 @@ func _run() -> void:
 	editor._undo()
 	await process_frame
 	_expect("copy setup undo restores authored target", _parse(editor.source).campaigns[0].flow.nodes[0].objectiveIds.has("survive_rounds"), true)
+
+	var before_talk_copy: String = editor.source
+	var copy_fixture := _parse(editor.source)
+	var copy_nodes: Array = copy_fixture.campaigns[0].flow.nodes
+	var talk_target: Dictionary = copy_nodes[0].placements[1]
+	talk_target.talk = {"flagId": "keep_original_talk"}
+	for node: Dictionary in copy_nodes:
+		if node.get("kind") != "encounter" or node.id == copy_nodes[0].id:
+			continue
+		var reinforcement: Dictionary = node.placements[1].duplicate(true)
+		reinforcement.id = "entry_reinforcement"
+		node.placements.append(reinforcement)
+		node.entryAreas = [{"id": "test_gate", "name": "Gate", "tiles": [{"x": 0, "y": 0}],
+			"wavePlacementIds": [reinforcement.id]}]
+	editor.source = JSON.stringify(editor._integer_numbers(copy_fixture))
+	editor._read_source()
+	editor._refresh_maps_after_edit(0)
+	editor._open_setup()
+	editor._setup_copy()
+	editor._apply_copy_setup()
+	var event_setup: Dictionary = _parse(editor.source).campaigns[0].flow.nodes[0]
+	_expect("copy setup preserves the target's existing Talk flag",
+		event_setup.placements[1].get("talk", {}).get("flagId"), "keep_original_talk")
+	_expect("copy setup preserves the incoming reinforcement trigger",
+		event_setup.get("entryAreas", []).any(func(area: Dictionary) -> bool: return "entry_reinforcement" in area.wavePlacementIds), true)
+	_expect("copied event setup remains playable", editor.compiler.compile_source_json(editor.source).ok, true)
+	editor._undo()
+	editor.source = before_talk_copy
+	editor._read_source()
+	editor._refresh_maps_after_edit(0)
 
 	var original_map_id := str(_parse(editor.source).maps[0].id)
 	var original_battle_id := str(_parse(editor.source).campaigns[0].flow.nodes[0].id)
