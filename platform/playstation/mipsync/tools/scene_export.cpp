@@ -435,6 +435,7 @@ void write_localizations(
     const pr::CampaignDefinition& campaign,
     std::uint64_t campaign_id,
     const sim::EncounterDefinition& encounter,
+    const sim::EncounterSnapshot& snapshot,
     const std::vector<pr::EncounterMoment>& moments
 ) {
     std::vector<std::string_view> languages = pr::available_languages(package);
@@ -517,6 +518,27 @@ void write_localizations(
         }
         output << "],\"moments\":";
         write_localized_moments(output, package, moments, language);
+        const auto localized_name = [&](const auto& unit) {
+            const auto placement_name = pr::content_name(package, pf::SectionType::placement_names, unit.id);
+            if (!placement_name.empty()) {
+                return pr::localized_placement_name(package, language, unit.id, placement_name);
+            }
+            const auto type_name = pr::content_name(package, pf::SectionType::unit_types, unit.unit_type_id);
+            return pr::localized_content_name(package, language, pf::SectionType::unit_types, unit.unit_type_id, type_name);
+        };
+        if (snapshot.turn_order == sim::TurnOrder::initiative) {
+            output << ",\"initiative_names\":[";
+            for (std::size_t index = 0; index < snapshot.units.size(); ++index) {
+                if (index != 0U) output << ',';
+                const auto& unit = snapshot.units[index];
+                output << "{\"unit\":";
+                write_id(output, unit.id);
+                output << ",\"name\":";
+                write_string(output, localized_name(unit));
+                output << '}';
+            }
+            output << ']';
+        }
         output << ",\"conversations\":[";
         bool first_conversation = true;
         for (const auto& reply : encounter.talk_replies) {
@@ -533,11 +555,7 @@ void write_localizations(
             output << ",\"key\":";
             write_string(output, offer.key);
             output << ",\"speaker\":";
-            const auto placement_name = pr::content_name(package, pf::SectionType::placement_names, unit->id);
-            const auto type_name = pr::content_name(package, pf::SectionType::unit_types, unit->unit_type_id);
-            write_string(output, placement_name.empty()
-                ? pr::localized_content_name(package, language, pf::SectionType::unit_types, unit->unit_type_id, type_name)
-                : pr::localized_placement_name(package, language, unit->id, placement_name));
+            write_string(output, localized_name(*unit));
             output << ",\"questions\":[";
             for (std::size_t page = 0; page < offer.questions.size(); ++page) {
                 if (page != 0U) output << ',';
@@ -751,7 +769,7 @@ int main(int argc, char** argv) {
     output << ",\n  \"languages\": ";
     write_localizations(
         output, package.package, campaign.definition, campaign_id,
-        loaded.definition, loaded.moments
+        loaded.definition, snapshot, loaded.moments
     );
     output << ",\n  \"moments\": ";
     write_moments(output, loaded.moments);

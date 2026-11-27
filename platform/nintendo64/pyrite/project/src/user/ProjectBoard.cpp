@@ -61,6 +61,7 @@
 #include <grandleon/view/console_text.h>
 #include <grandleon/view/conversation_menu.hpp>
 #include <grandleon/client/enemy_threat_preview.hpp>
+#include <grandleon/client/console_initiative.hpp>
 
 namespace campaign = grandleon::campaign;
 namespace client = grandleon::client;
@@ -185,6 +186,9 @@ struct BoardResources final {
     std::size_t cursor_vertex_count{kCursorVerticesPerPlayer};
     std::size_t cursor_vertex_capacity{};
     client::EnemyThreatPreview threat;
+    client::ConsoleInitiativeLine initiative{};
+    std::size_t initiative_commands{};
+    bool initiative_dirty{true};
     bool scouting{};
     std::optional<gp::GameplaySlice> battle_opening;
     std::uint8_t retry_votes{};
@@ -756,6 +760,7 @@ bool cycle_game_language() {
         if (languages[index] == game_language()) selected = index;
     }
     selected_language = languages[(selected + 1U) % languages.size()];
+    board.initiative_dirty = true;
     save_user_settings();
     debugf(
         "CHECKPOINT PYRITE_LANGUAGE code=%s live=1\n",
@@ -1862,6 +1867,7 @@ void update_visual_visibility() {
             if ((board.keep.active() || distance <= board.content->visual_visibility.reveal_radius) &&
                 !board.visibility_revealed[candidate]) {
                 board.visibility_revealed[candidate] = true;
+                board.initiative_dirty = true;
                 ++newly_revealed;
             }
         }
@@ -2772,6 +2778,7 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
     );
     board.game = {};
     board.threat = {};
+    board.initiative_dirty = true;
     board.scouting = false;
     board.battle_opening.reset();
     board.retry_votes = 0;
@@ -5005,6 +5012,7 @@ bool physical_input_for(
             if (board.retry_votes == (1U << board.game.local_players()) - 1U) {
                 board.game = *board.battle_opening;
                 board.threat = {};
+                board.initiative_dirty = true;
                 board.threat_snapshot_commands = 0U;
                 board.discovery = {};
                 board.visibility_revealed.fill(false);
@@ -5924,6 +5932,51 @@ void draw_discovery_notice(int x) {
     if (grounded) display_printf(x + 8, 51, "%s", ui(console::Message::pack_full));
 }
 
+bool draw_initiative() {
+    const auto& snapshot = board.game.snapshot();
+    if (snapshot.turn_order != sim::TurnOrder::initiative ||
+        battle_ui.phase == BattleUiPhase::system || battle_ui.phase == BattleUiPhase::help ||
+        battle_ui.phase == BattleUiPhase::result || combat.active || motion.active) return false;
+
+    const auto commands = board.game.accepted_commands();
+    const auto language = game_language();
+    if (board.initiative_dirty || board.initiative_commands != commands) {
+        const auto& package = board.runtime.package();
+        std::optional<std::vector<client::RosterEntry>> roster;
+        board.initiative = client::console_initiative(snapshot, ui(console::Message::initiative_next),
+            [&](const sim::UnitSnapshot& unit) -> std::string_view {
+                if (!threat_cell_visible(unit.position)) return {};
+                const auto person = board.battle_binding.persistent_of(campaign::BattleEntityId{unit.id});
+                if (person.value != 0U && board.campaign) {
+                    if (!roster) roster = board.campaign->roster();
+                    for (const auto& member : *roster) {
+                        if (member.member != person) continue;
+                        if (member.has_player_name) return member.name;
+                        const std::string_view authored = member.authored_name.empty()
+                            ? member.name : member.authored_name;
+                        return pr::localized_campaign_member_name(package, language,
+                            grandleon_project_campaign_id, member.placement_source_key, authored);
+                    }
+                }
+                const auto placement = pr::content_name(package, package_format::SectionType::placement_names, unit.id);
+                if (!placement.empty()) return pr::localized_placement_name(package, language, unit.id, placement);
+                constexpr auto section = package_format::SectionType::unit_types;
+                const auto type = pr::content_name(package, section, unit.unit_type_id);
+                return type.empty() ? ui(console::Message::initiative_unit)
+                    : pr::localized_content_name(package, language, section, unit.unit_type_id, type);
+            });
+        board.initiative_commands = commands;
+        board.initiative_dirty = false;
+    }
+    const std::string_view line{board.initiative.data()};
+    if (line.empty()) return false;
+    const int width = static_cast<int>(line.size()) * 6 + 18;
+    const int x = (320 - width) / 2;
+    ui_panel(x, 215, width, 19, 19);
+    display_glyphs(x + 9, 218, line);
+    return true;
+}
+
 void draw_battle_ui() {
     if (board.retry_prompt) {
         ui_panel(61, 75, 198, 89, 20);
@@ -6056,6 +6109,7 @@ void draw_battle_ui() {
         rdpq_mode_pop();
         return;
     }
+    const bool initiative_visible = draw_initiative();
     if (!combat.active) draw_ground_equipment();
     if (battle_ui.phase == BattleUiPhase::board) draw_discovery_notice(8);
     if (board.game.snapshot().collecting_loot && !combat.active && battle_ui.phase == BattleUiPhase::board) {
@@ -6069,8 +6123,9 @@ void draw_battle_ui() {
             const int x = board.game.cursor(player).x < board.content->definition.width / 2
                 ? 185 : 8;
             const bool unpin = !enemy || enemy == board.threat.pinned();
-            ui_panel(x, 211, 127, 23, 23);
-            ui_button_hint(x + 8, 215, "R",
+            const int y = initiative_visible ? 188 : 211;
+            ui_panel(x, y, 127, 23, 23);
+            ui_button_hint(x + 8, y + 4, "R",
                 ui(unpin ? console::Message::unpin_threat : console::Message::pin_threat));
         }
     }
@@ -6166,9 +6221,10 @@ void draw_battle_ui() {
         board.game.snapshot().role_matchups.active();
     const int menu_height = (battle_ui.phase == BattleUiPhase::action || battle_ui.phase == BattleUiPhase::pack)
         ? 35 + static_cast<int>(std::min<std::size_t>(4U, action_rows())) * 17 : 104 + (show_roles ? 14 : 0);
+    const int bottom = initiative_visible ? 211 : 235;
     const std::array<PanelCorner, 4> corners{{
         {5, 12}, {315 - menu_width, 12},
-        {5, 235 - menu_height}, {315 - menu_width, 235 - menu_height}}};
+        {5, bottom - menu_height}, {315 - menu_width, bottom - menu_height}}};
     unsigned best_score = ~0U;
     PanelCorner panel = corners[0];
     const auto projected = [](sim::Position tile) {

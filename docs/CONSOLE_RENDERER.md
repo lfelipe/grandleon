@@ -33,6 +33,9 @@ range with the right shoulder button to keep it visible while planning a move.
 Press that button over the same enemy or an empty tile to clear it. With no
 ally selected, Confirm also pins the enemy under the cursor.
 
+In initiative battles, **Next** at the bottom of the board shows up to three
+upcoming characters that you can see.
+
 During deployment, press **R** on Nintendo 64 or **R1** on PlayStation to
 scout the board and check visible units. Press it again to return to your
 formation. If the campaign offers **Retry battle**, use Confirm to vote

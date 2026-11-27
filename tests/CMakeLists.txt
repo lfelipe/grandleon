@@ -949,7 +949,7 @@ add_test(
 add_executable(grandleon_view_console_ui_tests
     view/console_ui_test.cpp
 )
-target_link_libraries(grandleon_view_console_ui_tests PRIVATE grandleon::view)
+target_link_libraries(grandleon_view_console_ui_tests PRIVATE grandleon::view grandleon::client)
 add_test(NAME grandleon.view_console_ui COMMAND grandleon_view_console_ui_tests)
 
 # The same model in time: frames per tile, the route a slide is drawn along,

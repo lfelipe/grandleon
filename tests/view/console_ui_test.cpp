@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include <grandleon/client/console_initiative.hpp>
 #include <grandleon/view/console_ui.hpp>
 #include <grandleon/view/conversation_menu.hpp>
 
@@ -8,6 +9,8 @@
 #include <vector>
 
 namespace view = grandleon::view;
+namespace sim = grandleon::simulation;
+using grandleon::client::console_initiative;
 
 namespace {
 
@@ -24,9 +27,44 @@ struct Primitive final {
     view::UiTone tone;
 };
 
+void check_initiative_line() {
+    sim::EncounterSnapshot snapshot;
+    snapshot.turn_order = sim::TurnOrder::initiative;
+    snapshot.active_unit_id = 1;
+    for (sim::UnitId id = 1; id <= 5; ++id) {
+        sim::UnitSnapshot unit;
+        unit.id = id;
+        unit.health = 10;
+        unit.arrived = true;
+        unit.speed = static_cast<std::uint8_t>(6 - id);
+        snapshot.units.push_back(unit);
+    }
+    const auto visible_name = [](const sim::UnitSnapshot& unit) -> std::string_view {
+        switch (unit.id) {
+            case 2: return "Ágil";
+            case 3: return {}; // Still behind cover.
+            case 4: return "Mira";
+            default: return "Outside the preview";
+        }
+    };
+    const auto visible = console_initiative(snapshot, "A SEGUIR", visible_name);
+    expect(std::string_view(visible.data()) == "A SEGUIR: \xC1gil > Mira",
+        "initiative keeps the next three slots, hides covered units, and preserves accented glyphs");
+    const auto long_names = console_initiative(snapshot, "SIGUIENTE",
+        [](const sim::UnitSnapshot&) { return "Cavaleira com um nome muito comprido"; });
+    const std::string_view compact(long_names.data());
+    expect(compact.size() == 40 && compact.find("... > ") != std::string_view::npos &&
+            compact.substr(37) == "...",
+        "three long names share one row without dropping a visible unit");
+    snapshot.turn_order = sim::TurnOrder::side_blocks;
+    expect(console_initiative(snapshot, "NEXT", visible_name)[0] == '\0',
+        "other turn orders keep the existing battle HUD");
+}
+
 }  // namespace
 
 int main() {
+    check_initiative_line();
     const view::ConsolePanel panel = view::console_panel(
         10, 20, 120, 5, 10, 12, 12
     );

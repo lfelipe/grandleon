@@ -40,8 +40,8 @@ If the creator enabled **Retry battle**, you can try a defeat again from
 the opening formation or continue along the campaign's defeat route. Both
 players must confirm a co-op retry.
 
-In initiative battles on PC and Android, **Next** in the battle header shows
-up to three upcoming characters. Only characters you can see are listed.
+In initiative battles, **Next** shows up to three upcoming characters.
+Only characters you can see are listed.
 
 On PC and Android, put the cursor on a visible enemy to see the tiles they
 threaten. Choose **Pin threat** on their card to keep the range visible while

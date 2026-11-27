@@ -10,6 +10,7 @@
 #include <grandleon/view/ps1_font.h>
 
 #include <psxgpu.h>
+#include <string.h>
 
 /* The renderer's only font call is an overflow diagnostic.  The compact UI
  * is textured, so keep that optional call from pulling printf/font support. */
@@ -225,11 +226,11 @@ static void draw_portrait(uint32_t* ot, char** next, const char* end,
     *next = (char*)(portrait + 1);
 }
 
-static void panel_position(int width, int height, int* x, int* y) {
+static void panel_position(int width, int height, int bottom, int* x, int* y) {
     int best = 0x7fffffff;
     for (int candidate = 0; candidate < 4; ++candidate) {
         const int px = candidate & 1 ? 314 - width : 6;
-        const int py = candidate & 2 ? 232 - height : 8;
+        const int py = candidate & 2 ? bottom - height : 8;
         int score = 0;
         for (unsigned focus = 0; focus < 2; ++focus) {
             int32_t wx, wy, wz, depth;
@@ -443,6 +444,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     int x;
     grandleon_world_packet_cache_capture(ordering_table, next_packet);
     grandleon_game_ui_state(&state);
+    const int panel_bottom = state.initiative ? 211 : 232;
     draw_board_range(ordering_table, next_packet, packet_end, &state, 0);
     draw_board_range(ordering_table, next_packet, packet_end, &state, 1);
     draw_ground_equipment(ordering_table, next_packet, packet_end, &state);
@@ -477,6 +479,14 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             addPrim(ordering_table + PS1_RENDER_OT_LEN - 1, plate);
             *next_packet = (char*)(plate + 1);
         }
+    }
+
+    if (state.initiative) {
+        const int width = (int)strlen(state.initiative) * 7 + 16;
+        const int left = (320 - width) / 2;
+        draw_panel(ordering_table, next_packet, packet_end, left, 215, width, 19);
+        draw_console_glyphs(ordering_table, next_packet, packet_end, left + 8, 218,
+                            state.initiative, 247, 239, 209);
     }
 
     if (state.show_fps) {
@@ -747,7 +757,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         const char* gold = grandleon_game_gold();
         const int wallet_height = gold[0] ? 21 : 0;
         int panel_y;
-        panel_position(148, 122 + wallet_height, &x, &panel_y);
+        panel_position(148, 122 + wallet_height, panel_bottom, &x, &panel_y);
         draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 148, 122 + wallet_height);
         draw_text(ordering_table, next_packet, packet_end, x + 12, panel_y + 9,
                   grandleon_game_text(GRANDLEON_TEXT_MENU), 226, 190, 111);
@@ -835,7 +845,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     if (state.mode == GRANDLEON_UI_DEPLOYMENT) {
         if (state.scouting) {
             int y;
-            panel_position(146, 62, &x, &y);
+            panel_position(146, 62, panel_bottom, &x, &y);
             draw_panel(ordering_table, next_packet, packet_end, x, y, 146, 62);
             draw_text(ordering_table, next_packet, packet_end, x + 8, y + 7, state.headline, 247, 239, 209);
             if (state.actor_maximum > 0) {
@@ -948,7 +958,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         unsigned int row;
         int panel_y;
         const int height = (pack ? 65 : 46) + (state.menu_count < 5 ? state.menu_count : 5) * 17;
-        panel_position(width, height, &x, &panel_y);
+        panel_position(width, height, panel_bottom, &x, &panel_y);
         if (!pack) draw_discovery_notice(ordering_table, next_packet, packet_end, x < 160 ? 146 : 6);
         draw_panel(ordering_table, next_packet, packet_end, x, panel_y, width, height);
         draw_button(ordering_table, next_packet, packet_end, x + 9, panel_y + height - 19, 'X', GRANDLEON_TEXT_SELECT);
@@ -1011,14 +1021,14 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
          * forecast. This keeps targeting readable instead of pinning a popup
          * over moving units, and leaves the PS1 GPU inside its frame budget. */
         if (!state.camera_settled || !state.forecast_valid) {
-            if (state.show_fps) {
+            if (state.show_fps || state.initiative) {
                 activate_ui_tpage(ordering_table, next_packet, packet_end);
             }
             return;
         }
         int panel_y;
         const int height = (state.counter ? 78 : 65) + (state.role_damage ? 14 : 0);
-        panel_position(180, height, &x, &panel_y);
+        panel_position(180, height, panel_bottom, &x, &panel_y);
         draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 180, height);
         draw_text(ordering_table, next_packet, packet_end, x + 6, panel_y + 6,
                   grandleon_game_text(GRANDLEON_TEXT_HIT), 168, 181, 196);
@@ -1100,18 +1110,18 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     if (state.mode == GRANDLEON_UI_BROWSE) {
         if (state.collecting_loot) {
             int panel_y;
-            panel_position(208, 25, &x, &panel_y);
+            panel_position(208, 25, panel_bottom, &x, &panel_y);
             draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 208, 25);
             draw_text(ordering_table, next_packet, packet_end, x + 8, panel_y + 7,
                       grandleon_game_text(GRANDLEON_TEXT_COLLECTION), 226, 190, 111);
         }
         if (state.threat_hint) {
             int panel_y;
-            panel_position(128, 23, &x, &panel_y);
+            panel_position(128, 23, panel_bottom, &x, &panel_y);
             draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 128, 23);
             draw_threat_hint(ordering_table, next_packet, packet_end, x + 8, panel_y + 6, state.threat_hint);
         }
-        if (state.show_fps || state.collecting_loot || state.threat_hint) {
+        if (state.show_fps || state.collecting_loot || state.threat_hint || state.initiative) {
             activate_ui_tpage(ordering_table, next_packet, packet_end);
         }
         return;
@@ -1123,7 +1133,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         int health_width = state.actor_maximum > 0 ? state.actor_health * 126 / state.actor_maximum : 0;
         if (health_width < 0) health_width = 0;
         if (health_width > 126) health_width = 126;
-        panel_position(146, height, &x, &panel_y);
+        panel_position(146, height, panel_bottom, &x, &panel_y);
         draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 146, height);
         draw_text(ordering_table, next_packet, packet_end, x + 10, panel_y + 7, "HP", 181, 193, 205);
         draw_number(ordering_table, next_packet, packet_end, x + 35, panel_y + 7,

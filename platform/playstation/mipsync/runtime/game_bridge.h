@@ -189,6 +189,7 @@ typedef struct grandleon_ui_state {
     int16_t overview_start_x[2], overview_start_z[2];
     uint8_t scouting;
     uint8_t retry_votes;
+    const char* initiative; /* Decoded Latin-1, like wrapped rows. */
 } grandleon_ui_state;
 
 enum grandleon_action_kind {

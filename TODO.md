@@ -623,11 +623,11 @@ iOS exports remain later milestones.
   formation and random state before applying any campaign consequences.
   Require both players to confirm in co-op.
 - [x] Let players scout terrain and visible units during deployment.
-- [ ] Show the next three actors during initiative battles using the
+- [x] Show the next three actors during initiative battles using the
   shared turn scheduler.
   - [x] Show **Next** in the Godot battle HUD. Covered characters stay hidden
     until discovery, and the preview stops before a round with pending arrivals.
-  - [ ] Add the same preview to the Nintendo 64 and PlayStation HUDs.
+  - [x] Add the same preview to the Nintendo 64 and PlayStation HUDs.
 
 ## Co-op across devices
 

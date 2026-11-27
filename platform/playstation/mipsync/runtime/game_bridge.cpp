@@ -18,6 +18,7 @@ extern "C" {
 #include <grandleon/campaign_runtime/battle_experience.hpp>
 #include <grandleon/campaign_runtime/event_consequences.hpp>
 #include <grandleon/campaign_runtime/inventory_consequences.hpp>
+#include <grandleon/client/console_initiative.hpp>
 #include <grandleon/client/console_localization.hpp>
 #include <grandleon/client/console_name_editor.hpp>
 #include <grandleon/client/enemy_threat_preview.hpp>
@@ -144,6 +145,9 @@ std::vector<sim::Position> s_movement_tiles;
 std::vector<std::uint8_t> s_movement_edges;
 sim::UnitId s_movement_tiles_unit{};
 client::EnemyThreatPreview s_threat;
+client::ConsoleInitiativeLine s_initiative{};
+unsigned s_initiative_language{};
+bool s_initiative_dirty{true};
 std::vector<std::uint8_t> s_threat_edges;
 sim::Position s_cursor{};
 sim::Position s_player_cursors[2]{};
@@ -1026,6 +1030,7 @@ bool reveal_visual_visibility_at(std::size_t cell) {
     if (changed) {
         s_scenery_view.valid = false;
         s_threat.invalidate();
+        s_initiative_dirty = true;
         if (g_grandleon_visibility_per_cell) {
             psx::Line().text("MIPSYNC_ROOM_REVEAL new=").decimal(newly_revealed)
                 .text(" total=").decimal(g_grandleon_visibility_cell_count).flush();
@@ -1788,6 +1793,7 @@ bool apply_command(
     }
     s_snapshot = s_created->encounter.snapshot();
     s_threat.invalidate();
+    s_initiative_dirty = true;
     if (!s_motion.active) (void)update_visual_visibility(s_snapshot);
     sync_scene(s_snapshot);
     pose_board_motion();
@@ -2509,6 +2515,7 @@ bool start_encounter() {
         s_battle_opening = s_created->encounter;
     }
     s_threat = {};
+    s_initiative_dirty = true;
     s_threat_edges.clear();
     for (unsigned index = 0; index < maximum_board_cells; ++index) {
         s_visibility_revealed[index] = false;
@@ -2785,6 +2792,26 @@ static const char* story_page_body(std::string body) {
         s_story_body.push_back(0);
     }
     return s_story_body.data() + s_story_page_offset;
+}
+
+static const char* initiative_line(const sim::EncounterSnapshot& snapshot) {
+    if (s_initiative_dirty || s_initiative_language != s_language_index) {
+        s_initiative = client::console_initiative(snapshot, ui(console::Message::initiative_next),
+            [&](const sim::UnitSnapshot& unit) -> std::string_view {
+                if (!unit_visible(unit, snapshot.width)) return {};
+                if (unit.side == sim::Side::first) {
+                    const auto source = grandleon_generated_unit_source(unit.id);
+                    for (const auto& member : grandleon_generated_campaign_members()) {
+                        if (member.source_id == source) return effective_member_name(member);
+                    }
+                }
+                const char* name = grandleon_generated_initiative_name(s_language_index, unit.id);
+                return *name ? name : ui(console::Message::initiative_unit);
+            });
+        s_initiative_language = s_language_index;
+        s_initiative_dirty = false;
+    }
+    return s_initiative[0] ? s_initiative.data() : nullptr;
 }
 
 extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
@@ -3103,6 +3130,17 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
     else if (s_mode == InputMode::ability) output->mode = GRANDLEON_UI_ABILITY;
     else if (s_mode == InputMode::talk) output->mode = GRANDLEON_UI_TALK;
     else output->mode = GRANDLEON_UI_BROWSE;
+    if (snapshot.turn_order == sim::TurnOrder::initiative && !s_motion.active) {
+        switch (output->mode) {
+            case GRANDLEON_UI_BROWSE: case GRANDLEON_UI_MOVE:
+            case GRANDLEON_UI_ACTION: case GRANDLEON_UI_ATTACK:
+            case GRANDLEON_UI_ABILITY: case GRANDLEON_UI_TALK:
+            case GRANDLEON_UI_PACK: case GRANDLEON_UI_OPPONENT:
+                output->initiative = initiative_line(snapshot);
+                break;
+            default: break;
+        }
+    }
     if ((output->mode == GRANDLEON_UI_BROWSE || output->mode == GRANDLEON_UI_MOVE) &&
         !s_motion.active && snapshot.outcome == sim::Outcome::ongoing &&
         snapshot.active_side == sim::Side::first) {
@@ -3575,6 +3613,7 @@ static void restart_battle() {
     s_retry_prompt = false;
     s_retry_votes = 0;
     s_threat = {};
+    s_initiative_dirty = true;
     s_movement_tiles_unit = 0;
     s_mode = InputMode::browse;
     s_ai_active = s_snapshot.active_side == sim::Side::second;

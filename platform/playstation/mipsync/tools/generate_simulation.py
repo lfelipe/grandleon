@@ -388,6 +388,7 @@ def emit_localizations(
     ]
     language_values = []
     talk_cases = []
+    initiative_cases = []
     for language_index, language in enumerate(languages):
         if not isinstance(language, dict):
             raise ValueError("language entry is not an object")
@@ -404,6 +405,18 @@ def emit_localizations(
         additional_language = additional_by_code.get(
             str(language.get("code", "en"))
         )
+        initiative_names = {
+            int(entry["unit"]): entry["name"] for entry in language.get("initiative_names", [])
+        }
+        for entry in (additional_language or {}).get("initiative_names", []):
+            initiative_names.setdefault(int(entry["unit"]), entry["name"])
+        if initiative_names:
+            initiative_cases += [f"    case {language_index}U:", "        switch (unit) {"]
+            initiative_cases += [
+                f"        case {unit}ULL: return {cpp_string(name)};"
+                for unit, name in initiative_names.items()
+            ]
+            initiative_cases += ["        default: break;", "        }", "        break;"]
         conversations = {
             int(offer["unit"]): offer for offer in language.get("conversations", [])
         }
@@ -560,6 +573,13 @@ def emit_localizations(
         "}",
         "",
     ]
+    if initiative_cases:
+        lines += [
+            "const char* grandleon_generated_initiative_name(unsigned language, std::uint64_t unit) {",
+            "    switch (language) {",
+        ] + initiative_cases + ["    default: break;", "    }", '    return "";', "}", ""]
+    else:
+        lines += ['const char* grandleon_generated_initiative_name(unsigned, std::uint64_t) { return ""; }', ""]
     if talk_cases:
         lines += [
             "grandleon_generated_conversation_offer grandleon_generated_conversation(unsigned language, std::uint64_t unit) {",
@@ -940,6 +960,7 @@ struct grandleon_generated_conversation_offer final {{
 grandleon_generated_conversation_offer grandleon_generated_conversation(unsigned language, std::uint64_t unit);
 grandleon_generated_dialogue_span grandleon_generated_campaign_node_lines(unsigned language, std::uint64_t id);
 const char* grandleon_generated_unit_name(std::uint64_t id);
+const char* grandleon_generated_initiative_name(unsigned language, std::uint64_t unit);
 std::uint64_t grandleon_generated_unit_type(std::uint64_t id);
 grandleon::campaign::CampaignGraph grandleon_generated_campaign_graph();
 const std::vector<grandleon_generated_campaign_member>& grandleon_generated_campaign_members();
