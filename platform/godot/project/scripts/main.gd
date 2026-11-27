@@ -203,6 +203,7 @@ var dialogue_hint: Label
 var conversation_backdrop: Control
 var campaign_manager: Control
 var session_menu_layer: Control
+var session_menu_return_focus: Control
 var session_menu_header: Label
 var session_menu_title: Label
 var session_menu_subtitle: Label
@@ -517,6 +518,11 @@ func _stage_overview_active() -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if mobile_backgrounded or game_language_picker_layer != null:
+		return
+	if _session_menu_visible():
+		_handle_session_menu_input(event)
+		return
 	if talk_panel != null and talk_panel.visible:
 		if event is InputEventJoypadButton and event.pressed:
 			if int(device_to_seat.get(event.device, -1)) != int(talk_selection.seat):
@@ -547,8 +553,6 @@ func _input(event: InputEvent) -> void:
 		if skip: board.finish_stage_overview()
 		get_viewport().set_input_as_handled()
 		return
-	if mobile_backgrounded:
-		return
 	if player_pack != null and player_pack.visible:
 		if event is InputEventJoypadButton and int(device_to_seat.get(event.device, -1)) != player_pack.seat:
 			get_viewport().set_input_as_handled()
@@ -572,8 +576,6 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventScreenTouch or event is InputEventScreenDrag:
 			_handle_mobile_screen(event)
 			return
-	if game_language_picker_layer != null:
-		return
 	if combat_cinematic != null and combat_cinematic.is_active():
 		if event is InputEventKey and not event.echo:
 			if event.keycode in [KEY_ENTER, KEY_SPACE]:
@@ -602,9 +604,6 @@ func _input(event: InputEvent) -> void:
 		var shop_player := (int(device_to_seat.get(event.device, -1)) + 1) if event is InputEventJoypadButton else (maxi(0, keyboard_seat) + 1)
 		if campaign_manager.handle_input(event, controls, shop_player):
 			get_viewport().set_input_as_handled()
-		return
-	if _session_menu_visible():
-		_handle_session_menu_input(event)
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _dialogue_visible():
@@ -2710,6 +2709,9 @@ func _session_menu_back() -> void:
 func _open_session_menu(force_over_dialogue := false) -> void:
 	if session_menu_layer == null or (_dialogue_visible() and not force_over_dialogue):
 		return
+	if not session_menu_layer.visible:
+		session_menu_return_focus = get_viewport().gui_get_focus_owner()
+	session_menu_layer.get_parent().move_child(session_menu_layer, -1)
 	session_menu_layer.visible = true
 	_update_session_diagnostics(true)
 	_show_session_menu_page("root")
@@ -2777,6 +2779,9 @@ func _close_session_menu() -> void:
 	if management_menu_suspended and campaign_manager != null:
 		management_menu_suspended = false
 		campaign_manager.resume_focus()
+	elif is_instance_valid(session_menu_return_focus) and session_menu_return_focus.is_visible_in_tree():
+		session_menu_return_focus.grab_focus()
+	session_menu_return_focus = null
 
 
 func _quit_to_launcher() -> void:
@@ -3868,6 +3873,8 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 
 
 func _on_stick_direction(device: int, direction: Vector2i) -> void:
+	if mobile_backgrounded or _session_menu_visible():
+		return
 	if _management_visible() and campaign_manager.shop.visible:
 		campaign_manager.shop.move_choice(int(device_to_seat.get(device, -1)) + 1, direction)
 		return
@@ -3879,7 +3886,7 @@ func _on_stick_direction(device: int, direction: Vector2i) -> void:
 			player_pack.handle_input(key, controls)
 		return
 	if (
-		_management_visible() or _session_menu_visible() or _dialogue_visible()
+		_management_visible() or _dialogue_visible()
 		or (combat_cinematic != null and combat_cinematic.is_active())
 	):
 		return
@@ -5522,12 +5529,16 @@ func _mobile_tap(position: Vector2) -> void:
 
 func _mobile_back() -> void:
 	mobile_gestures.reset()
-	if player_pack != null and player_pack.visible:
-		player_pack._leave()
-	elif game_language_picker_layer != null:
+	if game_language_picker_layer != null:
 		_return_home()
 	elif _session_menu_visible():
 		_session_menu_back()
+	elif player_pack != null and player_pack.visible:
+		player_pack._leave()
+	elif talk_panel != null and talk_panel.visible:
+		talk_panel.hide()
+	elif retry_panel != null and retry_panel.visible:
+		_open_session_menu(true)
 	elif _management_visible():
 		if not campaign_manager.mobile_back():
 			_open_management_session_menu()
@@ -5578,7 +5589,10 @@ func _mobile_set_backgrounded(value: bool) -> void:
 		get_tree().paused = mobile_previously_paused
 		AudioServer.set_bus_mute(bus, mobile_previously_muted)
 		_layout_mobile_controls()
-		_open_session_menu(true) # Resume behind an explicit decision, never a tap.
+		if _management_visible():
+			_open_management_session_menu()
+		else:
+			_open_session_menu(true)
 
 
 func _create_lan_status() -> void:

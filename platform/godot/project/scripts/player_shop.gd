@@ -92,8 +92,9 @@ func submission_refused(player := 0) -> void: pane(player).submission_refused()
 func resume_focus() -> void: pane().resume_focus()
 func handle_input(event: InputEvent, controls, player := 1) -> bool:
 	if player < 1 or player > int(company.get("local_players", 1)) or (local_player > 0 and player != local_player): return false
+	if not pane(player).handle_input(event, controls): return false
 	select_player(player)
-	return pane(player).handle_input(event, controls)
+	return true
 func move_choice(player: int, direction: Vector2i) -> void:
 	if player < 1 or player > int(company.get("local_players", 1)) or (local_player > 0 and player != local_player): return
 	select_player(player)

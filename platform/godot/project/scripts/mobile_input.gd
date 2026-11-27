@@ -39,6 +39,8 @@ func handle(event: InputEvent) -> Dictionary:
 			reset()
 		elif _points.size() == 1:
 			_last = _points.values()[0]
+		else:
+			_distance = _pinch_distance()
 		return {"kind": "tap", "position": event.position} if tap else {}
 	if event is InputEventScreenDrag and _points.has(event.index):
 		_points[event.index] = event.position

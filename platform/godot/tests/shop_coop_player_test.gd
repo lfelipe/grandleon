@@ -66,6 +66,18 @@ func run() -> void:
 	player._on_stick_direction(501, Vector2i.DOWN)
 	player._on_stick_direction(502, Vector2i.DOWN)
 	check(first.row == 1 and second.row == 1, "controllers maintain independent highlighted rows")
+	var gold_before_resume := int(shop().company.gold)
+	player._mobile_set_backgrounded(true)
+	player._mobile_set_backgrounded(false)
+	check(player._session_menu_visible() and not player._management_visible(), "resuming suspends the actual shop behind the menu")
+	var resume := InputEventKey.new()
+	resume.keycode = KEY_ENTER
+	resume.pressed = true
+	root.push_input(resume)
+	await process_frame
+	check(not player._session_menu_visible() and player._management_visible(), "keyboard Resume returns to the shop")
+	check(int(shop().company.gold) == gold_before_resume and not shop().pending, "confirming Resume never buys the selected offer")
+	check(first.row == 1 and second.row == 1, "pause and resume preserve both armies' shop selections")
 	press_pad(501, "confirm")
 	press_pad(502, "confirm")
 	check(await until(func(): return int(shop().company.gold) == 7 and not shop().pending), "simultaneous controller purchases serialize without dropping either intent")
@@ -93,6 +105,12 @@ func run() -> void:
 		check(first.visible and first.ready_to_leave and first.row == 1, "first tab keeps its own readiness and cursor")
 		shop().tab_buttons[1].pressed.emit()
 		check(second.visible and second.row == 2 and second.recipient.selected == 0, "second tab keeps its own hero and cursor")
+		var motion := InputEventMouseMotion.new()
+		motion.device = -1
+		motion.position = second.scroll.get_global_rect().get_center()
+		motion.relative = Vector2(0, -12)
+		root.push_input(motion, true)
+		check(shop().active_player == 2 and second.visible, "touch-emulated pointer motion cannot switch away from the 2p shop tab")
 		check(shop().tab_buttons[0].text.begins_with("1P") and shop().tab_buttons[1].text.begins_with("2P"), "army shorthands remain universal in every language")
 		check(second.continue_button.text == root.get_node("Localization").text("player.shop.ready"), "second army has its own translated Ready control")
 		check(second.panel.get_global_rect().encloses(second.recipient.get_global_rect()) and second.panel.get_global_rect().encloses(second.wallet.get_global_rect()), "scrolled phone purchase keeps selected hero and shared wallet visible")

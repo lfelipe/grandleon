@@ -90,6 +90,18 @@ func _run() -> void:
 	if not await _wait_for(func() -> bool: return player.retry_panel.visible):
 		_fail("defeat did not offer the authored retry")
 		return
+	var retry_focus := root.gui_get_focus_owner()
+	player._mobile_back()
+	if not player._session_menu_visible() or player.session_menu_layer.get_index() <= player.retry_panel.get_index():
+		_fail("Android Back must put the session menu above the retry decision")
+		return
+	var back := InputEventKey.new()
+	back.keycode = KEY_ESCAPE
+	back.pressed = true
+	player._input(back)
+	if player._session_menu_visible() or not player.retry_panel.visible or player.retry_votes[0] or player.retry_votes[1] or root.gui_get_focus_owner() != retry_focus:
+		_fail("closing the top session menu must return to an unanswered retry decision")
+		return
 	player.retry_buttons[0].pressed.emit()
 	await process_frame
 	if not player.retry_panel.visible or not player.retry_votes[0] or player.snapshot.get("outcome") == "ongoing":
