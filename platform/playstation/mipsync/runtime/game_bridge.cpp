@@ -883,6 +883,18 @@ bool unit_visible(const sim::UnitSnapshot& unit, int width) {
     return sim::on_board(unit) && cell_visible(unit.position, width);
 }
 
+bool can_control(
+    const sim::EncounterSnapshot& snapshot, const sim::UnitSnapshot& unit,
+    std::uint8_t player
+) {
+    if (!sim::on_board(unit) || unit.side != sim::Side::first ||
+        unit.local_player != player + 1U) return false;
+    if (snapshot.collecting_loot) return true;
+    return snapshot.outcome == sim::Outcome::ongoing &&
+        unit.side == snapshot.active_side && !unit.has_acted &&
+        (snapshot.active_unit_id == 0U || snapshot.active_unit_id == unit.id);
+}
+
 sim::UnitId hovered_enemy() {
     const auto* unit = unit_at(s_snapshot, s_cursor);
     return unit && unit->side == sim::Side::second && unit_visible(*unit, s_map_width)
@@ -4229,6 +4241,11 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         } else if (s_mode == InputMode::action) {
             const sim::UnitSnapshot* actor = find_unit(snapshot, s_selected);
             if (actor && !actor->has_moved) s_mode = InputMode::move;
+            else if (snapshot.turn_order == sim::TurnOrder::side_blocks ||
+                     snapshot.collecting_loot) {
+                s_selected = 0U;
+                s_mode = InputMode::browse;
+            }
         } else if (s_mode == InputMode::move) {
             const sim::UnitSnapshot* actor = find_unit(snapshot, s_selected);
             if (actor && actor->has_moved) s_mode = InputMode::action;
@@ -4238,10 +4255,9 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     bool mutated = false;
     if ((pressed & pad_cross) && s_mode == InputMode::browse) {
         const sim::UnitSnapshot* unit = unit_at(snapshot, s_cursor);
-        if (unit && unit->side == sim::Side::first && !unit->has_acted &&
-            unit->local_player == input_player + 1U) {
+        if (unit && can_control(snapshot, *unit, input_player)) {
             s_selected = unit->id;
-            s_mode = InputMode::move;
+            s_mode = unit->has_moved ? InputMode::action : InputMode::move;
             s_menu_index = 0;
             s_action_content = 0U;
             s_attack_weapon = 0;
@@ -4266,7 +4282,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 if (apply_command(command, "move", nullptr, &snapshot)) {
                     ++s_move_count;
                     const auto* moved = find_unit(snapshot, s_selected);
-                    if (moved && sim::on_board(*moved) && !moved->has_acted) {
+                    if (moved && can_control(snapshot, *moved, input_player)) {
                         s_mode = InputMode::action;
                     } else {
                         s_selected = 0U;

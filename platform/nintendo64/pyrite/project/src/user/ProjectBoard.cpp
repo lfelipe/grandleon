@@ -2830,28 +2830,26 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
     board.retry_prompt = false;
     board.defeat_accepted = false;
     board.threat_snapshot_commands = 0U;
-    for (std::size_t index = 0; index < content.placements.size(); ++index) {
-        if (index >= content.definition.units.size()) break;
-        const sim::UnitDefinition& unit = content.definition.units[index];
-        if (unit.side != sim::Side::first) continue;
-        if (board.rowan_id == 0U) board.rowan_id = unit.id;
-        if (board.tomas_id == 0U && !unit.ability_ids.empty()) {
-            board.tomas_id = unit.id;
-        }
-    }
-    assertf(board.rowan_id != 0U, "Authored battle has no player unit");
-    if (board.tomas_id == board.rowan_id) board.tomas_id = 0U;
     assertf(
-        board.game.open(
-            content.definition, board.rowan_id, shell.local_players
-        ),
+        board.game.open(content.definition, shell.local_players),
         "Campaign encounter could not be created"
     );
     const sim::UnitSnapshot* rowan = nullptr;
-    for (const sim::UnitSnapshot& unit : board.game.snapshot().units) {
-        if (unit.id == board.rowan_id) rowan = &unit;
+    for (const auto& unit : board.game.snapshot().units) {
+        if (sim::on_board(unit) && unit.position == board.game.cursor()) {
+            rowan = &unit;
+            break;
+        }
     }
     assert(rowan != nullptr);
+    board.rowan_id = rowan->id;
+    for (const auto& unit : board.game.snapshot().units) {
+        if (unit.side == sim::Side::first && unit.id != board.rowan_id &&
+            sim::on_board(unit) && !unit.ability_ids.empty()) {
+            board.tomas_id = unit.id;
+            break;
+        }
+    }
     replay = {};
     replay.user_took_over = !grandleon_project_review_driver || shell.user_took_over;
     replay.rowan_start = rowan->position;
@@ -4340,9 +4338,7 @@ std::uint8_t action_rows();
 
 void open_action_menu(sim::UnitId actor, std::uint8_t player = 0U) {
     const sim::UnitSnapshot* unit = find_unit(actor);
-    if (unit == nullptr || !sim::on_board(*unit) ||
-        (!board.game.snapshot().collecting_loot && unit->has_acted) ||
-        unit->local_player != player + 1U) return;
+    if (unit == nullptr || !board.game.can_control(*unit, player)) return;
     battle_ui = {};
     battle_ui.phase = BattleUiPhase::action;
     battle_ui.actor = actor;

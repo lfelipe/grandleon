@@ -37,7 +37,7 @@ int main() {
     };
 
     gp::GameplaySlice game;
-    assert(game.open(definition, 1U, 2U));
+    assert(game.open(definition, 2U));
     assert(game.local_players() == 2U);
     assert(game.cursor(0U) == sim::Position(0, 1));
     assert(game.cursor(1U) == sim::Position(2, 1));
@@ -66,7 +66,7 @@ int main() {
         {0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 1},
     };
     gp::GameplaySlice deployment;
-    assert(deployment.open(arranging, 1U, 2U));
+    assert(deployment.open(arranging, 2U));
     assert(deployment.snapshot().deploying);
     assert(deployment.apply({
         sim::CommandType::deploy, 1U, {0, 2}, 0U, 0U, 0U, 0U,
@@ -80,6 +80,24 @@ int main() {
     assert(deployment.transition().command.type ==
            sim::CommandType::begin_battle);
     assert(deployment.accepted_commands() == 2U);
+
+    sim::EncounterDefinition reinforcements = definition;
+    auto reserve = unit(4U, sim::Side::first, {0, 0}, 1U);
+    reserve.arrival_round = 2U;
+    reinforcements.units.insert(reinforcements.units.begin(), reserve);
+    reinforcements.turn_order = sim::TurnOrder::alternating;
+    gp::GameplaySlice opening;
+    assert(opening.open(reinforcements, 2U));
+    assert(opening.cursor(0U) == sim::Position(0, 1));
+    assert(opening.cursor(1U) == sim::Position(2, 1));
+    assert(opening.input(gp::GameplaySlice::Action::confirm, 0U));
+    assert(opening.input(gp::GameplaySlice::Action::right, 0U));
+    assert(opening.input(gp::GameplaySlice::Action::confirm, 0U));
+    assert(opening.snapshot().active_side == sim::Side::second);
+    assert(opening.selected(0U) == 0U);
+    assert(!opening.input(gp::GameplaySlice::Action::confirm, 0U));
+    assert(!opening.can_control(opening.snapshot().units[0], 0U));
+
     // Victory collection is still interactive through the real N64 input seam.
     sim::EncounterDefinition loot;
     loot.width = 4; loot.height = 4;
@@ -97,7 +115,7 @@ int main() {
     defeated.health = 1; defeated.drop_item_id = 30; defeated.drop_chance = 100;
     loot.units = {collector, ally, defeated};
     gp::GameplaySlice collecting;
-    assert(collecting.open(loot, 1, 2));
+    assert(collecting.open(loot, 2));
     sim::Command strike; strike.type = sim::CommandType::attack; strike.unit_id = 1; strike.target_id = 3;
     assert(collecting.apply(strike));
     assert(collecting.snapshot().collecting_loot);
@@ -149,7 +167,7 @@ int main() {
     auto distant = unit(4, sim::Side::second, {3, 0}, 0); distant.health = 20;
     armed.units = {owner, carrier, distant};
     gp::GameplaySlice weapons;
-    assert(weapons.open(armed, 1, 1));
+    assert(weapons.open(armed));
     sim::Command first; first.type = sim::CommandType::attack;
     first.unit_id = 1; first.target_id = 3;
     assert(weapons.apply(first));

@@ -41,13 +41,15 @@ public:
 
     [[nodiscard]] bool open(
         const simulation::EncounterDefinition& definition,
-        simulation::UnitId initial_unit,
         std::uint8_t local_players = 1U
     );
 
     // Handles one edge-triggered controller gesture. Selection is local input
     // state; accepted move/wait gestures go through Encounter::apply.
     [[nodiscard]] bool input(Action action, std::uint8_t player = 0U);
+    [[nodiscard]] bool can_control(
+        const simulation::UnitSnapshot& unit, std::uint8_t player
+    ) const;
 
     // Opposing policy produces ordinary commands, then enters through this
     // same rule boundary. Exposed only for the deterministic migration replay.

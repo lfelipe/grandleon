@@ -10,15 +10,23 @@ namespace sim = grandleon::simulation;
 
 bool GameplaySlice::open(
     const sim::EncounterDefinition& definition,
-    sim::UnitId initial_unit,
     std::uint8_t local_players
 ) {
     auto created = sim::create_encounter(definition);
     if (!created) return false;
     encounter_.emplace(std::move(created.encounter));
     snapshot_ = encounter_->snapshot();
-    const sim::UnitSnapshot* initial = unit(initial_unit);
-    if (initial == nullptr || !sim::on_board(*initial)) {
+    const sim::UnitSnapshot* initial = nullptr;
+    for (const auto& authored : definition.units) {
+        const auto* candidate = unit(authored.id);
+        if (!candidate || candidate->side != sim::Side::first || !sim::on_board(*candidate)) continue;
+        if (!initial) initial = candidate;
+        if (candidate->local_player == 1U) {
+            initial = candidate;
+            break;
+        }
+    }
+    if (initial == nullptr) {
         encounter_.reset();
         snapshot_ = {};
         return false;
@@ -31,7 +39,7 @@ bool GameplaySlice::open(
         players_[player].cursor = initial->position;
         for (const sim::UnitSnapshot& candidate : snapshot_.units) {
             if (sim::on_board(candidate) &&
-                candidate.side == snapshot_.active_side &&
+                candidate.side == sim::Side::first &&
                 candidate.local_player == player + 1U) {
                 players_[player].cursor = candidate.position;
                 break;
@@ -58,6 +66,15 @@ const sim::UnitSnapshot* GameplaySlice::unit(sim::UnitId id) const {
         if (candidate.id == id) return &candidate;
     }
     return nullptr;
+}
+
+bool GameplaySlice::can_control(const sim::UnitSnapshot& unit, std::uint8_t player) const {
+    if (!sim::on_board(unit) || unit.side != sim::Side::first ||
+        unit.local_player != player + 1U) return false;
+    if (snapshot_.collecting_loot) return true;
+    return snapshot_.outcome == sim::Outcome::ongoing &&
+        unit.side == snapshot_.active_side && !unit.has_acted &&
+        (snapshot_.active_unit_id == 0U || snapshot_.active_unit_id == unit.id);
 }
 
 bool GameplaySlice::input(Action action, std::uint8_t player) {
@@ -88,10 +105,7 @@ bool GameplaySlice::input(Action action, std::uint8_t player) {
         case Action::confirm:
             if (input.selected == 0) {
                 const sim::UnitSnapshot* candidate = unit_at(input.cursor);
-                if (candidate == nullptr ||
-                    (snapshot_.collecting_loot ? candidate->side != sim::Side::first :
-                        (candidate->side != snapshot_.active_side || candidate->has_acted)) ||
-                    candidate->local_player != player + 1U) {
+                if (candidate == nullptr || !can_control(*candidate, player)) {
                     return false;
                 }
                 input.selected = candidate->id;
@@ -118,10 +132,7 @@ void GameplaySlice::sanitise_local_inputs() {
     for (std::uint8_t player = 0U; player < local_players_; ++player) {
         LocalInput& input = players_[player];
         const sim::UnitSnapshot* selected = unit(input.selected);
-        if (selected == nullptr || !sim::on_board(*selected) ||
-            (snapshot_.collecting_loot ? selected->side != sim::Side::first :
-                (selected->side != snapshot_.active_side || selected->has_acted)) ||
-            selected->local_player != player + 1U) {
+        if (selected == nullptr || !can_control(*selected, player)) {
             input.selected = 0U;
         }
         input.cursor.x = std::clamp<std::int16_t>(
