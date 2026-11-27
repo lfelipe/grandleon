@@ -5,7 +5,7 @@ extends RefCounted
 const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const REPLAY_REQUEST_BASE := 3000000000
-const BOOTSTRAP := ["campaign_begun", "definitions", "recovery_stage", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended"]
+const BOOTSTRAP := ["campaign_begun", "definitions", "recovery_stage", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]
 var native
 var shop
 var checkpoints: RefCounted
@@ -24,6 +24,7 @@ var _replay_next := 0
 var _replay_request := 0
 var _replay_matched := false
 var _replay_progress_at := 0
+var _retry_in_flight := false
 var _stopped := false
 var _write_failed := false
 var _error := ""
@@ -104,6 +105,10 @@ func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content
 	if _replaying or _pending.has(request):
 		_events.append({"type": "refused", "request_id": request, "message": Localization.text("player.recovery.restoring")})
 		return
+	if kind in ["retry_battle", "accept_defeat"]:
+		_retry_in_flight = kind == "retry_battle"
+		native.submit_intent(kind)
+		return
 	_pending[request] = {"kind": kind, "unit": unit, "target": target, "x": x, "y": y, "content": content, "ground": ground, "category": category, "carried": carried}
 	native.submit_intent(kind, unit, target, x, y, content, request, ground, category, carried)
 
@@ -117,15 +122,23 @@ func _remember(event: Dictionary) -> void:
 	if kind in ["battle_begins", "management"]:
 		_visited.clear()
 		if not _replaying:
-			_commands.clear()
-			_base = native.campaign_checkpoint_bytes()
+			if kind == "battle_begins" and _retry_in_flight:
+				Checkpoint.keep_deployment(_commands)
+			else:
+				_commands.clear()
+				_base = native.campaign_checkpoint_bytes()
+		_retry_in_flight = false
 		if kind == "battle_begins":
 			_bootstrap.erase("management")
 			_bootstrap.erase("campaign_ended")
+			_bootstrap.erase("battle_retry")
 		else:
 			_snapshot.clear()
 			_bootstrap.erase("battle_begins")
 			_bootstrap.erase("snapshot")
+	if kind == "battle_ended":
+		_retry_in_flight = false
+		_bootstrap.erase("battle_retry")
 	if kind in ["snapshot", "battle_begins", "deployment_begins"]:
 		_snapshot = event.get("snapshot", {}).duplicate(true)
 		if not _snapshot.get("deploying", false): _bootstrap.erase("deployment_begins")
@@ -258,6 +271,7 @@ func reset_progress() -> bool:
 func _clear_recovery() -> void:
 	shop.reset()
 	_replaying = false
+	_retry_in_flight = false
 	_saved.clear()
 	_fallback.clear()
 	_replay_request = 0

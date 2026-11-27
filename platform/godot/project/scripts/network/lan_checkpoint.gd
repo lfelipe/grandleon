@@ -65,6 +65,15 @@ static func valid_command(command: Variant) -> bool:
 	if command.kind == "finish_collection" and int(command.get("unit", 0)) != 0: return false
 	return true
 
+static func keep_deployment(commands: Array) -> void:
+	# A retry restores the post-deployment board and discards the failed attempt.
+	var length := 0
+	for index in commands.size():
+		if commands[index].kind == "begin":
+			length = index + 1
+			break
+	commands.resize(length)
+
 func write(slot: int, base: PackedByteArray, commands: Array, snapshot: Dictionary) -> bool:
 	error = ""
 	if root.is_empty() or base.is_empty(): return false

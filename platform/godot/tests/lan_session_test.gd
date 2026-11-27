@@ -227,6 +227,22 @@ func run() -> void:
 	check(host_game.load_checkpoint(3), "restore journal containing automatic enemy turn")
 	check(await until(func(): return not host_game.is_restoring() and host_snapshot == after_enemy and guest_snapshot == after_enemy), "enemy movement damage and new round replay exactly")
 	var real_record: Dictionary = host_game.checkpoints.read(3)
+	var during_enemy: Dictionary = {}
+	for event: Dictionary in host_events:
+		if event.get("type") == "snapshot" and event.snapshot.round == round_before and event.snapshot.active_side == "second":
+			during_enemy = event.snapshot
+			break
+	check(not during_enemy.is_empty(), "capture a real snapshot from during the automatic enemy turn")
+	if not during_enemy.is_empty():
+		check(host_game.checkpoints.write(2, real_record.base, real_record.commands, during_enemy),
+			"write the checkpoint a poll ending during the enemy turn would save")
+		check(host_game.load_checkpoint(2), "restore the checkpoint taken during the enemy turn")
+		check(await until(func() -> bool:
+			return (host_game.running() and not host_game.is_restoring()
+				and guest_game._state_generation == host_game._state_generation
+				and host_snapshot == after_enemy and guest_snapshot == after_enemy)
+		),
+			"both peers complete the restored enemy turn even when replay batches differ")
 	guest_game.stop()
 	host_game.stop()
 	guest_game = null

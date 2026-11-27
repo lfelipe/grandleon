@@ -43,6 +43,8 @@ var _replaying := false
 var _replay_data: Dictionary = {}
 var _replay_next := 0
 var _replay_request := 0
+var _replay_matched := false
+var _replay_progress_at := 0
 
 func _init(transport: Node) -> void:
 	net = transport
@@ -184,14 +186,7 @@ func _remember(event: Dictionary) -> void:
 		_visited.clear()
 		if not _replaying and net.role == "host":
 			if _retry_in_flight:
-				# Replay only the original deployment. A fixed formation has
-				# no entry here, so its post-deployment checkpoint is empty.
-				var deployment_end := -1
-				for command in _journal.size():
-					if _journal[command].kind == "begin":
-						deployment_end = command
-						break
-				_journal.resize(deployment_end + 1)
+				Checkpoint.keep_deployment(_journal)
 			else:
 				_journal.clear()
 				_journal_base = native.campaign_checkpoint_bytes()
@@ -376,8 +371,11 @@ func poll() -> Array:
 						return _drain()
 					_replay_request = 0
 				_remember(event)
+				if _replaying and not _replay_matched and _replay_next == _replay_data.commands.size() and _replay_request == 0 and Checkpoint.same_state(_snapshot, _replay_data.snapshot):
+					_replay_matched = true
 				if event.get("type") in ["snapshot", "battle_begins", "deployment_begins"]: changed = true
 			if _replaying:
+				_replay_progress_at = Time.get_ticks_msec()
 				_replay_step(events)
 				return _drain()
 			if changed: _refresh_queries()
@@ -390,6 +388,8 @@ func poll() -> Array:
 				"generation": _state_generation, "threat_revision": _threat_revision,
 			})
 			_events.append_array(_translate_requests(events, false))
+		elif _replaying:
+			_replay_step([])
 	return _drain()
 
 func _drain() -> Array:
@@ -563,11 +563,16 @@ func _restore(saved: Dictionary) -> bool:
 	_replay_data = saved
 	_replay_next = 0
 	_replay_request = 0
+	_replay_matched = false
+	_replay_progress_at = Time.get_ticks_msec()
 	_replaying = true
 	net.send_message({"type": "reset_presentation"})
 	return true
 
 func _replay_step(events: Array) -> void:
+	if Time.get_ticks_msec() - _replay_progress_at > 30000:
+		_fail_restore()
+		return
 	for event: Dictionary in events:
 		if event.get("type") == "management":
 			if _replay_data.commands.is_empty() and _replay_data.snapshot.is_empty():
@@ -580,9 +585,9 @@ func _replay_step(events: Array) -> void:
 		_replay_request = REPLAY_REQUEST_BASE + _replay_next
 		_replay_next += 1
 		native.submit_intent(str(command.kind), int(command.get("unit", 0)), int(command.get("target", 0)), int(command.get("x", 0)), int(command.get("y", 0)), int(command.get("content", 0)), _replay_request, int(command.get("ground", 0)), str(command.get("category", "item")), int(command.get("carried", 0)))
-	elif Checkpoint.same_state(_snapshot, _replay_data.snapshot):
+	elif _replay_matched or Checkpoint.same_state(_snapshot, _replay_data.snapshot):
 		_finish_restore()
-	else:
+	elif _snapshot.get("active_side", "first") != "second":
 		_fail_restore()
 
 func _finish_restore() -> void:

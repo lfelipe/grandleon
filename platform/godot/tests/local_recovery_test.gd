@@ -54,6 +54,21 @@ func run() -> void:
 	var saved := snapshot.duplicate(true)
 	var durable: Dictionary = game.checkpoints.read(0)
 	check(durable.commands.size() == 1 and Checkpoint.same_state(saved, durable.snapshot), "accepted move and actual snapshot saved")
+	var save_dir: String = game.checkpoints.root.get_base_dir()
+	var auto_slot := ""
+	for filename: String in DirAccess.get_files_at(save_dir):
+		if filename.begins_with("campaign-") and filename.ends_with(".gls"):
+			auto_slot = filename
+			break
+	check(not auto_slot.is_empty(), "native boundary exists beside the recovery journal")
+	if not auto_slot.is_empty():
+		var slot_name := "slot-" + auto_slot.trim_prefix("campaign-").trim_suffix(".gls") + "-1.gls"
+		var damaged := FileAccess.open(save_dir.path_join(slot_name), FileAccess.WRITE)
+		damaged.store_string("damaged campaign checkpoint")
+		damaged.close()
+		check(not game.load_checkpoint(1), "a damaged manual slot is refused synchronously")
+		check(game.running() and Checkpoint.same_state(durable.snapshot, game.checkpoints.read(0).get("snapshot", {})),
+			"a refused manual load keeps the running battle and its recovery journal")
 	game.submit_intent("move", rowan, 0, -1, -1, 0, request)
 	request += 1
 	check(await until(func(): return events_seen.any(func(e): return e.get("type") == "refused")), "native rules reject invalid move")

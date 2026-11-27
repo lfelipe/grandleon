@@ -1562,6 +1562,24 @@ bool GrandleonSession::load_checkpoint(std::int64_t slot) {
         last_error_ = "checkpoint slot is empty";
         return false;
     }
+    // Use the same migration and campaign checks as the worker before
+    // stopping it. A manual load must leave the active battle in place if
+    // the numbered slot cannot be resumed.
+    client::PackageBoards boards{package_, local_players_};
+    client::CampaignSessionOptions options;
+    options.slot = source;
+    options.resume = true;
+    options.local_players = local_players_;
+    client::CampaignSession candidate{package_, campaign_id_, boards, *storage_, options};
+    client::SlotFailure failure;
+    bool refused = false;
+    bool resumed = false;
+    if (candidate.begin(failure, refused, resumed) != client::CampaignSessionError::none ||
+        refused || !resumed || candidate.standing().error != client::CampaignSessionError::none) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = "campaign checkpoint is incompatible or damaged";
+        return false;
+    }
     stop();
     save_slot_ = source;
     {

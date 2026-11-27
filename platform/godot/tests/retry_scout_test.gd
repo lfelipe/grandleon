@@ -107,10 +107,85 @@ func _run() -> void:
 	player.session = null
 	player.queue_free()
 	await process_frame
+	if not await _verify_local(compiled.package):
+		return
 	if not await _verify_lan(compiled.package):
 		return
-	print("RETRY_SCOUT_PASS covered_inspection=true read_only=true coop_votes=2 same_opening=true lan_resume=true")
+	print("RETRY_SCOUT_PASS covered_inspection=true read_only=true coop_votes=2 same_opening=true local_resume=true lan_resume=true")
 	root.get_node("PCAudio").request_quit(0)
+
+
+func _verify_local(package: PackedByteArray) -> bool:
+	var adapter := load("res://scripts/local_campaign.gd")
+	var directory := ProjectSettings.globalize_path("user://retry-local-%d" % Time.get_ticks_usec())
+	var game = adapter.new()
+	if not game.start_package(package, "first_adventure", 2, directory, "en"):
+		_fail("could not start local retry recovery fixture")
+		return false
+	var state := {"game": game, "snapshot": {}, "retry": false}
+	var poll := func() -> void:
+		for event: Dictionary in state.game.poll():
+			match event.type:
+				"management": state.game.submit_management("proceed")
+				"battle_begins", "snapshot", "deployment_begins": state.snapshot = event.snapshot
+				"battle_retry": state.retry = true
+	if not await _wait_for(func() -> bool:
+		poll.call()
+		return state.snapshot.get("deploying", false)
+	):
+		_fail("local session never reached deployment")
+		return false
+	for unit: Dictionary in state.snapshot.units:
+		if unit.side == "first" and unit.player == 1:
+			game.submit_intent("deploy", int(unit.id), 0, 2, 1, 0, 1)
+			break
+	game.submit_intent("begin", 0, 0, 0, 0, 0, 2)
+	if not await _wait_for(func() -> bool:
+		poll.call()
+		return not state.snapshot.get("deploying", true)
+	):
+		_fail("local session could not begin the deployed battle")
+		return false
+	var opening: Dictionary = state.snapshot.duplicate(true)
+	var request := 3
+	for unit: Dictionary in opening.units:
+		if unit.side != "first" or not unit.on_board: continue
+		game.submit_intent("wait", int(unit.id), 0, 0, 0, 0, request)
+		request += 1
+	if not await _wait_for(func() -> bool:
+		poll.call()
+		return state.retry
+	):
+		_fail("local session did not offer retry")
+		return false
+	game.stop()
+	game = adapter.new()
+	if not game.start_package(package, "first_adventure", 2, directory, "en"):
+		_fail("could not reopen before deciding on retry")
+		return false
+	state.game = game
+	state.snapshot = {}
+	state.retry = false
+	if not await _wait_for(func() -> bool:
+		poll.call()
+		return not state.game.is_restoring() and state.retry
+	):
+		_fail("local recovery omitted the pending retry decision")
+		return false
+	game.submit_intent("retry_battle")
+	if not await _wait_for(func() -> bool:
+		poll.call()
+		return state.snapshot == opening
+	):
+		_fail("local retry failed to return to the deployed opening")
+		return false
+	var saved: Dictionary = game.checkpoints.read(0)
+	var commands: Array = saved.get("commands", [])
+	if commands.map(func(command: Dictionary) -> String: return command.kind) != ["deploy", "begin"]:
+		_fail("local retry must keep a replayable deployment and discard the defeated attempt")
+		return false
+	game.stop()
+	return true
 
 
 func _verify_lan(package: PackedByteArray) -> bool:
