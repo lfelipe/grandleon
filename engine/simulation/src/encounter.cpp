@@ -1638,6 +1638,36 @@ Encounter::CreateResult create_encounter(
         return {CreateError::invalid_arrival, Encounter(std::move(state))};
     }
 
+    std::set<ContentId> area_ids;
+    std::set<UnitId> gated_arrivals;
+    if (definition.entry_areas.size() > 32U) {
+        return {CreateError::invalid_arrival, Encounter(std::move(state))};
+    }
+    for (const auto& area : definition.entry_areas) {
+        std::set<std::pair<std::int16_t, std::int16_t>> tiles;
+        if (area.id == 0 || !area_ids.insert(area.id).second ||
+            area.tiles.empty() || area.tiles.size() > 16U || area.arrivals.size() > 32U ||
+            (area.dialogue_id == 0 && area.arrivals.empty())) {
+            return {CreateError::invalid_arrival, Encounter(std::move(state))};
+        }
+        for (const auto tile : area.tiles) {
+            if (!in_bounds(tile, state.width, state.height) ||
+                !tiles.emplace(tile.x, tile.y).second) {
+                return {CreateError::invalid_arrival, Encounter(std::move(state))};
+            }
+        }
+        for (const auto id : area.arrivals) {
+            const auto unit = std::find_if(units.begin(), units.end(),
+                [id](const UnitDefinition& candidate) { return candidate.id == id; });
+            if (unit == units.end() || unit->arrival_round != 0 ||
+                !gated_arrivals.insert(id).second) {
+                return {CreateError::invalid_arrival, Encounter(std::move(state))};
+            }
+            unit->arrival_round = maximum_arrival_round;
+        }
+    }
+    state.entry_areas = definition.entry_areas;
+
     std::set<UnitId> ids;
     bool first = false;
     bool second = false;
@@ -2232,11 +2262,16 @@ void Encounter::evaluate_objectives(
 // not a deadline it can miss.
 //
 // Nothing here draws from any random stream.
-void Encounter::land_arrivals(CommandResult& result) {
+void Encounter::land_arrivals(CommandResult& result, const std::vector<UnitId>* only) {
     const std::uint32_t in_progress = state_.round + 1U;
     for (UnitSnapshot& unit : state_.units) {
         if (unit.arrived || unit.arrival_round > in_progress) continue;
+        if (only && std::find(only->begin(), only->end(), unit.id) == only->end()) continue;
         if (!in_the_battle(unit)) continue;
+        if (std::any_of(state_.entry_areas.begin(), state_.entry_areas.end(),
+                [&unit](const auto& area) {
+                    return std::find(area.arrivals.begin(), area.arrivals.end(), unit.id) != area.arrivals.end();
+                })) continue;
         Position landing{};
         // Nowhere to stand at all: still marching, and asked again next round.
         // See above.
@@ -2389,6 +2424,32 @@ std::array<UnitId, 3> upcoming_initiative(const EncounterSnapshot& snapshot) noe
         previous = next;
     }
     return actors;
+}
+
+void Encounter::enter_areas(const UnitSnapshot& actor, CommandResult& result) {
+    if (actor.side != Side::first || state_.entry_areas.empty()) return;
+    std::vector<UnitId> released;
+    auto area = state_.entry_areas.begin();
+    while (area != state_.entry_areas.end()) {
+        if (std::find(area->tiles.begin(), area->tiles.end(), actor.position) == area->tiles.end()) {
+            ++area;
+            continue;
+        }
+        Event event;
+        event.type = EventType::area_entered;
+        event.unit_id = actor.id;
+        event.position = actor.position;
+        event.content_id = area->dialogue_id;
+        result.events.push_back(event);
+        for (const auto id : area->arrivals) {
+            auto* unit = find_unit(state_.units, id);
+            if (unit == nullptr) continue;
+            unit->arrival_round = std::min(state_.round + 1U, maximum_arrival_round);
+            released.push_back(id);
+        }
+        area = state_.entry_areas.erase(area);
+    }
+    if (!released.empty()) land_arrivals(result, &released);
 }
 
 void Encounter::discover_hidden_item(UnitSnapshot& actor, CommandResult& result) {
@@ -2688,6 +2749,7 @@ CommandResult Encounter::apply(const Command& command) {
             }
         );
         discover_hidden_item(*unit, result);
+        enter_areas(*unit, result);
     } else if (command.type == CommandType::attack) {
         StrikeProfile strike;
         const CommandError weapon_error =
@@ -4820,6 +4882,21 @@ std::uint64_t canonical_hash(const EncounterSnapshot& state) noexcept {
             hash_integer(hash, hidden.x);
             hash_integer(hash, hidden.y);
             hash_integer(hash, static_cast<std::uint8_t>(hidden.weapon));
+        }
+    }
+    if (!state.entry_areas.empty()) {
+        hash_integer(hash, std::uint32_t{0x41524541U});
+        hash_integer(hash, static_cast<std::uint32_t>(state.entry_areas.size()));
+        for (const auto& area : state.entry_areas) {
+            hash_integer(hash, area.id);
+            hash_integer(hash, area.dialogue_id);
+            hash_integer(hash, static_cast<std::uint32_t>(area.tiles.size()));
+            for (const auto tile : area.tiles) {
+                hash_integer(hash, tile.x);
+                hash_integer(hash, tile.y);
+            }
+            hash_integer(hash, static_cast<std::uint32_t>(area.arrivals.size()));
+            for (const auto id : area.arrivals) hash_integer(hash, id);
         }
     }
     return hash;

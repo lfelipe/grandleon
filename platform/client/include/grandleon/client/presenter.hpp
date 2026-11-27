@@ -65,6 +65,8 @@ enum class IntentKind : std::uint8_t {
     drop_carried,
     exchange_carried,
     finish_collection,
+    retry_battle,
+    accept_defeat,
 };
 
 struct Intent final {
@@ -373,6 +375,9 @@ public:
         std::uint64_t canonical_hash,
         const std::vector<simulation::ObjectiveDefinition>& objectives
     ) = 0;
+    virtual IntentKind choose_after_defeat(
+        const simulation::EncounterSnapshot&, const Roster&
+    ) { return IntentKind::accept_defeat; }
     virtual void battle_ended(
         const simulation::EncounterSnapshot& snapshot,
         std::uint64_t canonical_hash

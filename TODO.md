@@ -615,18 +615,14 @@ iOS exports remain later milestones.
   - [x] Inspect, pin and clear a visible enemy's range in Godot. Keep allied
     movement highlights visible and refresh the pin after a local or LAN move.
   - [x] Add enemy threat inspection and pinning to Nintendo 64 and PlayStation.
-- [ ] Extend the [current escort goal](docs/CAMPAIGN_DESIGN.md#escort-a-character-to-safety),
-  which accepts one or more safe tile coordinates for a character. Let creators
-  paint and name areas in the Map Editor for reach or escape objectives, with
-  exits that can lead to different campaign routes. Support one-time entry
-  events for conversations and reinforcement waves. Test a short escape battle
-  in 1p and 2p.
-- [ ] Let creators offer **Retry Battle** on defeat alongside the authored
-  loss route. Restore the post-deployment save, including its random seed,
-  and roll back rewards, casualties and route decisions from the attempt.
-  Require both players to confirm a co-op retry.
-- [ ] Add optional scouting where a battle already offers deployment.
-  Reuse the board and unit details to inspect terrain and visible enemies.
+- [x] Paint and name [escort exits](docs/CAMPAIGN_DESIGN.md#escort-a-character-to-safety)
+  and use specific exits to route a battle to different endings. Author
+  one-time entry events for conversations and reinforcements. Exercise escape
+  routes in 1p and 2p.
+- [x] Offer **Retry Battle** when enabled by the creator. Restore the opening
+  formation and random state before applying any campaign consequences.
+  Require both players to confirm in co-op.
+- [x] Let players scout terrain and visible units during deployment.
 - [ ] Show the next three actors during initiative battles using the
   shared turn scheduler.
   - [x] Show **Next** in the Godot battle HUD. Covered characters stay hidden

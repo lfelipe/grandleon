@@ -7,6 +7,7 @@
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/tactics/policy.hpp>
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -393,23 +394,27 @@ SessionError play_battle(
     const pr::EncounterLoadResult& loaded,
     sim::Side player_side,
     Presenter& presenter,
-    BattleReport& report
+    BattleReport& report,
+    bool allow_retry
 ) {
     auto created = sim::create_encounter(loaded.definition);
     if (!created) return SessionError::encounter_rejected;
 
     Roster roster;
-    roster.rebuild(created.encounter.snapshot());
-    presenter.battle_begins(
-        created.encounter.snapshot(), roster, player_side, loaded.terrain
-    );
-    presenter.battle_surroundings(loaded.surroundings);
-    presenter.battle_visual_visibility(loaded.visual_visibility);
-    presenter.battle_definitions(
-        created.encounter.weapons(), created.encounter.abilities(),
-        created.encounter.items(), created.encounter.objectives()
-    );
-    presenter.battle_moments(loaded.moments, loaded.placements);
+    const auto publish_board = [&] {
+        roster.rebuild(created.encounter.snapshot());
+        presenter.battle_begins(
+            created.encounter.snapshot(), roster, player_side, loaded.terrain
+        );
+        presenter.battle_surroundings(loaded.surroundings);
+        presenter.battle_visual_visibility(loaded.visual_visibility);
+        presenter.battle_definitions(
+            created.encounter.weapons(), created.encounter.abilities(),
+            created.encounter.items(), created.encounter.objectives()
+        );
+        presenter.battle_moments(loaded.moments, loaded.placements);
+    };
+    publish_board();
     // The phase before the first activation, where there is one. It is run
     // here rather than inside the battle loop because it is not a turn: no side
     // is acting, no activation is open, and the opposing side has nothing to do
@@ -477,112 +482,136 @@ SessionError play_battle(
         }
     }
 
-    presenter.draw(created.encounter.snapshot(), roster);
-
-    while (true) {
-        auto snapshot = created.encounter.snapshot();
-        if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) break;
-
-        if (snapshot.active_side != player_side) {
-            play_opposing_side(
-                created.encounter, loaded.behaviors, player_side, roster,
-                presenter, report.events
-            );
-            snapshot = created.encounter.snapshot();
-            if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) break;
-            // No draw here. Every command the opposing side had accepted was
-            // drawn where it was reported, so the last of them is already the
-            // board control comes back to; drawing again would be the same
-            // frame twice, and a front end that names a frame by whose turn it
-            // followed would name the second one the player's.
-            continue;
-        }
-
-        const Intent intent = presenter.next_intent(snapshot, roster);
-        switch (intent.kind) {
-            case IntentKind::jump_to_stage:
-                // Carried out, not acted on. Where the campaign goes is the
-                // campaign's business, and this loop does not know one exists;
-                // what it knows is that the player has left this battle, which
-                // is what `quit` already means and why the flag is set too. A
-                // caller that keeps no campaign sees an ordinary quit and a
-                // number it has no use for.
-                report.jump_to_stage = intent.stage_id;
-                [[fallthrough]];
-            case IntentKind::quit:
-                report.quit = true;
-                report.final_snapshot = created.encounter.snapshot();
-                report.canonical_hash = created.encounter.canonical_hash();
-                return SessionError::none;
-            case IntentKind::show_state:
-                presenter.show_state(
-                    snapshot,
-                    created.encounter.canonical_hash(),
-                    created.encounter.objectives()
-                );
-                continue;
-            case IntentKind::none:
-            case IntentKind::help:
-            case IntentKind::list_units:
-                continue;
-            case IntentKind::redraw:
-                presenter.draw(snapshot, roster);
-                continue;
-            default:
-                break;
-        }
-
-        sim::Command command{};
-        command.unit_id = intent.unit_id;
-        command.ground_item_id = intent.ground_item_id;
-        command.carried_category = intent.carried_category;
-        command.carried_content_id = intent.carried_content_id;
-        if (intent.kind == IntentKind::pick_up) {
-            command.type = sim::CommandType::pick_up;
-        } else if (intent.kind == IntentKind::drop_carried) {
-            command.type = sim::CommandType::drop_carried;
-        } else if (intent.kind == IntentKind::exchange_carried) {
-            command.type = sim::CommandType::exchange_carried;
-        } else if (intent.kind == IntentKind::finish_collection) {
-            command.type = sim::CommandType::finish_collection;
-        } else if (intent.kind == IntentKind::move_to) {
-            command.type = sim::CommandType::move;
-            command.destination = intent.destination;
-        } else if (intent.kind == IntentKind::attack) {
-            command.type = sim::CommandType::attack;
-            command.target_id = intent.target_id;
-            command.weapon_id = intent.weapon_id;
-        } else if (intent.kind == IntentKind::ability) {
-            command.type = sim::CommandType::ability;
-            command.destination = intent.destination;
-            command.ability_id = intent.ability_id;
-        } else if (intent.kind == IntentKind::use_item) {
-            command.type = sim::CommandType::use_item;
-            command.item_id = intent.item_id;
-        } else if (intent.kind == IntentKind::talk) {
-            command.type = sim::CommandType::talk;
-            command.target_id = intent.target_id;
-            command.ability_id = intent.ability_id;
-        } else {
-            command.type = sim::CommandType::wait;
-        }
-
-        const auto result = created.encounter.apply(command);
-        if (!result) {
-            presenter.refused(result.error);
-            continue;
-        }
-        report.events.insert(
-            report.events.end(), result.events.begin(), result.events.end()
-        );
-        presenter.report(result, roster);
+    const std::size_t deployment_events = report.events.size();
+    const std::optional<sim::Encounter> opening = allow_retry
+        ? std::optional{created.encounter} : std::nullopt;
+    for (;;) {
         presenter.draw(created.encounter.snapshot(), roster);
-    }
 
-    report.final_snapshot = created.encounter.snapshot();
-    report.canonical_hash = created.encounter.canonical_hash();
-    report.outcome = report.final_snapshot.outcome;
-    report.objectives = report.final_snapshot.objectives;
+        while (true) {
+            auto snapshot = created.encounter.snapshot();
+            if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) break;
+
+            if (snapshot.active_side != player_side) {
+                play_opposing_side(
+                    created.encounter, loaded.behaviors, player_side, roster,
+                    presenter, report.events
+                );
+                snapshot = created.encounter.snapshot();
+                if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) break;
+                // No draw here. Every command the opposing side had accepted was
+                // drawn where it was reported, so the last of them is already the
+                // board control comes back to; drawing again would be the same
+                // frame twice, and a front end that names a frame by whose turn it
+                // followed would name the second one the player's.
+                continue;
+            }
+
+            const Intent intent = presenter.next_intent(snapshot, roster);
+            switch (intent.kind) {
+                case IntentKind::jump_to_stage:
+                    // Carried out, not acted on. Where the campaign goes is the
+                    // campaign's business, and this loop does not know one exists;
+                    // what it knows is that the player has left this battle, which
+                    // is what `quit` already means and why the flag is set too. A
+                    // caller that keeps no campaign sees an ordinary quit and a
+                    // number it has no use for.
+                    report.jump_to_stage = intent.stage_id;
+                    [[fallthrough]];
+                case IntentKind::quit:
+                    report.quit = true;
+                    report.final_snapshot = created.encounter.snapshot();
+                    report.canonical_hash = created.encounter.canonical_hash();
+                    return SessionError::none;
+                case IntentKind::show_state:
+                    presenter.show_state(
+                        snapshot,
+                        created.encounter.canonical_hash(),
+                        created.encounter.objectives()
+                    );
+                    continue;
+                case IntentKind::none:
+                case IntentKind::help:
+                case IntentKind::list_units:
+                case IntentKind::retry_battle:
+                case IntentKind::accept_defeat:
+                    continue;
+                case IntentKind::redraw:
+                    presenter.draw(snapshot, roster);
+                    continue;
+                default:
+                    break;
+            }
+
+            sim::Command command{};
+            command.unit_id = intent.unit_id;
+            command.ground_item_id = intent.ground_item_id;
+            command.carried_category = intent.carried_category;
+            command.carried_content_id = intent.carried_content_id;
+            if (intent.kind == IntentKind::pick_up) {
+                command.type = sim::CommandType::pick_up;
+            } else if (intent.kind == IntentKind::drop_carried) {
+                command.type = sim::CommandType::drop_carried;
+            } else if (intent.kind == IntentKind::exchange_carried) {
+                command.type = sim::CommandType::exchange_carried;
+            } else if (intent.kind == IntentKind::finish_collection) {
+                command.type = sim::CommandType::finish_collection;
+            } else if (intent.kind == IntentKind::move_to) {
+                command.type = sim::CommandType::move;
+                command.destination = intent.destination;
+            } else if (intent.kind == IntentKind::attack) {
+                command.type = sim::CommandType::attack;
+                command.target_id = intent.target_id;
+                command.weapon_id = intent.weapon_id;
+            } else if (intent.kind == IntentKind::ability) {
+                command.type = sim::CommandType::ability;
+                command.destination = intent.destination;
+                command.ability_id = intent.ability_id;
+            } else if (intent.kind == IntentKind::use_item) {
+                command.type = sim::CommandType::use_item;
+                command.item_id = intent.item_id;
+            } else if (intent.kind == IntentKind::talk) {
+                command.type = sim::CommandType::talk;
+                command.target_id = intent.target_id;
+                command.ability_id = intent.ability_id;
+            } else {
+                command.type = sim::CommandType::wait;
+            }
+
+            const auto result = created.encounter.apply(command);
+            if (!result) {
+                presenter.refused(result.error);
+                continue;
+            }
+            report.events.insert(
+                report.events.end(), result.events.begin(), result.events.end()
+            );
+            presenter.report(result, roster);
+            presenter.draw(created.encounter.snapshot(), roster);
+        }
+
+        report.final_snapshot = created.encounter.snapshot();
+        report.canonical_hash = created.encounter.canonical_hash();
+        report.outcome = report.final_snapshot.outcome;
+        report.objectives = report.final_snapshot.objectives;
+
+        const auto defeated = report.outcome != sim::Outcome::ongoing &&
+            report.outcome != (player_side == sim::Side::first
+                ? sim::Outcome::first_side_won : sim::Outcome::second_side_won);
+        if (!opening || !defeated) break;
+        const auto choice = presenter.choose_after_defeat(report.final_snapshot, roster);
+        if (choice == IntentKind::quit) {
+            report.quit = true;
+            return SessionError::none;
+        }
+        if (choice != IntentKind::retry_battle) break;
+
+        // The complete encounter owns the opening random stream and deployment.
+        // Campaign consequences are applied only to the returned attempt.
+        created.encounter = *opening;
+        report.events.resize(deployment_events);
+        publish_board();
+    }
     presenter.battle_ended(report.final_snapshot, report.canonical_hash);
     return SessionError::none;
 }
@@ -632,7 +661,7 @@ SessionError run_campaign(
         presenter.battle_route(node.id, node.encounter_id, loaded.map_id);
         BattleReport battle;
         const SessionError status =
-            play_battle(loaded, player_side, presenter, battle);
+            play_battle(loaded, player_side, presenter, battle, pr::allow_battle_retry(package));
         if (status != SessionError::none) return status;
         if (battle.quit || battle.outcome == sim::Outcome::ongoing) {
             return SessionError::none;

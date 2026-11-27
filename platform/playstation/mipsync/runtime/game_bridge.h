@@ -47,7 +47,8 @@ enum grandleon_ui_mode {
     GRANDLEON_UI_STATISTICS,
     GRANDLEON_UI_COMPANY_DEPLOYMENT,
     GRANDLEON_UI_BATTLE_REWARDS,
-    GRANDLEON_UI_SHARED_SUPPLIES
+    GRANDLEON_UI_SHARED_SUPPLIES,
+    GRANDLEON_UI_RETRY
 };
 const char* grandleon_game_reward_line(uint8_t index);
 const char* grandleon_game_supply_text(uint16_t row, uint8_t field);
@@ -113,7 +114,8 @@ enum grandleon_ui_text_id {
     GRANDLEON_TEXT_READY, GRANDLEON_TEXT_SHOP_NAVIGATION, GRANDLEON_TEXT_BUY,
     GRANDLEON_TEXT_GIVE, GRANDLEON_TEXT_TAKE, GRANDLEON_TEXT_PACK, GRANDLEON_TEXT_ROLE_MODIFIER,
     GRANDLEON_TEXT_BOARD_ZOOM, GRANDLEON_TEXT_ZOOM_CLOSE, GRANDLEON_TEXT_ZOOM_NORMAL,
-    GRANDLEON_TEXT_ZOOM_WIDE, GRANDLEON_TEXT_PIN_THREAT, GRANDLEON_TEXT_UNPIN_THREAT
+    GRANDLEON_TEXT_ZOOM_WIDE, GRANDLEON_TEXT_PIN_THREAT, GRANDLEON_TEXT_UNPIN_THREAT,
+    GRANDLEON_TEXT_SCOUT, GRANDLEON_TEXT_RETRY, GRANDLEON_TEXT_ACCEPT_DEFEAT
 };
 
 enum grandleon_board_zoom { GRANDLEON_ZOOM_CLOSE, GRANDLEON_ZOOM_NORMAL, GRANDLEON_ZOOM_WIDE };
@@ -185,6 +187,8 @@ typedef struct grandleon_ui_state {
     uint8_t board_zoom;
     uint8_t overview_width, overview_height, overview_players;
     int16_t overview_start_x[2], overview_start_z[2];
+    uint8_t scouting;
+    uint8_t retry_votes;
 } grandleon_ui_state;
 
 enum grandleon_action_kind {

@@ -31,6 +31,15 @@ beside the orchard road. Confirm or tap to skip the opening camera sweep.
 On Android, tap a unit or tile, then use its on-screen actions. Drag the board
 to pan and pinch to zoom. Console button layouts are in the [Nintendo 64 and PlayStation guide](CONSOLE_RENDERER.md).
 
+When a battle opens with a formation choice, choose **Scout** to inspect
+terrain and visible units. Choose **Back to deployment** to resume placing
+the army. On keyboard, **V** switches between the two views. On controller,
+use the same button that opens a unit's actions.
+
+If the creator enabled **Retry battle**, you can try a defeat again from
+the opening formation or continue along the campaign's defeat route. Both
+players must confirm a co-op retry.
+
 In initiative battles on PC and Android, **Next** in the battle header shows
 up to three upcoming characters. Only characters you can see are listed.
 

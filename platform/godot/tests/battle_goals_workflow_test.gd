@@ -157,16 +157,37 @@ func check_escort_authoring() -> void:
 	var editor = current_scene
 	editor.objective_mode_buttons.new.pressed.emit()
 	for step in 4: editor.objective_kind_button.pressed.emit()
-	check(editor.objective_exits_input.is_visible_in_tree(), "Escort exposes its safe tiles")
+	check(editor.objective_exits_button.is_visible_in_tree(), "Escort exposes its exit-area paint tool")
 	check(editor.objective_primary_button.disabled, "Escort requires at least one safe tile")
-	editor.objective_exits_input.text = "3,1 3,4"
-	editor.objective_exits_input.text_changed.emit(editor.objective_exits_input.text)
-	check(not editor.objective_primary_button.disabled, "two valid map coordinates enable Escort")
+	editor.objective_name_input.text = "Escape through the north gate"
+	editor.objective_exits_button.pressed.emit()
+	var width: int = editor._current_map().width
+	editor._paint_cell(width + 3)
+	editor._finish_objective_area(false)
+	check(editor.objective_primary_button.disabled, "Cancel discards painted exit tiles")
+	editor.objective_exits_button.pressed.emit()
+	editor._paint_cell(width + 3)
+	editor._paint_cell(width * 4 + 3)
+	editor._finish_objective_area(true)
+	check(not editor.objective_primary_button.disabled, "two painted tiles enable Escort")
 	editor.objective_primary_button.pressed.emit()
 	await settle()
 	var goal: Dictionary = editor._objective_definitions_by_id().get("escort", {})
 	check(goal.get("kind") == "reachTiles" and goal.get("exitTiles", []).size() == 2, "the escort and both safe tiles enter source")
+	check(goal.get("name") == "Escape through the north gate", "the authored exit has its own name")
 	check(editor._save(), "the escort preview compiles and saves through the map editor")
+	editor._close_objectives()
+	editor._open_entry_areas()
+	check(editor.entry_areas_layer.visible, "battle setup opens the entry area form")
+	editor.entry_area_name.text = "North Gate"
+	editor.entry_area_paint.pressed.emit()
+	editor._paint_cell(width + 2)
+	editor._finish_objective_area(true)
+	editor.entry_area_dialogue.select(1)
+	editor._apply_entry_area(false)
+	var areas: Array = editor._current_encounter().node.get("entryAreas", [])
+	check(areas.size() == 1 and areas[0].name == "North Gate" and areas[0].tiles.size() == 1, "named area and conversation are compiled by the editor")
+	check(editor._save(), "the entry area saves through the map editor")
 
 
 func route(id: String, destination: String, condition: Dictionary = {}, priority := 0) -> Dictionary:

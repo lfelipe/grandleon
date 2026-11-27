@@ -33,6 +33,11 @@ range with the right shoulder button to keep it visible while planning a move.
 Press that button over the same enemy or an empty tile to clear it. With no
 ally selected, Confirm also pins the enemy under the cursor.
 
+During deployment, press **R** on Nintendo 64 or **R1** on PlayStation to
+scout the board and check visible units. Press it again to return to your
+formation. If the campaign offers **Retry battle**, use Confirm to vote
+after a defeat. Both controllers must confirm in 2p.
+
 Confirm skips the opening stage sweep. Toggle **Battle Close-ups** and adjust
 **Music** and **Sound Effects** independently in **Settings**. You can enable
 the FPS counter from the in-game menu. In the 0.6 preview, **Board Zoom** changes your view of the battlefield. PlayStation uses the normal framing on maps where the wider view would exceed its drawing budget.

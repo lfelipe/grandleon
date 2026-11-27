@@ -214,6 +214,7 @@ bool is_known_section(std::uint32_t type) {
         case SectionType::map_conversations:
         case SectionType::hidden_items:
         case SectionType::enemy_levels:
+        case SectionType::entry_areas:
         case SectionType::healing_experience:
         case SectionType::role_matchups:
         case SectionType::starting_stat_ranges:

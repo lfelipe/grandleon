@@ -57,6 +57,7 @@ enum class TargetProfile : std::uint32_t {
 
 inline constexpr std::uint64_t feature_map_conversations = 1ULL << 16U;
 inline constexpr std::uint64_t feature_hidden_items = 1ULL << 17U;
+inline constexpr std::uint64_t feature_entry_areas = 1ULL << 18U;
 
 // Values are serialized and therefore append-only.
 enum class SectionType : std::uint32_t {
@@ -176,6 +177,7 @@ enum class SectionType : std::uint32_t {
     role_matchups = 38,
     starting_stat_ranges = 39,
     character_starts = 40,
+    entry_areas = 41,
 };
 
 // The presentation section holds records about the whole game, the way the
@@ -202,6 +204,7 @@ inline constexpr std::uint64_t localization_record_id = 1;
 // be written differently twice.
 inline constexpr std::uint64_t manifest_title_record_id = 1;
 inline constexpr std::uint64_t manifest_end_statistics_record_id = 2;
+inline constexpr std::uint64_t manifest_battle_retry_record_id = 3;
 inline constexpr std::uint64_t role_matchups_record_id = 1;
 inline constexpr std::uint64_t presentation_terrain_record_id = 2;
 inline constexpr std::uint64_t presentation_archetype_record_id = 3;

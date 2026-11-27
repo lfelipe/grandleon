@@ -128,17 +128,15 @@ goal asks how many rounds players must hold. A battle can have several goals.
 
 ### Escort a character to safety
 
-In **Edit Objective → Create**, choose **Escort to a Safe Tile**. Choose the
-character who has to make it across the map. In **Safe tiles**, enter one or
-more `x,y` pairs separated by spaces. The map starts at `0,0` in the upper
-left, with x increasing to the right and y down. `6,2 6,3` gives the
-character two possible destinations. Pick walkable tiles beside a bridge,
-gate or bell so players can recognize the crossing in the story and on the
-board.
+In **Edit Objective → Create**, choose **Escort to a Safe Tile** and select
+the character who must get there. Give the goal a name such as “Escape
+through the north gate.” Choose **Paint exit area**, select up to 16 tiles
+on the map, and choose **Use selected tiles**.
 
-The party wins the escort when that character reaches any safe tile. If the
-character falls first, the party loses the battle. Test the route from the
-solo and co-op starts if your campaign offers both.
+The party wins when that character reaches any marked tile. If they fall
+first, the party loses. Give alternate exits their own named goals, then
+use each goal's victory result to route to a different chapter or ending.
+Test the exits from both starts if the campaign offers 1p and 2p.
 
 ### Revise and test a goal
 
@@ -186,6 +184,22 @@ weapon or item from **Gear**. Leave the glint on to give players an occasional
 hint. An ally has to finish a move on the tile to make the discovery. If their
 pack is full, the item stays on that tile for them to pick up or exchange.
 Use **Move to Another Tile** to relocate a find and keep its routes intact.
+
+### Trigger an event when an ally enters an area
+
+In **Map & Battle → Battle Setup → Entry areas**, name an area and paint
+its tiles. Choose an existing conversation, select one or more placements
+to hold back as reinforcements, or do both. The first allied unit to end a
+move in the area triggers the event. Reinforcements try to enter at their
+authored placement. If a unit is already there, they take the nearest
+available tile.
+
+### Offer a battle retry
+
+In **Game Settings**, enable **Offer a retry after a defeat**. Players can
+retry from the formation they started the battle with or continue along the
+authored defeat route. Each attempt starts with the same random state. In
+co-op, both players confirm before a retry begins.
 
 ### Show end statistics
 

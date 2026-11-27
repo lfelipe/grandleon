@@ -1220,6 +1220,46 @@ EncounterLoadResult load_encounter(
         }
         if (!hidden_reader.finished()) return fail(EncounterLoadError::malformed_payload);
     }
+    if (const auto* entry_areas = package.find(SectionType::entry_areas, encounter_id)) {
+        Reader reader(package, *entry_areas);
+        std::uint16_t count = 0;
+        if (!reader.u16(count) || count == 0 || count > 32U) return fail(EncounterLoadError::malformed_payload);
+        for (std::uint16_t index = 0; index < count; ++index) {
+            simulation::EntryArea area;
+            std::uint8_t tiles = 0;
+            std::uint16_t arrivals = 0;
+            if (!reader.u64(area.id) || !reader.u64(area.dialogue_id) || !reader.u8(tiles) ||
+                area.id == 0 || tiles == 0 || tiles > 16U) return fail(EncounterLoadError::malformed_payload);
+            if (area.dialogue_id != 0 && package.find(SectionType::dialogue, area.dialogue_id) == nullptr) {
+                return fail(EncounterLoadError::missing_reference);
+            }
+            for (std::uint8_t tile = 0; tile < tiles; ++tile) {
+                simulation::Position cell;
+                if (!reader.i16(cell.x) || !reader.i16(cell.y)) return fail(EncounterLoadError::malformed_payload);
+                area.tiles.push_back(cell);
+            }
+            if (!reader.u16(arrivals) || arrivals > 32U || (arrivals == 0 && area.dialogue_id == 0)) {
+                return fail(EncounterLoadError::malformed_payload);
+            }
+            for (std::uint16_t arrival = 0; arrival < arrivals; ++arrival) {
+                std::uint64_t id = 0;
+                if (!reader.u64(id) || id == 0) return fail(EncounterLoadError::malformed_payload);
+                if (excluded_placements.count(id) != 0) continue;
+                if (std::none_of(result.definition.units.begin(), result.definition.units.end(),
+                    [id](const simulation::UnitDefinition& unit) { return unit.id == id; })) {
+                    return fail(EncounterLoadError::missing_reference);
+                }
+                area.arrivals.push_back(id);
+            }
+            if (area.dialogue_id != 0) {
+                result.moments.push_back({area.id, MomentTrigger::area_entered, 0, area.dialogue_id});
+            }
+            if (area.dialogue_id != 0 || !area.arrivals.empty()) {
+                result.definition.entry_areas.push_back(std::move(area));
+            }
+        }
+        if (!reader.finished()) return fail(EncounterLoadError::malformed_payload);
+    }
     result.definition.turn_order =
         encoded_order == 3U ? simulation::TurnOrder::initiative
         : encoded_order == 2U ? simulation::TurnOrder::side_blocks

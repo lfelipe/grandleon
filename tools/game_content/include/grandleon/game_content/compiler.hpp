@@ -698,6 +698,13 @@ enum class InventoryMode : std::uint8_t {
     carried = 1,
 };
 
+struct EntryArea final {
+    StableId id{};
+    std::vector<std::pair<std::int16_t, std::int16_t>> tiles;
+    StableId dialogue_id{};
+    std::vector<StableId> arrivals;
+};
+
 struct Encounter final {
     StableId id{};
     std::string name;
@@ -710,6 +717,7 @@ struct Encounter final {
     InventoryMode inventory_mode{InventoryMode::legacy};
     std::vector<core::HiddenItem> hidden_items{};
     core::EnemyLevels enemy_levels{};
+    std::vector<EntryArea> entry_areas;
 };
 
 enum class CampaignNodeKind : std::uint8_t {
@@ -1080,6 +1088,7 @@ struct GameSource final {
     //: reproduce.
     bool invulnerable_for_testing{false};
     bool show_end_statistics{false};
+    bool allow_battle_retry{false};
     // What the better weapon is worth in this game. Both zero is no advantage
     // anywhere, and is what every game written before a triangle could be
     // drawn means. It is resolved onto every weapon type that has an edge,

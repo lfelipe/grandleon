@@ -173,6 +173,13 @@ enum class Message : std::uint8_t {
     choose_enemy,
     pin_threat,
     unpin_threat,
+    scout,
+    unexplored,
+    open_ground,
+    water_ground,
+    high_ground,
+    retry_battle,
+    accept_defeat,
     choose_target,
     target_down,
     ability_spent,
@@ -949,6 +956,27 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "SOLTAR AMENAZA"
                  : selected == Language::portuguese_brazil ? "SOLTAR AMEAÇA"
                  : "UNPIN THREAT";
+        case Message::scout:
+            return selected == Language::spanish ? "EXPLORAR"
+                 : selected == Language::portuguese_brazil ? "EXPLORAR" : "SCOUT";
+        case Message::unexplored:
+            return selected == Language::spanish ? "SIN EXPLORAR"
+                 : selected == Language::portuguese_brazil ? "NÃO EXPLORADO" : "UNEXPLORED";
+        case Message::open_ground:
+            return selected == Language::spanish ? "TIERRA FIRME"
+                 : selected == Language::portuguese_brazil ? "TERRA FIRME" : "OPEN GROUND";
+        case Message::water_ground:
+            return selected == Language::spanish ? "AGUA"
+                 : selected == Language::portuguese_brazil ? "ÁGUA" : "WATER";
+        case Message::high_ground:
+            return selected == Language::spanish ? "ALTURA"
+                 : selected == Language::portuguese_brazil ? "ALTURA" : "HIGH GROUND";
+        case Message::retry_battle:
+            return selected == Language::spanish ? "REINTENTAR BATALLA"
+                 : selected == Language::portuguese_brazil ? "TENTAR DE NOVO" : "RETRY BATTLE";
+        case Message::accept_defeat:
+            return selected == Language::spanish ? "ACEPTAR DERROTA"
+                 : selected == Language::portuguese_brazil ? "ACEITAR DERROTA" : "ACCEPT DEFEAT";
         case Message::choose_target:
             return selected == Language::spanish ? "ELIGE UN OBJETIVO"
                  : selected == Language::portuguese_brazil ? "ESCOLHA UM ALVO"

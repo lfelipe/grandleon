@@ -42,6 +42,7 @@ struct FrontendEvent final {
         snapshot,
         refused,
         battle_ended,
+        battle_retry,
         battle_rewards,
         campaign_ended,
         campaign_begun,
@@ -145,6 +146,9 @@ public:
         const simulation::EncounterSnapshot& snapshot,
         std::uint64_t canonical_hash,
         const std::vector<simulation::ObjectiveDefinition>& objectives
+    ) override;
+    client::IntentKind choose_after_defeat(
+        const simulation::EncounterSnapshot& snapshot, const client::Roster& roster
     ) override;
     void battle_ended(
         const simulation::EncounterSnapshot& snapshot,

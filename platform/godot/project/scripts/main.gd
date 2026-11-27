@@ -173,6 +173,15 @@ var help_panel: PanelContainer
 var unit_name: Label
 var unit_stats: RichTextLabel
 var threat_button: Button
+var scout_button: Button
+var scouting := false
+var retry_panel: CenterContainer
+var retry_header: Label
+var retry_buttons: Array[Button] = []
+var accept_defeat_button: Button
+var retry_pending := false
+var retry_submitted := false
+var retry_votes: Array = [false, false]
 var pinned_threat := 0
 var threat_query_unit := 0
 var threat_query_tiles: Array = []
@@ -419,6 +428,8 @@ func _process(delta: float) -> void:
 		return
 	for event: Dictionary in session.poll():
 		_handle_event(event)
+	_update_scout_button()
+	_update_retry_panel()
 	_refresh_threat()
 	if snapshot.has("upcoming_initiative"):
 		_update_initiative()
@@ -519,6 +530,15 @@ func _input(event: InputEvent) -> void:
 			talk_panel.hide()
 			get_viewport().set_input_as_handled()
 		return
+	if retry_panel != null and retry_panel.visible:
+		if event is InputEventJoypadButton and event.pressed:
+			var seat := int(device_to_seat.get(event.device, -1))
+			if seat >= 0 and controls.matches("confirm", event.button_index):
+				_choose_defeat(true, seat)
+			elif seat >= 0 and controls.matches("cancel", event.button_index):
+				_choose_defeat(false, seat)
+			get_viewport().set_input_as_handled()
+		return
 	if _stage_overview_active():
 		var skip: bool = (event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_SPACE, KEY_ESCAPE])
 		skip = skip or (event is InputEventJoypadButton and event.pressed and (controls.matches("confirm", event.button_index) or controls.matches("cancel", event.button_index)))
@@ -538,6 +558,10 @@ func _input(event: InputEvent) -> void:
 	if threat_button != null and threat_button.is_visible_in_tree() and (
 		event is InputEventMouseButton or event is InputEventScreenTouch
 	) and threat_button.get_global_rect().has_point(event.position):
+		return
+	if scout_button != null and scout_button.is_visible_in_tree() and (
+		event is InputEventMouseButton or event is InputEventScreenTouch
+	) and scout_button.get_global_rect().has_point(event.position):
 		return
 	if OS.has_feature("android"):
 		# Let Controls receive emulated mouse events; only the original screen
@@ -1953,6 +1977,12 @@ func _create_interface() -> void:
 	top_row.add_child(initiative_label)
 	turn_label = _label(_ui("player.status.loading_campaign"), 17, Color("69d9ff"))
 	top_row.add_child(turn_label)
+	scout_button = Button.new()
+	scout_button.focus_mode = Control.FOCUS_NONE
+	_bind_font_size(scout_button, "font_size", 16)
+	scout_button.pressed.connect(_toggle_scout.bind(-1))
+	scout_button.hide()
+	top_row.add_child(scout_button)
 	status_label = _label(_ui("player.hud.starting"), 16, Color("9db6c5"))
 	# Kept as the internal status sink for loading and automation, but routine
 	# play communicates state through the compact turn chip and transient toast.
@@ -2045,6 +2075,7 @@ func _create_interface() -> void:
 	_create_action_popups(layer)
 	_create_dialogue(layer)
 	_create_session_menu(layer)
+	_create_retry_panel(layer)
 	_create_campaign_manager(layer)
 	ground_loot_overlay = GroundLootOverlay.new()
 	ground_loot_overlay.player = self
@@ -2170,6 +2201,76 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	talk_panel = load("res://scripts/map_conversation_panel.gd").new()
 	layer.add_child(talk_panel)
 	talk_panel.answered.connect(_submit_talk_answer)
+
+
+func _create_retry_panel(layer: CanvasLayer) -> void:
+	retry_panel = CenterContainer.new()
+	retry_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	retry_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	retry_panel.hide()
+	layer.add_child(retry_panel)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel(Color("10212e"), 12, Color("b69a60")))
+	retry_panel.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
+	panel.add_child(column)
+	retry_header = _label("", 22, Color("e9f7ff"))
+	column.add_child(retry_header)
+	for seat in 2:
+		var button := Button.new()
+		button.custom_minimum_size.y = 56
+		_bind_font_size(button, "font_size", 18)
+		button.pressed.connect(_choose_defeat.bind(true, seat))
+		column.add_child(button)
+		retry_buttons.append(button)
+	accept_defeat_button = Button.new()
+	accept_defeat_button.custom_minimum_size.y = 56
+	_bind_font_size(accept_defeat_button, "font_size", 18)
+	accept_defeat_button.pressed.connect(_choose_defeat.bind(false, -1))
+	column.add_child(accept_defeat_button)
+
+
+func _choose_defeat(retry: bool, seat: int) -> void:
+	if not retry_pending or retry_submitted:
+		return
+	if LANSession.active():
+		if seat >= 0 and seat != LANSession.local_seat(): return
+		session.vote_retry(retry)
+		return
+	if retry:
+		if seat < 0 or seat >= player_count: return
+		retry_votes[seat] = true
+		if player_count > 1 and not (retry_votes[0] and retry_votes[1]):
+			_update_retry_panel()
+			return
+	retry_submitted = true
+	session.submit_intent("retry_battle" if retry else "accept_defeat", 0, 0, 0, 0, 0, 0, 0, "item", 0)
+
+
+func _update_retry_panel() -> void:
+	if retry_panel == null: return
+	var visible := retry_pending and not _dialogue_visible() and combat_board_snapshots.is_empty()
+	var opening := visible and not retry_panel.visible
+	retry_panel.visible = visible
+	if not visible: return
+	retry_header.text = _ui("player.result.battle_lost")
+	var local_seat: int = LANSession.local_seat() if LANSession.active() else -1
+	for seat in retry_buttons.size():
+		var button := retry_buttons[seat]
+		button.visible = seat < player_count and (local_seat < 0 or local_seat == seat)
+		button.text = _ui("player.retry.waiting" if retry_votes[seat] else ("player.retry.player" if player_count > 1 else "player.retry.open"), {"seat": seat + 1})
+		button.disabled = retry_submitted or retry_votes[seat] or (LANSession.active() and not LANSession.connected)
+		if opening and button.visible and not button.disabled: button.grab_focus()
+	accept_defeat_button.text = _ui("player.retry.continue")
+	accept_defeat_button.disabled = retry_submitted or (LANSession.active() and not LANSession.connected)
+
+
+func _reset_retry_panel() -> void:
+	retry_pending = false
+	retry_submitted = false
+	retry_votes = [false, false]
+	if retry_panel != null: retry_panel.hide()
 
 
 func _create_session_menu(layer: CanvasLayer) -> void:
@@ -2724,6 +2825,8 @@ func _clear_session_presentation() -> void:
 	hidden_item_glints.set_cells([])
 	pending_company.clear()
 	snapshot = {}
+	_reset_retry_panel()
+	scouting = false
 	_reset_threat()
 	_update_initiative()
 	definitions = {"weapons": [], "abilities": [], "items": []}
@@ -3058,6 +3161,7 @@ func _handle_event(event: Dictionary) -> void:
 				dialogue_index = dialogue_lines.size() - event.get("lines", []).size()
 				_show_dialogue_line()
 		"battle_begins":
+			_reset_retry_panel()
 			talk_panel.hide()
 			talk_conversations = event.get("talk_conversations", {})
 			if player_pack != null: player_pack.hide()
@@ -3078,6 +3182,7 @@ func _handle_event(event: Dictionary) -> void:
 					get_tree().quit()
 				return
 			board.visible = true
+			scouting = false
 			_reset_threat()
 			snapshot = event.snapshot
 			battle_terrain = event.get("terrain", []).duplicate()
@@ -3103,6 +3208,7 @@ func _handle_event(event: Dictionary) -> void:
 			for seat in 2:
 				board.set_selected(seat, 0, "move")
 			_seed_cursors()
+			final_outcome = "ongoing"
 			stage_overview_pending = not bool(event.get("recovered", false))
 			_show_no_selection(LANSession.local_seat() if LANSession.active() else 0)
 			_update_status()
@@ -3179,6 +3285,9 @@ func _handle_event(event: Dictionary) -> void:
 				_present_board_events(presentation_events, presentation_action, content_id, snapshot)
 		"snapshot":
 			snapshot = event.snapshot
+			if scouting and not snapshot.get("deploying", false):
+				scouting = false
+				_show_no_selection(hud_seat)
 			threat_query_unit = 0
 			_finalize_pending_combat_presentation(snapshot)
 			_refresh_board_snapshot()
@@ -3202,7 +3311,11 @@ func _handle_event(event: Dictionary) -> void:
 			_show_toast(_ui("player.command.refused", {
 				"reason": String(event.get("message", "unknown")),
 			}))
+		"battle_retry":
+			retry_pending = true
+			retry_votes = event.get("votes", [false, false]).duplicate()
 		"battle_ended":
+			_reset_retry_panel()
 			talk_panel.hide()
 			if player_pack != null: player_pack.hide()
 			for seat in action_popups.size():
@@ -3654,7 +3767,9 @@ func _handle_key(event: InputEventKey) -> void:
 		KEY_DOWN, KEY_S: _move_cursor(seat, Vector2i.DOWN)
 		KEY_ENTER, KEY_SPACE: _accept_at(seat)
 		KEY_ESCAPE:
-			if selected_units[seat] != 0:
+			if scouting:
+				_toggle_scout(seat)
+			elif selected_units[seat] != 0:
 				_cancel(seat)
 			else:
 				_open_session_menu()
@@ -3663,6 +3778,7 @@ func _handle_key(event: InputEventKey) -> void:
 		KEY_E: _cycle_unit(seat, 1)
 		KEY_F: _wait_selected(seat)
 		KEY_T: _toggle_threat(seat)
+		KEY_V: _toggle_scout(seat)
 		KEY_B:
 			if snapshot.get("deploying", false):
 				_submit("begin")
@@ -3705,9 +3821,11 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 	if controls.matches("confirm", event.button_index):
 		_accept_at(seat)
 	elif controls.matches("cancel", event.button_index):
-		_cancel(seat)
+		if scouting: _toggle_scout(seat)
+		else: _cancel(seat)
 	elif controls.matches("next_action", event.button_index):
-		_cycle_mode(seat, 1)
+		if snapshot.get("deploying", false): _toggle_scout(seat)
+		else: _cycle_mode(seat, 1)
 	elif controls.matches("end_turn", event.button_index):
 		_wait_selected(seat)
 	elif controls.matches("previous_unit", event.button_index):
@@ -3758,6 +3876,9 @@ func _move_cursor(seat: int, delta: Vector2i) -> void:
 	cursor.y = wrapi(cursor.y, 0, int(snapshot.height))
 	seats[seat].cursor = cursor
 	board.set_seats(seats)
+	if scouting:
+		_scout_cell(seat)
+		return
 	var hovered: Dictionary = board.unit_at(cursor)
 	if not hovered.is_empty() and board.cell_is_visible(cursor):
 		_show_unit(hovered, seat)
@@ -3776,6 +3897,9 @@ func _accept_at(seat: int) -> void:
 		return
 	hud_seat = seat
 	var cursor: Vector2i = seats[seat].cursor
+	if scouting:
+		_scout_cell(seat)
+		return
 	var occupant: Dictionary = board.unit_at(cursor)
 	var selected := selected_units[seat]
 	if not occupant.is_empty() and String(occupant.side) == "first":
@@ -3862,6 +3986,8 @@ func _submit(
 	kind: String, unit_id := 0, target_id := 0, cell := Vector2i.ZERO,
 	content_id := 0, command_seat := -1, ground_id := 0, carried_category := "item", carried_content_id := 0
 ) -> int:
+	if scouting and kind in ["deploy", "begin"]:
+		return 0
 	var request_id := next_request_id
 	next_request_id += 1
 	var seat := command_seat
@@ -4429,6 +4555,54 @@ func _toggle_threat(seat: int) -> void:
 	_refresh_threat()
 
 
+func _can_scout() -> bool:
+	return (
+		snapshot.get("deploying", false) and board != null and board.visible
+		and not _dialogue_visible() and not _stage_overview_active()
+		and not _management_visible() and not _session_menu_visible()
+		and not (LANSession.active() and (not LANSession.connected or LANSession.game_paused or lan_waiting_for_host))
+	)
+
+
+func _update_scout_button() -> void:
+	if scout_button == null:
+		return
+	scout_button.visible = _can_scout()
+	scout_button.text = _ui("player.scout.back" if scouting else "player.scout.open")
+
+
+func _toggle_scout(seat: int) -> void:
+	if not _can_scout():
+		return
+	if seat < 0:
+		seat = mobile_seat if OS.has_feature("android") else hud_seat
+	scouting = not scouting
+	for index in selected_units.size():
+		selected_units[index] = 0
+		board.set_highlights(index, [])
+	_update_scout_button()
+	if scouting: _scout_cell(seat)
+	else: _show_no_selection(seat)
+
+
+func _scout_cell(seat: int) -> void:
+	hud_seat = seat
+	var cell: Vector2i = seats[seat].cursor
+	var visible: bool = board.cell_is_visible(cell)
+	var unit: Dictionary = board.unit_at(cell) if visible else {}
+	if not unit.is_empty():
+		_show_unit(unit, seat)
+		return
+	unit_panel.show()
+	var index := cell.y * int(snapshot.width) + cell.x
+	var kind := int(battle_terrain[index]) if index >= 0 and index < battle_terrain.size() else -1
+	var kinds: Array = BoardView3D.TERRAIN_NAMES
+	unit_name.text = _ui("map.terrain." + str(kinds[kind])) if visible and kind >= 0 and kind < kinds.size() else _ui("player.scout.covered")
+	unit_stats.text = ""
+	_position_unit_panel({"x": cell.x, "y": cell.y}, seat)
+	_update_context_help(seat)
+
+
 func _reset_threat() -> void:
 	pinned_threat = 0
 	threat_query_unit = 0
@@ -4442,7 +4616,7 @@ func _reset_threat() -> void:
 func _threat_available() -> bool:
 	return (
 		session != null and board != null and board.visible and snapshot.get("outcome", "") == "ongoing"
-		and not _dialogue_visible() and not _stage_overview_active()
+		and not scouting and not _dialogue_visible() and not _stage_overview_active()
 		and combat_board_snapshots.is_empty()
 		and not (LANSession.active() and (not LANSession.connected or LANSession.game_paused or lan_waiting_for_host))
 	)
@@ -4931,6 +5105,7 @@ func _mobile_context_actions() -> Array:
 	if _mobile_unit_busy(selected):
 		return []
 	if snapshot.get("deploying", false):
+		if scouting: return []
 		if LANSession.active() and LANSession.role == "client": return ["cancel"] if selected != 0 else []
 		return ["cancel"] if selected != 0 else ["end_turn"]
 	if str(snapshot.get("active_side", "")) != "first":
@@ -4989,6 +5164,9 @@ func _layout_mobile_controls() -> void:
 		title_label.visible = safe.size.x / density >= 720
 		var top_width := maxf(120, safe.size.x - menu_width - 52)
 		var turn_width := turn_label.get_combined_minimum_size().x + 24
+		if scout_button.visible:
+			turn_width += int(scout_button.get_combined_minimum_size().x) + 12
+			scout_button.custom_minimum_size.y = height
 		initiative_label.custom_minimum_size.x = minf(300 * density, maxf(0, top_width - turn_width - 18))
 		var preview_width := initiative_label.custom_minimum_size.x + 18 if initiative_label.visible else 0.0
 		mobile_top_panel.size = Vector2(
@@ -5048,7 +5226,7 @@ func _position_mobile_context() -> void:
 func _update_mobile_controls() -> void:
 	if mobile_bar == null:
 		return
-	var available := game_language_picker_layer == null and not _management_visible() and not _session_menu_visible() and not mobile_backgrounded and not player_pack.visible
+	var available := game_language_picker_layer == null and not _management_visible() and not _session_menu_visible() and not mobile_backgrounded and not player_pack.visible and not retry_panel.visible
 	var conversation: bool = _dialogue_visible() or (combat_cinematic != null and combat_cinematic.is_active())
 	var actions: Array = _mobile_context_actions() if available else []
 	for action: String in mobile_buttons:
@@ -5126,6 +5304,8 @@ func _mobile_action(action: String) -> void:
 
 
 func _mobile_over_buttons(position: Vector2) -> bool:
+	if scout_button != null and scout_button.is_visible_in_tree() and scout_button.get_global_rect().has_point(position):
+		return true
 	if threat_button != null and threat_button.is_visible_in_tree() and threat_button.get_global_rect().has_point(position):
 		return true
 	for panel: Control in [mobile_bar, mobile_menu_panel]:
@@ -5176,6 +5356,11 @@ func _mobile_tap(position: Vector2) -> void:
 	if cell.x < 0:
 		return
 	var unit: Dictionary = board.unit_at(cell)
+	if scouting:
+		seats[mobile_seat].cursor = cell
+		board.set_seats(seats)
+		_scout_cell(mobile_seat)
+		return
 	var selected: int = selected_units[mobile_seat]
 	var enemy := _visible_enemy(cell)
 	if selected == 0 and not enemy.is_empty():
@@ -5219,6 +5404,8 @@ func _mobile_back() -> void:
 			_open_management_session_menu()
 	elif combat_cinematic != null and combat_cinematic.is_active():
 		combat_cinematic.skip_exchange()
+	elif scouting:
+		_toggle_scout(mobile_seat)
 	elif selected_units[mobile_seat] != 0 or action_popups[mobile_seat].get("open", false):
 		_cancel(mobile_seat)
 	elif pinned_threat != 0:

@@ -34,7 +34,7 @@ namespace pr = package_runtime;
 
 constexpr pf::LoadOptions godot_load_options{
     {0, 1, 0}, pf::TargetProfile::desktop,
-    pf::feature_map_conversations | pf::feature_hidden_items, 40, 10'000
+    pf::feature_map_conversations | pf::feature_hidden_items | pf::feature_entry_areas, 41, 10'000
 };
 namespace sim = simulation;
 
@@ -182,6 +182,7 @@ const char* event_name(FrontendEvent::Kind kind) {
         case FrontendEvent::Kind::snapshot: return "snapshot";
         case FrontendEvent::Kind::refused: return "refused";
         case FrontendEvent::Kind::battle_ended: return "battle_ended";
+        case FrontendEvent::Kind::battle_retry: return "battle_retry";
         case FrontendEvent::Kind::battle_rewards: return "battle_rewards";
         case FrontendEvent::Kind::campaign_ended: return "campaign_ended";
         case FrontendEvent::Kind::campaign_begun: return "campaign_begun";
@@ -249,6 +250,7 @@ const char* presentation_event_name(sim::EventType type) {
         case sim::EventType::inventory_dropped: return "inventory_dropped";
         case sim::EventType::gold_gained: return "gold_gained";
         case sim::EventType::hidden_item_found: return "hidden_item_found";
+        case sim::EventType::area_entered: return "area_entered";
         case sim::EventType::unit_deployed: return "unit_deployed";
         case sim::EventType::deployment_ended: return "deployment_ended";
         case sim::EventType::unit_talked: return "unit_talked";
@@ -272,6 +274,8 @@ const char* intent_name(client::IntentKind kind) {
         case client::IntentKind::drop_carried: return "drop_carried";
         case client::IntentKind::exchange_carried: return "exchange_carried";
         case client::IntentKind::finish_collection: return "finish_collection";
+        case client::IntentKind::retry_battle: return "retry_battle";
+        case client::IntentKind::accept_defeat: return "accept_defeat";
         default: return "";
     }
 }
@@ -507,6 +511,8 @@ void AsyncPresenter::report(
             play_moments(
                 pr::MomentTrigger::character_falls, presented.unit_id
             );
+        } else if (presented.type == sim::EventType::area_entered && presented.content_id != 0 && package_) {
+            client::present_dialogue_sequence(*package_, {presented.content_id}, *this);
         } else if (presented.type == sim::EventType::unit_talked) {
             play_moments(
                 pr::MomentTrigger::character_talked, presented.unit_id
@@ -541,6 +547,20 @@ void AsyncPresenter::show_state(
     event.snapshot = snapshot;
     event.canonical_hash = canonical_hash;
     push(std::move(event));
+}
+
+client::IntentKind AsyncPresenter::choose_after_defeat(
+    const sim::EncounterSnapshot& snapshot, const client::Roster&
+) {
+    FrontendEvent event;
+    event.kind = FrontendEvent::Kind::battle_retry;
+    push(std::move(event));
+    for (;;) {
+        const auto response = wait_for_intent(snapshot).kind;
+        if (response == client::IntentKind::retry_battle ||
+            response == client::IntentKind::accept_defeat ||
+            response == client::IntentKind::quit) return response;
+    }
 }
 
 void AsyncPresenter::battle_ended(
@@ -1848,6 +1868,10 @@ void GrandleonSession::submit_intent(
         intent.kind = client::IntentKind::deploy_to;
     } else if (kind == "begin") {
         intent.kind = client::IntentKind::begin_battle;
+    } else if (kind == "retry_battle") {
+        intent.kind = client::IntentKind::retry_battle;
+    } else if (kind == "accept_defeat") {
+        intent.kind = client::IntentKind::accept_defeat;
     } else if (kind == "state") {
         intent.kind = client::IntentKind::show_state;
     } else if (kind == "quit") {
@@ -2582,6 +2606,7 @@ gd::Dictionary GrandleonSession::event_dictionary(
             }
             break;
         case FrontendEvent::Kind::refused:
+        case FrontendEvent::Kind::battle_retry:
             break;
         case FrontendEvent::Kind::battle_rewards: {
             const auto roster = localized_roster(event.campaign_roster);

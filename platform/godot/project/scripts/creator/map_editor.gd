@@ -221,7 +221,21 @@ var objective_next_button: Button
 var objective_options: VBoxContainer
 var objective_kind_button: Button
 var objective_exits_field: VBoxContainer
-var objective_exits_input: LineEdit
+var objective_exits_button: Button
+var objective_area_actions: HBoxContainer
+var objective_area_painting := false
+var objective_area_cells: Array[int] = []
+var objective_area_previous: Array[int] = []
+var painting_entry_area := false
+var entry_areas_layer: Control
+var entry_areas_button: Button
+var entry_area_select: OptionButton
+var entry_area_name: LineEdit
+var entry_area_dialogue: OptionButton
+var entry_area_waves: ItemList
+var entry_area_paint: Button
+var entry_area_remove: Button
+var entry_area_status: Label
 var objective_side_button: Button
 var objective_target_button: Button
 var objective_rounds_field: VBoxContainer
@@ -393,6 +407,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_rename()
 		elif more_layer != null and more_layer.visible:
 			_close_more()
+		elif entry_areas_layer != null and entry_areas_layer.visible:
+			entry_areas_layer.hide()
+			setup_button.grab_focus()
+		elif objective_area_painting:
+			_finish_objective_area(false)
 		elif deployment_editing:
 			_cancel_deployment_edit()
 		elif patrol_editing:
@@ -906,6 +925,9 @@ func _select_terrain(name: String) -> void:
 
 
 func _select_tool(name: String) -> void:
+	if objective_area_painting:
+		_finish_objective_area(false)
+		return
 	_clear_stamp_preview()
 	if name != "hidden_item": moving_hidden_item = ""
 	if name in ["fill", "rectangle"] and selected_terrain == "paved_castle_door":
@@ -1014,6 +1036,7 @@ func _refresh_grid(focus_index := -1) -> void:
 	var deployment_cells: Array[int] = []
 	var patrol_cells: Array[int] = []
 	var objective_targets_by_cell: Dictionary = {}
+	var exit_names_by_cell: Dictionary = {}
 	var discoveries_by_cell: Dictionary = {}
 	var encounter := _current_encounter()
 	if not encounter.is_empty():
@@ -1028,6 +1051,26 @@ func _refresh_grid(focus_index := -1) -> void:
 		if patrol_editing:
 			patrol_cells.assign(patrol_draft)
 		objective_targets_by_cell = _objective_target_cells(node, width)
+		var goal_definitions := _objective_definitions_by_id()
+		for goal_id: String in node.get("objectiveIds", []):
+			if objective_area_painting and goal_id == objective_edit_original.get("id", ""):
+				continue
+			var goal: Dictionary = goal_definitions.get(goal_id, {})
+			for tile: Dictionary in goal.get("exitTiles", []):
+				var cell_index := int(tile.y) * width + int(tile.x)
+				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
+				exit_names_by_cell[cell_index].append(str(goal.get("name", goal_id)))
+		for area: Dictionary in node.get("entryAreas", []):
+			if painting_entry_area and area.id == entry_area_select.get_selected_metadata():
+				continue
+			for tile: Dictionary in area.tiles:
+				var cell_index := int(tile.y) * width + int(tile.x)
+				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
+				exit_names_by_cell[cell_index].append(str(area.name))
+		if objective_area_painting:
+			for cell_index: int in objective_area_cells:
+				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
+				exit_names_by_cell[cell_index].append(entry_area_name.text if painting_entry_area else _objective_form_name())
 		for placement_value: Variant in node.get("placements", []):
 			if not placement_value is Dictionary:
 				continue
@@ -1121,6 +1164,12 @@ func _refresh_grid(focus_index := -1) -> void:
 				_add_patrol_badge(cell, tile_size, patrol_cells.find(index) + 1)
 			if objective_targets_by_cell.has(index):
 				_add_objective_marker(cell, objective_targets_by_cell[index])
+			if exit_names_by_cell.has(index):
+				var exit_badge := _label("⚑", clampi(tile_size / 3, 12, 25), Color("9ae7b4"))
+				exit_badge.position = Vector2(tile_size * 0.70, tile_size * 0.56)
+				exit_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(exit_badge)
+				cell.tooltip_text += "\n" + ", ".join(exit_names_by_cell[index])
 			if discoveries_by_cell.has(index):
 				var discovery: Dictionary = discoveries_by_cell[index]
 				var marker := _label("✦", clampi(tile_size / 3, 12, 26), Color("ffe085"))
@@ -1591,7 +1640,9 @@ func _paint_cell(index: int) -> void:
 	if width <= 0 or index < 0 or index >= terrain.size():
 		_set_status(_t("map.error.cell_not_editable"), true)
 		return
-	if active_tool == "deployment":
+	if objective_area_painting:
+		_toggle_objective_area_cell(index)
+	elif active_tool == "deployment":
 		_toggle_deployment_cell(index)
 	elif active_tool == "patrol":
 		_toggle_patrol_cell(index)
@@ -3333,7 +3384,8 @@ func _open_objectives() -> void:
 	objective_side = "first"
 	objective_target_index = 0
 	objective_rounds_input.value = 3
-	objective_exits_input.text = ""
+	objective_area_cells.clear()
+	objective_name_input.text = ""
 	objective_layer.visible = true
 	_refresh_objective_targets()
 	_refresh_objective_candidates()
@@ -3377,10 +3429,10 @@ func _edit_current_objective() -> void:
 			break
 	objective_rounds_input.value = int(objective_edit_original.get("rounds", 3))
 	objective_rounds_input.get_line_edit().text = str(int(objective_rounds_input.value))
-	var exits: Array[String] = []
+	objective_area_cells.clear()
+	var width := int(_current_map().get("width", 0))
 	for cell: Dictionary in objective_edit_original.get("exitTiles", []):
-		exits.append("%d,%d" % [int(cell.x), int(cell.y)])
-	objective_exits_input.text = " ".join(exits)
+		objective_area_cells.append(int(cell.y) * width + int(cell.x))
 	var name := str(objective_edit_original.get("name", ""))
 	objective_name_input.text = "" if name == _new_objective_name() else name
 	objective_edit_feedback.hide()
@@ -3398,13 +3450,16 @@ func _select_objective_mode(mode: String) -> void:
 	if objective_mode == "edit" and mode == "assigned":
 		_return_to_assigned_objectives(str(objective_edit_original.id))
 		return
+	if mode == "new" and objective_mode != "new":
+		objective_name_input.text = ""
+		objective_area_cells.clear()
 	if objective_mode == "edit" and mode == "new":
 		objective_kind_index = 0
 		objective_side = "first"
 		_select_default_objective_target()
 		objective_rounds_input.value = 3
 		objective_rounds_input.get_line_edit().text = "3"
-		objective_exits_input.text = ""
+		objective_area_cells.clear()
 	objective_edit_original = {}
 	objective_edit_feedback.hide()
 	objective_mode = mode
@@ -3586,8 +3641,8 @@ func _new_objective_summary() -> String:
 
 
 func _objective_form_name() -> String:
-	if objective_mode == "edit" and not objective_name_input.text.strip_edges().is_empty():
-		return objective_name_input.text
+	if (objective_mode == "edit" or (objective_mode == "new" and OBJECTIVE_KINDS[objective_kind_index].id == "reachTiles")) and not objective_name_input.text.strip_edges().is_empty():
+		return objective_name_input.text.strip_edges()
 	return _new_objective_name()
 
 
@@ -3599,7 +3654,8 @@ func _update_objective_view() -> void:
 	objective_previous_button.visible = browsing
 	objective_next_button.visible = browsing
 	objective_options.visible = not browsing
-	objective_name_field.visible = editing
+	var area_goal: bool = not browsing and OBJECTIVE_KINDS[objective_kind_index].id == "reachTiles"
+	objective_name_field.visible = editing or area_goal
 	objective_edit_button.visible = objective_mode == "assigned" and not objective_candidates.is_empty()
 	objective_close_button.text = _t("map.cancel" if editing else "map.close")
 	if browsing:
@@ -3625,7 +3681,7 @@ func _update_objective_view() -> void:
 
 	var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
 	objective_candidate_label.text = _new_objective_summary()
-	if editing:
+	if editing or area_goal:
 		objective_name_input.placeholder_text = _new_objective_name()
 	objective_kind_button.text = _t("map.objective.kind_label", {
 		"kind": _t(str(OBJECTIVE_KINDS[objective_kind_index].label_key)),
@@ -3635,6 +3691,7 @@ func _update_objective_view() -> void:
 	objective_target_button.visible = targeted
 	objective_rounds_field.visible = kind == "surviveRounds"
 	objective_exits_field.visible = kind == "reachTiles"
+	objective_exits_button.text = _t("map.objective.paint_area", {"count": objective_area_cells.size()})
 	if targeted:
 		objective_target_button.text = (
 			_t("map.objective.target_label", {"target": str(
@@ -3651,20 +3708,54 @@ func _update_objective_view() -> void:
 			objective_primary_button.disabled = objective_primary_button.disabled or str(objective_targets[objective_target_index].side) != objective_side
 
 
+func _begin_objective_area(entry := false) -> void:
+	painting_entry_area = entry
+	objective_area_previous.assign(objective_area_cells)
+	objective_area_painting = true
+	(entry_areas_layer if entry else objective_layer).hide()
+	objective_area_actions.show()
+	_refresh_grid()
+	_focus_cell(objective_area_cells[0] if not objective_area_cells.is_empty() else 0)
+
+
+func _toggle_objective_area_cell(index: int) -> void:
+	var previous := objective_area_cells.find(index)
+	if previous >= 0:
+		objective_area_cells.remove_at(previous)
+	elif objective_area_cells.size() < 16:
+		objective_area_cells.append(index)
+		objective_area_cells.sort()
+	else:
+		_set_status(_t("map.objective.area_limit"), true)
+		return
+	_refresh_grid(index)
+
+
+func _finish_objective_area(keep: bool) -> void:
+	if not objective_area_painting:
+		return
+	if not keep: objective_area_cells.assign(objective_area_previous)
+	objective_area_previous.clear()
+	objective_area_painting = false
+	objective_area_actions.hide()
+	_refresh_grid()
+	if painting_entry_area:
+		painting_entry_area = false
+		entry_areas_layer.show()
+		_update_entry_area_paint_label()
+		entry_area_paint.grab_focus()
+	else:
+		objective_layer.show()
+		_update_objective_view()
+		objective_exits_button.grab_focus()
+
+
 func _objective_exit_tiles() -> Array[Dictionary]:
-	var map := _current_map()
-	var width := int(map.get("width", 0))
-	var height := int(map.get("height", 0))
+	var width := int(_current_map().get("width", 0))
 	var cells: Array[Dictionary] = []
-	for pair: String in objective_exits_input.text.split(" ", false):
-		var parts := pair.split(",")
-		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int(): return []
-		var cell := Vector2i(int(parts[0]), int(parts[1]))
-		if cell.x < 0 or cell.x >= width or cell.y < 0 or cell.y >= height: return []
-		var tile := {"x": cell.x, "y": cell.y}
-		if tile in cells: return []
-		cells.append(tile)
-	return cells if cells.size() <= 16 else []
+	if width > 0:
+		for index in objective_area_cells: cells.append({"x": index % width, "y": index / width})
+	return cells
 
 
 func _unique_objective_id(base: String) -> String:
@@ -3747,7 +3838,7 @@ func _apply_objective_action() -> void:
 
 func _add_escort_goal(encounter: Dictionary, goal_id: String, target_id: String) -> void:
 	var candidate := project.duplicate(true)
-	var goal := {"id": goal_id, "name": _new_objective_name(), "kind": "reachTiles",
+	var goal := {"id": goal_id, "name": _objective_form_name(), "kind": "reachTiles",
 		"side": objective_side, "targetPlacementId": target_id, "exitTiles": _objective_exit_tiles()}
 	var definitions: Array = candidate.get("objectives", [])
 	definitions.append(goal)
@@ -5257,6 +5348,15 @@ func _build_interface() -> void:
 	setup_button.tooltip_text = _t("map.setup.open_tooltip")
 	setup_button.pressed.connect(_open_setup)
 	tools_column.add_child(setup_button)
+	objective_area_actions = HBoxContainer.new()
+	objective_area_actions.hide()
+	tools_column.add_child(objective_area_actions)
+	var keep_area := _button(_t("map.objective.keep_area"), 0, 48)
+	keep_area.pressed.connect(_finish_objective_area.bind(true))
+	objective_area_actions.add_child(keep_area)
+	var cancel_area := _button(_t("map.cancel"), 0, 48)
+	cancel_area.pressed.connect(_finish_objective_area.bind(false))
+	objective_area_actions.add_child(cancel_area)
 	deployment_actions = HBoxContainer.new()
 	deployment_actions.add_theme_constant_override("separation", 6)
 	deployment_actions.visible = false
@@ -5443,6 +5543,7 @@ func _build_interface() -> void:
 	add_child(status_label)
 	_build_placement_overlay()
 	_build_objective_overlay()
+	_build_entry_areas_overlay()
 	_build_forces_overlay()
 	_build_moments_overlay()
 	_build_resize_overlay()
@@ -5725,6 +5826,9 @@ func _build_setup_overlay() -> void:
 	objective_button = _button(_t("map.objective.open"), 500, 66)
 	objective_button.pressed.connect(_setup_objectives)
 	choices.add_child(objective_button)
+	entry_areas_button = _button(_t("map.entry_areas.title"), 500, 66)
+	entry_areas_button.pressed.connect(_open_entry_areas)
+	choices.add_child(entry_areas_button)
 	var ownership_button := _button(_t("map.setup.ownership"), 500, 66)
 	ownership_button.pressed.connect(_choose_setup_tool.bind("ownership"))
 	choices.add_child(ownership_button)
@@ -6810,6 +6914,175 @@ func _build_placement_overlay() -> void:
 	actions.add_child(cancel)
 
 
+func _build_entry_areas_overlay() -> void:
+	entry_areas_layer = Control.new()
+	entry_areas_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	entry_areas_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	entry_areas_layer.z_index = 34
+	entry_areas_layer.hide()
+	add_child(entry_areas_layer)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.005, 0.01, 0.016, 0.86)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	entry_areas_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(430, 130)
+	panel.size = Vector2(1060, 820)
+	panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 18, Color("9ae7b4")))
+	entry_areas_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	panel.add_child(scroll)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 12)
+	scroll.add_child(column)
+	column.add_child(_label(_t("map.entry_areas.title"), 24, Color("9ae7b4")))
+	var help := _label(_t("map.entry_areas.help"), 17, Color("a9bdc9"))
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(help)
+	entry_area_select = OptionButton.new()
+	entry_area_select.custom_minimum_size.y = 52
+	entry_area_select.item_selected.connect(_select_entry_area)
+	column.add_child(entry_area_select)
+	entry_area_name = LineEdit.new()
+	entry_area_name.placeholder_text = _t("map.entry_areas.name")
+	entry_area_name.max_length = 160
+	entry_area_name.custom_minimum_size.y = 52
+	column.add_child(entry_area_name)
+	entry_area_paint = _button("", 0, 52)
+	entry_area_paint.pressed.connect(_begin_objective_area.bind(true))
+	column.add_child(entry_area_paint)
+	entry_area_dialogue = OptionButton.new()
+	entry_area_dialogue.custom_minimum_size.y = 52
+	column.add_child(entry_area_dialogue)
+	column.add_child(_label(_t("map.entry_areas.waves"), 17, Color("a9bdc9")))
+	entry_area_waves = ItemList.new()
+	entry_area_waves.select_mode = ItemList.SELECT_MULTI
+	entry_area_waves.custom_minimum_size.y = 150
+	entry_area_waves.add_theme_constant_override("v_separation", 14)
+	column.add_child(entry_area_waves)
+	entry_area_status = _label("", 17, Color("ffca63"))
+	entry_area_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(entry_area_status)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
+	column.add_child(actions)
+	var save_area := _button(_t("map.entry_areas.save"), 0, 55)
+	save_area.pressed.connect(_apply_entry_area.bind(false))
+	actions.add_child(save_area)
+	entry_area_remove = _button(_t("map.entry_areas.remove"), 0, 55)
+	entry_area_remove.pressed.connect(_apply_entry_area.bind(true))
+	actions.add_child(entry_area_remove)
+	var close := _button(_t("map.close"), 0, 55)
+	close.pressed.connect(func() -> void:
+		entry_areas_layer.hide()
+		setup_button.grab_focus()
+	)
+	actions.add_child(close)
+
+
+func _open_entry_areas(selected := "") -> void:
+	var encounter := _current_encounter()
+	if encounter.is_empty():
+		_set_status(_t("map.error.objectives_need_battle"), true)
+		return
+	setup_layer.hide()
+	entry_area_select.clear()
+	entry_area_select.add_item(_t("map.entry_areas.new"))
+	entry_area_select.set_item_metadata(0, "")
+	var index := 0
+	for area: Dictionary in encounter.node.get("entryAreas", []):
+		entry_area_select.add_item(str(area.name))
+		entry_area_select.set_item_metadata(entry_area_select.item_count - 1, area.id)
+		if area.id == selected: index = entry_area_select.item_count - 1
+	entry_area_select.select(index)
+	_select_entry_area(index)
+	entry_areas_layer.show()
+	entry_area_select.grab_focus()
+
+
+func _select_entry_area(index: int) -> void:
+	var node: Dictionary = _current_encounter().get("node", {})
+	var selected: String = entry_area_select.get_item_metadata(index)
+	var area: Dictionary = {}
+	var other_waves: Array = []
+	for candidate: Dictionary in node.get("entryAreas", []):
+		if candidate.id == selected: area = candidate
+		else: other_waves.append_array(candidate.get("wavePlacementIds", []))
+	entry_area_name.text = str(area.get("name", ""))
+	entry_area_status.text = ""
+	entry_area_remove.disabled = area.is_empty()
+	objective_area_cells.clear()
+	var width := int(_current_map().get("width", 0))
+	for tile: Dictionary in area.get("tiles", []):
+		objective_area_cells.append(int(tile.y) * width + int(tile.x))
+	_update_entry_area_paint_label()
+	entry_area_dialogue.clear()
+	entry_area_dialogue.add_item(_t("map.entry_areas.no_dialogue"))
+	entry_area_dialogue.set_item_metadata(0, "")
+	entry_area_dialogue.select(0)
+	for dialogue: Dictionary in project.get("dialogues", []):
+		entry_area_dialogue.add_item(str(dialogue.get("name", dialogue.id)))
+		var item := entry_area_dialogue.item_count - 1
+		entry_area_dialogue.set_item_metadata(item, dialogue.id)
+		if dialogue.id == area.get("dialogueId"): entry_area_dialogue.select(item)
+	entry_area_waves.clear()
+	for placement: Dictionary in node.get("placements", []):
+		if placement.has("memberId") or placement.has("arrival") or placement.has("talk") or other_waves.has(placement.id):
+			continue
+		var item := entry_area_waves.add_item(_placement_display_name(placement))
+		entry_area_waves.set_item_metadata(item, placement.id)
+		if placement.id in area.get("wavePlacementIds", []): entry_area_waves.select(item, false)
+
+
+func _update_entry_area_paint_label() -> void:
+	entry_area_paint.text = _t("map.entry_areas.paint", {"count": objective_area_cells.size()})
+
+
+func _apply_entry_area(remove: bool) -> void:
+	var encounter := _current_encounter()
+	if encounter.is_empty(): return
+	var selected: String = entry_area_select.get_selected_metadata()
+	var candidate := project.duplicate(true)
+	for campaign: Dictionary in candidate.get("campaigns", []):
+		if campaign.id != encounter.campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != encounter.node.id: continue
+			var areas: Array = node.get("entryAreas", [])
+			var index := -1
+			for at in areas.size():
+				if areas[at].id == selected: index = at
+			if remove and index >= 0:
+				areas.remove_at(index)
+				selected = ""
+			elif not remove:
+				var waves: Array[String] = []
+				for at: int in entry_area_waves.get_selected_items():
+					waves.append(entry_area_waves.get_item_metadata(at))
+				var dialogue: String = entry_area_dialogue.get_selected_metadata()
+				var title := entry_area_name.text.strip_edges()
+				if title.is_empty() or objective_area_cells.is_empty() or (waves.is_empty() and dialogue.is_empty()):
+					entry_area_status.text = _t("map.entry_areas.required")
+					return
+				if index < 0: selected = _unique_battle_moment_id("entry_area", areas)
+				var area := {"id": selected, "name": title, "tiles": _objective_exit_tiles()}
+				if not dialogue.is_empty(): area.dialogueId = dialogue
+				if not waves.is_empty(): area.wavePlacementIds = waves
+				if index < 0: areas.append(area)
+				else: areas[index] = area
+			if areas.is_empty(): node.erase("entryAreas")
+			else: node["entryAreas"] = areas
+			break
+		break
+	if _accept_moment_candidate(candidate, _t("map.entry_areas.saved")):
+		_open_entry_areas(selected)
+	else:
+		entry_area_status.text = _t("map.entry_areas.invalid")
+
+
 func _build_objective_overlay() -> void:
 	objective_layer = Control.new()
 	objective_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -6902,11 +7175,9 @@ func _build_objective_overlay() -> void:
 	objective_exits_field = VBoxContainer.new()
 	objective_options.add_child(objective_exits_field)
 	objective_exits_field.add_child(_label(_t("map.objective.exit_tiles"), 17, Color("a9bdc9")))
-	objective_exits_input = LineEdit.new()
-	objective_exits_input.custom_minimum_size.y = 56
-	objective_exits_input.placeholder_text = "6,1 6,5"
-	objective_exits_input.text_changed.connect(func(_value: String) -> void: _update_objective_view())
-	objective_exits_field.add_child(objective_exits_input)
+	objective_exits_button = _button("", 0, 56)
+	objective_exits_button.pressed.connect(_begin_objective_area)
+	objective_exits_field.add_child(objective_exits_button)
 	objective_name_field = VBoxContainer.new()
 	objective_options.add_child(objective_name_field)
 	objective_name_field.add_child(_label(_t("map.objective.name"), 17, Color("a9bdc9")))
@@ -7607,7 +7878,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if mobile_pan_mode or active_tool != "brush" or grid == null or not grid.is_visible_in_tree(): return
 	if event is InputEventScreenTouch and event.pressed and touch_brush_pointer < 0:
-		for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
+		for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
 			if layer != null and layer.visible: return
 		if _touch_cell_at(event.position) < 0: return
 	elif touch_brush_pointer < 0: return
@@ -7724,7 +7995,7 @@ func _update_mobile_pan_filters() -> void:
 
 func _mobile_pan_input(event: InputEvent) -> bool:
 	if not mobile_pan_mode or mobile_board_scroll == null or not mobile_board_scroll.is_visible_in_tree(): return false
-	for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
+	for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
 		if layer != null and layer.visible:
 			mobile_pan_pointer = -1
 			return false

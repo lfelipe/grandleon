@@ -41,6 +41,7 @@ var character_loss_help: Label
 var testing_toggle: CheckButton
 var battle_closeups_toggle: CheckButton
 var end_statistics_toggle: CheckButton
+var battle_retry_toggle: CheckButton
 var revision_label: Label
 var battle_list: VBoxContainer
 var status_label: Label
@@ -100,6 +101,7 @@ func _refresh_form() -> void:
 	testing_toggle.button_pressed = bool(project.get("invulnerableForTesting", false))
 	battle_closeups_toggle.button_pressed = bool(project.get("battleCloseups", true))
 	end_statistics_toggle.button_pressed = bool(project.get("showEndStatistics", false))
+	battle_retry_toggle.button_pressed = bool(project.get("allowBattleRetry", false))
 	revision_label.text = str(project.get("contentRevision", "0.1.0"))
 	_refresh_battles()
 	refreshing = false
@@ -195,6 +197,17 @@ func _toggle_end_statistics(enabled: bool) -> void:
 		candidate,
 		_t("settings.status.end_statistics", {"state": _state_label(enabled)})
 	)
+
+
+func _toggle_battle_retry(enabled: bool) -> void:
+	if refreshing:
+		return
+	var candidate := project.duplicate(true)
+	if enabled:
+		candidate["allowBattleRetry"] = true
+	else:
+		candidate.erase("allowBattleRetry")
+	_accept_candidate(candidate, _t("settings.status.battle_retry", {"state": _state_label(enabled)}))
 
 
 func _bump_revision(part: String) -> void:
@@ -525,6 +538,12 @@ func _build_interface() -> void:
 	end_statistics_toggle.add_theme_font_size_override("font_size", 17)
 	end_statistics_toggle.toggled.connect(_toggle_end_statistics)
 	statistics_column.add_child(end_statistics_toggle)
+	battle_retry_toggle = CheckButton.new()
+	battle_retry_toggle.text = _t("settings.battle_retry")
+	battle_retry_toggle.custom_minimum_size = Vector2(535, 58)
+	battle_retry_toggle.add_theme_font_size_override("font_size", 17)
+	battle_retry_toggle.toggled.connect(_toggle_battle_retry)
+	statistics_column.add_child(battle_retry_toggle)
 	var statistics_help := _help_label()
 	statistics_help.text = _t("settings.end_statistics_help")
 	statistics_column.add_child(statistics_help)

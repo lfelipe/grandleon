@@ -1347,6 +1347,14 @@ SourceParseResult parse_source_project_json(std::string_view json) {
     // What the better weapon is worth. Both halves are required together by
     // the schema, so a stated advantage always has both and an omitted one has
     // neither, which is the zero every game meant before this existed.
+    if (const Json* retry = mapper.member(*root, "allowBattleRetry", "$", false)) {
+        if (const auto* flag = std::get_if<bool>(&retry->value)) {
+            mapper.result.source.allow_battle_retry = *flag;
+        } else {
+            mapper.error(SourceDiagnosticCode::invalid_value, "$.allowBattleRetry", "expected a boolean");
+        }
+    }
+
     const Json* advantage = mapper.member(*root, "weaponAdvantage", "$", false);
     if (advantage != nullptr) {
         const Object* fields = mapper.object(*advantage, "$.weaponAdvantage");
@@ -2900,6 +2908,48 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     }
                 }
                 encounter.placements.push_back(output_placement);
+                        }
+                    }
+                    if (const auto* areas = mapper.array(*node, "entryAreas", node_path, false)) {
+                        for (std::size_t index = 0; index < areas->size(); ++index) {
+                            const auto path = node_path + ".entryAreas[" + std::to_string(index) + "]";
+                            const auto* value = mapper.object((*areas)[index], path);
+                            if (value == nullptr) continue;
+                            EntryArea area;
+                            const auto id = mapper.string(*value, "id", path);
+                            if (id && valid_source_key(*id)) {
+                                area.id = core::stable_content_id_v1(*id);
+                            } else if (id) {
+                                mapper.error(SourceDiagnosticCode::invalid_value, path + ".id", "expected a stable source key");
+                            }
+                            const auto name = mapper.string(*value, "name", path);
+                            if (name && (name->empty() || name->size() > 160U)) {
+                                mapper.error(SourceDiagnosticCode::invalid_value, path + ".name", "give the area a name up to 160 bytes");
+                            }
+                            const auto* tiles = mapper.array(*value, "tiles", path);
+                            if (tiles != nullptr) {
+                                for (std::size_t tile_index = 0; tile_index < tiles->size(); ++tile_index) {
+                                    const auto tile_path = path + ".tiles[" + std::to_string(tile_index) + "]";
+                                    const auto* tile = mapper.object((*tiles)[tile_index], tile_path);
+                                    if (tile == nullptr) continue;
+                                    area.tiles.emplace_back(
+                                        mapper.integer(*tile, "x", tile_path, 0, maximum_map_side - 1).value_or(-1),
+                                        mapper.integer(*tile, "y", tile_path, 0, maximum_map_side - 1).value_or(-1)
+                                    );
+                                }
+                            }
+                            area.dialogue_id = mapper.reference(*value, "dialogueId", path, false);
+                            if (const auto* waves = mapper.array(*value, "wavePlacementIds", path, false)) {
+                                for (const auto& wave : *waves) {
+                                    if (const auto* id = std::get_if<std::string>(&wave.value)) {
+                                        area.arrivals.push_back(core::stable_content_id_v1(encounter_key + "/" + *id));
+                                    } else {
+                                        mapper.error(SourceDiagnosticCode::invalid_value, path + ".wavePlacementIds",
+                                                     "choose a placement by id");
+                                    }
+                                }
+                            }
+                            encounter.entry_areas.push_back(std::move(area));
                         }
                     }
                     // What is said while this battle is on. Absent is the

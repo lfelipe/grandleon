@@ -833,9 +833,29 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     }
 
     if (state.mode == GRANDLEON_UI_DEPLOYMENT) {
+        if (state.scouting) {
+            int y;
+            panel_position(146, 62, &x, &y);
+            draw_panel(ordering_table, next_packet, packet_end, x, y, 146, 62);
+            draw_text(ordering_table, next_packet, packet_end, x + 8, y + 7, state.headline, 247, 239, 209);
+            if (state.actor_maximum > 0) {
+                draw_text(ordering_table, next_packet, packet_end, x + 8, y + 23, "HP", 181, 193, 205);
+                draw_number(ordering_table, next_packet, packet_end, x + 32, y + 23, state.actor_health, 247, 239, 209);
+                draw_text(ordering_table, next_packet, packet_end, x + 51, y + 23, "/", 181, 193, 205);
+                draw_number(ordering_table, next_packet, packet_end, x + 63, y + 23, state.actor_maximum, 247, 239, 209);
+            }
+            draw_text(ordering_table, next_packet, packet_end, x + 8, y + 42, "R1", 94, 206, 227);
+            draw_text(ordering_table, next_packet, packet_end, x + 28, y + 42,
+                      grandleon_game_text(GRANDLEON_TEXT_BACK), 247, 239, 209);
+            activate_ui_tpage(ordering_table, next_packet, packet_end);
+            return;
+        }
         draw_panel(ordering_table, next_packet, packet_end, 64, 8, 192, 42);
         draw_text(ordering_table, next_packet, packet_end, 76, 14,
                   grandleon_game_text(GRANDLEON_TEXT_DEPLOYMENT), 255, 205, 68);
+        draw_text(ordering_table, next_packet, packet_end, 173, 14, "R1", 94, 206, 227);
+        draw_text(ordering_table, next_packet, packet_end, 191, 14,
+                  grandleon_game_text(GRANDLEON_TEXT_SCOUT), 247, 239, 209);
         draw_text(ordering_table, next_packet, packet_end, 76, 29,
                   "X", 94, 206, 227);
         draw_text(ordering_table, next_packet, packet_end, 90, 29,
@@ -857,10 +877,24 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
+    if (state.mode == GRANDLEON_UI_RETRY) {
+        draw_panel(ordering_table, next_packet, packet_end, 55, 77, 210, 85);
+        draw_text(ordering_table, next_packet, packet_end, 68, 86,
+                  state.headline, 255, 205, 68);
+        draw_button(ordering_table, next_packet, packet_end, 68, 107, 'X', GRANDLEON_TEXT_RETRY);
+        draw_button(ordering_table, next_packet, packet_end, 68, 133, 'O', GRANDLEON_TEXT_ACCEPT_DEFEAT);
+        if (state.local_player == 2) {
+            const char votes[] = {state.retry_votes & 1U ? '1' : '-',
+                                  state.retry_votes & 2U ? '2' : '-', 0};
+            draw_text(ordering_table, next_packet, packet_end, 242, 109, votes, 94, 206, 227);
+        }
+        activate_ui_tpage(ordering_table, next_packet, packet_end);
+        return;
+    }
     if (state.mode == GRANDLEON_UI_COMPLETE) {
         draw_panel(ordering_table, next_packet, packet_end, 84, 8, 152, 25);
         draw_text(ordering_table, next_packet, packet_end, 102, 16,
-                  grandleon_game_text(GRANDLEON_TEXT_ENCOUNTER_CLEAR), 255, 205, 68);
+                  state.headline, 255, 205, 68);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }

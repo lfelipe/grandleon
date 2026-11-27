@@ -56,14 +56,13 @@ struct PlacementIdentity final {
     std::uint64_t source_key_id{};
 };
 
-// What has to happen on the board for a moment's scene to play. The three a
-// battle reports events for: the board being drawn, a character talked off it,
-// and a character defeated. Leaving and dying are different facts and are
-// reported by different events, so they are different triggers here.
+// When to play a scene on the board. Entry-area scenes use the trigger's
+// own record so the simulation and exporters can share the same area event.
 enum class MomentTrigger : std::uint8_t {
     stage_opens = 1,
     character_talked = 2,
     character_falls = 3,
+    area_entered = 4,
 };
 
 // A scene played while a battle is on, and its occasion.

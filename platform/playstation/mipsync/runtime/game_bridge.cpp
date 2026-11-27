@@ -161,6 +161,10 @@ unsigned s_effects_volume{75U};
 unsigned s_language_index{};
 unsigned s_ai_delay{};
 bool s_ai_active{};
+bool s_scouting{};
+std::optional<sim::Encounter> s_battle_opening;
+std::uint8_t s_retry_votes{};
+bool s_retry_prompt{};
 bool s_close_combat_enabled{true};
 bool s_reduced_motion{};
 view::ConsoleDisplayOptions s_display_options{};
@@ -941,6 +945,10 @@ void queue_battle_moments(
 
 void queue_event_moments(const std::vector<sim::Event>& events) {
     for (const sim::Event& event : events) {
+        if (event.type == sim::EventType::area_entered && event.content_id != 0U) {
+            s_battle_moment.dialogue_ids.push_back(event.content_id);
+            continue;
+        }
         unsigned trigger = 0U;
         if (event.type == sim::EventType::unit_talked) trigger = 2U;
         else if (event.type == sim::EventType::unit_defeated) trigger = 3U;
@@ -1707,6 +1715,7 @@ bool advance_board_motion() {
         s_motion.active = false;
         (void)update_visual_visibility(s_snapshot);
         sync_scene(s_snapshot);
+        (void)activate_pending_battle_moment();
     } else {
         pose_board_motion();
     }
@@ -2492,6 +2501,13 @@ bool start_encounter() {
     s_result_close_combat = false;
     s_mode = snapshot.deploying ? InputMode::deployment : InputMode::browse;
     s_selected = 0;
+    s_scouting = false;
+    s_battle_opening.reset();
+    s_retry_prompt = false;
+    s_retry_votes = 0U;
+    if (grandleon_generated_allow_battle_retry() && !snapshot.deploying) {
+        s_battle_opening = s_created->encounter;
+    }
     s_threat = {};
     s_threat_edges.clear();
     for (unsigned index = 0; index < maximum_board_cells; ++index) {
@@ -3042,14 +3058,37 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         output->headline = s_ui_headline.data();
         output->body = s_battle_body.data() + s_battle_moment.page_offset;
         output->has_more_text = *grandleon_text_page_end(output->body, 34, 3) != 0;
+    } else if (s_retry_prompt) {
+        output->mode = GRANDLEON_UI_RETRY;
+        output->headline = ui(console::Message::defeat);
+        output->retry_votes = s_retry_votes;
+        output->local_player = s_local_players;
+        return;
     } else if (s_mode == InputMode::pause) output->mode = GRANDLEON_UI_PAUSE;
     else if (s_mode == InputMode::help) output->mode = GRANDLEON_UI_BATTLE_HELP;
     else if (s_mode == InputMode::settings) {
         output->mode = GRANDLEON_UI_BATTLE_SETTINGS;
     } else if (snapshot.deploying) {
         output->mode = GRANDLEON_UI_DEPLOYMENT;
+        if (s_scouting) {
+            output->scouting = 1;
+            const auto index = static_cast<std::size_t>(s_cursor.y) * snapshot.width + s_cursor.x;
+            const auto terrain = snapshot.terrain.empty() ? sim::Terrain::open : snapshot.terrain[index];
+            const bool visible = cell_visible(s_cursor, snapshot.width);
+            const auto* unit = visible ? unit_at(snapshot, s_cursor) : nullptr;
+            output->headline = ui(!visible ? console::Message::unexplored
+                : terrain == sim::Terrain::water ? console::Message::water_ground
+                : terrain == sim::Terrain::heights ? console::Message::high_ground : console::Message::open_ground);
+            if (unit) {
+                output->actor_health = unit->health;
+                output->actor_maximum = unit->maximum_health;
+            }
+            return;
+        }
     } else if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) {
         output->mode = GRANDLEON_UI_COMPLETE;
+        output->headline = ui(snapshot.outcome == sim::Outcome::first_side_won
+            ? console::Message::encounter_clear : console::Message::defeat);
     } else if (s_result_frames || s_camera_return_frames) output->mode = GRANDLEON_UI_RESULT;
     else if (s_ai_active) output->mode = GRANDLEON_UI_OPPONENT;
     // The rules commit the destination before its presentation finishes, so
@@ -3418,6 +3457,12 @@ extern "C" const char* grandleon_game_text(uint8_t text_id) {
             return ui(console::Message::save_action);
         case GRANDLEON_TEXT_MOVE_CURSOR:
             return ui(console::Message::move_cursor);
+        case GRANDLEON_TEXT_RETRY:
+            return ui(console::Message::retry_battle);
+        case GRANDLEON_TEXT_ACCEPT_DEFEAT:
+            return ui(console::Message::accept_defeat);
+        case GRANDLEON_TEXT_SCOUT:
+            return ui(console::Message::scout);
         case GRANDLEON_TEXT_PIN_THREAT:
             return ui(console::Message::pin_threat);
         case GRANDLEON_TEXT_UNPIN_THREAT:
@@ -3518,6 +3563,42 @@ extern "C" void grandleon_game_log_static_packets(
 extern "C" void grandleon_game_log_world_packets(uint32_t hits, uint32_t misses, uint32_t bytes) {
     psx::Line().text("MIPSYNC_WORLD_PACKETS hits=").decimal(hits)
         .text(" misses=").decimal(misses).text(" bytes=").decimal(bytes).flush();
+}
+
+static void restart_battle() {
+    s_created->encounter = *s_battle_opening;
+    s_snapshot = s_created->encounter.snapshot();
+    s_battle_events.clear();
+    s_discovery = {};
+    s_motion = {};
+    s_selected = 0;
+    s_retry_prompt = false;
+    s_retry_votes = 0;
+    s_threat = {};
+    s_movement_tiles_unit = 0;
+    s_mode = InputMode::browse;
+    s_ai_active = s_snapshot.active_side == sim::Side::second;
+    s_board_camera_focus = {};
+    s_scenery_view.valid = false;
+    std::fill_n(s_visibility_revealed, maximum_board_cells, false);
+    std::fill_n(g_grandleon_scroll_roof_revealed, g_grandleon_scroll_roof_group_count, 0U);
+    (void)update_visual_visibility(s_snapshot);
+    bool seated[2]{};
+    for (const auto& unit : s_snapshot.units) {
+        if (!sim::on_board(unit) || unit.side != sim::Side::first) continue;
+        const auto seat = unit.local_player > 1U ? 1U : 0U;
+        if (seated[seat]) continue;
+        s_player_cursors[seat] = unit.position;
+        seated[seat] = true;
+    }
+    if (!seated[0]) s_player_cursors[0] = s_player_cursors[1];
+    if (!seated[1]) s_player_cursors[1] = s_player_cursors[0];
+    s_focus_player = seated[0] ? 0U : 1U;
+    s_cursor = s_player_cursors[s_focus_player];
+    sync_scene(s_snapshot);
+    queue_battle_moments(1U, 0U, true);
+    (void)activate_pending_battle_moment();
+    psx::Line().text("MIPSYNC_BATTLE_RETRY").flush();
 }
 
 int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
@@ -3864,6 +3945,12 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         s_focus_player = input_player;
         s_cursor = s_player_cursors[input_player];
         move_cursor(pressed, s_snapshot);
+        if ((pressed & pad_r1) || (s_scouting && (pressed & pad_circle))) {
+            s_scouting = !s_scouting;
+            s_selected = 0U;
+            pressed = 0U;
+        }
+        if (s_scouting) pressed = 0U;
         bool mutated = false;
         if (pressed & pad_circle) s_selected = 0U;
         if (pressed & pad_start) {
@@ -3872,6 +3959,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
             if (apply_command(command, "begin_battle", nullptr, nullptr)) {
                 s_selected = 0U;
                 s_mode = InputMode::browse;
+                if (grandleon_generated_allow_battle_retry()) s_battle_opening = s_created->encounter;
                 queue_battle_moments(1U, 0U, true);
                 (void)activate_pending_battle_moment();
                 psx::Line().text("MIPSYNC_DEPLOYMENT_END").flush();
@@ -3945,7 +4033,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         if (player_one & (pad_circle | pad_start)) s_mode = InputMode::pause;
         return 0;
     }
-    if ((player_one & pad_start) && s_mode == InputMode::browse &&
+    if ((player_one & pad_start) && s_snapshot.outcome == sim::Outcome::ongoing && s_mode == InputMode::browse &&
         !s_result_frames && !s_camera_return_frames && !s_ai_active) {
         s_pause_menu_index = 0U;
         s_mode = InputMode::pause;
@@ -3955,6 +4043,25 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     if (s_snapshot.outcome != sim::Outcome::ongoing && !s_snapshot.collecting_loot &&
         !s_campaign_completion_handled && !s_result_frames &&
         !s_camera_return_frames && s_battle_moment.dialogue_ids.empty()) {
+        const std::uint16_t second = s_local_players == 2U ? player_two : 0U;
+        if (s_snapshot.outcome != sim::Outcome::first_side_won && s_battle_opening) {
+            if (!s_retry_prompt) {
+                s_retry_prompt = true;
+                return 0;
+            }
+            if ((player_one | second) & pad_circle) {
+                s_retry_prompt = false;
+            } else {
+                if (player_one & pad_cross) s_retry_votes |= 1U;
+                if (second & pad_cross) s_retry_votes |= 2U;
+                if (s_retry_votes == (1U << s_local_players) - 1U) {
+                    restart_battle();
+                    return 1;
+                }
+                return 0;
+            }
+        }
+        s_battle_opening.reset();
         s_campaign_completion_handled = true;
         s_campaign_victory = s_snapshot.outcome == sim::Outcome::first_side_won;
         if (complete_battle(s_campaign_victory)) {

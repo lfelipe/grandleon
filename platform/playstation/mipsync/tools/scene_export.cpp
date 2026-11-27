@@ -241,6 +241,7 @@ void write_campaign(
     output << "{\"id\":";
     write_id(output, campaign_id);
     output << ",\"show_end_statistics\":" << pr::show_end_statistics(package);
+    output << ",\"allow_battle_retry\":" << pr::allow_battle_retry(package);
     output << ",\"inventory_mode\":" << static_cast<unsigned>(campaign.inventory_mode);
     output << ",\"uses_starting_stats\":" << (package.find(pf::SectionType::starting_stat_ranges) != nullptr ||
         package.find(pf::SectionType::character_starts, campaign_id) != nullptr);
@@ -628,7 +629,7 @@ int main(int argc, char** argv) {
     pf::LoadOptions options;
     options.engine_version = {0, 1, 0};
     options.target = pf::TargetProfile::desktop;
-    options.supported_features = pf::feature_hidden_items | pf::feature_map_conversations;
+    options.supported_features = pf::feature_hidden_items | pf::feature_map_conversations | pf::feature_entry_areas;
     options.maximum_units_per_encounter = 48;
     options.maximum_records_per_section = 20'000;
     const pf::LoadResult package = pf::load_mock_package(bytes, options);
@@ -816,6 +817,24 @@ int main(int argc, char** argv) {
         output << ",\"x\":" << discovery.x << ",\"y\":" << discovery.y
                << ",\"weapon\":" << (discovery.weapon ? "true" : "false")
                << ",\"glint\":" << (discovery.glint ? "true" : "false") << '}';
+    }
+    output << ']';
+    output << ",\n    \"entry_areas\": [";
+    for (std::size_t index = 0; index < loaded.definition.entry_areas.size(); ++index) {
+        if (index != 0U) output << ',';
+        const auto& area = loaded.definition.entry_areas[index];
+        output << "{\"id\":";
+        write_id(output, area.id);
+        output << ",\"dialogue_id\":";
+        write_id(output, area.dialogue_id);
+        output << ",\"tiles\":";
+        write_positions(output, area.tiles);
+        output << ",\"arrivals\":[";
+        for (std::size_t unit = 0; unit < area.arrivals.size(); ++unit) {
+            if (unit != 0) output << ',';
+            write_id(output, area.arrivals[unit]);
+        }
+        output << "]}";
     }
     output << ']';
     output << ",\n    \"talk_replies\": [";

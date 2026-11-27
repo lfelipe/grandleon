@@ -185,6 +185,11 @@ struct BoardResources final {
     std::size_t cursor_vertex_count{kCursorVerticesPerPlayer};
     std::size_t cursor_vertex_capacity{};
     client::EnemyThreatPreview threat;
+    bool scouting{};
+    std::optional<gp::GameplaySlice> battle_opening;
+    std::uint8_t retry_votes{};
+    bool retry_prompt{};
+    bool defeat_accepted{};
     std::size_t threat_snapshot_commands{};
     sim::UnitId rowan_id{};
     sim::UnitId tomas_id{};
@@ -2480,7 +2485,7 @@ void build_cursor_vertices() {
     const sim::UnitId selected = board.game.selected(active);
     const std::vector<sim::Position> reach = !snapshot.deploying && selected != 0U
         ? sim::reachable_tiles(snapshot, selected) : std::vector<sim::Position>{};
-    const auto& highlights = snapshot.deploying ? snapshot.deployment_tiles : reach;
+    const auto& highlights = snapshot.deploying && !board.scouting ? snapshot.deployment_tiles : reach;
     const bool show_threat = can_preview_threat();
     if (show_threat) {
         const auto commands = board.game.accepted_commands();
@@ -2740,6 +2745,10 @@ void update_battle_moment() {
 void queue_event_moments(const std::vector<sim::Event>& events) {
     for (const sim::Event& event : events) {
         pr::MomentTrigger trigger{};
+        if (event.type == sim::EventType::area_entered && event.content_id != 0U) {
+            battle_moment.dialogue_ids.push_back(event.content_id);
+            continue;
+        }
         if (event.type == sim::EventType::unit_defeated) {
             trigger = pr::MomentTrigger::character_falls;
         } else if (event.type == sim::EventType::unit_talked) {
@@ -2763,6 +2772,11 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
     );
     board.game = {};
     board.threat = {};
+    board.scouting = false;
+    board.battle_opening.reset();
+    board.retry_votes = 0;
+    board.retry_prompt = false;
+    board.defeat_accepted = false;
     board.threat_snapshot_commands = 0U;
     for (std::size_t index = 0; index < content.placements.size(); ++index) {
         if (index >= content.definition.units.size()) break;
@@ -2851,6 +2865,7 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
     build_unit_vertices();
     build_cursor_vertices();
     if (!board.game.snapshot().deploying) {
+        if (pr::allow_battle_retry(board.runtime.package())) board.battle_opening = board.game;
         queue_battle_moments(pr::MomentTrigger::stage_opens, 0U, true);
         (void)load_battle_moment_dialogue();
     }
@@ -4783,6 +4798,22 @@ bool physical_input_for(
 ) {
     if (board.game.snapshot().deploying) {
         if (player >= board.game.local_players()) return false;
+        if (pressed.r || (board.scouting && pressed.b)) {
+            board.scouting = !board.scouting;
+            for (std::uint8_t seat = 0; seat < board.game.local_players(); ++seat) {
+                (void)board.game.input(gp::GameplaySlice::Action::cancel, seat);
+            }
+            replay.user_took_over = true;
+            build_cursor_vertices();
+            return true;
+        }
+        if (board.scouting) {
+            if (pressed.d_left) return issue(gp::GameplaySlice::Action::left, player);
+            if (pressed.d_right) return issue(gp::GameplaySlice::Action::right, player);
+            if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
+            if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
+            return false;
+        }
         if (!pressed.d_left && !pressed.d_right && !pressed.d_up &&
             !pressed.d_down && !pressed.a && !pressed.b && !pressed.start) {
             return false;
@@ -4798,6 +4829,7 @@ bool physical_input_for(
                  ++seat) {
                 (void)board.game.input(gp::GameplaySlice::Action::cancel, seat);
             }
+            if (pr::allow_battle_retry(board.runtime.package())) board.battle_opening = board.game;
             build_cursor_vertices();
             queue_battle_moments(pr::MomentTrigger::stage_opens, 0U, true);
             (void)load_battle_moment_dialogue();
@@ -4963,6 +4995,34 @@ bool physical_input_for(
         if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
         if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
         return false;
+    }
+    if (board.retry_prompt) {
+        if (pressed.b) {
+            board.defeat_accepted = true;
+            board.retry_prompt = false;
+        } else if (pressed.a) {
+            board.retry_votes |= static_cast<std::uint8_t>(1U << player);
+            if (board.retry_votes == (1U << board.game.local_players()) - 1U) {
+                board.game = *board.battle_opening;
+                board.threat = {};
+                board.threat_snapshot_commands = 0U;
+                board.discovery = {};
+                board.visibility_revealed.fill(false);
+                board.battle_events.clear();
+                motion = {};
+                planned_motion = {};
+                conversation_menu = {};
+                board.headings.fill(view::BoardHeading::east);
+                board.retry_prompt = false;
+                board.retry_votes = 0U;
+                camera_configured = false;
+                board_camera_focus.reset();
+                queue_battle_moments(pr::MomentTrigger::stage_opens, 0U, true);
+                (void)load_battle_moment_dialogue();
+                debugf("CHECKPOINT PYRITE_BATTLE_RETRY\n");
+            }
+        }
+        return pressed.a || pressed.b;
     }
     if (motion.active) return false;
     if (pressed.start) {
@@ -5175,6 +5235,10 @@ void update_manual_battle() {
     const sim::EncounterSnapshot& snapshot = board.game.snapshot();
     if (snapshot.outcome != sim::Outcome::ongoing) {
         if (snapshot.collecting_loot) return;
+        if (snapshot.outcome != sim::Outcome::first_side_won && board.battle_opening && !board.defeat_accepted) {
+            board.retry_prompt = true;
+            return;
+        }
         (void)finish_battle_and_advance();
         return;
     }
@@ -5861,6 +5925,16 @@ void draw_discovery_notice(int x) {
 }
 
 void draw_battle_ui() {
+    if (board.retry_prompt) {
+        ui_panel(61, 75, 198, 89, 20);
+        display_printf(73, 85, "%s", ui(console::Message::defeat));
+        ui_button_hint(73, 108, "A", ui(console::Message::retry_battle));
+        ui_button_hint(73, 132, "B", ui(console::Message::accept_defeat));
+        if (board.game.local_players() == 2U)
+            display_printf(207, 110, "%c%c", board.retry_votes & 1U ? '1' : '-',
+                board.retry_votes & 2U ? '2' : '-');
+        return;
+    }
     if (conversation_menu.active()) {
         ui_panel(8, 72, 304, 160, 24);
         display_printf(18, 80, "%.*s", static_cast<int>(console_prefix_bytes(conversation_speaker, 37U)),
@@ -5937,6 +6011,25 @@ void draw_battle_ui() {
         rdpq_mode_pop();
         return;
     }
+    if (board.game.snapshot().deploying && board.scouting) {
+        const auto cursor = board.game.cursor(board.game.active_player());
+        const auto& snapshot = board.game.snapshot();
+        const auto index = static_cast<std::size_t>(cursor.y) * snapshot.width + cursor.x;
+        const auto terrain = snapshot.terrain.empty() ? sim::Terrain::open : snapshot.terrain[index];
+        const bool visible = threat_cell_visible(cursor);
+        const auto* unit = visible ? unit_at(cursor) : nullptr;
+        ui_panel(71, 8, 178, 56, 20);
+        display_printf(79, 14, "%s", ui(console::Message::scout));
+        if (unit) {
+            display_printf(79, 31, "HP %d/%d", unit->health, unit->maximum_health);
+        } else {
+            display_printf(79, 31, "%s", ui(!visible ? console::Message::unexplored
+                : terrain == sim::Terrain::water ? console::Message::water_ground
+                : terrain == sim::Terrain::heights ? console::Message::high_ground : console::Message::open_ground));
+        }
+        ui_button_hint(79, 46, "R", ui(console::Message::back_button));
+        return;
+    }
     if (board.game.snapshot().deploying) {
         rdpq_mode_push();
         rdpq_mode_begin();
@@ -5951,7 +6044,7 @@ void draw_battle_ui() {
         rdpq_fill_rectangle(69, 16, 251, 59);
         P64::Debug::printStart();
         display_printf(
-            80, 22, "%s", ui(console::Message::deployment)
+            80, 22, "%s  /  R %s", ui(console::Message::deployment), ui(console::Message::scout)
         );
         display_printf(
             80, 42, "A %s   START %s",

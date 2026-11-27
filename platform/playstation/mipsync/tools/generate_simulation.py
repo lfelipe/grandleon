@@ -83,6 +83,13 @@ def emit_definition(
             f"{int(discovery['item'])}ULL,{int(discovery['x'])},{int(discovery['y'])},"
             f"{weapon},{glint}}});"
         )
+    for area in simulation.get("entry_areas", []):
+        tiles = ",".join(f"{{{int(x)},{int(y)}}}" for x, y in area["tiles"])
+        arrivals = ",".join(f"{int(id)}ULL" for id in area["arrivals"])
+        lines.append(
+            f"    definition.entry_areas.push_back({{{int(area['id'])}ULL,"
+            f"{{{tiles}}},{int(area['dialogue_id'])}ULL,{{{arrivals}}}}});"
+        )
     for reply in simulation.get("talk_replies", []):
         lines.append(
             f"    definition.talk_replies.push_back({{{int(reply['target'])}ULL,"
@@ -214,11 +221,11 @@ def validate_moments(
         if moment_id in moment_ids:
             raise ValueError(f"{label} moment identity is duplicated: {moment_id}")
         moment_ids.add(moment_id)
-        if trigger not in (1, 2, 3):
+        if trigger not in (1, 2, 3, 4):
             raise ValueError(f"{label} moment has unknown trigger: {trigger}")
-        if trigger == 1 and placement_id != 0:
-            raise ValueError(f"{label} stage-open moment names a unit")
-        if trigger != 1 and placement_id not in unit_ids:
+        if trigger in (1, 4) and placement_id != 0:
+            raise ValueError(f"{label} board moment names a unit")
+        if trigger in (2, 3) and placement_id not in unit_ids:
             raise ValueError(
                 f"{label} event moment names an unknown unit: {placement_id}"
             )
@@ -838,6 +845,7 @@ def main() -> int:
         lines.append(f"    case {identifier}ULL: return {int(unit.get('source_id', 0))}ULL;")
     lines += ["    default: return 0;", "    }", "}",
         "bool grandleon_generated_permanent_loss() { return " + ("true" if campaign.get("permanent_loss", 1) else "false") + "; }",
+        "bool grandleon_generated_allow_battle_retry() { return " + ("true" if campaign.get("allow_battle_retry", 0) else "false") + "; }",
         "bool grandleon_generated_show_end_statistics() { return " + ("true" if campaign.get("show_end_statistics", 0) else "false") + "; }",
         "bool grandleon_generated_carried_inventory() { return " + ("true" if campaign.get("inventory_mode", 0) else "false") + "; }",
         "bool grandleon_generated_company_endures() { return " + ("true" if campaign.get("company_endures", 0) else "false") + "; }"]
@@ -891,6 +899,7 @@ grandleon::package_runtime::UnitProgressionLoad grandleon_generated_progression(
 bool grandleon_generated_permanent_loss();
 bool grandleon_generated_company_endures();
 bool grandleon_generated_show_end_statistics();
+bool grandleon_generated_allow_battle_retry();
 bool grandleon_generated_carried_inventory();
 struct grandleon_generated_campaign_member final {{
     std::uint64_t persistent_id{{}};

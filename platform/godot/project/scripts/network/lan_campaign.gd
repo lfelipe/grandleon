@@ -18,6 +18,8 @@ var _cache: Dictionary = {}
 var _bootstrap: Dictionary = {}
 var _queries: Dictionary = {}
 var _forecasts: Dictionary = {}
+var _retry_sequence := 0
+var _retry_in_flight := false
 var _threat_revision := 0
 var _threat_cache: Dictionary = {}
 var _threat_pending: Dictionary = {}
@@ -59,7 +61,7 @@ func checkpoint_slots() -> Array:
 	return slots
 func is_restoring() -> bool: return _replaying
 func checkpoint_save_ready() -> bool:
-	return net.role == "host" and checkpoints != null and not _replaying and not shop.busy() and _pending_journal.is_empty() and not _journal_base.is_empty()
+	return net.role == "host" and checkpoints != null and not _replaying and not _retry_in_flight and not shop.busy() and _pending_journal.is_empty() and not _journal_base.is_empty()
 func save_checkpoint(slot: int) -> bool:
 	if net.role != "host":
 		_error = Localization.text("lan.host_saves")
@@ -146,6 +148,7 @@ func _clear_state() -> void:
 	_shop_waiting_request = 0
 	_bootstrap.clear()
 	_snapshot.clear()
+	_retry_in_flight = false
 	_queries.clear()
 	_forecasts.clear()
 	_invalidate_threats(_threat_revision + 1)
@@ -159,14 +162,33 @@ func resynchronize() -> void:
 
 func _remember(event: Dictionary) -> void:
 	var kind := str(event.get("type", ""))
-	if kind in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended"]:
+	if kind == "battle_retry" and net.role == "host" and not event.has("token"):
+		_retry_sequence += 1
+		event.token = _retry_sequence
+		event.votes = [false, false]
+	if kind in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]:
 		_bootstrap[kind] = event.duplicate(true)
 	if kind == "battle_begins":
-		if not _replaying:
-			_journal.clear()
-			_journal_base = native.campaign_checkpoint_bytes()
+		if not _replaying and net.role == "host":
+			if _retry_in_flight:
+				# Replay only the original deployment. A fixed formation has
+				# no entry here, so its post-deployment checkpoint is empty.
+				var deployment_end := -1
+				for command in _journal.size():
+					if _journal[command].kind == "begin":
+						deployment_end = command
+						break
+				_journal.resize(deployment_end + 1)
+			else:
+				_journal.clear()
+				_journal_base = native.campaign_checkpoint_bytes()
+		_retry_in_flight = false
+		_bootstrap.erase("battle_retry")
 		_bootstrap.erase("management")
 		_bootstrap.erase("campaign_ended")
+	if kind == "battle_ended":
+		_retry_in_flight = false
+		_bootstrap.erase("battle_retry")
 	if kind == "management":
 		_snapshot.clear()
 		if not _replaying:
@@ -256,6 +278,31 @@ func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content
 		native.submit_intent(kind, unit, target, x, y, content, request, ground, category, carried)
 	else:
 		net.send_message({"type": "intent", "kind": kind, "unit": unit, "target": target, "x": x, "y": y, "content": content, "ground": ground, "category": category, "carried": carried, "request": request, "generation": _state_generation})
+
+func vote_retry(retry: bool) -> void:
+	var prompt: Dictionary = _bootstrap.get("battle_retry", {})
+	if prompt.is_empty() or not net.connected or net.game_paused or _replaying: return
+	if net.role == "host":
+		_apply_retry_vote(0, retry)
+	else:
+		net.send_message({"type": "retry_vote", "token": prompt.token, "retry": retry, "generation": _state_generation})
+
+
+func _apply_retry_vote(seat: int, retry: bool) -> void:
+	var prompt: Dictionary = _bootstrap.get("battle_retry", {})
+	if prompt.is_empty() or _retry_in_flight: return
+	if not retry:
+		_retry_in_flight = true
+		native.submit_intent("accept_defeat", 0, 0, 0, 0, 0, 0, 0, "item", 0)
+	elif not prompt.votes[seat]:
+		prompt.votes[seat] = true
+		var event := prompt.duplicate(true)
+		_events.append(event)
+		net.send_message({"type": "retry_update", "prompt": event, "generation": _state_generation})
+		if prompt.votes[0] and prompt.votes[1]:
+			_retry_in_flight = true
+			native.submit_intent("retry_battle", 0, 0, 0, 0, 0, 0, 0, "item", 0)
+
 
 func buy_shop_offer(member: int, offer: int, player := 1) -> bool:
 	if not net.connected or net.game_paused or _replaying or player != net.local_seat() + 1: return false
@@ -356,7 +403,7 @@ func _shop_connection_changed() -> void:
 func send_bootstrap() -> void:
 	if _replaying: return
 	var events: Array = [{"type": "network_resync"}]
-	for kind: String in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended"]:
+	for kind: String in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]:
 		if _bootstrap.has(kind):
 			var event: Dictionary = _bootstrap[kind].duplicate(true)
 			# Rejoin at the latest board state, not at the stage-opening positions.
@@ -402,6 +449,12 @@ func _message(value: Dictionary) -> void:
 			if Time.get_ticks_msec() < _next_state_request: return
 			_next_state_request = Time.get_ticks_msec() + 250
 			send_bootstrap()
+		elif kind == "retry_vote":
+			var prompt: Dictionary = _bootstrap.get("battle_retry", {})
+			if not _replaying and not net.game_paused and not prompt.is_empty() and (
+				value.get("generation") == _state_generation and value.get("token") == prompt.token and value.get("retry") is bool
+			):
+				_apply_retry_vote(1, value.retry)
 		elif kind == "threat_query":
 			if (
 				_replaying or net.game_paused or not value.get("unit") is int
@@ -440,6 +493,12 @@ func _message(value: Dictionary) -> void:
 					_shop_waiting_request = 0
 				_remember(event)
 				_events.append(event)
+	elif kind == "retry_update" and value.get("generation") == _state_generation and value.get("prompt") is Dictionary:
+		var prompt: Dictionary = value.prompt
+		var current: Dictionary = _bootstrap.get("battle_retry", {})
+		if prompt.get("token") == current.get("token") and prompt.get("votes") is Array and prompt.votes.size() == 2:
+			_remember(prompt)
+			_events.append(prompt)
 	elif kind == "threat_result" and (
 		value.get("revision") == _threat_revision and value.get("generation") == _state_generation
 		and value.get("unit") is int and _threat_pending.has(value.unit) and value.get("tiles") is Array
@@ -504,7 +563,7 @@ func _finish_restore() -> void:
 		_events.append({"type": "network_save_failed"})
 	_refresh_queries()
 	var host_bootstrap: Array = [{"type": "network_resync"}]
-	for kind: String in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended"]:
+	for kind: String in ["campaign_begun", "definitions", "battle_begins", "battle_surroundings", "battle_visual_visibility", "deployment_begins", "snapshot", "management", "campaign_ended", "battle_retry"]:
 		if _bootstrap.has(kind):
 			var event: Dictionary = _bootstrap[kind].duplicate(true)
 			if kind == "battle_begins" and not _snapshot.is_empty(): event.snapshot = _snapshot.duplicate(true)

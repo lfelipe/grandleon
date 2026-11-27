@@ -69,7 +69,8 @@ struct SessionOptions final {
     const package_runtime::EncounterLoadResult& board,
     simulation::Side player_side,
     Presenter& presenter,
-    BattleReport& report
+    BattleReport& report,
+    bool allow_retry = false
 );
 
 // Present a flow node's whole dialogue sequence, in authored order. A cutscene

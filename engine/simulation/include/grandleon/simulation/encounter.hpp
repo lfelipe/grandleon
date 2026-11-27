@@ -566,6 +566,15 @@ struct TalkReply final {
     std::vector<std::uint16_t> answers;
 };
 
+// An allied unit ending a move in one of these tiles can open a scene,
+// release a wave, or do both. Each record is consumed once per attempt.
+struct EntryArea final {
+    ContentId id{};
+    std::vector<Position> tiles;
+    ContentId dialogue_id{};
+    std::vector<UnitId> arrivals;
+};
+
 struct EncounterDefinition final {
     std::uint16_t width{};
     std::uint16_t height{};
@@ -635,6 +644,7 @@ struct EncounterDefinition final {
     InventoryMode inventory_mode{InventoryMode::legacy};
     std::vector<TalkReply> talk_replies{};
     std::vector<core::HiddenItem> hidden_items{};
+    std::vector<EntryArea> entry_areas{};
     core::RoleMatchups role_matchups{};
     std::uint64_t starting_stat_seed{};
 
@@ -1121,6 +1131,7 @@ struct EncounterSnapshot final {
     // Victory is decided; optional local equipment collection remains open.
     bool collecting_loot{false};
     std::vector<core::HiddenItem> hidden_items{};
+    std::vector<EntryArea> entry_areas{};
     core::RoleMatchups role_matchups{};
 
 };
@@ -1464,6 +1475,7 @@ enum class EventType : std::uint8_t {
     inventory_dropped,
     gold_gained,
     hidden_item_found,
+    area_entered,
 
 };
 
@@ -2153,7 +2165,8 @@ private:
     void begin_next_activation(Side previous, CommandResult& result);
     // Stands every character whose arrival round is the round now in progress
     // on the board, on its authored tile or the nearest one it could stand on.
-    void land_arrivals(CommandResult& result);
+    void land_arrivals(CommandResult& result, const std::vector<UnitId>* only = nullptr);
+    void enter_areas(const UnitSnapshot& actor, CommandResult& result);
 
     EncounterSnapshot state_;
     // Whether this encounter gives the round count consequence: a

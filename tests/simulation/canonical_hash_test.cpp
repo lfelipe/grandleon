@@ -146,7 +146,7 @@ void every_field_of_a_battle_is_folded() {
         round, activation_count, outcome, turn_order, units, objectives,
         terrain, movement_cost, drops, random, deployment_tiles, weapon_types,
         deploying, inventory_mode, ground_items, next_ground_item_id,
-        collecting_loot, hidden_items, role_matchups
+        collecting_loot, hidden_items, entry_areas, role_matchups
     ] = battle;
 
     // Mutate one field, ask whether the hash noticed, put it back.
@@ -158,6 +158,9 @@ void every_field_of_a_battle_is_folded() {
         );
         battle = baseline;
     };
+
+    entry_areas = {{123U, {{1, 1}}, 456U, {}}};
+    folded("a pending entry area");
 
     role_matchups = {2, {{100, 200}}};
     expect(sim::canonical_hash(battle) == named, "the authored role table is content, like weapon families");
@@ -662,6 +665,7 @@ void every_field_of_a_definition_reaches_the_snapshot() {
     definition.movement_cost[3] = 2U;
     definition.random_seed = 0xfeedfacecafebeefULL;
     definition.deployment_tiles = {{0, 0}, {0, 2}};
+    definition.entry_areas = {{123U, {{1, 1}}, 456U, {}}};
 
     auto created = sim::create_encounter(definition);
     expect(static_cast<bool>(created), "the definition under test is valid");
@@ -672,11 +676,14 @@ void every_field_of_a_definition_reaches_the_snapshot() {
     const auto& [
         width, height, units, abilities, objectives, turn_order, weapons,
         weapon_types, items, terrain, movement_cost, random_seed,
-        deployment_tiles, inventory_mode, talk_replies, hidden_items, role_matchups,
+        deployment_tiles, inventory_mode, talk_replies, hidden_items, entry_areas, role_matchups,
         starting_stat_seed
     ] = definition;
 
     expect(battle.inventory_mode == inventory_mode, "inventory mode reaches snapshot");
+    expect(battle.entry_areas.size() == entry_areas.size() &&
+            battle.entry_areas[0].id == entry_areas[0].id,
+        "the pending entry area reaches the snapshot");
     expect(battle.role_matchups.damage == role_matchups.damage,
         "role damage settings reach the snapshot");
     expect(starting_stat_seed == 0U, "the ordinary encounter does not author a starting stat seed");

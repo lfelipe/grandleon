@@ -255,6 +255,11 @@ public:
                 case sim::EventType::gold_gained:
                     std::cout << "    Found " << event.amount << " gold\n";
                     break;
+                case sim::EventType::area_entered:
+                    if (package_ != nullptr && event.content_id != 0U) {
+                        client::present_dialogue_sequence(*package_, {event.content_id}, *this);
+                    }
+                    break;
                 case sim::EventType::hidden_item_found: {
                     const auto equipment = event.content_category == core::ContentCategory::weapon
                         ? sheet::weapon_name(package_, event.content_id)
@@ -354,6 +359,16 @@ public:
             }
             std::cout << '\n';
         }
+    }
+
+    client::IntentKind choose_after_defeat(
+        const sim::EncounterSnapshot&, const Roster&
+    ) override {
+        std::cout << "Defeat. Type retry to try again or press Enter to continue.\n";
+        std::string response;
+        if (!std::getline(std::cin, response)) return client::IntentKind::quit;
+        return response == "retry" ? client::IntentKind::retry_battle
+                                   : client::IntentKind::accept_defeat;
     }
 
     void battle_ended(

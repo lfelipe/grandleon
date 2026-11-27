@@ -1265,6 +1265,7 @@ CompileResult compile(const GameSource& source) {
     std::set<StableId> event_flags;
     std::map<StableId, std::set<std::uint16_t>> reply_results;
     bool has_hidden_items = false;
+    bool has_entry_areas = false;
     for (const auto& encounter : source.encounters) {
         for (const auto& placement : encounter.placements) {
             if (placement.talk_flag_id != 0) event_flags.insert(placement.talk_flag_id);
@@ -1386,6 +1387,35 @@ CompileResult compile(const GameSource& source) {
             validate_reference(hidden.item, hidden.weapon ? weapon_ids : item_ids,
                                path + ".hidden_items.item", result.diagnostics);
         }
+        std::set<StableId> area_ids;
+        std::set<StableId> gated_arrivals;
+        if (!definition.entry_areas.empty()) has_entry_areas = true;
+        validate_count(definition.entry_areas.size(), 32U, path + ".entryAreas", definition.id, result.diagnostics);
+        for (const auto& area : definition.entry_areas) {
+            const auto area_path = path + ".entryAreas";
+            if (area.id == 0 || !area_ids.insert(area.id).second ||
+                area.tiles.empty() || area.tiles.size() > 16U || area.arrivals.size() > 32U ||
+                (area.dialogue_id == 0 && area.arrivals.empty()) ||
+                std::set(area.tiles.begin(), area.tiles.end()).size() != area.tiles.size() ||
+                std::any_of(area.tiles.begin(), area.tiles.end(), [&found_map, &maps_by_id](const auto& cell) {
+                    return found_map == maps_by_id.end() || cell.first < 0 || cell.second < 0 ||
+                        cell.first >= found_map->second->width || cell.second >= found_map->second->height;
+                })) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_placement, area_path, area.id});
+            }
+            if (area.dialogue_id != 0U) {
+                validate_reference(area.dialogue_id, dialogue_ids, area_path + ".dialogue", result.diagnostics);
+            }
+            for (const auto id : area.arrivals) {
+                const auto placement = std::find_if(definition.placements.begin(), definition.placements.end(),
+                    [id](const Placement& candidate) { return candidate.id == id; });
+                if (placement == definition.placements.end() || placement->arrival_round != 0 ||
+                    placement->member_id != 0 || placement->talk_flag_id != 0 ||
+                    !gated_arrivals.insert(id).second) {
+                    result.diagnostics.push_back({DiagnosticCode::invalid_arrival, area_path, id});
+                }
+            }
+        }
         for (const Placement& placement : definition.placements) {
             const auto& offer = placement.conversation;
             if (!offer.questions.empty()) {
@@ -1433,7 +1463,8 @@ CompileResult compile(const GameSource& source) {
             // where its tile is held when its round comes it takes the nearest
             // one it could stand on instead. So two waves may be authored onto
             // one tile, and a wave onto a tile somebody starts on.
-            const bool arrives = placement.arrival_round != 0;
+            const bool timed_arrival = placement.arrival_round != 0;
+            const bool arrives = timed_arrival || gated_arrivals.count(placement.id) != 0;
             has_scaled_placement =
                 has_scaled_placement || placement.minimum_players > 1;
             has_unscaled_opponent =
@@ -1512,10 +1543,10 @@ CompileResult compile(const GameSource& source) {
             const bool half_stated =
                 (placement.arrival_every == 0) !=
                 (placement.arrival_times == 0);
-            if ((arrives &&
+            if ((timed_arrival &&
                  (placement.member_id != 0 || placement.arrival_round < 2 ||
                   placement.arrival_times > 64)) ||
-                (!arrives && (placement.arrival_every != 0 ||
+                (!timed_arrival && (placement.arrival_every != 0 ||
                               placement.arrival_times != 0)) ||
                 half_stated) {
                 result.diagnostics.push_back(
@@ -2191,6 +2222,7 @@ CompileResult compile(const GameSource& source) {
         package.required_features |= package_format::feature_map_conversations;
     }
     if (has_hidden_items) package.required_features |= package_format::feature_hidden_items;
+    if (has_entry_areas) package.required_features |= package_format::feature_entry_areas;
     package.sections = {
         package_format::SectionSource{
             package_format::SectionType::manifest,
@@ -3028,6 +3060,29 @@ CompileResult compile(const GameSource& source) {
                       [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
             return section;
         }(),
+        [&source]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::entry_areas;
+            for (const auto& encounter : source.encounters) {
+                if (encounter.entry_areas.empty()) continue;
+                Bytes bytes;
+                put_u16(bytes, static_cast<std::uint16_t>(encounter.entry_areas.size()));
+                for (const auto& area : encounter.entry_areas) {
+                    put_u64(bytes, area.id);
+                    put_u64(bytes, area.dialogue_id);
+                    bytes.push_back(static_cast<std::uint8_t>(area.tiles.size()));
+                    for (const auto& [x, y] : area.tiles) {
+                        put_i16(bytes, x);
+                        put_i16(bytes, y);
+                    }
+                    put_ids(bytes, area.arrivals);
+                }
+                section.records.push_back({encounter.id, std::move(bytes)});
+            }
+            std::sort(section.records.begin(), section.records.end(),
+                      [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
+            return section;
+        }(),
         // This required section is sparse so battles without authored levels
         // keep the package they already produced.
         [&source]() {
@@ -3478,6 +3533,11 @@ CompileResult compile(const GameSource& source) {
         package.sections.push_back(std::move(*section));
     }
 
+    if (source.allow_battle_retry) {
+        package.sections.front().records.push_back({
+            package_format::manifest_battle_retry_record_id, {1U}
+        });
+    }
     if (source.show_end_statistics) {
         package.sections.front().records.push_back({
             package_format::manifest_end_statistics_record_id, {1U}

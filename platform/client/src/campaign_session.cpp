@@ -1464,7 +1464,7 @@ CampaignSessionError run_persistent_campaign(
         BattleReport battle;
         if (play_battle(
                 prepared.encounter.encounter, options.player_side, presenter,
-                battle
+                battle, pr::allow_battle_retry(package)
             ) != SessionError::none) {
             return CampaignSessionError::board_rejected;
         }

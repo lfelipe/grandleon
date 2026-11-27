@@ -172,6 +172,10 @@
         }
       }
     },
+    "allowBattleRetry": {
+      "type": "boolean",
+      "description": "Offer a new attempt from the same opening formation and random state after defeat. Defaults to false."
+    },
     "showEndStatistics": {
       "type": "boolean",
       "description": "Show campaign statistics after completing the game or reaching a campaign-ending defeat. Defaults to false."
