@@ -23,10 +23,16 @@ both. A formation screen appears when a battle needs a deployment choice.
 | Move the cursor | D-pad or left stick | D-pad or left stick |
 | Confirm | A | Cross |
 | Go back | B | Circle |
+| Pin or clear enemy threat | R | R1 |
 | Open the game menu | Start | Start |
 
 Select a unit to see its movement range. Attack highlights legal enemies and
 shows health, damage, hit chance and possible counterattacks before you commit.
+Move the cursor over a visible enemy to see its threat range in coral. Pin the
+range with the right shoulder button to keep it visible while planning a move.
+Press that button over the same enemy or an empty tile to clear it. With no
+ally selected, Confirm also pins the enemy under the cursor.
+
 Confirm skips the opening stage sweep. Toggle **Battle Close-ups** and adjust
 **Music** and **Sound Effects** independently in **Settings**. You can enable
 the FPS counter from the in-game menu. In the 0.6 preview, **Board Zoom** changes your view of the battlefield. PlayStation uses the normal framing on maps where the wider view would exceed its drawing budget.

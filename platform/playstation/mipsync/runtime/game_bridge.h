@@ -113,7 +113,7 @@ enum grandleon_ui_text_id {
     GRANDLEON_TEXT_READY, GRANDLEON_TEXT_SHOP_NAVIGATION, GRANDLEON_TEXT_BUY,
     GRANDLEON_TEXT_GIVE, GRANDLEON_TEXT_TAKE, GRANDLEON_TEXT_PACK, GRANDLEON_TEXT_ROLE_MODIFIER,
     GRANDLEON_TEXT_BOARD_ZOOM, GRANDLEON_TEXT_ZOOM_CLOSE, GRANDLEON_TEXT_ZOOM_NORMAL,
-    GRANDLEON_TEXT_ZOOM_WIDE
+    GRANDLEON_TEXT_ZOOM_WIDE, GRANDLEON_TEXT_PIN_THREAT, GRANDLEON_TEXT_UNPIN_THREAT
 };
 
 enum grandleon_board_zoom { GRANDLEON_ZOOM_CLOSE, GRANDLEON_ZOOM_NORMAL, GRANDLEON_ZOOM_WIDE };
@@ -166,6 +166,8 @@ typedef struct grandleon_ui_state {
     uint8_t name_limit;
     uint8_t has_more_text;
     uint16_t movement_tile_count;
+    uint16_t threat_tile_count;
+    uint8_t threat_hint; /* 0 hidden, 1 pin, 2 unpin */
     uint16_t portrait_texture;
     uint8_t talking_phase;
     uint8_t deployment_selected;
@@ -202,6 +204,8 @@ int grandleon_game_update(
 int grandleon_game_focus_point(uint8_t index, int32_t* x, int32_t* y, int32_t* z);
 uint8_t grandleon_game_movement_edges(uint16_t index);
 int grandleon_game_movement_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
+uint8_t grandleon_game_threat_edges(uint16_t index);
+int grandleon_game_threat_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
 uint16_t grandleon_game_ground_count(void);
 int grandleon_game_ground_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
 uint16_t grandleon_game_glint_count(void);

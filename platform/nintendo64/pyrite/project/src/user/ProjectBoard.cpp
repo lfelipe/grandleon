@@ -60,6 +60,7 @@
 #include <grandleon/view/brand_logo.h>
 #include <grandleon/view/console_text.h>
 #include <grandleon/view/conversation_menu.hpp>
+#include <grandleon/client/enemy_threat_preview.hpp>
 
 namespace campaign = grandleon::campaign;
 namespace client = grandleon::client;
@@ -94,9 +95,11 @@ constexpr std::size_t kMaxTerrainForms = 384U;
 constexpr std::size_t kUnitVertexCount = 4U;
 constexpr std::size_t kMaxUnits = 48U;
 constexpr std::size_t kCursorVerticesPerPlayer = 32U;
+constexpr std::size_t kThreatVerticesPerCell = 4U;
 constexpr std::size_t kReachVerticesPerCell = 20U;
 constexpr std::size_t kCursorVertexCount =
-    kMaxCells * kReachVerticesPerCell + kCursorVerticesPerPlayer * 2U;
+    kMaxCells * (kReachVerticesPerCell + kThreatVerticesPerCell) +
+    kCursorVerticesPerPlayer * 2U;
 constexpr std::size_t kMaxLandmarkVertices = 512U;
 
 enum class VisualPose : std::uint8_t {
@@ -181,6 +184,8 @@ struct BoardResources final {
     std::size_t unit_count{};
     std::size_t cursor_vertex_count{kCursorVerticesPerPlayer};
     std::size_t cursor_vertex_capacity{};
+    client::EnemyThreatPreview threat;
+    std::size_t threat_snapshot_commands{};
     sim::UnitId rowan_id{};
     sim::UnitId tomas_id{};
     std::int16_t rowan_x{-1};
@@ -2442,6 +2447,31 @@ void reserve_cursor_vertices(std::size_t required) {
            static_cast<unsigned long>(capacity), static_cast<unsigned long>(bytes));
 }
 
+bool threat_cell_visible(sim::Position tile) {
+    const auto cell = static_cast<std::size_t>(tile.y) *
+        board.content->definition.width + static_cast<std::size_t>(tile.x);
+    return board.visibility_revealed[cell] || !visibility_hidden(cell);
+}
+
+sim::UnitId hovered_enemy(std::uint8_t player) {
+    const auto cursor = board.game.cursor(player);
+    if (!threat_cell_visible(cursor)) return 0U;
+    for (const auto& unit : board.game.snapshot().units) {
+        if (unit.side == sim::Side::second && sim::on_board(unit) &&
+            unit.position == cursor) return unit.id;
+    }
+    return 0U;
+}
+
+bool can_preview_threat() {
+    const auto& snapshot = board.game.snapshot();
+    return !snapshot.deploying && snapshot.outcome == sim::Outcome::ongoing &&
+        snapshot.active_side == sim::Side::first &&
+        battle_ui.phase == BattleUiPhase::board && !motion.active &&
+        !combat.active && !battle_moment.active && !conversation_menu.active() &&
+        !stage_overview.active();
+}
+
 void build_cursor_vertices() {
     const auto width = board.content->definition.width;
     const auto height = board.content->definition.height;
@@ -2451,11 +2481,37 @@ void build_cursor_vertices() {
     const std::vector<sim::Position> reach = !snapshot.deploying && selected != 0U
         ? sim::reachable_tiles(snapshot, selected) : std::vector<sim::Position>{};
     const auto& highlights = snapshot.deploying ? snapshot.deployment_tiles : reach;
+    const bool show_threat = can_preview_threat();
+    if (show_threat) {
+        const auto commands = board.game.accepted_commands();
+        if (board.threat_snapshot_commands != commands) {
+            board.threat.invalidate();
+            board.threat_snapshot_commands = commands;
+        }
+        const auto& encounter = board.game.encounter();
+        board.threat.refresh(snapshot, hovered_enemy(active), encounter.weapons(),
+            encounter.abilities(), threat_cell_visible);
+    }
+    const auto& threat = board.threat.tiles();
     reserve_cursor_vertices(highlights.size() * kReachVerticesPerCell +
+                            (show_threat ? threat.size() * kThreatVerticesPerCell : 0U) +
                             board.game.local_players() * kCursorVerticesPerPlayer);
     constexpr std::int16_t outer = kHalfCell - 2;
     constexpr std::int16_t inner = kHalfCell - 5;
     std::size_t first = 0U;
+    if (show_threat) {
+        for (const auto tile : threat) {
+            if (!threat_cell_visible(tile)) continue;
+            const std::size_t cell = static_cast<std::size_t>(tile.y) * width + static_cast<std::size_t>(tile.x);
+            const auto floor = static_cast<std::int16_t>(
+                (cell < board.content->terrain.size() ? terrain_lift(board.content->terrain[cell]) : 0) + 2);
+            const auto cx = world_x(tile.x, width);
+            const auto cz = world_z(tile.y, height);
+            cursor_quad(first, cx - outer, cz - outer, cx + outer, cz + outer, floor,
+                pack_rgba(246U, 116U, 92U, 102U));
+            first += kThreatVerticesPerCell;
+        }
+    }
     const auto ring = [&](sim::Position tile, std::uint32_t colour, bool fill) {
         const std::size_t cell = static_cast<std::size_t>(tile.y) * width + static_cast<std::size_t>(tile.x);
         const std::int16_t floor = static_cast<std::int16_t>(
@@ -2706,6 +2762,8 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
         "Authored battle exceeds Pyrite base-memory board limits"
     );
     board.game = {};
+    board.threat = {};
+    board.threat_snapshot_commands = 0U;
     for (std::size_t index = 0; index < content.placements.size(); ++index) {
         if (index >= content.definition.units.size()) break;
         const sim::UnitDefinition& unit = content.definition.units[index];
@@ -4919,7 +4977,7 @@ bool physical_input_for(
         return true;
     }
     if (!pressed.d_left && !pressed.d_right && !pressed.d_up &&
-        !pressed.d_down && !pressed.a && !pressed.b && !pressed.z) {
+        !pressed.d_down && !pressed.a && !pressed.b && !pressed.z && !pressed.r) {
         return false;
     }
     replay.user_took_over = true;
@@ -4927,6 +4985,17 @@ bool physical_input_for(
     if (pressed.d_right) return issue(gp::GameplaySlice::Action::right, player);
     if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
     if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
+    if (can_preview_threat()) {
+        const auto selected = board.game.selected(player);
+        const auto enemy = hovered_enemy(player);
+        if (pressed.r || (pressed.a && !selected && enemy) ||
+            (pressed.b && !selected && board.threat.pinned())) {
+            board.threat.toggle(pressed.b && !pressed.r ? 0U : enemy);
+            debugf("GRANDLEON_N64_THREAT_PIN active=%u player=%u\n",
+                board.threat.pinned() != 0U ? 1U : 0U, player + 1U);
+            return true;
+        }
+    }
     if (pressed.b) return issue(gp::GameplaySlice::Action::cancel, player);
     if (pressed.z && board.game.selected(player) != 0U) {
         open_action_menu(board.game.selected(player), player);
@@ -5899,6 +5968,18 @@ void draw_battle_ui() {
     if (board.game.snapshot().collecting_loot && !combat.active && battle_ui.phase == BattleUiPhase::board) {
         ui_panel(8, 211, 304, 23, 23);
         display_printf(17, 218, "%s  START", ui(console::Message::collect_equipment));
+    }
+    if (can_preview_threat()) {
+        const auto player = board.game.active_player();
+        const auto enemy = hovered_enemy(player);
+        if (enemy || board.threat.pinned()) {
+            const int x = board.game.cursor(player).x < board.content->definition.width / 2
+                ? 185 : 8;
+            const bool unpin = !enemy || enemy == board.threat.pinned();
+            ui_panel(x, 211, 127, 23, 23);
+            ui_button_hint(x + 8, 215, "R",
+                ui(unpin ? console::Message::unpin_threat : console::Message::pin_threat));
+        }
     }
     if (battle_ui.phase == BattleUiPhase::board || combat.active) return;
     if (battle_ui.phase == BattleUiPhase::action && motion.active) return;

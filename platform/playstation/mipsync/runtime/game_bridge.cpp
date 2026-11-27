@@ -20,6 +20,7 @@ extern "C" {
 #include <grandleon/campaign_runtime/inventory_consequences.hpp>
 #include <grandleon/client/console_localization.hpp>
 #include <grandleon/client/console_name_editor.hpp>
+#include <grandleon/client/enemy_threat_preview.hpp>
 #include <grandleon/client/member_name_tokens.hpp>
 #include <grandleon/client/shop_controller.hpp>
 #include <grandleon/client/shared_supplies.hpp>
@@ -142,6 +143,8 @@ sim::UnitId s_selected{};
 std::vector<sim::Position> s_movement_tiles;
 std::vector<std::uint8_t> s_movement_edges;
 sim::UnitId s_movement_tiles_unit{};
+client::EnemyThreatPreview s_threat;
+std::vector<std::uint8_t> s_threat_edges;
 sim::Position s_cursor{};
 sim::Position s_player_cursors[2]{};
 unsigned s_focus_player{};
@@ -268,6 +271,7 @@ constexpr std::uint16_t pad_up = 1U << 4U;
 constexpr std::uint16_t pad_right = 1U << 5U;
 constexpr std::uint16_t pad_down = 1U << 6U;
 constexpr std::uint16_t pad_left = 1U << 7U;
+constexpr std::uint16_t pad_r1 = 1U << 11U;
 constexpr std::uint16_t pad_triangle = 1U << 12U;
 constexpr std::uint16_t pad_circle = 1U << 13U;
 constexpr std::uint16_t pad_cross = 1U << 14U;
@@ -853,14 +857,49 @@ bool visibility_hidden(std::size_t cell, unsigned* hidden_index = nullptr) {
     return false;
 }
 
-bool unit_visible(const sim::UnitSnapshot& unit, int width) {
-    if (!sim::on_board(unit)) return false;
+bool cell_visible(sim::Position tile, int width) {
     unsigned hidden_index = 0;
     const std::size_t cell = static_cast<std::size_t>(
-        unit.position.y * width + unit.position.x
+        tile.y * width + tile.x
     );
     return !visibility_hidden(cell, &hidden_index) ||
         s_visibility_revealed[hidden_index];
+}
+
+bool unit_visible(const sim::UnitSnapshot& unit, int width) {
+    return sim::on_board(unit) && cell_visible(unit.position, width);
+}
+
+sim::UnitId hovered_enemy() {
+    const auto* unit = unit_at(s_snapshot, s_cursor);
+    return unit && unit->side == sim::Side::second && unit_visible(*unit, s_map_width)
+        ? unit->id : 0U;
+}
+
+void refresh_threat(sim::UnitId hovered) {
+    const auto& encounter = s_created->encounter;
+    const auto visible = [](sim::Position tile) { return cell_visible(tile, s_map_width); };
+    if (!s_threat.refresh(s_snapshot, hovered, encounter.weapons(), encounter.abilities(), visible)) return;
+    const auto& tiles = s_threat.tiles();
+    s_threat_edges.assign(tiles.size(), 0U);
+    constexpr int adjacent[4][2] = {{0,1},{1,0},{0,-1},{-1,0}};
+    const auto row_major = [](sim::Position a, sim::Position b) {
+        return a.y < b.y || (a.y == b.y && a.x < b.x);
+    };
+    for (std::size_t index = 0; index < tiles.size(); ++index) {
+        const auto tile = tiles[index];
+        if (!visible(tile)) continue;
+        for (unsigned edge = 0; edge < 4; ++edge) {
+            const sim::Position neighbour{
+                static_cast<std::int16_t>(tile.x + adjacent[edge][0]),
+                static_cast<std::int16_t>(tile.y + adjacent[edge][1])
+            };
+            if (!std::binary_search(tiles.begin(), tiles.end(), neighbour, row_major) ||
+                !visible(neighbour)) {
+                s_threat_edges[index] |= 1U << edge;
+            }
+        }
+    }
 }
 
 bool activate_pending_battle_moment() {
@@ -978,6 +1017,7 @@ bool reveal_visual_visibility_at(std::size_t cell) {
     }
     if (changed) {
         s_scenery_view.valid = false;
+        s_threat.invalidate();
         if (g_grandleon_visibility_per_cell) {
             psx::Line().text("MIPSYNC_ROOM_REVEAL new=").decimal(newly_revealed)
                 .text(" total=").decimal(g_grandleon_visibility_cell_count).flush();
@@ -1738,6 +1778,7 @@ bool apply_command(
             .text(" on_ground=").decimal(event.ground_item_id != 0U).flush();
     }
     s_snapshot = s_created->encounter.snapshot();
+    s_threat.invalidate();
     if (!s_motion.active) (void)update_visual_visibility(s_snapshot);
     sync_scene(s_snapshot);
     pose_board_motion();
@@ -2451,6 +2492,8 @@ bool start_encounter() {
     s_result_close_combat = false;
     s_mode = snapshot.deploying ? InputMode::deployment : InputMode::browse;
     s_selected = 0;
+    s_threat = {};
+    s_threat_edges.clear();
     for (unsigned index = 0; index < maximum_board_cells; ++index) {
         s_visibility_revealed[index] = false;
     }
@@ -2610,13 +2653,20 @@ extern "C" uint16_t grandleon_game_ground_count(void) {
 }
 
 static int project_equipment_tile(sim::Position tile, int32_t* x, int32_t* y, int32_t* z) {
-    unsigned hidden = 0;
-    if (visibility_hidden(static_cast<std::size_t>(tile.y * s_map_width + tile.x), &hidden) &&
-        !s_visibility_revealed[hidden]) return 0;
+    if (!cell_visible(tile, s_map_width)) return 0;
     *x = (tile.x * 2 + 1 - s_map_width) * 65536;
     *y = terrain_surface(tile, s_map_width) + 4096;
     *z = (s_map_height - tile.y * 2 - 1) * 65536;
     return 1;
+}
+
+extern "C" uint8_t grandleon_game_threat_edges(uint16_t index) {
+    return index < s_threat_edges.size() ? s_threat_edges[index] : 0;
+}
+
+extern "C" int grandleon_game_threat_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z) {
+    if (index >= s_threat.tiles().size() || !x || !y || !z) return 0;
+    return project_equipment_tile(s_threat.tiles()[index], x, y, z);
 }
 
 extern "C" int grandleon_game_ground_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z) {
@@ -3014,6 +3064,16 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
     else if (s_mode == InputMode::ability) output->mode = GRANDLEON_UI_ABILITY;
     else if (s_mode == InputMode::talk) output->mode = GRANDLEON_UI_TALK;
     else output->mode = GRANDLEON_UI_BROWSE;
+    if ((output->mode == GRANDLEON_UI_BROWSE || output->mode == GRANDLEON_UI_MOVE) &&
+        !s_motion.active && snapshot.outcome == sim::Outcome::ongoing &&
+        snapshot.active_side == sim::Side::first) {
+        const auto enemy = hovered_enemy();
+        refresh_threat(enemy);
+        output->threat_tile_count = static_cast<std::uint16_t>(s_threat.tiles().size());
+        if (enemy || s_threat.pinned()) {
+            output->threat_hint = enemy && enemy != s_threat.pinned() ? 1U : 2U;
+        }
+    }
 
     const sim::UnitSnapshot* actor = find_unit(snapshot, s_selected);
     if (!actor) actor = unit_at(snapshot, s_cursor);
@@ -3358,6 +3418,10 @@ extern "C" const char* grandleon_game_text(uint8_t text_id) {
             return ui(console::Message::save_action);
         case GRANDLEON_TEXT_MOVE_CURSOR:
             return ui(console::Message::move_cursor);
+        case GRANDLEON_TEXT_PIN_THREAT:
+            return ui(console::Message::pin_threat);
+        case GRANDLEON_TEXT_UNPIN_THREAT:
+            return ui(console::Message::unpin_threat);
         case GRANDLEON_TEXT_CROSS_CONFIRM:
             return ui(console::Message::cross_confirm);
         case GRANDLEON_TEXT_CIRCLE_BACK:
@@ -3983,6 +4047,19 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     if (s_mode != InputMode::action && s_mode != InputMode::pack) move_cursor(pressed, snapshot);
     if ((pressed & pad_triangle) && s_mode == InputMode::browse) {
         toggle_setting(0U);
+    }
+    if (snapshot.outcome == sim::Outcome::ongoing &&
+        (s_mode == InputMode::browse || s_mode == InputMode::move)) {
+        const auto enemy = hovered_enemy();
+        const bool shoulder = (pressed & pad_r1) && (enemy || s_threat.pinned());
+        const bool confirm = (pressed & pad_cross) && s_mode == InputMode::browse && enemy;
+        const bool cancel = (pressed & pad_circle) && s_mode == InputMode::browse && s_threat.pinned();
+        if (shoulder || confirm || cancel) {
+            s_threat.toggle(cancel && !shoulder ? 0U : enemy);
+            psx::Line().text("MIPSYNC_THREAT_PIN active=").decimal(s_threat.pinned() != 0U)
+                .text(" player=").decimal(input_player + 1U).flush();
+            pressed &= ~(pad_cross | pad_circle);
+        }
     }
     if (pressed & pad_circle) {
         if (s_mode == InputMode::pack) {

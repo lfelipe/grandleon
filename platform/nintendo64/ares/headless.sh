@@ -140,6 +140,7 @@ if [ -n "${input_sequence}" ]; then
         --setting "VirtualPad1/A..South=0x1/0/89"
         --setting "VirtualPad1/B..East=0x1/0/90"
         --setting "VirtualPad1/X..West=0x1/0/88"
+        --setting "VirtualPad1/R-Bumper=0x1/0/96"
         --setting "VirtualPad1/R-Trigger=0x1/0/95"
         --setting "VirtualPad1/Start=0x1/0/15"
     )

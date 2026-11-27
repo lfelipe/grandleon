@@ -607,14 +607,14 @@ iOS exports remain later milestones.
 
 ## 0.7
 
-- [ ] Let players inspect and pin the threat range of a visible enemy.
+- [x] Let players inspect and pin the threat range of a visible enemy.
   Keep allied move highlights readable and update the preview when the
   board changes.
   - [x] Compute one enemy's threat from the shared movement, equipment and
     ability rules. The Godot player bridge can query it by unit.
   - [x] Inspect, pin and clear a visible enemy's range in Godot. Keep allied
     movement highlights visible and refresh the pin after a local or LAN move.
-  - [ ] Add enemy threat inspection and pinning to Nintendo 64 and PlayStation.
+  - [x] Add enemy threat inspection and pinning to Nintendo 64 and PlayStation.
 - [ ] Extend the [current escort goal](docs/CAMPAIGN_DESIGN.md#escort-a-character-to-safety),
   which accepts one or more safe tile coordinates for a character. Let creators
   paint and name areas in the Map Editor for reach or escape objectives, with

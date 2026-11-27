@@ -171,6 +171,8 @@ enum class Message : std::uint8_t {
     ready,
     out_of_range,
     choose_enemy,
+    pin_threat,
+    unpin_threat,
     choose_target,
     target_down,
     ability_spent,
@@ -939,6 +941,14 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "ELIGE UN ENEMIGO"
                  : selected == Language::portuguese_brazil ? "ESCOLHA UM INIMIGO"
                  : "CHOOSE AN ENEMY";
+        case Message::pin_threat:
+            return selected == Language::spanish ? "FIJAR AMENAZA"
+                 : selected == Language::portuguese_brazil ? "FIXAR AMEAÇA"
+                 : "PIN THREAT";
+        case Message::unpin_threat:
+            return selected == Language::spanish ? "SOLTAR AMENAZA"
+                 : selected == Language::portuguese_brazil ? "SOLTAR AMEAÇA"
+                 : "UNPIN THREAT";
         case Message::choose_target:
             return selected == Language::spanish ? "ELIGE UN OBJETIVO"
                  : selected == Language::portuguese_brazil ? "ESCOLHA UM ALVO"

@@ -245,21 +245,26 @@ static void panel_position(int width, int height, int* x, int* y) {
     }
 }
 
-static void draw_movement_range(uint32_t* ot, char** next, const char* end,
-                                const grandleon_ui_state* state) {
-    for (unsigned tile = 0; tile < state->movement_tile_count; ++tile) {
+static void draw_board_range(uint32_t* ot, char** next, const char* end,
+                             const grandleon_ui_state* state, int threat) {
+    const unsigned count = threat ? state->threat_tile_count : state->movement_tile_count;
+    const int half_extent = threat ? 56320 : 65536;
+    for (unsigned tile = 0; tile < count; ++tile) {
+        const unsigned edges = threat ? grandleon_game_threat_edges((uint16_t)tile)
+                                      : grandleon_game_movement_edges((uint16_t)tile);
+        if (!edges) continue;
         int32_t wx, wy, wz, depth;
         int16_t sx[4], sy[4];
         static const int offsets[4][2] = {{-1,-1},{1,-1},{-1,1},{1,1}};
         int visible = 1;
-        if (!grandleon_game_movement_tile((uint16_t)tile, &wx, &wy, &wz)) continue;
+        if (threat ? !grandleon_game_threat_tile((uint16_t)tile, &wx, &wy, &wz)
+                   : !grandleon_game_movement_tile((uint16_t)tile, &wx, &wy, &wz)) continue;
         for (unsigned corner = 0; corner < 4; ++corner) {
-            if (!ps1_render_project_world(wx + offsets[corner][0] * 65536,
-                wy, wz + offsets[corner][1] * 65536, &sx[corner], &sy[corner], &depth)) visible = 0;
+            if (!ps1_render_project_world(wx + offsets[corner][0] * half_extent,
+                wy, wz + offsets[corner][1] * half_extent, &sx[corner], &sy[corner], &depth)) visible = 0;
         }
         if (!visible) continue;
         // Thin outlines preserve the terrain and never cover unit artwork.
-        const unsigned edges = grandleon_game_movement_edges((uint16_t)tile);
         for (unsigned edge = 0; edge < 4; ++edge) {
             if (!(edges & (1U << edge))) continue;
             static const unsigned order[4] = {0,1,3,2};
@@ -268,12 +273,21 @@ static void draw_movement_range(uint32_t* ot, char** next, const char* end,
             LINE_F2* line = (LINE_F2*)*next;
             setLineF2(line);
             setXY2(line, sx[a], sy[a], sx[b], sy[b]);
-            if (state->local_player == 2) setRGB0(line, 72, 220, 255);
+            if (threat) setRGB0(line, 249, 119, 99);
+            else if (state->local_player == 2) setRGB0(line, 72, 220, 255);
             else setRGB0(line, 255, 225, 48);
             addPrim(ot + 3, line);
             *next = (char*)(line + 1);
         }
     }
+}
+
+static void draw_threat_hint(uint32_t* ot, char** next, const char* end,
+                             int x, int y, unsigned hint) {
+    draw_text(ot, next, end, x, y, "R1", 249, 119, 99);
+    draw_text(ot, next, end, x + 21, y,
+              grandleon_game_text(hint == 1 ? GRANDLEON_TEXT_PIN_THREAT
+                                            : GRANDLEON_TEXT_UNPIN_THREAT), 247, 239, 209);
 }
 
 /* Grounded corner brackets identify the actor and legal target even when their
@@ -429,7 +443,8 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     int x;
     grandleon_world_packet_cache_capture(ordering_table, next_packet);
     grandleon_game_ui_state(&state);
-    draw_movement_range(ordering_table, next_packet, packet_end, &state);
+    draw_board_range(ordering_table, next_packet, packet_end, &state, 0);
+    draw_board_range(ordering_table, next_packet, packet_end, &state, 1);
     draw_ground_equipment(ordering_table, next_packet, packet_end, &state);
     if (!state.combat_view_active && (state.mode == GRANDLEON_UI_BROWSE ||
         state.mode == GRANDLEON_UI_MOVE))
@@ -1056,7 +1071,13 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             draw_text(ordering_table, next_packet, packet_end, x + 8, panel_y + 7,
                       grandleon_game_text(GRANDLEON_TEXT_COLLECTION), 226, 190, 111);
         }
-        if (state.show_fps || state.collecting_loot) {
+        if (state.threat_hint) {
+            int panel_y;
+            panel_position(128, 23, &x, &panel_y);
+            draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 128, 23);
+            draw_threat_hint(ordering_table, next_packet, packet_end, x + 8, panel_y + 6, state.threat_hint);
+        }
+        if (state.show_fps || state.collecting_loot || state.threat_hint) {
             activate_ui_tpage(ordering_table, next_packet, packet_end);
         }
         return;
@@ -1064,11 +1085,12 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
 
     if (state.mode == GRANDLEON_UI_MOVE) {
         int panel_y;
+        const int height = state.threat_hint ? 72 : 57;
         int health_width = state.actor_maximum > 0 ? state.actor_health * 126 / state.actor_maximum : 0;
         if (health_width < 0) health_width = 0;
         if (health_width > 126) health_width = 126;
-        panel_position(146, 57, &x, &panel_y);
-        draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 146, 57);
+        panel_position(146, height, &x, &panel_y);
+        draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 146, height);
         draw_text(ordering_table, next_packet, packet_end, x + 10, panel_y + 7, "HP", 181, 193, 205);
         draw_number(ordering_table, next_packet, packet_end, x + 35, panel_y + 7,
                     state.actor_health, 247, 239, 209);
@@ -1082,6 +1104,8 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             state.local_player == 2 ? 255 : 48, 1);
         draw_button(ordering_table, next_packet, packet_end, x + 10, panel_y + 36, 'X', GRANDLEON_TEXT_MOVE);
         draw_button(ordering_table, next_packet, packet_end, x + 79, panel_y + 36, 'O', GRANDLEON_TEXT_BACK);
+        if (state.threat_hint) draw_threat_hint(ordering_table, next_packet, packet_end,
+                                               x + 10, panel_y + 53, state.threat_hint);
     }
     activate_ui_tpage(ordering_table, next_packet, packet_end);
 }
