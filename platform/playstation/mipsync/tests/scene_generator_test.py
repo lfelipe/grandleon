@@ -520,6 +520,18 @@ def test_optional_ground_pages_keep_the_standard_texture_bank() -> None:
         assert atlas.read_text().split("static const uint32_t k_baked_scroll_ground_0_tim")[0] == (
             original.split("const ps1_texture_desc g_ps1_textures")[0]
         )
+        compact_pages = SCENE.bake_scroll_ground(ROOT.parents[2], width, height, 0, terrain, 0, max_texels=4)
+        assert all(page.pixels_per_cell == 4 for page in compact_pages)
+        first_texture = baked[0][SCENE.BAKED_SCROLL_MATERIAL]
+        full_mesh = SCENE.baked_floor_mesh(pages, first_texture, width, height, "flat", {})
+        compact_mesh = SCENE.baked_floor_mesh(compact_pages, first_texture, width, height, "flat", {})
+        assert full_mesh[::2] == compact_mesh[::2], "texture density changes neither footprints nor geometry"
+        compact = SCENE.write_textures(output, ROOT.parents[2], [9, 12], [], castle=True,
+                                      baked_ground=compact_pages)
+        assert compact[3]["embedded_texture_bytes"] < baked[3]["embedded_texture_bytes"]
+        assert atlas.read_text().split("static const uint32_t k_baked_scroll_ground_0_tim")[0] == (
+            original.split("const ps1_texture_desc g_ps1_textures")[0]
+        )
 
         # Exercise partial allocation by supplying a bank bigger than the
         # usable VRAM. Dropping the optional pages must restore the bank exactly.

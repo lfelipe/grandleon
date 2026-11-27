@@ -527,6 +527,11 @@ a worthwhile visual improvement. RAM and VRAM allocations must still fit.
 - [ ] Continue checking PS1 command headroom on larger creator maps. The
   orchard combat probe exposed missing board scenery, while its sampled
   close view was unchanged. Keep future buffers and geometry within real RAM.
+  - [x] Measure the linked packet arena during the 32×24 Three Courts replay.
+    A smaller scroll-only bake restores the fast path within the 2 MiB budget.
+    Co-op scrolling in PCSX-Redux improved from 7.2 to 14.2 FPS horizontally
+    and 13.0 to 20.3 FPS vertically. Peak submitted packets use 38,520 of
+    57,344 bytes, and the settled room captures match before and after reveal.
 - [x] Restore complete tested PS1 orchard and castle geometry with one larger
   command arena and ordering table. Retire GPU reads before reusing storage;
   keep display double buffering and all audio, stack and gameplay-heap reserves.

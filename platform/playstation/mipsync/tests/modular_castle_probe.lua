@@ -62,6 +62,30 @@ if display_address then
     end)
 end
 
+-- Read the actual end pointer when the complete board and UI are submitted.
+-- The ELF is unchanged, so both retained and newly rendered frames count.
+local submit_address = tonumber(os.getenv('GRANDLEON_DRAW_OT_ADDRESS'))
+local packet_peak, packet_capacity, packet_draws = 0, 0, 0
+if submit_address then
+  local arena = assert(tonumber(os.getenv('GRANDLEON_PACKET_ARENA')))
+  local first_free = pointer('GRANDLEON_PACKET_END_POINTER', 'const uint32_t*')
+  packet_capacity = assert(tonumber(os.getenv('GRANDLEON_PACKET_CAPACITY')))
+  grandleon_packet_usage = PCSX.addBreakpoint(submit_address, 'Exec', 4,
+    'Observe the completed packet arena', function()
+      if start then
+        local used = tonumber(first_free[0]) - arena
+        if used <= 0 or used > packet_capacity then
+          print('MIPSYNC_PACKET_WATERMARK_FAIL used='..used..' capacity='..packet_capacity)
+          PCSX.quit(1)
+        else
+          packet_peak = math.max(packet_peak, used)
+          packet_draws = packet_draws + 1
+        end
+      end
+      return true
+    end)
+end
+
 local function update()
   frame=frame+1
   local held=0
@@ -135,6 +159,11 @@ grandleon_room_vsync=PCSX.Events.createEventListener('GPU::Vsync',function()
     local done=capture=='far-corner';capture=nil
     if done then
       if swaps then swaps:close() end
+      if submit_address then
+        assert(packet_draws > 0, 'packet observer must see real board submissions')
+        print(string.format('MIPSYNC_PACKET_WATERMARK players=%d peak=%d capacity=%d draws=%d',
+          players, packet_peak, packet_capacity, packet_draws))
+      end
       PCSX.quit(0)
     end
   end

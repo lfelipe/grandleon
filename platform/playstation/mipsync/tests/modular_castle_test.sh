@@ -48,9 +48,24 @@ display_address=
 if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 ]]; then
     display_address=$(symbol '^PutDispEnv$')
 fi
+submit_address=
+packet_arena=
+packet_end_pointer=
+packet_capacity=
+if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 ]]; then
+    submit_address=$(symbol '^DrawOTag$')
+    packet_arena=$(symbol '^grandleon_packet_arena([.]lto_priv[.][0-9]+)?$')
+    packet_end_pointer=$(symbol '^s_next_packet([.]lto_priv[.][0-9]+)?$')
+    packet_capacity=$(awk '$4 ~ /^grandleon_packet_arena([.]lto_priv[.][0-9]+)?$/ { print "0x" $2 }' <<<"$("$nm" -S "$elf")")
+    [[ -n $packet_capacity && $((packet_capacity)) -gt 0 ]]
+fi
 image=${GRANDLEON_PLAYSTATION_EMULATOR_IMAGE:-grandleon/playstation-emulator:a415a98e6c347b41ca5a1d3f23bbc4eb26059687}
 timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
     --env "GRANDLEON_DISPLAY_ADDRESS=$display_address" \
+    --env "GRANDLEON_DRAW_OT_ADDRESS=$submit_address" \
+    --env "GRANDLEON_PACKET_ARENA=$packet_arena" \
+    --env "GRANDLEON_PACKET_END_POINTER=$packet_end_pointer" \
+    --env "GRANDLEON_PACKET_CAPACITY=$packet_capacity" \
     --env "GRANDLEON_UPDATE_ADDRESS=$(symbol '^grandleon_game_update$')" \
     --env "GRANDLEON_CAMPAIGN_MODE_ADDRESS=$(symbol 's_campaign_modeE([.]lto_priv[.][0-9]+)?$')" \
     --env "GRANDLEON_MENU_ADDRESS=$(symbol 's_campaign_menu_indexE([.]lto_priv[.][0-9]+)?$')" \
@@ -94,5 +109,8 @@ if [[ -n $display_address ]]; then
     for phase in room horizontal vertical; do
         [[ $(rg -c "^$phase," "$output/scroll-swaps.csv") -ge 2 ]]
     done
+fi
+if [[ -n $submit_address ]]; then
+    rg 'MIPSYNC_PACKET_WATERMARK players='"$players"' peak=[1-9][0-9]* capacity=[1-9][0-9]* draws=[1-9][0-9]*' "$output/emulator.log"
 fi
 echo "Actual PS1 $players-player larger castle entry, local room reveal and both scrolling axes pass."

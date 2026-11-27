@@ -141,6 +141,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--terrain-relief", choices=RELIEF_MODES, default="smooth")
     parser.add_argument("--baked-scroll", action="store_true",
                         help="Try a baked ground layer on larger modular castles.")
+    parser.add_argument("--scroll-texels-per-cell", type=int, choices=range(1, 7), default=6,
+                        help="Cap the scroll-only ground resolution.")
     parser.add_argument("--surface-budget-reason", choices=("geometry", "ram", "vram"),
                         help="Use standard ground materials when the optional lighting bake exceeds a budget.")
     parser.add_argument("--standard-camera-budget", action="store_true",
@@ -702,13 +704,14 @@ def paint_ground_tile(tile, corners):
     return painted
 
 
-def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None, surface_tiles=None):
+def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None, surface_tiles=None,
+                       max_texels=6):
     # Use four indexed pages. Split on cell boundaries and fit each page
     # within the PS1's 128-texel limit for 8-bit textures.
     total_width, total_height = width + 2 * apron, height + 2 * apron
     x_edges = (-apron, -apron + (total_width + 1) // 2, width + apron)
     y_edges = (-apron, -apron + (total_height + 1) // 2, height + apron)
-    pixels = min(6, 126 // ((max(total_width, total_height) + 1) // 2))
+    pixels = min(max_texels, 126 // ((max(total_width, total_height) + 1) // 2))
     materials = {
         kind: ground_image(repo, kind, theme).convert("RGB").resize(
             (pixels, pixels), Image.Resampling.BOX)
@@ -2871,7 +2874,7 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         else:
             ground_kinds = {(x, y): kind_at(x, y) for x, y in cell_lifts}
             baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds,
-                                              theme, corner_colours, tiles)
+                                              theme, corner_colours, tiles, args.scroll_texels_per_cell)
     terrain_indices, unit_indices, ui_texture, texture_metrics, speaker_indices = write_textures(
         output, repo, all_kinds, typed_units, str(document.get("map_id", "0")),
         document.get("speakers", []),
@@ -2886,7 +2889,7 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         baked_ground = ()
         scroll_ground["reason"] = "vram"
     elif baked_ground:
-        scroll_ground["mode"] = "baked"
+        scroll_ground = {"mode": "baked", "texels_per_cell": baked_ground[0].pixels_per_cell}
     terrain_form_cells = [cell for cell in select_terrain_form_cells(
         terrain, width, height, args.surroundings_seed,
     ) if (cell[0], cell[1]) not in bridges and (cell[0], cell[1]) not in castle_cells]

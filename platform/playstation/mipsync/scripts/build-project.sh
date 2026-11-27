@@ -172,6 +172,11 @@ compile_stage() {
         -DGRANDLEON_MIPSYNC_CAMPAIGN=ON
     cmake --build "$stage/build" --target grandleon_mipsync --parallel
 }
+measure_stage_budget() {
+    python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
+        --elf "$stage/build/grandleon_mipsync.elf" \
+        --size-tool "$psn_size" --nm-tool "$psn_nm" --output "$1"
+}
 while IFS="$tab" read -r kind index encounter; do
     test "$kind" = stage || continue
     stage=$stages/$index
@@ -184,10 +189,7 @@ while IFS="$tab" read -r kind index encounter; do
     standard_camera=$(python3 -c 'import json,sys; print("" if json.load(open(sys.argv[1]))["camera"]["wide_available"] else "yes")' "$metrics")
     if test -z "$standard_camera"; then
         budget_status=0
-        python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
-            --elf "$stage/build/grandleon_mipsync.elf" \
-            --size-tool "$psn_size" --nm-tool "$psn_nm" \
-            --output "$stage/wide-camera-budget.json" || budget_status=$?
+        measure_stage_budget "$stage/wide-camera-budget.json" || budget_status=$?
         case "$budget_status" in
             0) ;;
             3)
@@ -205,14 +207,28 @@ while IFS="$tab" read -r kind index encounter; do
     fi
     if test "$scroll_mode" = baked; then
         budget_status=0
-        python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
-            --elf "$stage/build/grandleon_mipsync.elf" \
-            --size-tool "$psn_size" --nm-tool "$psn_nm" \
-            --output "$stage/baked-scroll-budget.json" || budget_status=$?
+        measure_stage_budget "$stage/baked-scroll-budget.json" || budget_status=$?
+        scroll_texels=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["texels_per_cell"])' "$metrics")
+        if test "$budget_status" = 3 && test "$scroll_texels" -gt 4; then
+            # Both variants use the same geometry and the settled view keeps
+            # its full-detail materials. Try smaller pages before dropping
+            # the baked scroll path entirely.
+            set -- --baked-scroll --scroll-texels-per-cell 4
+            if test -n "$standard_camera"; then set -- "$@" --standard-camera-budget; fi
+            surface_reason=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["surface_bake"]["reason"] or "")' "$metrics")
+            if test -n "$surface_reason"; then set -- "$@" --surface-budget-reason "$surface_reason"; fi
+            python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" "$@"
+            compile_stage
+            budget_status=0
+            measure_stage_budget "$stage/compact-scroll-budget.json" || budget_status=$?
+            scroll_budget=$stage/compact-scroll-budget.json
+        else
+            scroll_budget=$stage/baked-scroll-budget.json
+        fi
         case "$budget_status" in
             0) ;;
             3)
-                standard_scroll_ground "$primary" "$generated" ram "$stage/baked-scroll-budget.json" "$standard_camera"
+                standard_scroll_ground "$primary" "$generated" ram "$scroll_budget" "$standard_camera"
                 compile_stage
                 ;;
             *) exit "$budget_status" ;;
@@ -221,18 +237,16 @@ while IFS="$tab" read -r kind index encounter; do
     surface_in_use=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["surface_bake"]; print(int(bool(s["pages"] or s["river_current"])))' "$metrics")
     if test "$surface_in_use" = 1; then
         budget_status=0
-        python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
-            --elf "$stage/build/grandleon_mipsync.elf" \
-            --size-tool "$psn_size" --nm-tool "$psn_nm" \
-            --output "$stage/surface-budget.json" || budget_status=$?
+        measure_stage_budget "$stage/surface-budget.json" || budget_status=$?
         case "$budget_status" in
             0) ;;
             3)
                 cp "$metrics" "$stage/scene-with-surface.json"
                 set --
                 if test -n "$standard_camera"; then set -- --standard-camera-budget; fi
-                if test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["mode"])' "$metrics")" = baked; then
-                    set -- "$@" --baked-scroll
+                scroll_texels=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"].get("texels_per_cell", ""))' "$metrics")
+                if test -n "$scroll_texels"; then
+                    set -- "$@" --baked-scroll --scroll-texels-per-cell "$scroll_texels"
                 fi
                 python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" \
                     --surface-budget-reason ram "$@"
