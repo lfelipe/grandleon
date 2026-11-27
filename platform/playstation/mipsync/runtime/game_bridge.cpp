@@ -4095,7 +4095,8 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         if (player_one & (pad_circle | pad_start)) s_mode = InputMode::pause;
         return 0;
     }
-    if ((player_one & pad_start) && s_snapshot.outcome == sim::Outcome::ongoing && s_mode == InputMode::browse &&
+    if ((player_one & pad_start) && (s_snapshot.outcome == sim::Outcome::ongoing || s_snapshot.collecting_loot) &&
+        s_mode == InputMode::browse &&
         !s_result_frames && !s_camera_return_frames && !s_ai_active) {
         s_pause_menu_index = 0U;
         s_mode = InputMode::pause;

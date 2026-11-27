@@ -4627,8 +4627,18 @@ bool confirm_pack_choice() {
             command.carried_category = choice.category; command.carried_content_id = choice.content;
             command.item_id = choice.content;
             const bool accepted = apply_battle_command(command, false);
-            if (accepted) { battle_ui.phase = BattleUiPhase::pack; battle_ui.pack_view = PackView::hub; battle_ui.pack_page = 0; battle_ui.row = 0; }
-            return accepted;
+            if (!accepted) return false;
+            if (command.type == sim::CommandType::use_item) return true;
+            const auto* updated_actor = find_unit(command.unit_id);
+            if (updated_actor == nullptr || !board.game.can_control(*updated_actor, battle_ui.player)) {
+                battle_ui = {};
+            } else {
+                battle_ui.phase = BattleUiPhase::pack;
+                battle_ui.pack_view = PackView::hub;
+                battle_ui.pack_page = 0;
+                battle_ui.row = 0;
+            }
+            return true;
         }
         default: return false;
     }
