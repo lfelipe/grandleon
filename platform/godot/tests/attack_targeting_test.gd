@@ -9,6 +9,10 @@ class FakeBoard:
 	var highlight_tiles := [[], []]
 	var displayed_forecast: Dictionary = {}
 	var covered: Array[Vector2i] = []
+	var click_lookups := 0
+	func cell_at(_position: Vector2) -> Vector2i:
+		click_lookups += 1
+		return Vector2i(1, 2)
 	func cell_is_visible(cell: Vector2i) -> bool:
 		return cell not in covered
 	func set_selected(_seat: int, _unit: int, _mode: String) -> void:
@@ -97,6 +101,7 @@ func _run() -> void:
 	player.snapshot = snapshot
 	player.definitions = definitions
 	player.player_count = 1
+	player.keyboard_seat = 0
 	player.seats = [{"active": true, "cursor": Vector2i(int(actor.x), int(actor.y))}]
 	var board = FakeBoard.new()
 	board.snapshot = snapshot
@@ -109,20 +114,19 @@ func _run() -> void:
 	player.unit_panel.add_child(player.unit_name)
 	player.unit_stats = RichTextLabel.new()
 	player.unit_panel.add_child(player.unit_stats)
-	for _seat in 2:
-		var panel := PanelContainer.new()
-		panel.size = Vector2(200, 100)
-		player.add_child(panel)
-		player.action_popup_panels.append(panel)
-		var label := RichTextLabel.new()
-		panel.add_child(label)
-		player.action_popup_lists.append(label)
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	root.size = Vector2i(1280, 720)
+	var layer := CanvasLayer.new()
+	player.add_child(layer)
+	player._create_action_popups(layer)
 	player._open_action_popup(0, int(out_of_reach_actor.id))
 	var offered_modes: Array = []
 	for option: Dictionary in player.action_popups[0].options:
 		offered_modes.append(option.mode)
 	_expect("Attack is absent without a legal enemy", "attack" not in offered_modes)
-	player._close_action_popup(0)
+	await _click(Vector2(4, 4))
+	_expect("clicking outside closes the action menu without a board command",
+		not player.action_popups[0].get("open", false) and board.click_lookups == 0 and player.pending_requests.is_empty())
 	var target_cell := Vector2i(int(target.x), int(target.y))
 	board.covered.append(target_cell)
 	player._open_action_popup(0, int(actor.id))
@@ -137,7 +141,12 @@ func _run() -> void:
 	player.seats[0].cursor = Vector2i(int(actor.x), int(actor.y))
 	player._open_action_popup(0, int(actor.id))
 	_expect("Attack is first legal action", player.action_popups[0].options[0].mode == "attack")
-	player._activate_action_popup(0)
+	await process_frame
+	await process_frame
+	var choices: RichTextLabel = player.action_popup_lists[0]
+	await _click(choices.get_global_rect().position + Vector2(24, 10))
+	_expect("clicking Attack activates the menu and never queries the board",
+		player.action_modes[0] == "attack" and board.click_lookups == 0)
 	_expect("Attack focuses legal enemy", Vector2i(player.seats[0].cursor) == Vector2i(int(target.x), int(target.y)))
 	_expect("target name accompanies forecast", player.unit_name.text == target.name)
 	_expect("HP forecast is visible", player.unit_stats.text.contains("%d → %d" % [int(target.health), int(forecast.target_health_after)]))
@@ -209,6 +218,22 @@ func _run() -> void:
 	if failures == 0:
 		print("native attack forecast, target visibility and named ability selection passed")
 	quit(1 if failures else 0)
+
+
+func _click(position: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = position
+	motion.global_position = position
+	Input.parse_input_event(motion)
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.position = position
+		event.global_position = position
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+		await process_frame
 
 
 func _wait_for_snapshot(session: Object, request: int) -> Dictionary:

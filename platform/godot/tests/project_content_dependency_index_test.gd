@@ -93,6 +93,17 @@ func _init() -> void:
 	_expect("personal weapon dependency names the persistent hero", _labels_contain(index.where_used("weapon", "unused_sword"), "Rowan"), true)
 	_expect("personal affinities are indexed independently of class", _paths_contain(index.where_used("weapon_type", "blade"), ".weaponAffinityTypeIds[0]"), true)
 
+	var triggered := _fixture()
+	triggered.campaigns[0].flow.nodes[1]["entryAreas"] = [
+		{"id": "crossing", "name": "Crossing", "dialogueId": "entry_scene", "wavePlacementIds": ["march_captain"]},
+	]
+	triggered.dialogues.append({"id": "entry_scene", "name": "At the Crossing"})
+	index.rebuild(triggered)
+	_expect("an entry-area scene cannot be deleted", index.can_delete("dialogue", "entry_scene"), false)
+	_expect("entry-area scene names its trigger", _labels_contain(index.where_used("dialogue", "entry_scene"), "Crossing"), true)
+	_expect("entry-area scene gives its source path", _paths_contain(index.where_used("dialogue", "entry_scene"), ".entryAreas[0].dialogueId"), true)
+	_expect("a gated reinforcement is indexed", _paths_contain(index.where_used("placement", "march_captain"), ".entryAreas[0].wavePlacementIds[0]"), true)
+
 	if failures == 0:
 		print("project content dependency index smoke passed")
 	quit(1 if failures > 0 else 0)

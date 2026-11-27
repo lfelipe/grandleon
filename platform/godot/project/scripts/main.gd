@@ -611,6 +611,13 @@ func _input(event: InputEvent) -> void:
 			_advance_dialogue()
 		else:
 			var seat := _ensure_keyboard_seat()
+			for panel: PanelContainer in action_popup_panels:
+				if panel.is_visible_in_tree() and panel.get_global_rect().has_point(event.position):
+					return # The popup receives the click through Godot's GUI.
+			if seat >= 0 and action_popups[seat].get("open", false):
+				_close_action_popup(seat)
+				get_viewport().set_input_as_handled()
+				return
 			var cell: Vector2i = board.cell_at(event.position)
 			if seat >= 0 and cell.x >= 0:
 				var enemy := _visible_enemy(cell)
@@ -2119,7 +2126,9 @@ func _create_action_popups(layer: CanvasLayer) -> void:
 		choices.bbcode_enabled = true
 		choices.fit_content = true
 		choices.custom_minimum_size = Vector2(166, 112)
-		choices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		choices.mouse_filter = Control.MOUSE_FILTER_STOP
+		choices.meta_underlined = false
+		choices.meta_clicked.connect(_choose_desktop_action.bind(seat))
 		_bind_font_size(choices, "normal_font_size", 16)
 		choices.add_theme_color_override("default_color", Color("dcebf0"))
 		column.add_child(choices)
@@ -4074,7 +4083,7 @@ func _unit_is_pending(unit_id: int) -> bool:
 
 
 func _open_action_popup(seat: int, unit_id: int) -> void:
-	if seat < 0 or seat >= player_count or seat >= action_popups.size():
+	if snapshot.get("deploying", false) or seat < 0 or seat >= player_count or seat >= action_popups.size():
 		return
 	var unit := _unit_by_id(unit_id)
 	if (
@@ -4133,13 +4142,13 @@ func _render_action_popup(seat: int) -> void:
 	var row := int(popup.get("row", 0))
 	var options: Array = popup.get("options", [])
 	for index in options.size():
-		var label := String(options[index].get("label", _ui("player.hud.action")))
+		var label := String(options[index].get("label", _ui("player.hud.action"))).replace("[", "[lb]")
 		if options[index].get("disabled", false):
 			lines.append("   [color=#718896]%s[/color]" % label)
 		elif index == row:
-			lines.append("[color=#%s][b]▶ %s[/b][/color]" % [PLAYER_COLOURS[seat].to_html(), label])
+			lines.append("[url=%d][color=#%s][b]▶ %s[/b][/color][/url]" % [index, PLAYER_COLOURS[seat].to_html(), label])
 		else:
-			lines.append("   " + label)
+			lines.append("   [url=%d]%s[/url]" % [index, label])
 	if OS.has_feature("android"):
 		_render_touch_action_popup(seat, options, row, MobileLayout.units_per_dp(get_viewport()))
 		return
@@ -4154,6 +4163,15 @@ func _render_action_popup(seat: int) -> void:
 	choices.text = "\n".join(lines)
 	action_popup_panels[seat].size.y = height
 	choices.call_deferred("scroll_to_paragraph", row)
+
+
+func _choose_desktop_action(metadata: Variant, seat: int) -> void:
+	if keyboard_seat != seat or not action_popups[seat].get("open", false):
+		return
+	var row := int(metadata)
+	if row >= 0 and row < action_popups[seat].options.size():
+		action_popups[seat].row = row
+		_activate_action_popup(seat)
 
 
 func _render_touch_action_popup(seat: int, options: Array, row: int, density: float) -> void:
@@ -4472,13 +4490,15 @@ func _clear_unit_selection(seat: int) -> void:
 
 
 func _cycle_mode(seat: int, direction: int) -> void:
+	if snapshot.get("deploying", false):
+		return
 	hud_seat = seat
 	if _collecting_loot():
 		_open_action_popup(seat, selected_units[seat])
 		return
 	var choices: Array[Dictionary] = [{"mode": "move"}]
 	var selected := selected_units[seat]
-	if selected != 0 and not snapshot.get("deploying", false):
+	if selected != 0:
 		if not _legal_attack_targets(selected, _attack_weapon(seat)).is_empty():
 			choices.append({"mode": "attack"})
 		choices.append_array(_ability_actions(_unit_by_id(selected)))
@@ -4500,6 +4520,8 @@ func _cycle_mode(seat: int, direction: int) -> void:
 
 
 func _cycle_unit(seat: int, direction: int) -> void:
+	if scouting:
+		return
 	hud_seat = seat
 	var available: Array = []
 	for unit: Dictionary in snapshot.get("units", []):
@@ -4562,6 +4584,8 @@ func _update_highlights(seat: int) -> void:
 
 
 func _wait_selected(seat: int) -> void:
+	if snapshot.get("deploying", false):
+		return
 	if _collecting_loot():
 		_finish_collection()
 		return

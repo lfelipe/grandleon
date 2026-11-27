@@ -4933,8 +4933,15 @@ func _update_resize_preview() -> void:
 	var patrol_clipped := 0
 	var hidden_clipped := 0
 	var deployment_clipped := 0
+	var entry_clipped := 0
+	var exit_clipped := 0
 	var encounters := 0
 	var map_id := str(map.get("id", ""))
+	var exit_tiles_by_id := {}
+	for objective: Dictionary in project.get("objectives", []):
+		if objective.get("kind") == "reachTiles":
+			exit_tiles_by_id[objective.id] = objective.get("exitTiles", [])
+	var checked_exits := {}
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
 			continue
@@ -4950,6 +4957,17 @@ func _update_resize_preview() -> void:
 			if str(node.get("kind", "")) != "encounter" or str(node.get("mapId", "")) != map_id:
 				continue
 			encounters += 1
+			for area: Dictionary in node.get("entryAreas", []):
+				for tile: Dictionary in area.get("tiles", []):
+					if _coordinate_is_clipped(tile, resize_width, resize_height):
+						entry_clipped += 1
+			for objective_id: String in node.get("objectiveIds", []):
+				if checked_exits.has(objective_id):
+					continue
+				checked_exits[objective_id] = true
+				for tile: Dictionary in exit_tiles_by_id.get(objective_id, []):
+					if _coordinate_is_clipped(tile, resize_width, resize_height):
+						exit_clipped += 1
 			for discovery: Dictionary in node.get("hiddenItems", []):
 				if _coordinate_is_clipped(discovery, resize_width, resize_height):
 					hidden_clipped += 1
@@ -4984,6 +5002,7 @@ func _update_resize_preview() -> void:
 			break
 	var blocked := (
 		placement_clipped + deployment_clipped + coop_clipped + patrol_clipped + hidden_clipped > 0
+		or entry_clipped + exit_clipped > 0
 		or not cut_landmark.is_empty()
 	)
 	var outside_value: Dictionary = (
@@ -5013,6 +5032,8 @@ func _update_resize_preview() -> void:
 		"patrol_clipped": patrol_clipped,
 		"hidden_clipped": hidden_clipped,
 		"deployment_clipped": deployment_clipped,
+		"entry_clipped": entry_clipped,
+		"exit_clipped": exit_clipped,
 		"outside_before": outside_before,
 		"outside_after": outside_after,
 		"blocked": blocked,
@@ -5049,6 +5070,10 @@ func _update_resize_preview() -> void:
 		lines.append(_t("map.resize.blocked_patrol", {"count": patrol_clipped}))
 	if hidden_clipped > 0:
 		lines.append(_t("map.resize.blocked_hidden", {"count": hidden_clipped}))
+	if entry_clipped > 0:
+		lines.append(_t("map.resize.blocked_entry", {"count": entry_clipped}))
+	if exit_clipped > 0:
+		lines.append(_t("map.resize.blocked_exit", {"count": exit_clipped}))
 	if not cut_landmark.is_empty():
 		lines.append(_t("map.resize.cuts_landmark", {"landmark": cut_landmark}))
 	if not blocked:

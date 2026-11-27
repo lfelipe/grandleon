@@ -34,6 +34,8 @@
     "map.hidden_item.move": "Move to Another Tile",
     "map.hidden_item.remove": "Remove Hidden Item",
     "map.resize.blocked_hidden": "Move {count} hidden item(s) inside the new map before resizing.",
+    "map.resize.blocked_entry": "Move {count} entry-area tile(s) inside the new map before resizing.",
+    "map.resize.blocked_exit": "Move {count} escape-goal tile(s) inside the new map before resizing.",
     "player.hidden_item.found": "Found {item}",
     "player.hidden_item.pack_full": "Found {item} · Pack full, item left on this tile",
     "conversation.route.destination": "After the detour",

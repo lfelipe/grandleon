@@ -419,6 +419,17 @@ func _index_campaign_node(
 		_record(category, str(discovery.get(field, "")), "Battles",
 			"%s hides this %s at (%d, %d)." % [owner_label, category, int(discovery.get("x", 0)), int(discovery.get("y", 0))],
 			base_path + ".hiddenItems[%d].%s" % [discovery_index, field], owner_kind, node_id)
+	var entry_areas := _array(node.get("entryAreas", []))
+	for area_index in entry_areas.size():
+		var area := _dictionary(entry_areas[area_index])
+		var area_name := _quote(_name(area, "Unnamed entry area"))
+		var area_path := base_path + ".entryAreas[%d]" % area_index
+		_record("dialogue", str(area.get("dialogueId", "")), "Battles",
+			"Entry area %s in %s plays this scene." % [area_name, owner_label],
+			area_path + ".dialogueId", owner_kind, node_id)
+		_index_id_array(area, "wavePlacementIds", "placement", "Battles",
+			"Entry area %s in %s sends in this reinforcement." % [area_name, owner_label],
+			area_path, owner_kind, node_id)
 	var moments := _array(node.get("moments", []))
 	for moment_index in moments.size():
 		var moment_value: Variant = moments[moment_index]

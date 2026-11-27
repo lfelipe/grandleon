@@ -34,6 +34,8 @@
     "map.hidden_item.move": "Mover para outra casa",
     "map.hidden_item.remove": "Remover item escondido",
     "map.resize.blocked_hidden": "Mova {count} item(ns) escondido(s) para dentro do novo mapa antes de redimensionar.",
+    "map.resize.blocked_entry": "Mova {count} espaço(s) de áreas de entrada para dentro do novo mapa antes de redimensionar.",
+    "map.resize.blocked_exit": "Mova {count} espaço(s) de objetivos de fuga para dentro do novo mapa antes de redimensionar.",
     "player.hidden_item.found": "Encontrou {item}",
     "player.hidden_item.pack_full": "Encontrou {item} · Mochila cheia, o item ficou nesta casa",
     "conversation.route.destination": "Depois do desvio",

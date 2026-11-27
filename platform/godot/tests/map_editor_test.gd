@@ -767,6 +767,29 @@ func _run() -> void:
 	editor._apply_resize()
 	_expect("blocked resize leaves source untouched", editor.source, before_resize)
 
+	var shared_map := _parse(before_resize)
+	var encounter: Dictionary = shared_map.campaigns[0].flow.nodes[0]
+	var second_encounter: Dictionary = encounter.duplicate(true)
+	second_encounter.id = "resize_shared_map"
+	var edge := {"x": 5, "y": 0}
+	second_encounter.entryAreas = [{"id": "edge", "name": "Edge", "tiles": [edge], "dialogueId": "example"}]
+	shared_map.campaigns[0].flow.nodes.append(second_encounter)
+	editor.source = JSON.stringify(shared_map)
+	editor._read_source()
+	editor._set_resize_dimensions(4, 3)
+	_expect("entry area of another encounter on this map blocks resize", editor.resize_apply_button.disabled, true)
+	_expect("the preview identifies the entry-area tile", editor.resize_preview.entry_clipped, 1)
+
+	second_encounter.erase("entryAreas")
+	second_encounter.objectiveIds.append("resize_escape")
+	shared_map.objectives.append({"id": "resize_escape", "kind": "reachTiles", "exitTiles": [edge]})
+	editor.source = JSON.stringify(shared_map)
+	editor._read_source()
+	editor._set_resize_dimensions(4, 3)
+	_expect("escape goal of another encounter on this map blocks resize", editor.resize_apply_button.disabled, true)
+	_expect("the preview identifies the escape-goal tile", editor.resize_preview.exit_clipped, 1)
+	editor.source = before_resize
+	editor._read_source()
 	editor._set_resize_dimensions(4, 3)
 	_expect("safe shrink is allowed", editor.resize_preview.blocked, false)
 	_expect("safe shrink previews clipped terrain", editor.resize_preview.terrain_clipped, 12)

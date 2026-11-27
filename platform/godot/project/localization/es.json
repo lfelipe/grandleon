@@ -34,6 +34,8 @@
     "map.hidden_item.move": "Mover a otra casilla",
     "map.hidden_item.remove": "Quitar objeto oculto",
     "map.resize.blocked_hidden": "Mueve {count} objeto(s) oculto(s) dentro del nuevo mapa antes de cambiar el tamaño.",
+    "map.resize.blocked_entry": "Mueve {count} casilla(s) de zonas de entrada dentro del nuevo mapa antes de cambiar el tamaño.",
+    "map.resize.blocked_exit": "Mueve {count} casilla(s) de objetivos de escape dentro del nuevo mapa antes de cambiar el tamaño.",
     "player.hidden_item.found": "Hallazgo: {item}",
     "player.hidden_item.pack_full": "Hallazgo: {item} · Mochila llena, el objeto queda en esta casilla",
     "conversation.route.destination": "Después del desvío",

@@ -66,6 +66,13 @@ func _run() -> void:
 	if "Raider" not in enemy_label or player.selected_units[0] != 0 or player._submit("begin") != 0:
 		_fail("scouting must inspect a visible enemy without starting a command")
 		return
+	var next_request: int = player.next_request_id
+	player._cycle_unit(0, 1)
+	player._cycle_mode(0, 1)
+	player._wait_selected(0)
+	if player.selected_units[0] != 0 or player.unit_name.text != enemy_label or player.next_request_id != next_request:
+		_fail("deployment scout shortcuts must leave inspection read-only")
+		return
 	player.scout_button.pressed.emit()
 	var aren: Dictionary = player.board.unit_at(Vector2i(1, 1))
 	player._submit("deploy", int(aren.id), 0, Vector2i(2, 1))
