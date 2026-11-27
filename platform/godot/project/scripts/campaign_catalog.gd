@@ -323,7 +323,7 @@ func entries() -> Array:
 			if not entry.installed and not installed.is_empty():
 				var current_matches: bool = entry.available and _same_artifact(entry, installed) and not _older(entry.version, installed.version)
 				entry.repair_entry = entry.duplicate() if current_matches else installed
-			entry.update_available = not installed.is_empty() and _older(installed.version, entry.version) and entry.package.sha256 != installed.package.sha256
+			entry.update_available = not installed.is_empty() and _older(installed.version, entry.version)
 			result.append(entry)
 	return result
 

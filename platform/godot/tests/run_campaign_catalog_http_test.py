@@ -41,6 +41,7 @@ def main():
     shutil.copy2(ROOT / 'platform/godot/tests/native_campaign_play.gd', project / 'native_campaign_play.gd')
     shutil.copy2(ROOT / 'platform/godot/tests/campaign_catalog_live_test.gd', project / 'live.gd')
     shutil.copy2(ROOT / 'games/steel_and_cedar/source/project.json', project / 'fixtures/source.json')
+    shutil.copy2(ROOT / 'games/demo/source/project.json', project / 'fixtures/multiple-campaigns.json')
     library_name = args.extension.name
     shutil.copy2(args.extension, project / 'bin' / library_name)
     library_key = 'windows' if library_name.endswith('.dll') else 'linux'
@@ -87,6 +88,10 @@ def main():
                     elif mode == 'update':
                         entry['version'] = state.get('version', '0.5.1')
                         entry['package'] = {'url': base + '/updated.gpk', 'sizeBytes': state['size'], 'sha256': state['sha']}
+                    elif mode == 'same_package':
+                        entry.update(id='shared-package', **{key: state[key] for key in
+                                     ('version', 'title', 'campaign', 'playerMode', 'languages')})
+                        entry['package'] = {'url': base + '/multiple.gpk', 'sizeBytes': state['size'], 'sha256': state['sha']}
                     elif mode == 'size':
                         entry['package']['sizeBytes'] += 1
                     elif mode == 'corrupt':
@@ -120,7 +125,7 @@ def main():
                 self.send_header('Location', 'http://192.168.1.1/private' if mode == 'unsafe_redirect' else '/redirect' if mode == 'redirect_loop' else '/package.gpk')
                 self.end_headers()
                 return
-            elif self.path in ['/updated.gpk', '/one.gpk', '/two.gpk']:
+            elif self.path in ['/updated.gpk', '/one.gpk', '/two.gpk', '/multiple.gpk']:
                 body = (work / self.path[1:]).read_bytes()
             elif self.path in ['/package.gpk', '/builtin.gpk']:
                 body = corrupt if self.path == '/package.gpk' and mode in ['checksum', 'corrupt'] else package

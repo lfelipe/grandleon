@@ -165,7 +165,7 @@ func _render_entries() -> void:
 		var repair: Dictionary = entry.get("repair_entry", {})
 		if not repair.is_empty():
 			_add_package_action(actions, "catalog.repair", repair)
-		if bool(entry.get("update_available", false)):
+		if bool(entry.get("update_available", false)) and repair.get("version", "") != entry.get("version", ""):
 			_add_package_action(actions, "catalog.update", entry)
 		elif not bool(entry.get("installed", false)) and repair.is_empty():
 			_add_package_action(actions, "catalog.download", entry)

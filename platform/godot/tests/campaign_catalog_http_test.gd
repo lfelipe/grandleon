@@ -280,8 +280,51 @@ func _run() -> void:
 	var repaired: Dictionary = library.read_launch(one)
 	expect(repaired.ok and repaired.package == update and repaired.save_scope == updated_launch.save_scope, "repair also preserves save namespaces recorded by older players")
 	browser.queue_free()
+	await _verify_shared_package_updates(compiler)
 	print("CAMPAIGN_CATALOG_HTTP_PASS checks=%d real_http=true native_inspection=true offline=true atomic_update=true" % checks)
 	compiler = null
 	library.queue_free()
 	await process_frame
 	quit()
+
+func _verify_shared_package_updates(compiler: Object) -> void:
+	var compiled: Dictionary = compiler.compile_source_json(FileAccess.get_file_as_string("res://fixtures/multiple-campaigns.json"))
+	expect(compiled.ok, "multi-campaign fixture compiles")
+	var bytes: PackedByteArray = compiled.package
+	var file := FileAccess.open(work.path_join("multiple.gpk"), FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+	var metadata := {
+		"sha": FileAccess.get_sha256(work.path_join("multiple.gpk")),
+		"size": bytes.size(), "campaign": "demo_campaign", "playerMode": "one",
+		"languages": ["en"], "title": "Demo Campaign", "version": "1.0.0",
+	}
+	control("same_package", metadata)
+	expect((await library.refresh()).ok and (await library.install(first("shared-package"))).ok, "first campaign from shared package installs")
+	var first_launch: Dictionary = library.read_launch(first("shared-package"))
+	expect(first_launch.campaign == "demo_campaign", "first listing launches its campaign")
+	metadata.merge({"version": "1.0.1", "title": "Demo Campaign Revised"}, true)
+	control("same_package", metadata)
+	expect((await library.refresh()).ok and first("shared-package").update_available, "a newer listing with identical bytes offers an update")
+	var browser = load("res://scripts/campaign_browser.gd").new()
+	browser.configure(library)
+	root.add_child(browser)
+	expect(_campaign_button(browser, "shared-package", "Update") != null, "the browser offers the new version")
+	expect(DirAccess.remove_absolute(library.installed_entry(first("shared-package")).path) == OK, "remove the shared package while keeping its catalogue entry")
+	await browser.refresh_catalog()
+	var repair := _campaign_button(browser, "shared-package", "Download again")
+	expect(repair != null and _campaign_button(browser, "shared-package", "Update") == null, "one download action can repair the package and apply the listing update")
+	repair.pressed.emit()
+	await _wait_for_browser(browser)
+	browser.queue_free()
+	var renamed: Dictionary = library.read_launch(first("shared-package"))
+	expect(renamed.title == metadata.title and renamed.save_scope == first_launch.save_scope, "metadata update keeps existing saves")
+	expect(first("shared-package").installed_version == metadata.version and not first("shared-package").update_available, "metadata update advances installed version")
+	metadata.merge({"version": "1.1.0", "title": "The Last Signal", "campaign": "last_signal", "playerMode": "choice"}, true)
+	control("same_package", metadata)
+	expect((await library.refresh()).ok and first("shared-package").update_available, "switching campaigns inside the same package offers an update")
+	var pending: Dictionary = await library.install(first("shared-package"))
+	expect(pending.get("error") == "save_incompatible" and library.read_launch(first("shared-package")).campaign == "demo_campaign", "different campaign requires confirmation and keeps old campaign playable")
+	expect((await library.install(first("shared-package"), true)).ok, "accepting the shared-package update installs the new campaign")
+	var switched: Dictionary = library.read_launch(first("shared-package"))
+	expect(switched.campaign == "last_signal" and switched.playerMode == "choice" and switched.package == bytes and switched.save_scope != first_launch.save_scope, "the updated launch uses the new campaign, player modes and save scope")
