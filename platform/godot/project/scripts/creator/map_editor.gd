@@ -9,6 +9,7 @@ const InventoryEditor = preload("res://scripts/creator/inventory_editor.gd")
 const BattleGoals = preload("res://scripts/creator/battle_goals.gd")
 const StageEvents = preload("res://scripts/creator/stage_events.gd")
 const CampaignEditor = preload("res://scripts/creator/campaign_editor.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
@@ -4182,7 +4183,7 @@ func _force_edit() -> Dictionary:
 func _accept_force_edit(edit: Dictionary, message: String) -> void:
 	var candidate_source := JSON.stringify(_integer_numbers(edit.project), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
-	if not checked.ok:
+	if not CampaignReadiness.allows_draft_opening(checked):
 		_set_status(_t("map.error.force_schedule_refused", {"detail": _diagnostic_detail(checked)}), true)
 		return
 	if candidate_source != source:
@@ -4195,7 +4196,7 @@ func _accept_force_edit(edit: Dictionary, message: String) -> void:
 	_collect_force_candidates(str(edit.placement.id))
 	_load_force_draft()
 	_update_forces_view()
-	_set_status(_t("map.status.unsaved_detail", {"detail": message}), false)
+	_set_status(_t("map.status.unsaved_detail", {"detail": message}) if checked.ok else _diagnostic_detail(checked), not checked.ok)
 
 
 func _apply_force_schedule() -> void:
@@ -4459,7 +4460,7 @@ func _add_battle_moment(kind: String) -> void:
 func _accept_moment_candidate(candidate: Dictionary, message: String) -> bool:
 	var candidate_source := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
-	if not checked.ok:
+	if not CampaignReadiness.allows_draft_opening(checked):
 		_set_status(_t("map.error.moment_refused", {"detail": _diagnostic_detail(checked)}), true)
 		return false
 	_push_undo(source)
@@ -4468,7 +4469,7 @@ func _accept_moment_candidate(candidate: Dictionary, message: String) -> bool:
 	dirty = true
 	_read_source()
 	_refresh_maps_after_edit(0)
-	_set_status(_t("map.status.unsaved_detail", {"detail": message}), false)
+	_set_status(_t("map.status.unsaved_detail", {"detail": message}) if checked.ok else _diagnostic_detail(checked), not checked.ok)
 	return true
 
 
@@ -5257,6 +5258,14 @@ func _diagnostic_detail(result: Dictionary) -> String:
 	var diagnostics: Array = result.get("diagnostics", [])
 	if diagnostics.is_empty() or not diagnostics[0] is Dictionary:
 		return _t("map.error.project_incomplete")
+	match str(diagnostics[0].get("code", "")):
+		"missing_opening_opponent": return _t("first_battle.needs_opponent")
+		"missing_opening_ally": return _t("creator.export.error.solo_army_missing")
+		"objective_target_recruited_after_battle": return _t("map.objective.recruit_target")
+		"invalid_objective":
+			var path := str(diagnostics[0].get("path", ""))
+			if path.ends_with(".escort_target"): return _t("map.objective.escort_start")
+			if path.ends_with(".exit_tiles"): return _t("map.objective.escort_exit")
 	var detail := str(diagnostics[0].get("detail", ""))
 	return detail.to_upper() if not detail.is_empty() else _diagnostic_code(result)
 

@@ -1180,6 +1180,9 @@ func _refresh_battle_test_button(
 	node: Dictionary, players: int, button: Button
 ) -> void:
 	button.disabled = not _battle_player_count_allowed(node, players)
+	if CampaignReadiness.allows_mode(str(campaign.get("playerMode", "one")), players) and CampaignReadiness.opening_sides(node, players).opponents == 0:
+		button.tooltip_text = _t("first_battle.needs_opponent")
+		return
 	if players == 1:
 		button.tooltip_text = _t(
 			"campaign.test.solo_unavailable_tooltip"

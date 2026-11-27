@@ -2157,7 +2157,9 @@ void carries_the_arrivals_onto_the_board() {
     // The ordinary case first, and the one that matters most: a project where
     // nothing arrives decodes through the same code path, having had no section
     // to read, with every character standing on the board from the opening.
-    const pf::LoadedPackage still = compile_and_load(ranked_source());
+    auto authored = ranked_source();
+    authored.encounters.front().placements.push_back({1002, 2002, 0, 61, gc::EncounterSide::second, 3, 1});
+    const pf::LoadedPackage still = compile_and_load(authored);
     const auto steady = pr::load_encounter(still, 100);
     expect(static_cast<bool>(steady), "a waveless board loads");
     expect(
@@ -2170,16 +2172,8 @@ void carries_the_arrivals_onto_the_board() {
     }
     expect(!anybody, "so nobody on it is still marching");
 
-    // The wave is the opposing placement, because a placement that fields a
-    // roster member cannot arrive.
-    auto authored = ranked_source();
-    gc::Placement& wave = *std::find_if(
-        authored.encounters.front().placements.begin(),
-        authored.encounters.front().placements.end(),
-        [](const gc::Placement& placement) {
-            return placement.side == gc::EncounterSide::second;
-        }
-    );
+    // The second opposing unit arrives after the opening force.
+    gc::Placement& wave = authored.encounters.front().placements.back();
     const auto arriving_id = wave.id;
     wave.arrival_round = 3;
     wave.arrival_every = 3;
@@ -2192,6 +2186,7 @@ void carries_the_arrivals_onto_the_board() {
     );
     const auto decoded = pr::load_encounter(waved, 100);
     expect(static_cast<bool>(decoded), "the board with a wave loads");
+    expect(static_cast<bool>(sim::create_encounter(decoded.definition)), "the battle also opens with an opponent before the wave");
     int marching = 0;
     for (const sim::UnitDefinition& unit : decoded.definition.units) {
         if (unit.arrival_round == 0U) continue;

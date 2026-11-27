@@ -1759,10 +1759,11 @@ void a_survive_count_is_authored_with_its_kind_or_not_at_all() {
 }
 
 void writes_an_arrivals_section_only_when_authored() {
-    const auto plain = gc::compile(campaign_source());
+    auto waved_source = campaign_source();
+    waved_source.encounters.front().placements.push_back({1002, 2002, 0, 61, gc::EncounterSide::second, 3, 0});
+    const auto plain = gc::compile(waved_source);
     expect(static_cast<bool>(plain), "the waveless campaign compiles");
 
-    auto waved_source = campaign_source();
     waved_source.encounters.front().placements.back().arrival_round = 3;
     waved_source.encounters.front().placements.back().arrival_every = 3;
     waved_source.encounters.front().placements.back().arrival_times = 4;
@@ -1862,6 +1863,49 @@ void writes_player_scaling_only_for_authored_opponents() {
     );
 }
 
+void validates_opening_forces_and_escort_routes() {
+    auto wave = campaign_source();
+    wave.encounters.front().placements.back().arrival_round = 2;
+    expect(has_code(gc::compile(wave), gc::DiagnosticCode::missing_opening_opponent),
+           "a timed wave cannot be the only opposing unit");
+    wave.encounters.front().placements.back().arrival_round = 0;
+    wave.encounters.front().entry_areas = {{400, {{1, 1}}, 0, {1001}}};
+    expect(has_code(gc::compile(wave), gc::DiagnosticCode::missing_opening_opponent),
+           "an area wave cannot be the only opposing unit");
+
+    auto escort = campaign_source();
+    escort.encounters.front().placements.push_back({1002, 2002, 0, 61, gc::EncounterSide::second, 3, 0});
+    escort.objectives.front().kind = gc::ObjectiveKind::reach_tiles;
+    escort.objectives.front().side = gc::ObjectiveSide::second;
+    escort.objectives.front().target_placement_id = 2002;
+    escort.objectives.front().exit_tiles = {{{3, 1}}};
+    expect(static_cast<bool>(gc::compile(escort)), "an opening escort with reachable terrain can be exported");
+    auto timed = escort;
+    timed.encounters.front().placements.back().arrival_round = 2;
+    expect(has_code(gc::compile(timed), gc::DiagnosticCode::invalid_objective),
+           "an escort subject must be present at the opening even when both sides have other starters");
+    auto gated = escort;
+    gated.encounters.front().entry_areas = {{400, {{1, 1}}, 0, {1002}}};
+    expect(has_code(gc::compile(gated), gc::DiagnosticCode::invalid_objective),
+           "an area-gated subject cannot be assigned to an escort goal");
+    auto wet = escort;
+    wet.maps.front().terrain_kinds.assign(12, gc::terrain_kind_index("grass"));
+    wet.maps.front().terrain[7] = 2;
+    wet.maps.front().terrain_kinds[7] = gc::terrain_kind_index("water");
+    expect(has_code(gc::compile(wet), gc::DiagnosticCode::invalid_objective),
+           "each exit must admit its escort subject's class");
+
+    auto recruit = campaign_source();
+    recruit.campaigns.front().roster.push_back({2002, "Gale", 60, 111});
+    recruit.encounters.front().placements.push_back({1002, 2002, 2002, 60, gc::EncounterSide::first, 1, 1});
+    recruit.objectives.front().kind = gc::ObjectiveKind::protect_target;
+    recruit.objectives.front().target_placement_id = 2002;
+    expect(has_code(gc::compile(recruit), gc::DiagnosticCode::objective_target_recruited_after_battle),
+           "a battle cannot wait to recruit its own required objective target");
+    recruit.campaigns.front().roster.back().join_node_id = 0;
+    expect(static_cast<bool>(gc::compile(recruit)), "a directly available recruit can be protected");
+}
+
 void writes_split_army_ownership_only_for_player_two() {
     const auto plain = gc::compile(campaign_source());
     expect(static_cast<bool>(plain), "the single-army campaign compiles");
@@ -1895,6 +1939,7 @@ void writes_split_army_ownership_only_for_player_two() {
 
 void a_wave_is_judged_like_a_placement_but_not_against_one() {
     auto stacked = campaign_source();
+    stacked.encounters.front().placements.push_back({1002, 2002, 0, 61, gc::EncounterSide::second, 3, 0});
     stacked.encounters.front().placements.back().x =
         stacked.encounters.front().placements.front().x;
     stacked.encounters.front().placements.back().y =
@@ -2298,6 +2343,7 @@ int main() {
     a_survive_count_is_authored_with_its_kind_or_not_at_all();
     writes_an_arrivals_section_only_when_authored();
     writes_player_scaling_only_for_authored_opponents();
+    validates_opening_forces_and_escort_routes();
     writes_split_army_ownership_only_for_player_two();
     a_wave_is_judged_like_a_placement_but_not_against_one();
     supports_large_definition_sets();

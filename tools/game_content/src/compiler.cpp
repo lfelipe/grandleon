@@ -726,12 +726,16 @@ std::string_view diagnostic_name(DiagnosticCode code) noexcept {
         case DiagnosticCode::disallowed_weapon: return "disallowed_weapon";
         case DiagnosticCode::invalid_map: return "invalid_map";
         case DiagnosticCode::invalid_placement: return "invalid_placement";
+        case DiagnosticCode::missing_opening_ally: return "missing_opening_ally";
+        case DiagnosticCode::missing_opening_opponent: return "missing_opening_opponent";
         case DiagnosticCode::incomplete_pair: return "incomplete_pair";
         case DiagnosticCode::empty_roster: return "empty_roster";
         case DiagnosticCode::invalid_member: return "invalid_member";
         case DiagnosticCode::invalid_deployment: return "invalid_deployment";
         case DiagnosticCode::invalid_grant: return "invalid_grant";
         case DiagnosticCode::invalid_objective: return "invalid_objective";
+        case DiagnosticCode::objective_target_recruited_after_battle:
+            return "objective_target_recruited_after_battle";
         case DiagnosticCode::invalid_arrival: return "invalid_arrival";
         case DiagnosticCode::invalid_specificity:
             return "invalid_specificity";
@@ -1329,64 +1333,12 @@ CompileResult compile(const GameSource& source) {
             }
         }
         const auto found_map = maps_by_id.find(definition.map_id);
-        for (StableId objective_id : definition.objective_ids) {
-            const auto found_objective = objectives_by_id.find(objective_id);
-            if (found_objective == objectives_by_id.end()) continue;
-            const ObjectiveKind kind = found_objective->second->kind;
-            if (kind != ObjectiveKind::defeat_target &&
-                kind != ObjectiveKind::protect_target && kind != ObjectiveKind::reach_tiles) {
-                continue;
-            }
-            validate_reference(
-                found_objective->second->target_placement_id, placement_keys,
-                path + ".objective_ids.target_placement_id",
-                result.diagnostics
-            );
-            if (kind != ObjectiveKind::reach_tiles || found_map == maps_by_id.end()) continue;
-            const Objective& objective = *found_objective->second;
-            const auto unit = std::find_if(definition.placements.begin(), definition.placements.end(),
-                [&objective](const Placement& placement) { return placement.source_key_id == objective.target_placement_id; });
-            const auto side = objective.side == ObjectiveSide::first ? EncounterSide::first : EncounterSide::second;
-            const Map& map = *found_map->second;
-            if (unit == definition.placements.end() || unit->side != side ||
-                std::any_of(objective.exit_tiles.begin(), objective.exit_tiles.end(),
-                    [&map](const auto& tile) { return tile[0] >= map.width || tile[1] >= map.height; })) {
-                result.diagnostics.push_back({DiagnosticCode::invalid_objective,
-                    path + ".objective_ids.exit_tiles", objective.id});
-            }
-        }
-        // What the encounter record's own widths admit: the arrangement, each
-        // patrol route inside it, and the deployment region.
-        validate_count(
-            definition.placements.size(), count_limit_u16, path + ".placements",
-            definition.id, result.diagnostics
-        );
-        validate_count(
-            definition.deployment.tiles.size(), count_limit_u16,
-            path + ".deployment.tiles", definition.id, result.diagnostics
-        );
-        std::set<StableId> placement_ids;
-        std::set<std::pair<std::int16_t, std::int16_t>> solo_placement_tiles;
-        std::set<std::pair<std::int16_t, std::int16_t>> two_placement_tiles;
-        bool has_unscaled_opponent = false;
-        bool has_scaled_placement = false;
-        std::set<std::pair<std::int16_t, std::int16_t>> hidden_cells;
-        if (!definition.hidden_items.empty()) has_hidden_items = true;
-        validate_count(definition.hidden_items.size(), core::maximum_hidden_items, path + ".hidden_items",
-                       definition.id, result.diagnostics);
-        for (const auto& hidden : definition.hidden_items) {
-            const bool on_map = found_map != maps_by_id.end() && hidden.x >= 0 && hidden.y >= 0 &&
-                                hidden.x < found_map->second->width && hidden.y < found_map->second->height;
-            if (!on_map || definition.inventory_mode != InventoryMode::carried ||
-                hidden.flag == 0 || !event_flags.insert(hidden.flag).second ||
-                !hidden_cells.emplace(hidden.x, hidden.y).second) {
-                result.diagnostics.push_back({
-                    DiagnosticCode::invalid_placement, path + ".hidden_items", hidden.flag
-                });
-            }
-            validate_reference(hidden.item, hidden.weapon ? weapon_ids : item_ids,
-                               path + ".hidden_items.item", result.diagnostics);
-        }
+        const auto crossings_for = [&](StableId unit_type) -> std::uint8_t {
+            const auto role = unit_types_by_id.find(unit_type);
+            if (role == unit_types_by_id.end()) return crossing_none;
+            const auto unit_class = classes_by_id.find(role->second->class_id);
+            return unit_class == classes_by_id.end() ? crossing_none : unit_class->second->crossings;
+        };
         std::set<StableId> area_ids;
         std::set<StableId> gated_arrivals;
         if (!definition.entry_areas.empty()) has_entry_areas = true;
@@ -1415,6 +1367,75 @@ CompileResult compile(const GameSource& source) {
                     result.diagnostics.push_back({DiagnosticCode::invalid_arrival, area_path, id});
                 }
             }
+        }
+        for (StableId objective_id : definition.objective_ids) {
+            const auto found_objective = objectives_by_id.find(objective_id);
+            if (found_objective == objectives_by_id.end()) continue;
+            const ObjectiveKind kind = found_objective->second->kind;
+            if (kind != ObjectiveKind::defeat_target &&
+                kind != ObjectiveKind::protect_target && kind != ObjectiveKind::reach_tiles) {
+                continue;
+            }
+            validate_reference(
+                found_objective->second->target_placement_id, placement_keys,
+                path + ".objective_ids.target_placement_id",
+                result.diagnostics
+            );
+            if (kind != ObjectiveKind::reach_tiles || found_map == maps_by_id.end()) continue;
+            const Objective& objective = *found_objective->second;
+            const auto unit = std::find_if(definition.placements.begin(), definition.placements.end(),
+                [&objective](const Placement& placement) { return placement.source_key_id == objective.target_placement_id; });
+            const auto side = objective.side == ObjectiveSide::first ? EncounterSide::first : EncounterSide::second;
+            const Map& map = *found_map->second;
+            if (unit == definition.placements.end() || unit->side != side ||
+                unit->arrival_round != 0 || gated_arrivals.count(unit->id) != 0) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_objective,
+                    path + ".objective_ids.escort_target", objective.id});
+                continue;
+            }
+            const auto crossings = crossings_for(unit->unit_type_id);
+            if (std::any_of(objective.exit_tiles.begin(), objective.exit_tiles.end(),
+                    [&map, crossings](const auto& tile) {
+                        if (tile[0] >= map.width || tile[1] >= map.height) return true;
+                        const auto cell = static_cast<std::size_t>(tile[1]) * map.width + tile[0];
+                        if (cell >= map.terrain_kinds.size()) return false;
+                        return !crossing_admits(terrain_passability(map.terrain_kinds[cell]), crossings);
+                    })) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_objective,
+                    path + ".objective_ids.exit_tiles", objective.id});
+            }
+        }
+        // What the encounter record's own widths admit: the arrangement, each
+        // patrol route inside it, and the deployment region.
+        validate_count(
+            definition.placements.size(), count_limit_u16, path + ".placements",
+            definition.id, result.diagnostics
+        );
+        validate_count(
+            definition.deployment.tiles.size(), count_limit_u16,
+            path + ".deployment.tiles", definition.id, result.diagnostics
+        );
+        std::set<StableId> placement_ids;
+        std::set<std::pair<std::int16_t, std::int16_t>> solo_placement_tiles;
+        std::set<std::pair<std::int16_t, std::int16_t>> two_placement_tiles;
+        bool has_opening_ally = false;
+        bool has_opening_opponent = false;
+        std::set<std::pair<std::int16_t, std::int16_t>> hidden_cells;
+        if (!definition.hidden_items.empty()) has_hidden_items = true;
+        validate_count(definition.hidden_items.size(), core::maximum_hidden_items, path + ".hidden_items",
+                       definition.id, result.diagnostics);
+        for (const auto& hidden : definition.hidden_items) {
+            const bool on_map = found_map != maps_by_id.end() && hidden.x >= 0 && hidden.y >= 0 &&
+                                hidden.x < found_map->second->width && hidden.y < found_map->second->height;
+            if (!on_map || definition.inventory_mode != InventoryMode::carried ||
+                hidden.flag == 0 || !event_flags.insert(hidden.flag).second ||
+                !hidden_cells.emplace(hidden.x, hidden.y).second) {
+                result.diagnostics.push_back({
+                    DiagnosticCode::invalid_placement, path + ".hidden_items", hidden.flag
+                });
+            }
+            validate_reference(hidden.item, hidden.weapon ? weapon_ids : item_ids,
+                               path + ".hidden_items.item", result.diagnostics);
         }
         for (const Placement& placement : definition.placements) {
             const auto& offer = placement.conversation;
@@ -1471,12 +1492,11 @@ CompileResult compile(const GameSource& source) {
             // one tile, and a wave onto a tile somebody starts on.
             const bool timed_arrival = placement.arrival_round != 0;
             const bool arrives = timed_arrival || gated_arrivals.count(placement.id) != 0;
-            has_scaled_placement =
-                has_scaled_placement || placement.minimum_players > 1;
-            has_unscaled_opponent =
-                has_unscaled_opponent ||
-                (placement.side == EncounterSide::second &&
-                 placement.minimum_players == 1);
+            if (!arrives) {
+                has_opening_ally = has_opening_ally || placement.side == EncounterSide::first;
+                has_opening_opponent = has_opening_opponent ||
+                    (placement.side == EncounterSide::second && placement.minimum_players == 1);
+            }
             const std::int16_t two_x = placement.states_two_player_position
                 ? placement.two_player_x
                 : placement.x;
@@ -1576,16 +1596,7 @@ CompileResult compile(const GameSource& source) {
                 static_cast<std::size_t>(placement.y) * map.width +
                 static_cast<std::size_t>(placement.x);
             if (cell >= map.terrain_kinds.size()) continue;
-            std::uint8_t crossings = crossing_none;
-            const auto found_unit_type =
-                unit_types_by_id.find(placement.unit_type_id);
-            if (found_unit_type != unit_types_by_id.end()) {
-                const auto found_placed_class =
-                    classes_by_id.find(found_unit_type->second->class_id);
-                if (found_placed_class != classes_by_id.end()) {
-                    crossings = found_placed_class->second->crossings;
-                }
-            }
+            const auto crossings = crossings_for(placement.unit_type_id);
             const std::size_t two_cell =
                 static_cast<std::size_t>(two_y) * map.width +
                 static_cast<std::size_t>(two_x);
@@ -1607,11 +1618,6 @@ CompileResult compile(const GameSource& source) {
                 );
             }
         }
-        if (definition.placements.empty()) {
-            result.diagnostics.push_back(
-                {DiagnosticCode::invalid_placement, path + ".placements", 0}
-            );
-        }
         for (const Moment& moment : definition.moments) {
             if (moment.minimum_players < 1 || moment.minimum_players > 2) {
                 result.diagnostics.push_back(
@@ -1622,9 +1628,14 @@ CompileResult compile(const GameSource& source) {
                 );
             }
         }
-        if (has_scaled_placement && !has_unscaled_opponent) {
+        if (!has_opening_ally) {
             result.diagnostics.push_back(
-                {DiagnosticCode::invalid_placement, path + ".placements", 0}
+                {DiagnosticCode::missing_opening_ally, path + ".placements", definition.id}
+            );
+        }
+        if (!has_opening_opponent) {
+            result.diagnostics.push_back(
+                {DiagnosticCode::missing_opening_opponent, path + ".placements", definition.id}
             );
         }
         // The deployment region, checked here rather than at the map because
@@ -2098,6 +2109,18 @@ CompileResult compile(const GameSource& source) {
                             placement.id
                         }
                     );
+                }
+                if (member != members_by_id.end() && member->second->join_node_id == node.id &&
+                    std::any_of(found->second->objective_ids.begin(), found->second->objective_ids.end(),
+                        [&](StableId id) {
+                            const auto objective = objectives_by_id.find(id);
+                            return objective != objectives_by_id.end() &&
+                                objective->second->target_placement_id == placement.source_key_id;
+                        })) {
+                    result.diagnostics.push_back({
+                        DiagnosticCode::objective_target_recruited_after_battle,
+                        path + ".nodes.objective_ids", placement.member_id
+                    });
                 }
             }
         }

@@ -1334,6 +1334,16 @@ func _run() -> void:
 	editor.forces_apply_button.pressed.emit()
 	await process_frame
 	var with_wave := _parse(editor.source)
+	var readiness = load("res://scripts/creator/campaign_readiness.gd")
+	var wave_battle: Dictionary = with_wave.campaigns[0].flow.nodes[0]
+	_expect("a sole reinforcement remains editable but cannot be playtested", readiness.can_test_battle(wave_battle, 1), false)
+	with_wave.campaigns[0].playerMode = "one"
+	_expect("export identifies the missing opening opponent", readiness.playable_export(with_wave, str(with_wave.campaigns[0].id)).get("code"), "missing_opening_opponent")
+	var gated_battle := wave_battle.duplicate(true)
+	for placement: Dictionary in gated_battle.placements:
+		if placement.id == wave_placement_id: placement.erase("arrival")
+	gated_battle.entryAreas = [{"wavePlacementIds": [wave_placement_id]}]
+	_expect("an area-triggered wave is absent from the opening count", readiness.opening_sides(gated_battle, 1).opponents, 0)
 	var authored_wave: Dictionary = {}
 	for placement_value: Variant in with_wave.campaigns[0].flow.nodes[0].placements:
 		if placement_value is Dictionary and str(placement_value.get("id", "")) == wave_placement_id:

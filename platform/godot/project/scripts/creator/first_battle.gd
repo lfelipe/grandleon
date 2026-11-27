@@ -116,11 +116,13 @@ func _refresh_facts() -> void:
 	objective_summary.text = "\n\n".join(objectives) if not objectives.is_empty() else _t("first_battle.no_objective")
 	if objectives.size() > 1: objective_summary.text += "\n" + _t("goals.independent")
 	var mode := str(campaign.get("playerMode", "one"))
-	solo_button.disabled = not CampaignReadiness.allows_mode(mode, 1) or solo.player_one == 0
-	coop_button.disabled = not CampaignReadiness.allows_mode(mode, 2) or coop.player_one == 0 or coop.player_two == 0
+	solo_button.disabled = not CampaignReadiness.allows_mode(mode, 1) or not CampaignReadiness.can_test_battle(encounter, 1)
+	coop_button.disabled = not CampaignReadiness.allows_mode(mode, 2) or not CampaignReadiness.can_test_battle(encounter, 2)
 	solo_button.tooltip_text = _t("campaign.test.solo_unavailable_tooltip" if mode == "two" else "campaign.test.solo_tooltip")
 	coop_button.tooltip_text = _t("campaign.test.coop_unavailable_tooltip" if coop_button.disabled else "campaign.test.coop_tooltip")
 	test_summary.text = _t("first_battle.test_help")
+	if not encounter.is_empty() and ((mode != "two" and solo.opponents == 0) or (mode != "one" and coop.opponents == 0)):
+		test_summary.text += "\n" + _t("first_battle.needs_opponent")
 	assign_player_two_button.visible = not encounter.is_empty() and mode != "one" and coop.player_two == 0
 	if assign_player_two_button.visible:
 		test_summary.text += "\n" + _t("first_battle.needs_player_two")

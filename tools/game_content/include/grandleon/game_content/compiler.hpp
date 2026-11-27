@@ -1158,6 +1158,8 @@ enum class DiagnosticCode : std::uint8_t {
     disallowed_weapon,
     invalid_map,
     invalid_placement,
+    missing_opening_ally,
+    missing_opening_opponent,
     // A pair of fields that mean nothing apart was authored one half at a
     // time. Today that is a unit type's drop: something to leave with no
     // chance of leaving it, or a chance with nothing to leave.
@@ -1212,6 +1214,7 @@ enum class DiagnosticCode : std::uint8_t {
     // for one fact, on the standard `incomplete_pair` sets: a number an author
     // wrote and nothing will ever consult is a mistake, not a nicety.
     invalid_objective,
+    objective_target_recruited_after_battle,
     // An arrival nothing could honour: a first arrival in the round the battle
     // opens in or earlier, a gap between arrivals with no number of them or a
     // number with no gap, more arrivals than the engine will expand, or a
