@@ -147,6 +147,7 @@ func _run() -> void:
 	_expect("gettext catalog exports", editor._export_po_to(po_path), true)
 	var po_text := FileAccess.get_file_as_string(po_path)
 	_expect("gettext header carries language", po_text.contains("Language: pt-BR\\n"), true)
+	_expect("gettext advertises the UTF-8 used for accented translations", po_text.contains("Content-Type: text/plain; charset=UTF-8\\n"), true)
 	_expect("gettext uses stable identity as context", po_text.contains('msgctxt "project.title"'), true)
 	_expect("outdated work exports as fuzzy", po_text.contains("#, fuzzy"), true)
 	_expect("outdated work preserves reviewed source", po_text.contains('#| msgid "Portable Words"'), true)
@@ -180,6 +181,25 @@ func _run() -> void:
 		placeholder_po, "pt-BR", placeholder_messages, placeholder_catalog
 	)
 	_expect("gettext import rejects lost named placeholders", placeholder_import.error, "placeholder_mismatch")
+	var changed_messages: Array[Dictionary] = [{
+		"id": "dialogue.greeting", "source": "Hello {name}, meet {companion}", "context": "Dialogue",
+	}]
+	var fuzzy_po := TranslationPO.export_catalog(
+		"Portable Words", "en", "pt-BR", changed_messages, placeholder_catalog
+	)
+	var fuzzy_import := TranslationPO.import_catalog(fuzzy_po, "pt-BR", changed_messages, {})
+	_expect("gettext can reimport fuzzy text after new placeholders are added", fuzzy_import.ok, true)
+	if fuzzy_import.ok:
+		_expect("fuzzy reimport keeps the reviewed source snapshot", fuzzy_import.entries[0].source, "Hello {name}")
+		_expect("fuzzy reimport keeps the accented translation", fuzzy_import.entries[0].text, "Olá {name}")
+	var wrapped_po := fuzzy_po.replace('#| msgid "Hello {name}"', '#| msgid ""\n#| "Hello "\n#| "{name}"')
+	var wrapped_import := TranslationPO.import_catalog(wrapped_po, "pt-BR", changed_messages, {})
+	_expect("gettext can wrap the previous source across multiple lines", wrapped_import.get("entries", []), fuzzy_import.get("entries", []))
+	var acknowledged_po := fuzzy_po.replace('#, fuzzy\n#| msgid "Hello {name}"\n', "")
+	var acknowledged_import := TranslationPO.import_catalog(
+		acknowledged_po, "pt-BR", changed_messages, {}
+	)
+	_expect("reviewed text must include the newly required placeholder", acknowledged_import.get("error", ""), "placeholder_mismatch")
 	var wrong_language := TranslationPO.import_catalog(
 		po_text.replace("Language: pt-BR\\n", "Language: es\\n"),
 		"pt-BR", editor.messages, editor._catalog("pt-BR")

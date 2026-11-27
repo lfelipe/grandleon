@@ -14,8 +14,16 @@ static func export_catalog(
 		"# Grandleon translation catalog",
 		"msgid \"\"",
 		"msgstr %s" % _quote(
-			"Project-Id-Version: %s\nLanguage: %s\nX-Grandleon-Source-Language: %s\nX-Generator: Grandleon 0.5\n"
-			% [project_title, language, source_language]
+			"\n".join([
+				"Project-Id-Version: " + project_title.replace("\r", " ").replace("\n", " "),
+				"Language: " + language,
+				"MIME-Version: 1.0",
+				"Content-Type: text/plain; charset=UTF-8",
+				"Content-Transfer-Encoding: 8bit",
+				"X-Grandleon-Source-Language: " + source_language,
+				"X-Generator: Grandleon",
+				"",
+			])
 		),
 		"",
 	]
@@ -87,7 +95,7 @@ static func import_catalog(
 
 	var current: Dictionary = {}
 	for message: Dictionary in messages:
-		current[str(message.get("id", ""))] = message
+		current[str(message.get("id", ""))] = true
 	var merged: Dictionary = {}
 	for entry_value: Variant in catalog.get("entries", []):
 		if entry_value is Dictionary:
@@ -117,19 +125,19 @@ static func import_catalog(
 			if merged.erase(message_id):
 				cleared += 1
 			continue
-		var source := str(record.get("id", ""))
+		var reviewed_source := str(record.get("id", ""))
 		if known:
-			var current_source := str(current[message_id].get("source", ""))
-			if _placeholders(current_source) != _placeholders(translated):
-				return {"ok": false, "error": "placeholder_mismatch", "id": message_id}
 			if flags.has("fuzzy"):
 				var previous := str(record.get("previous_id", ""))
-				source = previous if not previous.is_empty() else source
-			elif source == current_source:
-				source = current_source
+				if not previous.is_empty():
+					reviewed_source = previous
+			# Older translations stay in the catalog for review. Only entries with
+			# the current source snapshot are used in the game.
+			if _placeholders(reviewed_source) != _placeholders(translated):
+				return {"ok": false, "error": "placeholder_mismatch", "id": message_id}
 		merged[message_id] = {
 			"id": message_id,
-			"source": source,
+			"source": reviewed_source,
 			"text": translated,
 		}
 		imported += 1
@@ -170,17 +178,16 @@ static func _parse(po_text: String) -> Dictionary:
 				if not cleaned.is_empty():
 					record.flags.append(cleaned)
 			continue
-		if line.begins_with("#| msgid "):
-			var previous := _unquote(line.trim_prefix("#| msgid "))
-			if not bool(previous.get("ok", false)):
-				return {"ok": false, "error": "invalid_string"}
-			record.previous_id = str(previous.value)
-			field = "previous_id"
-			continue
-		if line.begins_with("#"):
-			continue
 		var directive := ""
-		if line.begins_with("msgctxt "):
+		if line.begins_with("#| msgid "):
+			directive = "previous_id"
+			line = line.trim_prefix("#| msgid ")
+		elif line.begins_with('#| "') and field == "previous_id":
+			directive = field
+			line = line.trim_prefix("#| ")
+		elif line.begins_with("#"):
+			continue
+		elif line.begins_with("msgctxt "):
 			directive = "context"
 			line = line.trim_prefix("msgctxt ")
 		elif line.begins_with("msgid "):
