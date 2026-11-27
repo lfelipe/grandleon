@@ -215,9 +215,11 @@ struct Motion final {
     sim::Position to{};
     std::array<sim::Position, kMaxCells> route{};
     std::size_t route_count{};
+    std::size_t visibility_steps{};
     std::uint32_t total_frames{};
     std::uint32_t started{};
     bool facing_left{};
+    bool reveals_terrain{};
     bool active{};
 };
 
@@ -1851,47 +1853,53 @@ bool visibility_hidden(std::size_t index) {
     return std::find(cells.begin(), cells.end(), index) != cells.end();
 }
 
+void reveal_visual_visibility_at(sim::Position position) {
+    const auto& visibility = board.content->visual_visibility;
+    const int width = board.content->definition.width;
+    const auto origin = static_cast<std::size_t>(position.y * width + position.x);
+    if (!visibility_hidden(origin)) return;
+    const bool reveal_keep = board.keep.active();
+    unsigned newly_revealed = 0U;
+    for (const std::uint32_t candidate : visibility.hidden_cells) {
+        const int distance = std::abs(int(candidate % width) - int(position.x)) +
+                             std::abs(int(candidate / width) - int(position.y));
+        if ((reveal_keep || distance <= visibility.reveal_radius) &&
+            !board.visibility_revealed[candidate]) {
+            board.visibility_revealed[candidate] = true;
+            ++newly_revealed;
+        }
+    }
+    if (newly_revealed == 0U) return;
+    board.initiative_dirty = true;
+    board.threat.invalidate();
+    if (reveal_keep) {
+        debugf("CHECKPOINT PYRITE_CASTLE_REVEALED cells=%lu\n",
+               static_cast<unsigned long>(visibility.hidden_cells.size()));
+    } else {
+        const auto explored = std::count(board.visibility_revealed.begin(), board.visibility_revealed.end(), true);
+        debugf("CHECKPOINT PYRITE_ROOM_REVEAL new=%u explored=%u total=%lu\n",
+               newly_revealed, unsigned(explored), static_cast<unsigned long>(visibility.hidden_cells.size()));
+    }
+}
+
 void update_visual_visibility() {
-    if (board.content->visual_visibility.hidden_cells.empty() || motion.active) {
+    const auto& hidden = board.content->visual_visibility.hidden_cells;
+    if (hidden.empty() || (board.keep.active() && board.visibility_revealed[hidden.front()])) return;
+    if (motion.active) {
+        if (!motion.reveals_terrain) return;
+        const std::size_t reached = std::min<std::size_t>(motion.route_count,
+            (frame_count - motion.started) / view::slide_frames_per_tile);
+        // The rules already hold the final position. Reveal the intermediate
+        // cells only as the walking unit actually reaches them on screen.
+        while (motion.visibility_steps < reached) {
+            reveal_visual_visibility_at(motion.route[motion.visibility_steps++]);
+        }
         return;
     }
-    const std::uint32_t first_hidden =
-        board.content->visual_visibility.hidden_cells.front();
-    if (board.keep.active() && board.visibility_revealed[first_hidden]) return;
-    const int width = board.content->definition.width;
     for (const sim::UnitSnapshot& unit : board.game.snapshot().units) {
-        if (!sim::on_board(unit) || unit.side != sim::Side::first) continue;
-        const std::size_t origin = static_cast<std::size_t>(
-            unit.position.y * width + unit.position.x
-        );
-        if (!visibility_hidden(origin)) continue;
-        unsigned newly_revealed = 0U;
-        for (const std::uint32_t candidate :
-             board.content->visual_visibility.hidden_cells) {
-            const int distance = std::abs(int(candidate % width) - int(unit.position.x)) +
-                                 std::abs(int(candidate / width) - int(unit.position.y));
-            if ((board.keep.active() || distance <= board.content->visual_visibility.reveal_radius) &&
-                !board.visibility_revealed[candidate]) {
-                board.visibility_revealed[candidate] = true;
-                board.initiative_dirty = true;
-                ++newly_revealed;
-            }
+        if (sim::on_board(unit) && unit.side == sim::Side::first) {
+            reveal_visual_visibility_at(unit.position);
         }
-        if (!board.keep.active()) {
-            if (newly_revealed) {
-                const auto explored = std::count(board.visibility_revealed.begin(), board.visibility_revealed.end(), true);
-                debugf("CHECKPOINT PYRITE_ROOM_REVEAL new=%u explored=%u total=%lu\n", newly_revealed,
-                       unsigned(explored), static_cast<unsigned long>(board.content->visual_visibility.hidden_cells.size()));
-            }
-            continue;
-        }
-        debugf(
-            "CHECKPOINT PYRITE_CASTLE_REVEALED cells=%lu\n",
-            static_cast<unsigned long>(
-                board.content->visual_visibility.hidden_cells.size()
-            )
-        );
-        return;
     }
 }
 
@@ -4274,6 +4282,9 @@ void remember_motion() {
     motion.to = transition.to;
     motion.route = planned_motion.route;
     motion.route_count = planned_motion.route_count;
+    motion.visibility_steps = 0U;
+    const auto* mover = find_unit(motion.unit);
+    motion.reveals_terrain = mover != nullptr && mover->side == sim::Side::first;
     motion.total_frames = static_cast<std::uint32_t>(
         view::slide_frames_for(static_cast<int>(motion.route_count))
     );
@@ -7256,10 +7267,10 @@ void onSceneUpdate() {
         else update_replay();
     }
     update_tactical_camera();
+    update_visual_visibility();
     if (motion.active && frame_count - motion.started >= motion.total_frames) {
         motion.active = false;
     }
-    update_visual_visibility();
     if (restore_checkpoint_delay > 0U && --restore_checkpoint_delay == 0U &&
         !combat.restore_checkpoint) {
         debugf("CHECKPOINT PYRITE_COMBAT_RESTORE\n");

@@ -57,6 +57,8 @@ def create_project():
     campaign = project['campaigns'][0]
     encounter = copy.deepcopy(next(n for n in campaign['flow']['nodes'] if n.get('mapId') == 'twin_gate'))
     encounter.update(id='three_courts', name='The Three Courts', mapId='three_courts')
+    # There is no earlier battle where the company could earn shop gold.
+    encounter.pop('shop', None)
     positions = {
         'rowan_gate': (8, 5), 'tomas_gate': (7, 6),
         'akari_gate': (8, 16), 'ren_gate': (7, 17),
@@ -74,6 +76,9 @@ def create_project():
         if unit['side'] == 'second': unit['behavior'] = 'hold'
     campaign.update(id='three_courts', name='The Three Courts')
     endings = [copy.deepcopy(n) for n in campaign['flow']['nodes'] if n['id'] in ['epilogue', 'campaign_defeat', 'campaign_complete', 'campaign_failed']]
+    # This standalone battle omits the demo's optional witness and ledger routes.
+    epilogue = next(node for node in endings if node['id'] == 'epilogue')
+    epilogue['transitions'] = [{'id': 'epilogue_next', 'targetNodeId': 'campaign_complete', 'priority': 0}]
     campaign['flow'].update(entryNodeId='three_courts', nodes=[encounter] + endings)
     # Keep the playable prototype's orders about its actual routes and rooms.
     lines = {
