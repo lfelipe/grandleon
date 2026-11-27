@@ -238,12 +238,12 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
                 if water is not None:
                     tiles[x, y] = water
                 continue
-            edges = () if well else floor_edges(kind, x, y, kind_at)
+            square = well and kind in (1, 3, 12) and abs(x + .5 - well[0]) < 6 and abs(y + .5 - well[1]) < 4
+            edges = () if square else floor_edges(kind, x, y, kind_at)
             nearby = [(cx, cy, rx, ry) for cx, cy, rx, ry in footprints
                       if x - 1.25*rx < cx < x + 1 + 1.25*rx and
                          y - 1.25*ry < cy < y + 1 + 1.25*ry]
             mask = light.crop((x * side, y * side, (x + 1) * side, (y + 1) * side))
-            square = well and kind in (1, 3, 12) and abs(x + .5 - well[0]) < 6 and abs(y + .5 - well[1]) < 4
             clearing = has_shade and well is None and kind in (1, 9) and abs(y + .5 - warm_route - .23*x) < 1.65
             if not (edges or nearby or square or clearing or mask.getextrema()[1] > 20):
                 continue

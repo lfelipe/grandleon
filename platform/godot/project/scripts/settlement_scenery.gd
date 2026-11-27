@@ -147,8 +147,10 @@ func _well(root: Node3D) -> void:
 	for x in [-0.57, 0.57]:
 		_box(root, Vector3(x, 0.70, 0), Vector3(0.095, 1.40, 0.095), wood)
 	_box(root, Vector3(0, 1.35, 0), Vector3(1.30, 0.10, 0.10), wood)
-	for side in [-1.0, 1.0]:
-		var roof := _box(root, Vector3(0, 1.43, side * 0.22), Vector3(1.40, 0.075, 0.49), _material("roof", "795037"))
+	for side: float in [-1.0, 1.0]:
+		var sunward := side > 0.0
+		var roof := _box(root, Vector3(0, 1.43, side * 0.22), Vector3(1.40, 0.075, 0.49),
+			_material("roof_lit" if sunward else "roof_shaded", "946343" if sunward else "684632"))
 		roof.rotation.x = side * 0.39
 	var axle := _cylinder(root, Vector3(0, 0.95, 0), 0.055, 1.2, wood)
 	axle.rotation.z = PI * 0.5

@@ -727,7 +727,13 @@ func _draw() -> void:
 		actor_slot == "right", struck and target_slot == "right",
 		defeated and target_slot == "right"
 	)
-	_draw_impact(viewport_size, beat, progress, left_at if target_slot == "left" else right_at)
+	var actor_ground := left_at if actor_slot == "left" else right_at
+	var target_ground := left_at if target_slot == "left" else right_at
+	_draw_trajectory(viewport_size, beat, progress, actor_ground, target_ground)
+	var impact_ground := target_ground
+	if not bool(beat.get("landed", false)) and String(beat.get("presentation_cue", "")) in ["bow", "arcane"]:
+		impact_ground.y -= viewport_size.y * 0.095
+	_draw_impact(viewport_size, beat, progress, impact_ground)
 	_draw_cinematic_frame(viewport_size)
 
 
@@ -901,6 +907,30 @@ func _draw_oval(at: Vector2, radius: Vector2, colour: Color) -> void:
 	draw_set_transform(at, 0.0, radius)
 	draw_circle(Vector2.ZERO, 1.0, colour)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_trajectory(size: Vector2, beat: Dictionary, progress: float,
+		actor_ground: Vector2, target_ground: Vector2) -> void:
+	var cue := String(beat.get("presentation_cue", ""))
+	if cue not in ["bow", "arcane", "healing"] or motion_mode == "reduced" or progress < 0.22 or progress > 0.48:
+		return
+	var t := (progress - 0.22) / 0.26
+	var start := actor_ground - Vector2(0, size.y * 0.15)
+	var end := target_ground - Vector2(0, size.y * (0.14 if bool(beat.get("landed", false)) else 0.235))
+	var tip := start.lerp(end, t) - Vector2(0, sin(t * PI) * size.y * 0.09)
+	var tangent := (end - start - Vector2(0, cos(t * PI) * size.y * 0.09 * PI)).normalized()
+	var thickness := maxf(2.0, size.y * 0.005)
+	if cue == "bow":
+		var back := tip - tangent * size.y * 0.035
+		draw_line(back, tip, Color("e5c78e"), thickness)
+		var normal := tangent.orthogonal() * thickness
+		draw_colored_polygon(PackedVector2Array([tip, tip - tangent * thickness * 2.5 + normal,
+			tip - tangent * thickness * 2.5 - normal]), Color("fcf4dd"))
+	else:
+		var colour := Color("7af5ae") if cue == "healing" else Color("a3c0ff")
+		for index in range(4, -1, -1):
+			draw_circle(tip - tangent * thickness * 2.0 * index, thickness * (1.8 - 0.22 * index),
+				Color(colour, 0.95 - 0.16 * index))
 
 
 func _draw_impact(

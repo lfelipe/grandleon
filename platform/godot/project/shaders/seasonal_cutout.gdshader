@@ -4,6 +4,7 @@ render_mode unshaded, cull_disabled, depth_prepass_alpha;
 
 uniform sampler2D source_texture : source_color, filter_linear_mipmap;
 uniform int season = 0;
+uniform float opacity = 1.0;
 
 void vertex() {
 	// Match Sprite3D's full billboard while retaining its authored size and feet.
@@ -16,6 +17,9 @@ void vertex() {
 
 void fragment() {
 	vec4 source = texture(source_texture, UV);
+	if (source.a < 0.45) {
+		discard;
+	}
 	float leaf = smoothstep(0.005, 0.07, source.g - max(source.r, source.b));
 	float light = dot(source.rgb, vec3(0.299, 0.587, 0.114));
 	vec3 foliage = source.rgb;
@@ -27,6 +31,5 @@ void fragment() {
 		foliage = light * vec3(0.60, 0.55, 0.48);
 	}
 	ALBEDO = mix(source.rgb, foliage, leaf);
-	ALPHA = source.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.45;
+	ALPHA = opacity;
 }

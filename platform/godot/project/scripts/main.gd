@@ -3429,6 +3429,9 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 	if plan.is_empty():
 		_present_combat_on_board(pending)
 		return
+	for beat: Dictionary in plan.beats:
+		beat["presentation_cue"] = PCAudio.combat_beat_cue(beat, String(plan.action),
+			int(plan.content_id), definitions)
 	if combat_cinematic.enqueue(
 		plan, battle_terrain, battle_theme, _combat_cinematic_focus_points(plan),
 		battle_terrain_features, battle_route_identity
@@ -4005,6 +4008,8 @@ func _submit(
 		"seat": seat,
 		"kind": kind,
 	}
+	if board != null:
+		board.set_attack_forecast({})
 	session.submit_intent(kind, unit_id, target_id, cell.x, cell.y, content_id, request_id, ground_id, carried_category, carried_content_id)
 	for selected_seat in selected_units.size():
 		if selected_units[selected_seat] == unit_id:
@@ -4467,14 +4472,19 @@ func _update_highlights(seat: int) -> void:
 			board.set_highlights(seat, [])
 		return
 	var mode := "deploy" if snapshot.get("deploying", false) else action_modes[seat]
+	var style := mode
 	var content_id := _attack_weapon(seat) if mode == "attack" else 0
 	if mode == "ability":
 		var actor := _unit_by_id(selected_units[seat])
 		var abilities: Array = actor.get("abilities", [])
 		if not abilities.is_empty():
 			content_id = int(abilities[0])
+			for ability: Dictionary in definitions.get("abilities", []):
+				if int(ability.get("id", 0)) == content_id and ability.get("kind", "") == "restore":
+					style = "restore"
+					break
 	board.set_highlights(
-		seat, session.query_tiles(mode, selected_units[seat], content_id)
+		seat, session.query_tiles(mode, selected_units[seat], content_id), style
 	)
 
 
@@ -4677,11 +4687,13 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 			else "[color=#72e08f]%s[/color]" % _ui("player.hud.ready")
 		)
 	)
+	var health_after := {}
 	if action_modes[seat] == "attack" and selected_units[seat] != 0:
 		var target: Dictionary = board.unit_at(Vector2i(seats[seat].cursor))
 		if not target.is_empty():
 			var forecast: Dictionary = session.forecast_attack(selected_units[seat], int(target.id), _attack_weapon(seat))
 			if bool(forecast.get("available", false)):
+				health_after[int(target.id)] = int(forecast.target_health_after)
 				unit_name.text = String(target.get("name", _ui("player.unit.unnamed")))
 				unit_stats.text = "%s %d → %d   %s %d%%" % [
 					_ui("player.hud.hp"), int(target.health), int(forecast.target_health_after),
@@ -4694,6 +4706,7 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 					unit_stats.text += "  " + _ui("player.hud.role_damage", {"damage": "%+d" % role_damage})
 				if bool(forecast.counter):
 					var actor := _unit_by_id(selected_units[seat])
+					health_after[selected_units[seat]] = int(forecast.attacker_health_after)
 					unit_stats.text += "\n%s  %s %d → %d  (%d%%)" % [
 						_ui("player.hud.counter"), _ui("player.hud.hp"), int(actor.health),
 						int(forecast.attacker_health_after), int(forecast.counter_chance)
@@ -4701,6 +4714,7 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 					var counter_role_damage := int(forecast.get("counter_role_damage", 0))
 					if counter_role_damage != 0:
 						unit_stats.text += "  " + _ui("player.hud.role_damage", {"damage": "%+d" % counter_role_damage})
+	board.set_attack_forecast(health_after)
 	_position_unit_panel(unit, seat)
 	_update_context_help(seat)
 
@@ -4710,6 +4724,8 @@ func _show_no_selection(seat: int) -> void:
 	unit_panel.visible = false
 	unit_name.text = ""
 	unit_stats.text = ""
+	if board != null:
+		board.set_attack_forecast({})
 	_update_controller_label()
 	_update_context_help(seat)
 

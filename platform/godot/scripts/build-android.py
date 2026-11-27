@@ -181,6 +181,8 @@ def main():
     shutil.copytree(ROOT / 'platform/godot/project', stage,
                     ignore=shutil.ignore_patterns('.godot', '*.so', '*.dll'))
     shutil.copytree(ROOT / 'tools/placeholder_art/assets/modern', stage / 'assets', dirs_exist_ok=True)
+    shutil.copytree(ROOT / 'platform/console_art/natural_materials',
+                    stage / 'assets/natural_materials')
     shutil.copy2(host_library, stage / 'bin/libgrandleon_godot.so')
     for abi, library in libraries.items():
         destination = stage / 'bin/android' / abi

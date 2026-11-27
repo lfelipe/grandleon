@@ -105,14 +105,20 @@ func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material
 	parent.add_child(instance)
 
 
-func tree(parent: Node3D, seed_value: int, orchard := false) -> Node3D:
+func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours := 2) -> Node3D:
 	var tree_root := Node3D.new()
 	tree_root.set_meta("ambient_tree", true)
 	parent.add_child(tree_root)
 	var variation := posmod(seed_value, 4)
 	var phase := float(posmod(seed_value * 73, 360)) * PI / 180.0
 	var scale_value := 0.88 + float(posmod(seed_value * 19, 29)) * 0.01
-	tree_root.scale = Vector3.ONE * scale_value
+	var crown := 1.0
+	var stature := 1.0
+	if not orchard:
+		crown = [0.80, 1.18, 0.92, 1.05][variation]
+		stature = [1.11, 0.90, 1.23, 1.02][variation]
+		stature *= 0.76 if woodland_neighbours <= 1 else 1.10 if woodland_neighbours >= 4 else 1.0
+	tree_root.scale = Vector3(crown, stature, crown) * scale_value
 	var branches: Array[Transform3D] = []
 	var leaves: Array[Transform3D] = []
 	var height := 0.68 if orchard else 0.83
@@ -177,7 +183,8 @@ func rock(parent: Node3D, at: Vector3, size: Vector3, seed_value: int) -> void:
 	parent.add_child(instance)
 
 
-func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sampler := Callable()) -> void:
+func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sampler := Callable(),
+		row_ends := Vector2.ZERO, growth := 1.0) -> void:
 	var transforms: Array[Transform3D] = []
 	for i in 24:
 		var phase := float(posmod(seed_value * 31 + i * 137, 360)) * PI / 180.0
@@ -185,10 +192,10 @@ func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sa
 		var at := Vector3(cos(phase) * radius, top, sin(phase) * radius)
 		if crop:
 			at.x = float(i % 3 - 1) * 0.26
-			at.z = float(i / 3) * 0.10 - 0.35
+			at.z = lerpf(-0.47 + row_ends.x, 0.47 - row_ends.y, float(i / 3) / 7.0)
 		if height_sampler.is_valid():
 			at.y = height_sampler.call(Vector2(at.x + 0.5, at.z + 0.5))
-		var size := 0.10 + float(i % 5) * 0.018
+		var size := (0.10 + float(i % 5) * 0.018) * growth
 		transforms.append(Transform3D(Basis(Vector3.UP, phase).scaled(Vector3(0.30, size, 0.30)), at))
 	var key := "crop_blades" if crop else "grass_blades"
 	if not materials.has(key):

@@ -15,10 +15,13 @@ const SceneryStyle = preload("res://scripts/scenery_style.gd")
 const SettlementScenery = preload("res://scripts/settlement_scenery.gd")
 const StoneKeep = preload("res://scripts/stone_keep.gd")
 const TerrainMarkerShader = preload("res://shaders/terrain_marker.gdshader")
+const SettlementGroundShader = preload("res://shaders/settlement_ground.gdshader")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const MobileLayout = preload("res://scripts/mobile_layout.gd")
 const CURSOR_COLOURS := [Color("69d9ff"), Color("ffca63")]
 const DEFAULT_DECORATIVE_DEPTH := 3
+const BRIDGE_DECK_HEIGHT := 0.12
+const BRIDGE_DECK_WIDTH := 0.38
 const TERRAIN_NAMES := [
 	"water", "road", "forest", "mountain", "sand", "snow", "swamp",
 	"hills", "ruins", "grass", "farmland", "bamboo", "paved"
@@ -47,6 +50,7 @@ var terrain_theme := 0
 var seats: Array = []
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
+var highlight_styles: Array[String] = ["move", "move"]
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
 var camera_impulse_enabled := true
@@ -74,6 +78,7 @@ var _unit_sprite_directional: Dictionary = {}
 var _unit_sprite_headings: Dictionary = {}
 var _health_sprites: Dictionary = {}
 var _health_textures: Dictionary = {}
+var _attack_forecast: Dictionary = {}
 var _unit_animators: Dictionary = {}
 var _unit_animation_clips: Dictionary = {}
 var _unit_animation_states: Dictionary = {}
@@ -128,6 +133,8 @@ var _overview_to := Vector3.ZERO
 var _pulse := 0.0
 var _ambient_motion_enabled := true
 var _scenery_occluders: Array[Dictionary] = []
+var _scenery_cutout_masks: Dictionary = {}
+var _watch_ruin_topology: Dictionary[Vector2i, Array] = {}
 var _natural_ground
 var _natural_scenery
 var _settlement_scenery = SettlementScenery.new()
@@ -456,9 +463,21 @@ func set_selected(seat: int, unit_id: int, mode: String) -> void:
 	_rebuild_markers()
 
 
-func set_highlights(seat: int, value: Array) -> void:
+func set_highlights(seat: int, value: Array, style := "") -> void:
 	highlight_tiles[seat] = value
+	highlight_styles[seat] = action_modes[seat] if style.is_empty() else style
 	_rebuild_markers()
+
+
+func set_attack_forecast(health_after: Dictionary) -> void:
+	if _attack_forecast == health_after:
+		return
+	var previous := _attack_forecast
+	_attack_forecast = health_after
+	for unit: Dictionary in snapshot.get("units", []):
+		var id := int(unit.id)
+		if previous.has(id) or health_after.has(id):
+			_update_health_bar(unit)
 
 
 func set_threat_tiles(value: Array) -> void:
@@ -868,6 +887,7 @@ func _rebuild_terrain() -> void:
 	if snapshot.is_empty() or terrain.is_empty() or _terrain_root == null:
 		return
 	_scenery_occluders.clear()
+	_watch_ruin_topology.clear()
 	_occlusion_elapsed = 0.0
 	_ambient_props.clear()
 	_ambient_water_materials.clear()
@@ -1222,9 +1242,60 @@ func _build_village_house(anchor: Vector2i, kind := "village_house") -> void:
 	var placement := SceneryStyle.house_at(anchor, family)
 	centre += Vector3(float(placement.offset[0]), 0, float(placement.offset[1]))
 	if _build_house_cutout(centre, int(placement.drawing), bool(placement.mirror), family):
+		_build_house_foundation(anchor, centre)
 		return
 	# Missing art keeps the footprint visible; exported builds include the assets.
 	_build_medieval_village_house(centre, _village_house_variation(anchor), bool(placement.mirror))
+
+
+func _build_house_foundation(anchor: Vector2i, centre: Vector3) -> void:
+	if not _uses_natural_terrain() or _natural_ground == null:
+		return
+	var surface: float = _natural_ground.height_at(anchor)
+	_settlement_ground_patch(Vector3(centre.x, surface + 0.022, centre.z), Vector2(1.52, 1.21),
+		"foundation", Color(0.38, 0.32, 0.24, 0.75))
+	var best := INF
+	var street := Vector3.ZERO
+	for edge: Vector2i in TerrainSceneSelector.CARDINAL_OFFSETS:
+		for lane in 2:
+			var road := anchor + (
+				Vector2i(lane, -1 if edge.y < 0 else 2) if edge.y != 0
+				else Vector2i(-1 if edge.x < 0 else 2, lane)
+			)
+			if not _cell_is_valid(road) or _natural_ground.kind_at(road) not in [1, 12]:
+				continue
+			var at := _cell_position(road.x, road.y)
+			var distance := centre.distance_squared_to(at)
+			if distance < best:
+				best = distance
+				street = at - Vector3(edge.x, 0, edge.y) * 0.48
+	if best == INF:
+		return
+	var door := Vector2(centre.x, centre.z)
+	var end := Vector2(street.x, street.z)
+	var direction := end - door
+	var midpoint := door.lerp(end, 0.53)
+	var path := _settlement_ground_patch(Vector3(midpoint.x, surface + 0.016, midpoint.y),
+		Vector2(0.41, direction.length() + 0.22), "doorstep", Color(0.43, 0.34, 0.23, 0.69))
+	path.rotation.y = atan2(direction.x, direction.y)
+
+
+func _settlement_ground_patch(at: Vector3, extent: Vector2, style: String, tint: Color) -> MeshInstance3D:
+	var material_key := "settlement_ground_%s" % style
+	if not _materials.has(material_key):
+		var material := ShaderMaterial.new()
+		material.shader = SettlementGroundShader
+		material.set_shader_parameter("tint", tint)
+		_materials[material_key] = material
+	var patch := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = extent
+	patch.mesh = plane
+	patch.material_override = _materials[material_key]
+	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	patch.position = at
+	_terrain_root.add_child(patch)
+	return patch
 
 
 func _landmark_visual_style(kind: String) -> String:
@@ -1385,6 +1456,7 @@ func _build_house_cutout(centre: Vector3, variation: int, mirror := false, famil
 	house.set_meta("landmark_variation", variation)
 	house.set_meta("landmark_asset", path)
 	_terrain_root.add_child(house)
+	_register_scenery_cutout(house)
 	return true
 
 
@@ -1418,6 +1490,7 @@ func _build_ancient_grove_cutout(centre: Vector3) -> bool:
 	grove.set_meta("landmark_style", "ancient_grove")
 	grove.set_meta("landmark_asset", path)
 	_terrain_root.add_child(grove)
+	_register_scenery_cutout(grove)
 	return true
 
 
@@ -1575,7 +1648,7 @@ func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void
 			_build_medieval_signal_beacon(cell, top, variation)
 			return
 		"watch_ruin":
-			_build_medieval_watch_ruin(cell, top, x, y, variation)
+			_build_medieval_watch_ruin(cell, top, _watch_ruin_edges(Vector2i(x, y)), variation)
 			return
 	if _landmark_cells.has(Vector2i(x, y)):
 		# Multi-cell source art already includes its roots and foundation stones.
@@ -1583,7 +1656,11 @@ func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void
 		return
 	match kind:
 		2:
-			var tree: Node3D = _natural_scenery.tree(cell, variation)
+			var cluster := TerrainSceneSelector.cluster_context(terrain, int(snapshot.width), int(snapshot.height), x, y, kind)
+			if int(cluster.family_neighbours) <= 1 and variation % 5 == 0:
+				_natural_scenery.grass(cell, variation, top, false, height_sampler)
+				return
+			var tree: Node3D = _natural_scenery.tree(cell, variation, false, int(cluster.family_neighbours))
 			tree.position.y = top
 			_scenery_occluders.append({"node": tree, "alpha": 1.0, "blocked": false, "materials": []})
 			_register_ambient_terrain(tree, kind)
@@ -1600,7 +1677,12 @@ func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void
 			if variation % 4 == 0:
 				_natural_scenery.grass(cell, variation, top, false, height_sampler)
 		10:
-			_natural_scenery.grass(cell, variation, top, true, height_sampler)
+			var ends := Vector2(
+				0.16 if _natural_ground.kind_at(Vector2i(x, y - 1)) != 10 else 0.0,
+				0.16 if _natural_ground.kind_at(Vector2i(x, y + 1)) != 10 else 0.0
+			)
+			var growth := 0.77 + float(posmod((x / 3) * 19 + (y / 3) * 13, 7)) * 0.067
+			_natural_scenery.grass(cell, variation, top, true, height_sampler, ends, growth)
 		11:
 			_natural_scenery.bamboo(cell, variation, top, height_sampler)
 
@@ -1620,6 +1702,46 @@ func _medieval_landmark(parent: Node3D, style: String) -> Node3D:
 	parent.add_child(landmark)
 	_scenery_occluders.append({"node": landmark, "alpha": 1.0, "blocked": false, "materials": []})
 	return landmark
+
+
+func _register_scenery_cutout(sprite: Sprite3D) -> void:
+	var key := sprite.texture.get_instance_id()
+	if not _scenery_cutout_masks.has(key):
+		var mask := sprite.texture.get_image()
+		if mask == null or (mask.is_compressed() and mask.decompress() != OK):
+			return
+		mask.resize(64, 64, Image.INTERPOLATE_BILINEAR)
+		_scenery_cutout_masks[key] = mask
+	_scenery_occluders.append({"node": sprite, "alpha": 1.0, "blocked": false,
+		"mask": _scenery_cutout_masks[key], "fade_material": null})
+
+
+func _cutout_blocks_rays(sprite: Sprite3D, mask: Image, rays: Array) -> bool:
+	if not sprite.is_visible_in_tree():
+		return false
+	var centre := sprite.global_position
+	var forward := _camera.global_basis.z
+	var right := _camera.global_basis.x
+	var up := _camera.global_basis.y
+	var size_world := Vector2(sprite.texture.get_size()) * sprite.pixel_size
+	for ray: Array in rays:
+		var origin: Vector3 = ray[0]
+		var direction: Vector3 = ray[1] - origin
+		var denominator := forward.dot(direction)
+		if is_zero_approx(denominator):
+			continue
+		var t := forward.dot(centre - origin) / denominator
+		if t <= 0.0 or t >= 1.0:
+			continue
+		var offset := origin + direction * t - centre
+		var u := 0.5 + offset.dot(right) / size_world.x
+		var v := 0.5 - offset.dot(up) / size_world.y
+		if u < 0.0 or u >= 1.0 or v < 0.0 or v >= 1.0:
+			continue
+		var x := floori(u * 64)
+		if mask.get_pixel(63 - x if sprite.flip_h else x, floori(v * 64)).a >= 0.45:
+			return true
+	return false
 
 
 # Fade whole props rather than individual beams, so scenery stays readable.
@@ -1649,13 +1771,27 @@ func _update_scenery_occlusion(delta: float) -> void:
 					rays.append([_camera.project_ray_origin(_camera.unproject_position(end)), end])
 	for entry: Dictionary in _scenery_occluders:
 		var prop: Node3D = entry.node
+		var cutout := prop as Sprite3D
 		if refresh:
-			entry.blocked = _scenery_blocks_rays(prop, rays)
+			entry.blocked = _cutout_blocks_rays(cutout, entry.mask, rays) if cutout else _scenery_blocks_rays(prop, rays)
 		var target := 0.42 if bool(entry.blocked) else 1.0
 		var alpha := move_toward(float(entry.alpha), target, delta * 3.5)
 		if is_equal_approx(alpha, float(entry.alpha)):
 			continue
 		entry.alpha = alpha
+		if cutout:
+			if cutout.material_override is ShaderMaterial:
+				if entry.fade_material == null:
+					entry.fade_material = cutout.material_override.duplicate()
+					cutout.material_override = entry.fade_material
+				entry.fade_material.set_shader_parameter("opacity", alpha)
+			else:
+				cutout.alpha_cut = (
+					SpriteBase3D.ALPHA_CUT_DISABLED if alpha < 0.999
+					else SpriteBase3D.ALPHA_CUT_DISCARD
+				)
+				cutout.modulate.a = alpha
+			continue
 		if entry.materials.is_empty():
 			# Materials are normally shared across the map. Duplicate only this
 			# prop's overrides on first fade; distant matching props stay opaque.
@@ -1842,28 +1978,55 @@ func _build_medieval_signal_beacon(
 	_sphere(beacon, Vector3(0.03, top + 0.67, 0), Vector3(0.08, 0.13, 0.07), ember)
 
 
+func _watch_ruin_edges(cell: Vector2i) -> Array:
+	if _watch_ruin_topology.has(cell):
+		return _watch_ruin_topology[cell]
+	var component: Array[Vector2i] = [cell]
+	var seen := {cell: true}
+	var sum := Vector2.ZERO
+	var index := 0
+	while index < component.size():
+		var tile := component[index]
+		index += 1
+		sum += Vector2(tile)
+		for direction: Vector2i in TerrainSceneSelector.CARDINAL_OFFSETS:
+			var neighbour := tile + direction
+			if not seen.has(neighbour) and _terrain_feature_at(neighbour.x, neighbour.y) == "watch_ruin":
+				component.append(neighbour)
+				seen[neighbour] = true
+	var centre := sum / float(component.size())
+	for tile in component:
+		var horizontal := seen.has(tile + Vector2i.LEFT) or seen.has(tile + Vector2i.RIGHT)
+		var vertical := seen.has(tile + Vector2i.UP) or seen.has(tile + Vector2i.DOWN)
+		var edges: Array[int] = []
+		if horizontal or not vertical:
+			edges.append(0 if tile.y <= centre.y else 1)
+		if vertical:
+			edges.append(2 if tile.x <= centre.x else 3)
+		_watch_ruin_topology[tile] = edges
+	return _watch_ruin_topology[cell]
+
+
 func _build_medieval_watch_ruin(
-	parent: Node3D, top: float, x: int, y: int, variation: int
+	parent: Node3D, top: float, edges: Array, variation: int
 ) -> void:
 	var ruin := _medieval_landmark(parent, "watch_ruin")
 	var stone := _material(
 		"medieval_watch_stone_%d" % (variation % 2),
 		Color("776f62") if variation % 2 == 0 else Color("847a6b"), 1.0
 	)
-	# The authored footprint is a broken ring around the command court. Lay the
-	# low masonry along that ring's outside edge, leaving each cell's centre open.
-	var horizontal := y in [3, 8]
-	var edge_offset := Vector3(0, 0, -0.34 if y == 3 else 0.34)
-	var dimensions := Vector3(0.78, 0.20 + float(variation % 2) * 0.08, 0.16)
-	if not horizontal:
-		edge_offset = Vector3(-0.34 if x == 5 else 0.34, 0, 0)
-		dimensions = Vector3(0.16, 0.20 + float(variation % 2) * 0.08, 0.78)
-	_box(ruin, edge_offset + Vector3(0, top + dimensions.y * 0.5, 0), dimensions, stone)
-	var fragment := _box(
-		ruin, edge_offset + Vector3(0.18 if horizontal else 0, top + dimensions.y + 0.06, 0.18 if not horizontal else 0),
-		Vector3(0.22, 0.12, 0.18), stone
-	)
-	fragment.rotation.y = 0.22 if variation % 2 == 0 else -0.22
+	for edge: int in edges:
+		var horizontal := edge < 2
+		var side := -0.34 if edge % 2 == 0 else 0.34
+		var offset := Vector3(0, 0, side) if horizontal else Vector3(side, 0, 0)
+		var height := 0.20 + float(variation % 2) * 0.08
+		var dimensions := Vector3(0.78, height, 0.16) if horizontal else Vector3(0.16, height, 0.78)
+		_box(ruin, offset + Vector3(0, top + height * 0.5, 0), dimensions, stone)
+		var fragment := _box(
+			ruin, offset + Vector3(0.18 if horizontal else 0, top + height + 0.06, 0.18 if not horizontal else 0),
+			Vector3(0.22, 0.12, 0.18), stone
+		)
+		fragment.rotation.y = 0.22 if variation % 2 == 0 else -0.22
 
 
 func _build_voxel_tile(x: int, y: int, kind: int) -> void:
@@ -1955,7 +2118,8 @@ func _build_river_bridge(parent: Node3D, top: float, axis: int) -> void:
 	var wood := _material("river_bridge_wood", Color("93663b"), 0.94)
 	var rail := _material("river_bridge_rail", Color("664c32"), 0.94)
 	for step in 6:
-		_box(bridge, Vector3(-0.445 + step * 0.178, top + 0.06, 0), Vector3(0.168, 0.12, 0.38), wood)
+		_box(bridge, Vector3(-0.445 + step * 0.178, top + BRIDGE_DECK_HEIGHT * 0.5, 0),
+			Vector3(0.168, BRIDGE_DECK_HEIGHT, BRIDGE_DECK_WIDTH), wood)
 	for side in [-1.0, 1.0]:
 		_box(bridge, Vector3(0, top + 0.25, side * 0.22), Vector3(1.06, 0.055, 0.045), rail)
 		for end in [-0.46, 0.46]:
@@ -2103,26 +2267,48 @@ func _update_health_bar(unit: Dictionary) -> void:
 	var owner := 0
 	if String(unit.get("side", "")) == "first":
 		owner = clampi(int(unit.get("player", 1)), 1, 2)
-	var key := "%d:%d" % [step, owner]
+	var spent := bool(unit.get("has_acted", false))
+	var after := -1
+	if _attack_forecast.has(id):
+		after = clampi(roundi(20.0 * float(_attack_forecast[id]) /
+			maxf(1.0, float(unit.get("maximum_health", 1)))), 0, step)
+	var key := "%d:%d:%d:%d" % [step, owner, int(spent), after]
 	if not _health_textures.has(key):
-		_health_textures[key] = _make_health_texture(step, owner)
+		_health_textures[key] = _make_health_texture(step, owner, spent, after)
 	var sprite: Sprite3D = _health_sprites[id]
 	sprite.texture = _health_textures[key]
 
 
-func _make_health_texture(step: int, owner: int) -> ImageTexture:
+func _make_health_texture(step: int, owner: int, spent: bool, after: int) -> ImageTexture:
 	var image := Image.create(64, 8, false, Image.FORMAT_RGBA8)
 	var owner_colour := Color("ff5267")
 	if owner == 1:
 		owner_colour = Color("69d9ff")
 	elif owner == 2:
 		owner_colour = Color("ffca63")
-	image.fill(owner_colour)
+	var edge := owner_colour.darkened(0.40) if spent else owner_colour
+	image.fill(edge)
 	image.fill_rect(Rect2i(1, 1, 62, 6), Color("071018"))
-	image.fill_rect(Rect2i(2, 2, 60, 4), Color("21313a"))
-	var width := roundi(60.0 * float(step) / 20.0)
+	image.fill_rect(Rect2i(10, 2, 52, 4), Color("21313a"))
+	var width := roundi(52.0 * float(step) / 20.0)
 	if width > 0:
-		image.fill_rect(Rect2i(2, 2, width, 4), owner_colour)
+		image.fill_rect(Rect2i(10, 2, width, 4), edge)
+	if after >= 0 and after < step:
+		var remaining := roundi(52.0 * float(after) / 20.0)
+		for y in range(2, 6):
+			for x in range(10 + remaining, 10 + width):
+				image.set_pixel(x, y, Color("ffe2aa") if posmod(x + y, 4) < 2 else Color("552e37"))
+	match owner:
+		1:
+			image.fill_rect(Rect2i(4, 2, 2, 4), owner_colour)
+		2:
+			image.fill_rect(Rect2i(2, 2, 2, 4), owner_colour)
+			image.fill_rect(Rect2i(6, 2, 2, 4), owner_colour)
+		_:
+			for y in 3:
+				image.fill_rect(Rect2i(4 - y, 2 + y, 2 + y * 2, 1), owner_colour)
+	if spent:
+		image.fill_rect(Rect2i(2, 4, 6, 1), Color("e3ded1"))
 	image.set_pixel(0, 0, Color(0, 0, 0, 0))
 	return ImageTexture.create_from_image(image)
 
@@ -2173,11 +2359,23 @@ func _rebuild_markers() -> void:
 	_marker_root = Node3D.new()
 	_world.add_child(_marker_root)
 	for seat in min(2, highlight_tiles.size()):
+		var style := highlight_styles[seat]
+		var glyph := int({"attack": 1, "ability": 1, "restore": 2, "talk": 3}.get(style, 0))
 		var colour: Color = CURSOR_COLOURS[seat]
-		if action_modes[seat] in ["attack", "ability", "talk"]:
-			colour = Color("ff5267")
+		if glyph:
+			colour = [Color.WHITE, Color("ff6975"), Color("76f0a5"), Color("dfc16c")][glyph]
+		var covered := {}
+		if not glyph:
+			for tile: Dictionary in highlight_tiles[seat]:
+				covered[Vector2i(tile.x, tile.y)] = true
 		for tile: Dictionary in highlight_tiles[seat]:
-			_marker_at(int(tile.x), int(tile.y), colour, 0.40, 0.82, true)
+			var position := Vector2i(tile.x, tile.y)
+			var edge_mask := 0
+			for edge in TerrainSceneSelector.CARDINAL_OFFSETS.size():
+				if not glyph and not covered.has(position + TerrainSceneSelector.CARDINAL_OFFSETS[edge]):
+					edge_mask |= 1 << edge
+			_marker_at(position.x, position.y, colour, 0.28 if glyph else 0.20,
+				0.83 if glyph else 1.0, false, null, edge_mask, glyph)
 	for seat in min(2, seats.size()):
 		var value: Dictionary = seats[seat]
 		if not value.get("active", false):
@@ -2202,62 +2400,35 @@ func _player_marker_at(x: int, y: int, seat: int) -> void:
 
 func _marker_at(
 	x: int, y: int, colour: Color, alpha: float, scale_value: float,
-	outlined := false, parent: Node3D = null
+	outlined := false, parent: Node3D = null, edge_mask := 0, glyph := 0
 ) -> void:
 	var ground_wash := parent != null
 	var layer := parent if ground_wash else _marker_root
-	var at := _cell_position(x, y)
-	if _uses_natural_terrain() and _natural_ground != null:
-		var marker := MeshInstance3D.new()
-		marker.position = at
-		marker.mesh = _natural_ground.mesh_for(
-			Vector2i(x, y), 6, scale_value, 0.022 if ground_wash else 0.045
-		)
-		var key := "natural_marker_%s_%0.2f_%s" % [colour.to_html(), alpha, outlined]
-		if not _materials.has(key):
-			var material := ShaderMaterial.new()
-			material.shader = TerrainMarkerShader
-			material.set_shader_parameter("tint", Color(colour, alpha))
-			material.set_shader_parameter("outlined", outlined)
-			_materials[key] = material
-		marker.material_override = _materials[key]
-		marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		layer.add_child(marker)
-		return
-	at.y = _surface_height(x, y) + (0.018 if ground_wash else 0.035)
-	var tinted := colour
-	tinted.a = alpha
-	_box(layer, at, Vector3(scale_value, 0.025, scale_value), _material("marker_%s_%0.2f" % [colour.to_html(), alpha], tinted, 0.35, true, true))
-	if not outlined:
-		return
-	# A translucent plate alone disappears over bright snow, sand, and water.
-	# Four luminous edge strips keep every reachable cell legible without
-	# covering the terrain art or making the cursor look selected everywhere.
-	var edge_colour := colour
-	edge_colour.a = 0.90
-	var edge_material := _material(
-		"marker_edge_%s" % colour.to_html(), edge_colour, 0.24, true, true
-	)
-	var edge_y := at.y + 0.026
-	var half := scale_value * 0.5
-	var thickness := 0.055
-	var length := scale_value + thickness
-	_box(
-		_marker_root, Vector3(at.x, edge_y, at.z - half),
-		Vector3(length, 0.032, thickness), edge_material
-	)
-	_box(
-		_marker_root, Vector3(at.x, edge_y, at.z + half),
-		Vector3(length, 0.032, thickness), edge_material
-	)
-	_box(
-		_marker_root, Vector3(at.x - half, edge_y, at.z),
-		Vector3(thickness, 0.032, length), edge_material
-	)
-	_box(
-		_marker_root, Vector3(at.x + half, edge_y, at.z),
-		Vector3(thickness, 0.032, length), edge_material
-	)
+	var marker := MeshInstance3D.new()
+	marker.position = _cell_position(x, y)
+	var lift := 0.022 if ground_wash else 0.045
+	var natural := _uses_natural_terrain() and _natural_ground != null
+	var crossing := _river_crossing_axis(x, y) if natural else 0
+	if natural and not crossing:
+		marker.mesh = _natural_ground.mesh_for(Vector2i(x, y), 6, scale_value, lift)
+	else:
+		var plane := PlaneMesh.new()
+		var transverse := BRIDGE_DECK_WIDTH - 0.04 if crossing else scale_value
+		plane.size = Vector2(transverse, scale_value) if crossing == 2 else Vector2(scale_value, transverse)
+		marker.mesh = plane
+		marker.position.y = _surface_height(x, y) + lift
+	var borders := 15 if outlined else edge_mask
+	var key := "marker_%s_%0.2f_%d_%d" % [colour.to_html(), alpha, borders, glyph]
+	if not _materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = TerrainMarkerShader
+		material.set_shader_parameter("tint", Color(colour, alpha))
+		material.set_shader_parameter("borders", borders)
+		material.set_shader_parameter("glyph", glyph)
+		_materials[key] = material
+	marker.material_override = _materials[key]
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	layer.add_child(marker)
 
 
 func _cell_position(x: int, y: int) -> Vector3:
@@ -2292,7 +2463,18 @@ func _motion_world_position(sampled: Dictionary) -> Vector3:
 	if _uses_natural_terrain() and _natural_ground != null:
 		var cell := Vector2i(roundi(position.x), roundi(position.y))
 		var uv := position - Vector2(cell) + Vector2(0.5, 0.5)
-		at.y = _natural_ground.sample_height(cell, uv) + 0.04
+		var height: float = _natural_ground.sample_height(cell, uv)
+		if _river_crossing_axis(cell.x, cell.y):
+			height = _surface_height(cell.x, cell.y)
+		else:
+			var destination := Vector2i(to.round())
+			var origin := Vector2i(from.round())
+			var progress := float(sampled.segment_progress)
+			if _river_crossing_axis(destination.x, destination.y):
+				height = lerpf(height, to_height, smoothstep(0.25, 0.5, progress))
+			elif _river_crossing_axis(origin.x, origin.y):
+				height = lerpf(height, from_height, smoothstep(0.25, 0.5, 1.0 - progress))
+		at.y = height + 0.04
 	return at
 
 
@@ -2300,7 +2482,7 @@ func _surface_height(x: int, y: int) -> float:
 	if snapshot.is_empty() or terrain.is_empty():
 		return 0.1
 	if _uses_natural_terrain() and _natural_ground != null:
-		return _natural_ground.height_at(Vector2i(x, y)) + (0.12 if _river_crossing_axis(x, y) else 0.0)
+		return _natural_ground.height_at(Vector2i(x, y)) + (BRIDGE_DECK_HEIGHT if _river_crossing_axis(x, y) else 0.0)
 	var index := y * int(snapshot.width) + x
 	if index < 0 or index >= terrain.size():
 		return 0.1

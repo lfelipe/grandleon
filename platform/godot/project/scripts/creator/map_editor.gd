@@ -6346,7 +6346,11 @@ func _select_look(index: int, field: String) -> void:
 func _refresh_look_preview() -> void:
 	var terrain_names := ["grass", "forest", "road", "water"]
 	for index in look_terrain_previews.size():
-		look_terrain_previews[index].texture = _terrain_icon(terrain_names[index], 0)
+		var name: String = terrain_names[index]
+		var path := "res://assets/natural_materials/%d_%s.png" % [_project_theme_index(), name]
+		look_terrain_previews[index].texture = (
+			load(path) if ResourceLoader.exists(path) else _terrain_icon(name, 0)
+		)
 	look_character_preview.texture = null
 	look_character_label.text = _t("map.look.character_preview")
 	var unit_types: Array = project.get("unitTypes", [])

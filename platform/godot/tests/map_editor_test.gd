@@ -673,6 +673,8 @@ func _run() -> void:
 	editor._select_look(2, "themeId")
 	_expect("world theme reaches portable source", _parse(editor.source).themeId, "winter")
 	_expect("map creator previews the selected world theme", editor._terrain_icon("grass", 0).atlas.resource_path.contains("_winter"), true)
+	_expect("Look uses the exported winter ground material",
+		editor.look_terrain_previews[0].texture.resource_path, "res://assets/natural_materials/2_grass.png")
 	editor.look_style.select(2)
 	editor._select_look(2, "characterStyleId")
 	_expect("character style reaches portable source", _parse(editor.source).characterStyleId, "mythical")

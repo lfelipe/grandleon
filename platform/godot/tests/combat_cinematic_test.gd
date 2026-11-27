@@ -446,8 +446,10 @@ func _test_cluster_landmarks(board) -> void:
 		board._landmark_visual_style("village_house"), "medieval"
 	)
 	var house_variations: Dictionary = {}
-	for house_x in 4:
-		house_variations[board._village_house_variation(Vector2i(house_x, 0))] = true
+	for house_y in 8:
+		for house_x in 8:
+			var plot := Vector2i(house_x, house_y)
+			house_variations[board._village_house_variation(plot)] = true
 	_expect(
 		"a settlement has four stable house variations",
 		house_variations.size(), 4
@@ -464,13 +466,12 @@ func _test_cluster_landmarks(board) -> void:
 				"the Medieval house stays inside its blocked footprint",
 				child is Sprite3D and (child as Sprite3D).pixel_size <= 0.00320
 			)
-			_expect_true(
-				"the resized Medieval house remains planted on the board",
-				child is Sprite3D and is_equal_approx(
-					(child as Sprite3D).position.y,
-					board._landmark_centre(Vector2i(0, 0)).y + 0.79
-				)
-			)
+			if child is Sprite3D:
+				var sprite := child as Sprite3D
+				var half_height := sprite.pixel_size * sprite.texture.get_height() * 0.5
+				var lower_edge := sprite.position.y - half_height * absf(board._camera.global_basis.y.y)
+				_expect_true("the resized Medieval house remains planted on the board",
+					is_equal_approx(lower_edge, float(board._natural_ground.height_at(Vector2i.ZERO))))
 	_expect("one footprint draws one Medieval building", cutout_count, 1)
 	board.configure(empty_board, [
 		2, 2, 2, 9,

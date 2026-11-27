@@ -55,6 +55,9 @@ landmark from any of its tiles. Castle doorways also place both tiles in one
 step. **Interior Visibility** covers a room using two corners and reveals
 nearby floor as characters explore it.
 
+Open **Look** to choose a season. The terrain swatches preview how the ground
+will look in that season.
+
 In **More → Resize This Map**, type the width and height. New tiles use the
 selected terrain. The preview shows what a smaller map would cut off,
 including starting positions in the 2P formation.

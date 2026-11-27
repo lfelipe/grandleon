@@ -197,13 +197,16 @@ func present_combat_beat(beat: Dictionary, action: String, content_id: int,
 		elif bool(beat.get("endured", false)):
 			play_cue("endure")
 		return
+	play_cue(combat_beat_cue(beat, action, content_id, definitions))
+
+
+func combat_beat_cue(beat: Dictionary, action: String, content_id: int, definitions: Dictionary) -> String:
 	if bool(beat.get("restored", false)):
-		play_cue("healing")
-		return
+		return "healing"
 	var actor: Dictionary = beat.get("actor", {})
 	var counter := bool(beat.get("counter", false))
-	play_cue(_combat_cue(beat.get("event", {}), "attack" if counter else action,
-		0 if counter else content_id, definitions, {"units": [actor]}, int(actor.get("id", 0))))
+	return _combat_cue(beat.get("event", {}), "attack" if counter else action,
+		0 if counter else content_id, definitions, {"units": [actor]}, int(actor.get("id", 0)))
 
 
 func _combat_cue(event: Dictionary, action: String, content_id: int,

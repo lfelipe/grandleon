@@ -29,6 +29,8 @@ var tile_size := 64.0
 var origin := Vector2(54, 112)
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
+var highlight_styles: Array[String] = ["move", "move"]
+var _attack_forecast: Dictionary = {}
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
 var camera_impulse_enabled := true
@@ -148,10 +150,15 @@ func set_selected(seat: int, unit_id: int, mode: String) -> void:
 	queue_redraw()
 
 
-func set_highlights(seat: int, value: Array) -> void:
+func set_highlights(seat: int, value: Array, style := "") -> void:
 	highlight_tiles[seat] = value
+	highlight_styles[seat] = action_modes[seat] if style.is_empty() else style
 	queue_redraw()
 
+
+func set_attack_forecast(health_after: Dictionary) -> void:
+	_attack_forecast = health_after
+	queue_redraw()
 
 func set_threat_tiles(value: Array) -> void:
 	if threat_tiles == value:
@@ -686,17 +693,28 @@ func _draw_selected_tiles() -> void:
 		var area := Rect2(origin + Vector2(tile.x, tile.y) * tile_size, Vector2.ONE * tile_size)
 		draw_rect(area.grow(-2), Color(0.96, 0.36, 0.33, 0.28), true)
 	for seat in min(2, selected_units.size()):
-		var tint := ATTACK_TINT
-		if action_modes[seat] not in ["attack", "ability", "talk"]:
-			tint = CURSOR_COLOURS[seat]
-			tint.a = 0.36
+		var style := highlight_styles[seat]
+		var glyph := style in ["attack", "ability", "restore", "talk"]
+		var tint: Color = {"attack": ATTACK_TINT, "ability": ATTACK_TINT,
+			"restore": Color(0.46, 0.94, 0.63, 0.30), "talk": Color(0.87, 0.76, 0.42, 0.30)}.get(
+			style, Color(CURSOR_COLOURS[seat], 0.20))
+		var covered := {}
 		for tile: Dictionary in highlight_tiles[seat]:
-			var highlighted := Rect2(
-				origin + Vector2(int(tile.x), int(tile.y)) * tile_size,
-				Vector2(tile_size, tile_size)
-			).grow(-3)
+			covered[Vector2i(tile.x, tile.y)] = true
+		for tile: Dictionary in highlight_tiles[seat]:
+			var cell := Vector2i(tile.x, tile.y)
+			var highlighted := Rect2(origin + Vector2(cell) * tile_size, Vector2.ONE * tile_size)
 			draw_rect(highlighted, tint, true)
-			draw_rect(highlighted, CURSOR_COLOURS[seat] * Color(1, 1, 1, 0.88), false, 2.5)
+			var ink := Color(tint, 0.90)
+			if glyph:
+				_draw_target_glyph(highlighted.get_center(), style, ink)
+				continue
+			var corners := [highlighted.position, Vector2(highlighted.end.x, highlighted.position.y),
+				highlighted.end, Vector2(highlighted.position.x, highlighted.end.y)]
+			var neighbours := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+			for index in neighbours.size():
+				if not covered.has(cell + neighbours[index]):
+					draw_line(corners[index], corners[(index + 1) % 4], ink, 2.5)
 		var id := selected_units[seat]
 		if id == 0 or not _last_units.has(id):
 			continue
@@ -707,6 +725,21 @@ func _draw_selected_tiles() -> void:
 		)
 		draw_rect(rect.grow(-3), tint, true)
 		draw_rect(rect.grow(-3), CURSOR_COLOURS[seat], false, 3.0)
+
+
+func _draw_target_glyph(at: Vector2, style: String, tint: Color) -> void:
+	var half := tile_size * 0.19
+	if style == "restore":
+		draw_line(at - Vector2(half, 0), at + Vector2(half, 0), tint, 3.5)
+		draw_line(at - Vector2(0, half), at + Vector2(0, half), tint, 3.5)
+	elif style == "talk":
+		draw_arc(at - Vector2(0, half * 0.14), half, 0.0, TAU, 20, tint, 2.8, true)
+		draw_line(at + Vector2(0, half * 0.74), at + Vector2(-half * 0.47, half * 1.18), tint, 2.8)
+	else:
+		for side in [-1.0, 1.0]:
+			var point := at + Vector2(side * half * 0.55, 0)
+			draw_line(at + Vector2(side * half * 1.5, -half), point, tint, 3.0)
+			draw_line(at + Vector2(side * half * 1.5, half), point, tint, 3.0)
 
 
 func _draw_units() -> void:
@@ -848,6 +881,11 @@ func _draw_health(unit: Dictionary, centre: Vector2, sprite_size: float) -> void
 	draw_rect(Rect2(at - Vector2(3, 3), size + Vector2(6, 6)), owner_colour, true)
 	draw_rect(Rect2(at - Vector2(1, 1), size + Vector2(2, 2)), Color(0.01, 0.015, 0.025, 0.92), true)
 	draw_rect(Rect2(at, Vector2(size.x * ratio, size.y)), owner_colour, true)
+	if _attack_forecast.has(int(unit.id)):
+		var after := clampf(float(_attack_forecast[int(unit.id)]) / maxf(float(unit.maximum_health), 1.0), 0.0, ratio)
+		for index in range(roundi(size.x * after), roundi(size.x * ratio)):
+			draw_line(at + Vector2(index, 0), at + Vector2(index, size.y),
+				Color("ffe2aa") if index % 4 < 2 else Color("552e37"))
 
 
 func _draw_cursors() -> void:

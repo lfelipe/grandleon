@@ -7,12 +7,15 @@ class FakeBoard:
 	extends Node
 	var snapshot: Dictionary
 	var highlight_tiles := [[], []]
+	var displayed_forecast: Dictionary = {}
 	func set_selected(_seat: int, _unit: int, _mode: String) -> void:
 		pass
 	func set_seats(_seats: Array) -> void:
 		pass
-	func set_highlights(seat: int, tiles: Array) -> void:
+	func set_highlights(seat: int, tiles: Array, _style := "") -> void:
 		highlight_tiles[seat] = tiles
+	func set_attack_forecast(health_after: Dictionary) -> void:
+		displayed_forecast = health_after
 	func screen_position_for_cell(cell: Vector2i) -> Vector2:
 		return Vector2(500, 250) + Vector2(cell) * 60.0
 	func unit_at(cell: Vector2i) -> Dictionary:
@@ -116,7 +119,12 @@ func _run() -> void:
 	_expect("target name accompanies forecast", player.unit_name.text == target.name)
 	_expect("HP forecast is visible", player.unit_stats.text.contains("%d → %d" % [int(target.health), int(forecast.target_health_after)]))
 	_expect("counter forecast is visible", player.unit_stats.text.contains("%d → %d" % [int(actor.health), int(forecast.attacker_health_after)]))
+	_expect("the board receives the forecast for both combatants",
+		board.displayed_forecast.get(int(target.id), -1) == int(forecast.target_health_after) and
+		board.displayed_forecast.get(int(actor.id), -1) == int(forecast.attacker_health_after))
 	_expect("querying forecast preserves battle state", session.forecast_attack(int(actor.id), int(target.id)) == forecast)
+	player._show_no_selection(0)
+	_expect("leaving the forecast clears the provisional board health", board.displayed_forecast.is_empty())
 	session.submit_intent("attack", int(actor.id), int(target.id), int(target.x), int(target.y), 0, 42)
 	var settled: Dictionary = {}
 	for _frame in 600:

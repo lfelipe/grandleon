@@ -35,6 +35,32 @@ def load_models(repo: Path, theme: int = 0) -> dict:
     return models
 
 
+def watch_ruin_topology(ruins):
+    topology = {}
+    for cell in ruins:
+        if cell in topology:
+            continue
+        component = [cell]
+        seen = {cell}
+        for x, y in component:
+            for neighbour in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if neighbour in ruins and neighbour not in seen:
+                    seen.add(neighbour)
+                    component.append(neighbour)
+        centre_x = sum(tile[0] for tile in component)
+        centre_y = sum(tile[1] for tile in component)
+        for x, y in component:
+            horizontal = (x - 1, y) in seen or (x + 1, y) in seen
+            vertical = (x, y - 1) in seen or (x, y + 1) in seen
+            edges = []
+            if horizontal or not vertical:
+                edges.append(0 if y * len(component) <= centre_y else 1)
+            if vertical:
+                edges.append(2 if x * len(component) <= centre_x else 3)
+            topology[x, y] = edges
+    return topology
+
+
 def placements(identities: list[int], width: int, height: int, content_id) -> list[tuple]:
     """Recognise complete footprints; never substitute mountain shapes."""
     by_id = {content_id("mountain_" + kind): kind for kind in SETTLEMENT_KINDS}
@@ -43,6 +69,10 @@ def placements(identities: list[int], width: int, height: int, content_id) -> li
     by_id[content_id("mountain_ancient_grove")] = "ancient_grove"
     consumed = set()
     result = []
+    watch_id = content_id("ruins_watch_ruin")
+    watch_cells = {(index % width, index // width) for index, identity in enumerate(identities)
+                   if int(identity) == watch_id}
+    watch_topology = watch_ruin_topology(watch_cells)
     for y in range(height):
         for x in range(width):
             index = y * width + x
@@ -66,10 +96,10 @@ def placements(identities: list[int], width: int, height: int, content_id) -> li
                 variation = abs(x * 17 + y * 31 + beacon_kind * 13) % 6
                 result.append((x, y, f"signal_beacon_{variation}", 1))
                 continue
-            if identity == content_id("ruins_watch_ruin"):
-                edge = 0 if y == 3 else 1 if y == 8 else 2 if x == 5 else 3
+            if identity == watch_id:
                 variation = abs(x * 17 + y * 31 + 8 * 13) % 2
-                result.append((x, y, f"watch_ruin_{edge}_{variation}", 1))
+                result.extend((x, y, f"watch_ruin_{edge}_{variation}", 1)
+                              for edge in watch_topology[x, y])
                 continue
             kind = by_id.get(identity)
             if not kind:

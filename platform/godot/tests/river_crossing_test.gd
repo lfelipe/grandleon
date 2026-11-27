@@ -53,6 +53,16 @@ func run() -> void:
 		if bridge:
 			var base: float = board._natural_ground.height_at(Vector2i(12, y))
 			check(is_equal_approx(board._surface_height(12, y), base + 0.12), "unit feet meet the raised walking deck")
+			for xx in [11.6, 12.0, 12.4]:
+				var walk: Vector3 = board._motion_world_position({
+					"position": Vector2(xx, y), "from": Vector2(floorf(xx), y),
+					"to": Vector2(ceilf(xx), y), "segment_progress": fposmod(xx, 1.0),
+				})
+				check(is_equal_approx(walk.y, base + 0.16), "moving feet follow the planks across row %d" % y)
+			board._marker_at(12, y, Color.CYAN, 0.4, 0.82, true)
+			var highlight: MeshInstance3D = board._marker_root.get_child(-1)
+			check(highlight.position.y > base + 0.12 and highlight.mesh is PlaneMesh,
+				"range markers sit above the deck and leave the water shoulders open")
 	check(board._river_crossing_axis(11, 2) == 0, "a road on one bank does not turn into a bridge")
 	var crossings := []
 	for tile: Node in board._terrain_root.get_children():

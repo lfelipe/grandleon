@@ -52,12 +52,12 @@ func _run() -> void:
 		models[key] = []
 		_collect(beacon, models[key])
 		beacon.queue_free()
-	var edges := [Vector2i(6, 3), Vector2i(6, 8), Vector2i(5, 4), Vector2i(10, 4)]
-	for edge in edges.size():
+	for edge in 4:
 		for variation in 2:
 			var ruin := Node3D.new()
 			world.add_child(ruin)
-			board._build_medieval_watch_ruin(ruin, 0.0, edges[edge].x, edges[edge].y, variation)
+			var side: Array[int] = [edge]
+			board._build_medieval_watch_ruin(ruin, 0.0, side, variation)
 			var key := "watch_ruin_%d_%d" % [edge, variation]
 			models[key] = []
 			_collect(ruin, models[key])

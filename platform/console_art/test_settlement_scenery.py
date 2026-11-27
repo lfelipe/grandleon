@@ -6,12 +6,21 @@ import re
 import subprocess
 import tempfile
 import unittest
-from settlement_scenery import KINDS, load_models, placements, write_n64_header
+from settlement_scenery import KINDS, load_models, placements, watch_ruin_topology, write_n64_header
 
 REPO = Path(__file__).resolve().parents[2]
 
 
 class SettlementTests(unittest.TestCase):
+    def test_watch_ruins_follow_translated_runs_and_join_at_corners(self):
+        for dx, dy in [(0, 0), (8, 5)]:
+            cells = {(dx, dy), (dx + 1, dy), (dx + 2, dy),
+                     (dx + 2, dy + 1), (dx + 2, dy + 2)}
+            layout = watch_ruin_topology(cells)
+            self.assertEqual(layout[dx + 1, dy], [0])
+            self.assertEqual(layout[dx + 2, dy], [0, 3])
+            self.assertEqual(layout[dx + 2, dy + 1], [3])
+
     def test_models_fit_their_authored_footprints(self):
         for kind, parts in load_models(REPO).items():
             radius = 1.53001 if kind == "orchard_bell" else 0.50001 if kind.startswith(("town_wall", "signal_beacon", "watch_ruin")) else 1.00001

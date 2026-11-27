@@ -2,6 +2,7 @@
 extends RefCounted
 
 const SHADER = preload("res://shaders/natural_ground.gdshader")
+const SIDES := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const COLOURS := [
 	Color("47798b"), Color("78644e"), Color("526c4d"), Color("68655f"),
 	Color("a58558"), Color("cbd2cf"), Color("576b59"), Color("6e795f"),
@@ -106,6 +107,14 @@ func _interpolate_height(corners: Array[float], centre: float, ripple: bool, uv:
 
 func mesh_for(cell: Vector2i, divisions := 6, extent := 1.0, lift := 0.0) -> ArrayMesh:
 	var kind := kind_at(cell)
+	var road_connections := 0
+	var shore_edges := 0
+	for direction in SIDES.size():
+		var adjacent := kind_at(cell + SIDES[direction])
+		if kind == 1 and adjacent in [1, 12]:
+			road_connections |= 1 << direction
+		if (kind == 0) != (adjacent == 0):
+			shore_edges |= 1 << direction
 	var corners := [corner_colour(cell, kind), corner_colour(cell + Vector2i.RIGHT, kind),
 		corner_colour(cell + Vector2i.DOWN, kind), corner_colour(cell + Vector2i.ONE, kind)]
 	var corner_heights := _corner_heights(cell)
@@ -114,6 +123,7 @@ func mesh_for(cell: Vector2i, divisions := 6, extent := 1.0, lift := 0.0) -> Arr
 	var side := divisions + 1
 	var positions := PackedVector3Array()
 	var coordinates := PackedVector2Array()
+	var surface_details := PackedVector2Array()
 	var vertex_colours := PackedColorArray()
 	for y in side:
 		for x in side:
@@ -122,6 +132,12 @@ func mesh_for(cell: Vector2i, divisions := 6, extent := 1.0, lift := 0.0) -> Arr
 			var height := _interpolate_height(corner_heights, centre, ripple, surface_uv) + lift
 			positions.append(Vector3(surface_uv.x - 0.5, height, surface_uv.y - 0.5))
 			coordinates.append(uv)
+			var shore := 1.0
+			if shore_edges & 1: shore = minf(shore, surface_uv.y)
+			if shore_edges & 2: shore = minf(shore, 1.0 - surface_uv.x)
+			if shore_edges & 4: shore = minf(shore, 1.0 - surface_uv.y)
+			if shore_edges & 8: shore = minf(shore, surface_uv.x)
+			surface_details.append(Vector2(road_connections, shore))
 			var edge_colour: Color = corners[0].lerp(corners[1], uv.x).lerp(corners[2].lerp(corners[3], uv.x), uv.y)
 			var distance_to_edge := minf(minf(uv.x, 1.0 - uv.x), minf(uv.y, 1.0 - uv.y))
 			vertex_colours.append(edge_colour.lerp(colours[kind], smoothstep(0.0, 0.22, distance_to_edge)))
@@ -133,6 +149,7 @@ func mesh_for(cell: Vector2i, divisions := 6, extent := 1.0, lift := 0.0) -> Arr
 			var lower := upper + side
 			for index: int in [upper, upper + 1, lower, lower, upper + 1, lower + 1]:
 				surface.set_uv(coordinates[index])
+				surface.set_uv2(surface_details[index])
 				surface.set_color(vertex_colours[index])
 				surface.add_vertex(positions[index])
 	surface.generate_normals()
