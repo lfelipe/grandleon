@@ -192,6 +192,7 @@ func play(reply: String, players: int, expected: Array, alternate := false) -> v
 						break
 			if not player.talk_panel.visible: continue
 			if player.talk_panel.prompt.text.begins_with("Will you"):
+				if players == 2: await check_conversation_controller_owner(player)
 				player.talk_panel.buttons.get_child(1 if reply == "I have to go" else 0).pressed.emit()
 				answered = reply == "I have to go"
 				if not answered:
@@ -285,6 +286,35 @@ func recover_reply(package: PackedByteArray) -> void:
 		await process_frame
 	check(state.stage == detour_id and not state.refused, "the same answer controls the route after restarting the game")
 	game.stop()
+
+func check_conversation_controller_owner(player) -> void:
+	var navigation = root.get_node("PCNavigation")
+	var original_devices: Dictionary = player.device_to_seat
+	player.device_to_seat = {10: 0, 11: 1}
+	navigation.set_allowed_devices([10, 11])
+	var first_answer: Button = player.talk_panel.buttons.get_child(0)
+	var second_answer: Button = player.talk_panel.buttons.get_child(1)
+	first_answer.grab_focus()
+	var owner_cursor: Vector2i = player.seats[0].cursor
+	var other_cursor: Vector2i = player.seats[1].cursor
+	var stick := InputEventJoypadMotion.new()
+	stick.axis = JOY_AXIS_LEFT_Y
+	stick.axis_value = 1.0
+	stick.device = 11
+	root.push_input(stick, true)
+	await settle()
+	check(first_answer.has_focus(), "2p cannot change the answer in 1p's conversation")
+	check(player.seats[1].cursor == other_cursor, "2p cannot move their board cursor under the conversation")
+	stick.device = 10
+	root.push_input(stick, true)
+	await settle()
+	check(second_answer.has_focus(), "1p can still choose an answer with the stick")
+	check(player.seats[0].cursor == owner_cursor, "the answering player's stick stays in the conversation")
+	navigation.reset_device(10)
+	navigation.reset_device(11)
+	player.device_to_seat = original_devices
+	navigation.set_allowed_devices(original_devices.keys())
+
 
 func stable_hex(key: String) -> String:
 	var decimal: String = compiler.stable_source_id(key)

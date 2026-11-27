@@ -523,11 +523,12 @@ func _input(event: InputEvent) -> void:
 	if _session_menu_visible():
 		_handle_session_menu_input(event)
 		return
+	var controller_event := event is InputEventJoypadButton or event is InputEventJoypadMotion
 	if talk_panel != null and talk_panel.visible:
-		if event is InputEventJoypadButton and event.pressed:
-			if int(device_to_seat.get(event.device, -1)) != int(talk_selection.seat):
-				get_viewport().set_input_as_handled()
-			elif controls.matches("confirm", event.button_index):
+		if controller_event and int(device_to_seat.get(event.device, -1)) != int(talk_selection.seat):
+			get_viewport().set_input_as_handled()
+		elif event is InputEventJoypadButton and event.pressed:
+			if controls.matches("confirm", event.button_index):
 				talk_panel.activate_answer()
 				get_viewport().set_input_as_handled()
 			elif controls.matches("cancel", event.button_index):
@@ -554,7 +555,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if player_pack != null and player_pack.visible:
-		if event is InputEventJoypadButton and int(device_to_seat.get(event.device, -1)) != player_pack.seat:
+		if controller_event and int(device_to_seat.get(event.device, -1)) != player_pack.seat:
 			get_viewport().set_input_as_handled()
 		elif player_pack.handle_input(event, controls): get_viewport().set_input_as_handled()
 		return
@@ -3776,8 +3777,9 @@ func _fail_campaign_management_smoke(message: String) -> void:
 
 
 func _handle_key(event: InputEventKey) -> void:
-	if _dialogue_visible() and event.keycode in [KEY_ENTER, KEY_SPACE, KEY_ESCAPE]:
-		_advance_dialogue()
+	if _dialogue_visible():
+		if event.keycode in [KEY_ENTER, KEY_SPACE, KEY_ESCAPE]:
+			_advance_dialogue()
 		get_viewport().set_input_as_handled()
 		return
 	var seat := _ensure_keyboard_seat()
@@ -3873,7 +3875,11 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 
 
 func _on_stick_direction(device: int, direction: Vector2i) -> void:
-	if mobile_backgrounded or _session_menu_visible():
+	if (
+		mobile_backgrounded or _session_menu_visible() or _stage_overview_active()
+		or (talk_panel != null and talk_panel.visible)
+		or (retry_panel != null and retry_panel.visible)
+	):
 		return
 	if _management_visible() and campaign_manager.shop.visible:
 		campaign_manager.shop.move_choice(int(device_to_seat.get(device, -1)) + 1, direction)

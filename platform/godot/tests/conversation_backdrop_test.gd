@@ -96,6 +96,7 @@ func _run() -> void:
 	view.queue_free()
 
 	await _verify_native_context()
+	await _verify_dialogue_blocks_battle_keys()
 	await _verify_triggered_battle_moment(
 		"talk", "Then I will stand aside.", false
 	)
@@ -104,7 +105,7 @@ func _run() -> void:
 	)
 	if failures == 0:
 		print("conversation backdrop resolver, presentation, and native context passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 
 
 func _verify_steel_and_cedar_routes(resolver, snapshot: Dictionary) -> void:
@@ -361,6 +362,52 @@ func _verify_native_context() -> void:
 	_expect("battle terrain feature crosses the native bridge", saw_terrain_feature, true)
 
 
+func _battle_moments_source() -> String:
+	var directory: String = get_script().resource_path.get_base_dir()
+	return FileAccess.get_file_as_string(directory.path_join("../../../tests/fixtures/source_projects/valid/encounter-moments.json"))
+
+
+func _verify_dialogue_blocks_battle_keys() -> void:
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var compiled: Dictionary = compiler.compile_source_json(_battle_moments_source())
+	_expect("modal input fixture compiles", compiled.get("ok", false), true)
+	if not compiled.get("ok", false): return
+	root.get_node("LaunchContext").stage_package(compiled.package, "main", true, 1, "", "", "en")
+	var player = load("res://main.tscn").instantiate()
+	root.add_child(player)
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline and not (player._dialogue_visible() and not player.snapshot.is_empty()):
+		if player._management_visible(): player.session.submit_management("proceed")
+		await process_frame
+	if player._dialogue_visible() and not player.snapshot.is_empty():
+		player.board.finish_stage_overview()
+		var cursor: Vector2i = player.seats[0].cursor
+		var request: int = player.next_request_id
+		_press_player_key(KEY_RIGHT)
+		_expect("battle keys cannot move the cursor under dialogue", player.seats[0].cursor, cursor)
+		_press_player_key(KEY_Q)
+		_expect("unit shortcuts cannot select a unit under dialogue", player.selected_units[0], 0)
+		_press_player_key(KEY_F)
+		_expect("End Turn cannot issue a battle command under dialogue", player.next_request_id, request)
+		_expect("battle shortcuts leave dialogue open", player._dialogue_visible(), true)
+		for page in player.dialogue_lines.size():
+			if player._dialogue_visible(): _press_player_key(KEY_ENTER)
+		_expect("Confirm still closes the dialogue", player._dialogue_visible(), false)
+		_press_player_key(KEY_RIGHT)
+		_expect("board navigation resumes after the dialogue", player.seats[0].cursor != cursor, true)
+	else:
+		_fail("the live board and its opening dialogue did not load together")
+	player.queue_free()
+	await process_frame
+
+
+func _press_player_key(key: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key
+	event.pressed = true
+	root.push_input(event, true)
+
+
 func _verify_triggered_battle_moment(
 	action: String, expected_line: String, make_attack_decisive: bool
 ) -> void:
@@ -369,9 +416,7 @@ func _verify_triggered_battle_moment(
 	if compiler == null or session == null:
 		_fail("native compiler and session bridge must load for battle moments")
 		return
-	var fixture_path: String = get_script().resource_path.get_base_dir() \
-		+ "/../../../tests/fixtures/source_projects/valid/encounter-moments.json"
-	var source := FileAccess.get_file_as_string(fixture_path)
+	var source := _battle_moments_source()
 	if source.is_empty():
 		_fail("battle moment fixture must parse")
 		return
