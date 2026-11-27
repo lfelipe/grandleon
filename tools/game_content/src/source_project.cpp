@@ -4131,6 +4131,49 @@ void finish_dialogue_edit(
     );
 }
 
+template <typename Remap>
+void remap_dialogue_line_translations(
+    Object& root, std::string_view dialogue_id, Remap remap
+) {
+    auto* catalogs = mutable_array(root, "translations");
+    if (!catalogs) return;
+    const std::string prefix = "dialogues." + std::string(dialogue_id) + ".lines.";
+    for (Json& value : *catalogs) {
+        auto* catalog = std::get_if<Object>(&value.value);
+        auto* entries = catalog ? mutable_array(*catalog, "entries") : nullptr;
+        if (!entries) continue;
+        for (auto entry = entries->begin(); entry != entries->end();) {
+            auto* object = std::get_if<Object>(&entry->value);
+            const auto* key = object ? string_member(*object, "id") : nullptr;
+            if (!key || key->compare(0, prefix.size(), prefix) != 0) {
+                ++entry;
+                continue;
+            }
+            const std::string_view suffix = std::string_view(*key).substr(prefix.size());
+            const auto dot = suffix.find('.');
+            const auto index_text = suffix.substr(0, dot);
+            const auto field = dot == std::string_view::npos ? std::string_view{} : suffix.substr(dot);
+            std::size_t index = 0;
+            const auto parsed = std::from_chars(index_text.begin(), index_text.end(), index);
+            if ((field != ".text" && field != ".speaker") ||
+                parsed.ec != std::errc{} || parsed.ptr != index_text.end() ||
+                index >= 4096U || index_text != std::to_string(index)) {
+                ++entry;
+                continue;
+            }
+            const std::optional<std::size_t> new_index = remap(index);
+            if (!new_index) {
+                entry = entries->erase(entry);
+            } else {
+                if (*new_index != index) {
+                    (*object)["id"] = Json{prefix + std::to_string(*new_index) + std::string(field)};
+                }
+                ++entry;
+            }
+        }
+    }
+}
+
 }  // namespace
 
 SourceTextResult update_source_map_cell_json(
@@ -6992,6 +7035,8 @@ SourceTextResult insert_source_dialogue_line_json(
         editable.lines->begin() + static_cast<std::ptrdiff_t>(insertion),
         Json{std::move(line)}
     );
+    remap_dialogue_line_translations(*editable.root, dialogue_id,
+        [insertion](std::size_t index) { return index >= insertion ? index + 1 : index; });
     finish_dialogue_edit(editable, result);
     return result;
 }
@@ -7027,6 +7072,12 @@ SourceTextResult remove_source_dialogue_line_json(
     editable.lines->erase(
         editable.lines->begin() + static_cast<std::ptrdiff_t>(line_index)
     );
+    const auto removed = static_cast<std::size_t>(line_index);
+    remap_dialogue_line_translations(*editable.root, dialogue_id,
+        [removed](std::size_t index) -> std::optional<std::size_t> {
+            if (index == removed) return std::nullopt;
+            return index > removed ? index - 1 : index;
+        });
     finish_dialogue_edit(editable, result);
     return result;
 }
@@ -7069,6 +7120,13 @@ SourceTextResult move_source_dialogue_line_json(
         editable.lines->begin() + static_cast<std::ptrdiff_t>(new_position),
         std::move(moved)
     );
+    remap_dialogue_line_translations(*editable.root, dialogue_id,
+        [old_position, new_position](std::size_t index) {
+            if (index == old_position) return new_position;
+            if (old_position < index && index <= new_position) return index - 1;
+            if (new_position <= index && index < old_position) return index + 1;
+            return index;
+        });
     finish_dialogue_edit(editable, result);
     return result;
 }

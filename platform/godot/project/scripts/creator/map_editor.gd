@@ -561,6 +561,7 @@ func _refresh_maps() -> void:
 func _select_map(index: int) -> void:
 	if index < 0 or index >= maps.size():
 		return
+	_reset_area_edit()
 	map_index = index
 	moving_hidden_item = ""
 	if active_tool in ["surroundings", "visibility"]:
@@ -654,6 +655,7 @@ func _remember_battle_selection() -> void:
 func _select_encounter(index: int) -> void:
 	if index < 0 or index >= encounters.size():
 		return
+	_reset_area_edit()
 	encounter_index = index
 	moving_hidden_item = ""
 	_remember_battle_selection()
@@ -2970,8 +2972,10 @@ func _move_unit_at(index: int, width: int) -> void:
 		_focus_cell(index)
 		return
 
+	var moved_placement: Dictionary = {}
 	for placement_value: Variant in placements:
 		if placement_value is Dictionary and str(placement_value.get("id", "")) == selected_placement_id:
+			moved_placement = placement_value
 			var position := _placement_preview_position(placement_value)
 			if position.x == x and position.y == y:
 				selected_placement_id = ""
@@ -2979,14 +2983,17 @@ func _move_unit_at(index: int, width: int) -> void:
 				_set_status(_t("map.status.move_cancelled"), false)
 				return
 			break
-	var moved_name := _t("map.fallback.character")
-	for placement_value: Variant in placements:
-		if placement_value is Dictionary and str(placement_value.get("id", "")) == selected_placement_id:
-			moved_name = _placement_display_name(placement_value)
-			break
+	if moved_placement.is_empty():
+		return
+	var moved_name := _placement_display_name(moved_placement)
+	var entry_areas: Array = node.get("entryAreas", [])
+	var is_reinforcement := moved_placement.has("arrival") or entry_areas.any(
+		func(area: Variant) -> bool:
+			return area is Dictionary and selected_placement_id in area.get("wavePlacementIds", [])
+	)
 	var moved: Dictionary = (
 		_move_two_player_position(selected_placement_id, x, y)
-		if preview_players >= 2
+		if preview_players >= 2 and not is_reinforcement
 		else compiler.move_placement(
 			source,
 			str(encounter.get("campaign_id", "")),
@@ -3147,6 +3154,7 @@ func _create_map() -> void:
 	if not added.ok:
 		_set_status(_t("map.error.create_refused", {"detail": _diagnostic_code(added)}), true)
 		return
+	_reset_area_edit()
 	_push_undo(source)
 	source = added.source
 	redo_stack.clear()
@@ -3168,6 +3176,7 @@ func _undo() -> void:
 	if undo_stack.is_empty():
 		return
 	redo_stack.append(source)
+	_reset_area_edit()
 	_reset_deployment_edit()
 	_reset_patrol_edit()
 	source = undo_stack.pop_back()
@@ -3184,6 +3193,7 @@ func _redo() -> void:
 	if redo_stack.is_empty():
 		return
 	_push_undo(source)
+	_reset_area_edit()
 	_reset_deployment_edit()
 	_reset_patrol_edit()
 	source = redo_stack.pop_back()
@@ -3764,6 +3774,17 @@ func _finish_objective_area(keep: bool) -> void:
 		objective_exits_button.grab_focus()
 
 
+func _reset_area_edit() -> void:
+	objective_area_painting = false
+	painting_entry_area = false
+	objective_area_cells.clear()
+	objective_area_previous.clear()
+	objective_area_actions.hide()
+	entry_areas_layer.hide()
+	objective_layer.hide()
+	objective_edit_original = {}
+
+
 func _objective_exit_tiles() -> Array[Dictionary]:
 	var width := int(_current_map().get("width", 0))
 	var cells: Array[Dictionary] = []
@@ -3786,7 +3807,7 @@ func _unique_objective_id(base: String) -> String:
 
 
 func _apply_objective_action() -> void:
-	if objective_primary_button.disabled:
+	if not objective_layer.visible or objective_primary_button.disabled:
 		return
 	var encounter := _current_encounter()
 	if encounter.is_empty():
@@ -5123,6 +5144,7 @@ func _apply_resize() -> void:
 	if not resized.ok:
 		_set_status(_t("map.error.resize_refused", {"detail": _diagnostic_code(resized)}), true)
 		return
+	_reset_area_edit()
 	_push_undo(source)
 	source = resized.source
 	redo_stack.clear()
@@ -6234,6 +6256,7 @@ func _confirm_map_delete() -> bool:
 			_t("map.error.map_not_deleted", {"detail": _diagnostic_detail(checked)}), true
 		)
 		return false
+	_reset_area_edit()
 	_push_undo(source)
 	redo_stack.clear()
 	source = candidate_source
@@ -6567,6 +6590,7 @@ func _create_chapter() -> void:
 	if not added.ok:
 		_show_chapter_feedback(_t("map.error.chapter_not_created", {"detail": _diagnostic_detail(added)}))
 		return
+	_reset_area_edit()
 	_push_undo(source)
 	source = str(added.source)
 	redo_stack.clear()
@@ -7131,6 +7155,8 @@ func _update_entry_area_paint_label() -> void:
 
 
 func _apply_entry_area(remove: bool) -> void:
+	if not entry_areas_layer.visible:
+		return
 	var encounter := _current_encounter()
 	if encounter.is_empty(): return
 	var selected: String = entry_area_select.get_selected_metadata()

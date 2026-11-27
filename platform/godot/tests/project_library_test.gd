@@ -4,6 +4,14 @@ extends SceneTree
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const ProjectArchive = preload("res://scripts/creator/project_archive.gd")
 
+class InterruptedWriteLibrary extends ProjectLibrary:
+	func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file != null:
+			file.store_buffer(bytes.slice(0, 8))
+			file.close()
+		return false
+
 var failures := 0
 
 
@@ -48,7 +56,21 @@ func _init() -> void:
 		var target: String = (
 			library.root_path.path_join(str(created.id)).path_join("project.json")
 		)
+		var previous := target.get_base_dir().path_join("project.previous.json")
+		var current_bytes := FileAccess.get_file_as_bytes(target)
+		var previous_bytes := FileAccess.get_file_as_bytes(previous)
+		var interrupted := InterruptedWriteLibrary.new(unique_root)
+		var another_edit := changed.duplicate(true)
+		another_edit.title = "Unwritten edit"
+		var write_result := interrupted.save_source(created.id, JSON.stringify(another_edit))
+		_expect("short write is reported before replacing the live source", write_result.code, "write_failed")
+		_expect("short write preserves the current bytes", FileAccess.get_file_as_bytes(target), current_bytes)
+		_expect("short write preserves the previous bytes", FileAccess.get_file_as_bytes(previous), previous_bytes)
 		_expect("crash simulation removes current file", DirAccess.remove_absolute(target), OK)
+		var refused_recovery := interrupted.load_source(created.id)
+		_expect("interrupted recovery reports failure", refused_recovery.code, "recovery_failed")
+		_expect("interrupted recovery never publishes a partial source", FileAccess.file_exists(target), false)
+		_expect("interrupted recovery keeps the backup bytes", FileAccess.get_file_as_bytes(previous), previous_bytes)
 		var recovered: Dictionary = library.load_source(created.id)
 		_expect("previous source recovers", recovered.ok, true)
 		if recovered.ok:

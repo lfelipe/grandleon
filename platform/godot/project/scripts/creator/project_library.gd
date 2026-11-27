@@ -382,18 +382,15 @@ func save_source(project_id: String, source: String) -> Dictionary:
 			return backed_up
 		migration = backed_up.migration
 	var temporary := directory.path_join(".%s.tmp" % _new_uuid())
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if file == null:
+	if not _write_bytes(temporary, source.to_utf8_buffer()):
+		if FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(temporary)
 		return _failure_with_details(
 			"write_failed",
 			"The new project file could not be written.",
 			migration,
 			_recovery_details()
 		)
-	file.store_string(source)
-	file.flush()
-	file.close()
-
 	if FileAccess.file_exists(previous):
 		DirAccess.remove_absolute(previous)
 	if FileAccess.file_exists(target):
@@ -445,7 +442,10 @@ func load_source(project_id: String) -> Dictionary:
 				_source_preserved_recovery(PREVIOUS_FILE)
 			)
 		var previous_bytes := FileAccess.get_file_as_bytes(previous)
-		if not _write_bytes(target, previous_bytes):
+		var temporary := directory.path_join(".%s.tmp" % _new_uuid())
+		if not _write_bytes(temporary, previous_bytes) or DirAccess.rename_absolute(temporary, target) != OK:
+			if FileAccess.file_exists(temporary):
+				DirAccess.remove_absolute(temporary)
 			return _failure_with_details(
 				"recovery_failed",
 				"The previous project copy could not be restored; the copy was left untouched.",

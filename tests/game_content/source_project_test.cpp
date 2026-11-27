@@ -2686,7 +2686,7 @@ std::string source_with(std::string_view needle, std::string_view replacement) {
 }
 
 void updates_one_dialogue_line_without_retyping_the_project() {
-    const std::string with_dialogue = source_with(
+    std::string with_dialogue = source_with(
         R"json("campaigns": [{)json",
         R"json("dialogues": [{
     "id":"briefing","name":"Briefing",
@@ -2698,6 +2698,19 @@ void updates_one_dialogue_line_without_retyping_the_project() {
   }],
   "campaigns": [{)json"
     );
+    const std::string_view entries = R"json("entries":[)json";
+    with_dialogue.insert(with_dialogue.find(entries) + entries.size(), R"json(
+      {"id":"dialogues.briefing.lines.0.text","source":"The old line.","text":"Primeira fala."},
+      {"id":"dialogues.briefing.lines.1.text","source":"The second line.","text":"Segunda fala."},
+      {"id":"dialogues.briefing.lines.1.speaker","source":"Guide","text":"Guia"},
+    )json");
+    const auto translation = [](const gc::SourceParseResult& parsed, std::string_view id) {
+        if (!parsed || parsed.source.translations.empty()) return std::string{};
+        const auto& messages = parsed.source.translations.front().entries;
+        const auto found = std::find_if(messages.begin(), messages.end(),
+            [id](const auto& entry) { return entry.id == id; });
+        return found == messages.end() ? std::string{} : found->text;
+    };
     const auto updated = gc::update_source_dialogue_line_json(
         with_dialogue, "briefing", 0, "Guide", "A new \"portable\" line."
     );
@@ -2767,6 +2780,12 @@ void updates_one_dialogue_line_without_retyping_the_project() {
             gc::compile(parsed_inserted.source),
         "a new line is inserted after the selected line and stays playable"
     );
+    expect(
+        translation(parsed_inserted, "dialogues.briefing.lines.1.text").empty() &&
+            translation(parsed_inserted, "dialogues.briefing.lines.2.text") == "Segunda fala." &&
+            translation(parsed_inserted, "dialogues.briefing.lines.2.speaker") == "Guia",
+        "insertion leaves the new line untranslated and moves the later text and speaker together"
+    );
 
     const auto moved = gc::move_source_dialogue_line_json(
         inserted.json, "briefing", 1, 0
@@ -2779,6 +2798,13 @@ void updates_one_dialogue_line_without_retyping_the_project() {
             parsed_moved.source.dialogues.front().lines[1].text ==
                 "The old line.",
         "a dialogue line can move earlier without changing its neighbours"
+    );
+    const auto later = gc::move_source_dialogue_line_json(moved.json, "briefing", 1, 2);
+    const auto parsed_later = gc::parse_source_project_json(later.json);
+    expect(
+        translation(parsed_later, "dialogues.briefing.lines.1.text") == "Segunda fala." &&
+            translation(parsed_later, "dialogues.briefing.lines.2.text") == "Primeira fala.",
+        "moving a translated line later keeps each translation with its line"
     );
 
     const auto removed = gc::remove_source_dialogue_line_json(
@@ -2796,6 +2822,14 @@ void updates_one_dialogue_line_without_retyping_the_project() {
 
     const auto one_line = gc::remove_source_dialogue_line_json(
         removed.json, "briefing", 1
+    );
+    const auto parsed_one_line = gc::parse_source_project_json(one_line.json);
+    expect(
+        translation(parsed_one_line, "dialogues.briefing.lines.0.text") == "Primeira fala." &&
+            translation(parsed_one_line, "dialogues.briefing.lines.1.text").empty() &&
+            translation(parsed_one_line, "dialogues.briefing.lines.1.speaker").empty() &&
+            translation(parsed_one_line, "campaigns.demo.members.blue_one.name") == "Azul Um",
+        "removal drops only the deleted line's translations"
     );
     expect(
         one_line &&

@@ -289,6 +289,24 @@ func _run() -> void:
 	_expect("board tooltip hides enemy source identity", editor.grid.get_child(8).tooltip_text.contains("river_watch_leader"), false)
 	_expect("map selector receives controller focus", editor.map_select.has_focus(), true)
 	_expect("editor reports the native map-size limit", editor.target_budget_label.text.contains("N64 MAP 24 / 768 CELLS"), true)
+	var before_paint_switch: String = editor.source
+	var start_battle: int = editor.encounter_index
+	editor._open_entry_areas()
+	editor.entry_area_name.text = "A warning for the bridge"
+	if editor.entry_area_dialogue.item_count > 1:
+		editor.entry_area_dialogue.select(1)
+	editor._begin_objective_area(true)
+	editor._paint_cell(7)
+	_expect("the entry-area draft has a painted cell", editor.objective_area_cells, [7])
+	var another_battle: int = (start_battle + 1) % editor.encounter_select.item_count
+	editor.encounter_select.select(another_battle)
+	editor.encounter_select.item_selected.emit(another_battle)
+	_expect("switching battles on one map cancels area painting", editor.objective_area_painting, false)
+	_expect("switching battles discards the stale area form", editor.entry_areas_layer.visible, false)
+	editor._finish_objective_area(true)
+	editor._apply_entry_area(false)
+	_expect("an area started on the bridge cannot be applied to the other battle", editor.source, before_paint_switch)
+	_choose_demo_battle(editor)
 	var before_map_budget: String = editor.source
 	editor._open_resize()
 	var width_entry: LineEdit = editor.resize_width_input.get_line_edit()
@@ -1332,6 +1350,20 @@ func _run() -> void:
 		editor.grid.get_child(editor._map_grid_child(wave_cell)).tooltip_text.contains("ARRIVES ROUND 5"),
 		true
 	)
+	editor._close_forces()
+	editor.experience_tabs.current_tab = 1
+	editor._select_tool("unit")
+	var wave_width := int(with_wave.maps[0].width)
+	editor._move_unit_at(wave_cell, wave_width)
+	editor._move_unit_at(0, wave_width)
+	var moved_wave: Dictionary = editor._placement_at(0, wave_width)
+	_expect("2P placement can move a timed reinforcement", moved_wave.get("id"), wave_placement_id)
+	_expect("the wave moves at its actual arrival point", Vector2i(int(moved_wave.get("x", -1)), int(moved_wave.get("y", -1))), Vector2i.ZERO)
+	_expect("a wave move retains the arrival schedule", moved_wave.get("arrival", {}), authored_wave.arrival)
+	_expect("a wave never gains a forbidden starting position override", moved_wave.has("twoPlayerPosition"), false)
+	editor._undo()
+	editor.experience_tabs.current_tab = 0
+	editor._open_forces()
 	# This fixture has one opponent. Restore it to the opening force so the
 	# existing draft-play handoff below still enters a live battle.
 	editor.force_mode = "opening"
