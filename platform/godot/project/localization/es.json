@@ -186,6 +186,8 @@
     "player.hud.hp": "PV",
     "player.hud.move": "MOV",
     "player.hud.range": "ALCANCE",
+    "player.hud.pin_threat": "Fijar amenaza",
+    "player.hud.clear_threat": "Desfijar amenaza",
     "player.action.move": "MOVER",
     "player.action.attack": "ATACAR",
     "player.action.ability": "HABILIDAD",

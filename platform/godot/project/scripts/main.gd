@@ -172,6 +172,10 @@ var unit_panel: PanelContainer
 var help_panel: PanelContainer
 var unit_name: Label
 var unit_stats: RichTextLabel
+var threat_button: Button
+var pinned_threat := 0
+var threat_query_unit := 0
+var threat_query_tiles: Array = []
 var controller_label: RichTextLabel
 var help_label: RichTextLabel
 var toast_label: Label
@@ -415,6 +419,7 @@ func _process(delta: float) -> void:
 		return
 	for event: Dictionary in session.poll():
 		_handle_event(event)
+	_refresh_threat()
 	if snapshot.has("upcoming_initiative"):
 		_update_initiative()
 	_show_pending_discovery()
@@ -438,6 +443,7 @@ func _process(delta: float) -> void:
 		if unit_panel.visible:
 			var shown := _unit_by_id(selected_units[mobile_seat])
 			if action_modes[mobile_seat] == "attack": shown = board.unit_at(Vector2i(seats[mobile_seat].cursor))
+			if shown.is_empty(): shown = _threat_enemy(mobile_seat)
 			if not shown.is_empty(): _position_unit_panel(shown, mobile_seat)
 	if menu_preview:
 		if _dialogue_visible():
@@ -529,6 +535,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if collection_button != null and collection_button.visible and ((event is InputEventMouseButton or event is InputEventScreenTouch) and collection_button.get_global_rect().has_point(event.position)):
 		return
+	if threat_button != null and threat_button.is_visible_in_tree() and (
+		event is InputEventMouseButton or event is InputEventScreenTouch
+	) and threat_button.get_global_rect().has_point(event.position):
+		return
 	if OS.has_feature("android"):
 		# Let Controls receive emulated mouse events; only the original screen
 		# gesture may issue a board command, after release and drag rejection.
@@ -578,9 +588,14 @@ func _input(event: InputEvent) -> void:
 			var seat := _ensure_keyboard_seat()
 			var cell: Vector2i = board.cell_at(event.position)
 			if seat >= 0 and cell.x >= 0:
+				var enemy := _visible_enemy(cell)
+				var inspect := not enemy.is_empty() and selected_units[seat] == 0 and Vector2i(seats[seat].cursor) != cell
 				seats[seat].cursor = cell
 				board.set_seats(seats)
-				_accept_at(seat)
+				if inspect:
+					_show_unit(enemy, seat)
+				else:
+					_accept_at(seat)
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -1969,6 +1984,13 @@ func _create_interface() -> void:
 	_bind_font_size(unit_stats, "normal_font_size", 14)
 	unit_stats.add_theme_color_override("default_color", Color("b9cbd5"))
 	column.add_child(unit_stats)
+	threat_button = Button.new()
+	threat_button.focus_mode = Control.FOCUS_NONE
+	threat_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	threat_button.hide()
+	_bind_font_size(threat_button, "font_size", 14)
+	threat_button.pressed.connect(_toggle_threat.bind(-1))
+	column.add_child(threat_button)
 
 	# Kept as a diagnostic source for controller changes, but not permanently
 	# drawn beside the board. Connection changes already surface as toasts.
@@ -2702,6 +2724,7 @@ func _clear_session_presentation() -> void:
 	hidden_item_glints.set_cells([])
 	pending_company.clear()
 	snapshot = {}
+	_reset_threat()
 	_update_initiative()
 	definitions = {"weapons": [], "abilities": [], "items": []}
 	selected_units = [0, 0]
@@ -3055,6 +3078,7 @@ func _handle_event(event: Dictionary) -> void:
 					get_tree().quit()
 				return
 			board.visible = true
+			_reset_threat()
 			snapshot = event.snapshot
 			battle_terrain = event.get("terrain", []).duplicate()
 			battle_terrain_features = event.get("terrain_features", []).duplicate()
@@ -3155,6 +3179,7 @@ func _handle_event(event: Dictionary) -> void:
 				_present_board_events(presentation_events, presentation_action, content_id, snapshot)
 		"snapshot":
 			snapshot = event.snapshot
+			threat_query_unit = 0
 			_finalize_pending_combat_presentation(snapshot)
 			_refresh_board_snapshot()
 			_update_hidden_glints()
@@ -3164,6 +3189,8 @@ func _handle_event(event: Dictionary) -> void:
 			_update_highlights(0)
 			_update_highlights(1)
 			_refresh_pack()
+		"threat_result":
+			threat_query_unit = 0
 		"refused":
 			if coop_smoke and coop_smoke_requests.has(int(event.get("request_id", 0))):
 				coop_smoke_requests.erase(int(event.get("request_id", 0)))
@@ -3635,6 +3662,7 @@ func _handle_key(event: InputEventKey) -> void:
 		KEY_Q: _cycle_unit(seat, -1)
 		KEY_E: _cycle_unit(seat, 1)
 		KEY_F: _wait_selected(seat)
+		KEY_T: _toggle_threat(seat)
 		KEY_B:
 			if snapshot.get("deploying", false):
 				_submit("begin")
@@ -3731,7 +3759,7 @@ func _move_cursor(seat: int, delta: Vector2i) -> void:
 	seats[seat].cursor = cursor
 	board.set_seats(seats)
 	var hovered: Dictionary = board.unit_at(cursor)
-	if not hovered.is_empty():
+	if not hovered.is_empty() and board.cell_is_visible(cursor):
 		_show_unit(hovered, seat)
 	elif selected_units[seat] == 0:
 		_show_no_selection(seat)
@@ -3778,6 +3806,10 @@ func _accept_at(seat: int) -> void:
 		_show_unit(occupant, seat)
 		return
 	if selected == 0:
+		if not _visible_enemy(cursor).is_empty():
+			_show_unit(occupant, seat)
+			_toggle_threat(seat)
+			return
 		_show_toast(_ui("player.toast.choose_friendly", {
 			"finish": _ui("player.touch.end_turn") if OS.has_feature("android") else controls.label("end_turn"),
 		}))
@@ -4253,6 +4285,8 @@ func _cancel(seat: int) -> void:
 	if bool(action_popups[seat].get("open", false)):
 		_close_action_popup(seat)
 		return
+	if selected_units[seat] == 0:
+		pinned_threat = 0
 	selected_units[seat] = 0
 	action_modes[seat] = "move"
 	attack_weapons[seat] = 0
@@ -4372,6 +4406,81 @@ func _seed_cursors() -> void:
 	board.set_seats(seats)
 
 
+func _visible_enemy(cell: Vector2i) -> Dictionary:
+	if board == null or battle_visual_visibility.is_empty() or not board.cell_is_visible(cell):
+		return {}
+	var unit: Dictionary = board.unit_at(cell)
+	return unit if unit.get("side", "") == "second" else {}
+
+
+func _threat_enemy(seat: int) -> Dictionary:
+	if seat < 0 or seat >= seats.size() or not seats[seat].get("active", false):
+		return {}
+	return _visible_enemy(Vector2i(seats[seat].cursor))
+
+
+func _toggle_threat(seat: int) -> void:
+	if not _threat_available():
+		return
+	if seat < 0:
+		seat = hud_seat
+	var enemy := int(_threat_enemy(seat).get("id", 0))
+	pinned_threat = 0 if enemy == pinned_threat else enemy
+	_refresh_threat()
+
+
+func _reset_threat() -> void:
+	pinned_threat = 0
+	threat_query_unit = 0
+	threat_query_tiles = []
+	if board != null:
+		board.set_threat_tiles([])
+	if threat_button != null:
+		threat_button.hide()
+
+
+func _threat_available() -> bool:
+	return (
+		session != null and board != null and board.visible and snapshot.get("outcome", "") == "ongoing"
+		and not _dialogue_visible() and not _stage_overview_active()
+		and combat_board_snapshots.is_empty()
+		and not (LANSession.active() and (not LANSession.connected or LANSession.game_paused or lan_waiting_for_host))
+	)
+
+
+func _refresh_threat() -> void:
+	if board == null or threat_button == null:
+		return
+	var active := _threat_available()
+	var inspected := _threat_enemy(hud_seat) if active else {}
+	var hovered := int(inspected.get("id", 0))
+	var pinned := _unit_by_id(pinned_threat) if pinned_threat != 0 else {}
+	if not pinned.get("on_board", false):
+		pinned_threat = 0
+	var target := hovered
+	if active and pinned_threat != 0 and board.cell_is_visible(Vector2i(pinned.x, pinned.y)):
+		target = pinned_threat
+	if target != threat_query_unit:
+		threat_query_unit = target
+		threat_query_tiles = [] if target == 0 else session.query_tiles("threat", target, 0)
+	var visible_tiles: Array = []
+	if target != 0:
+		for tile: Dictionary in threat_query_tiles:
+			if board.cell_is_visible(Vector2i(tile.x, tile.y)):
+				visible_tiles.append(tile)
+	board.set_threat_tiles(visible_tiles)
+	var show_button := active and unit_panel.visible and (hovered != 0 or pinned_threat != 0)
+	if show_button:
+		var clear := hovered == 0 or hovered == pinned_threat
+		threat_button.text = _ui("player.hud.clear_threat" if clear else "player.hud.pin_threat")
+	if threat_button.visible != show_button:
+		threat_button.visible = show_button
+		unit_panel.size.y = 0
+		var subject := inspected if hovered != 0 else _unit_by_id(selected_units[hud_seat])
+		if unit_panel.visible and not subject.is_empty():
+			_position_unit_panel.call_deferred(subject, hud_seat)
+
+
 func _show_unit(unit: Dictionary, seat := 0) -> void:
 	hud_seat = seat
 	unit_panel.visible = true
@@ -4439,7 +4548,11 @@ func _refresh_selected_panel(seat := -1) -> void:
 	if not unit.is_empty():
 		_show_unit(unit, seat)
 	else:
-		_show_no_selection(seat)
+		var enemy := _threat_enemy(seat)
+		if enemy.is_empty():
+			_show_no_selection(seat)
+		else:
+			_show_unit(enemy, seat)
 
 
 func _update_context_help(seat := -1) -> void:
@@ -4913,6 +5026,7 @@ func _layout_mobile_controls() -> void:
 		unit_panel.custom_minimum_size.x = 0
 		unit_panel.size = Vector2(minf(560, safe.size.x * 0.46), 0)
 		unit_stats.custom_minimum_size.x = maxf(180, unit_panel.size.x - 24)
+		threat_button.custom_minimum_size.y = 48 * density
 	if combat_cinematic != null:
 		combat_cinematic.set_text_scale(text_scale)
 
@@ -5012,6 +5126,8 @@ func _mobile_action(action: String) -> void:
 
 
 func _mobile_over_buttons(position: Vector2) -> bool:
+	if threat_button != null and threat_button.is_visible_in_tree() and threat_button.get_global_rect().has_point(position):
+		return true
 	for panel: Control in [mobile_bar, mobile_menu_panel]:
 		if panel != null and panel.visible and panel.get_global_rect().has_point(position):
 			return true
@@ -5061,6 +5177,15 @@ func _mobile_tap(position: Vector2) -> void:
 		return
 	var unit: Dictionary = board.unit_at(cell)
 	var selected: int = selected_units[mobile_seat]
+	var enemy := _visible_enemy(cell)
+	if selected == 0 and not enemy.is_empty():
+		var same_cell := Vector2i(seats[mobile_seat].cursor) == cell
+		seats[mobile_seat].cursor = cell
+		board.set_seats(seats)
+		_show_unit(enemy, mobile_seat)
+		if same_cell:
+			_toggle_threat(mobile_seat)
+		return
 	if (_mobile_unit_busy(selected) or _unit_finished(_unit_by_id(selected))) and (unit.is_empty() or unit.get("side", "") != "first"):
 		return
 	# Selecting the current unit a second time reveals its legal actions.
@@ -5096,6 +5221,8 @@ func _mobile_back() -> void:
 		combat_cinematic.skip_exchange()
 	elif selected_units[mobile_seat] != 0 or action_popups[mobile_seat].get("open", false):
 		_cancel(mobile_seat)
+	elif pinned_threat != 0:
+		pinned_threat = 0
 	else:
 		_open_session_menu(true)
 

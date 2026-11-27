@@ -34,6 +34,13 @@ to pan and pinch to zoom. Console button layouts are in the [Nintendo 64 and Pla
 In initiative battles on PC and Android, **Next** in the battle header shows
 up to three upcoming characters. Only characters you can see are listed.
 
+On PC and Android, put the cursor on a visible enemy to see the tiles they
+threaten. Choose **Pin threat** on their card to keep the range visible while
+planning an ally's move. With a controller, confirm on the enemy while no ally
+is selected. On keyboard, press **T** to pin the enemy under the cursor or
+clear the current pin. On touch, tap an enemy with no ally selected to inspect
+them, then tap again to pin or unpin their range.
+
 ![Bell Orchard on Android with large text and the Brazilian Portuguese end-turn button](screenshots/android/phone-battle.webp)
 
 ## Play with someone else

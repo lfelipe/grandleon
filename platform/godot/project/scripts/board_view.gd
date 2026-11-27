@@ -29,6 +29,7 @@ var origin := Vector2(54, 112)
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
 var highlight_tiles: Array = [[], []]
+var threat_tiles: Array = []
 var camera_impulse_enabled := true
 var _authoritative_positions: Dictionary = {}
 var _motion_states: Dictionary = {}
@@ -148,6 +149,13 @@ func set_selected(seat: int, unit_id: int, mode: String) -> void:
 
 func set_highlights(seat: int, value: Array) -> void:
 	highlight_tiles[seat] = value
+	queue_redraw()
+
+
+func set_threat_tiles(value: Array) -> void:
+	if threat_tiles == value:
+		return
+	threat_tiles = value
 	queue_redraw()
 
 
@@ -673,6 +681,9 @@ func _neighbour_mask(x: int, y: int, kind: int, width: int, height: int) -> int:
 
 
 func _draw_selected_tiles() -> void:
+	for tile: Dictionary in threat_tiles:
+		var area := Rect2(origin + Vector2(tile.x, tile.y) * tile_size, Vector2.ONE * tile_size)
+		draw_rect(area.grow(-2), Color(0.96, 0.36, 0.33, 0.28), true)
 	for seat in min(2, selected_units.size()):
 		var tint := ATTACK_TINT
 		if action_modes[seat] not in ["attack", "ability", "talk"]:

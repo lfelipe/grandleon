@@ -186,6 +186,8 @@
     "player.hud.hp": "HP",
     "player.hud.move": "MOVE",
     "player.hud.range": "RANGE",
+    "player.hud.pin_threat": "Pin threat",
+    "player.hud.clear_threat": "Unpin threat",
     "player.action.move": "MOVE",
     "player.action.attack": "ATTACK",
     "player.action.ability": "ABILITY",

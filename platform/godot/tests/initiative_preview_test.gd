@@ -67,6 +67,39 @@ func _run() -> void:
 	if threat.is_empty() or not player.session.query_tiles("threat", 0, 0).is_empty():
 		_fail("the native query must provide threat tiles for a scheduled enemy")
 		return
+	player.board.finish_stage_overview()
+	var hidden: Dictionary = player._unit_by_id(hidden_id)
+	player._move_cursor(0, Vector2i(hidden.x, hidden.y) - Vector2i(player.seats[0].cursor))
+	await process_frame
+	if not player.board.threat_tiles.is_empty() or player.threat_button.visible:
+		_fail("a covered enemy must not show a threat preview or pin control")
+		return
+	var enemy: Dictionary = player._unit_by_id(open_id)
+	player._move_cursor(0, Vector2i(enemy.x, enemy.y) - Vector2i(player.seats[0].cursor))
+	await process_frame
+	if player.board.threat_tiles.is_empty() or not player.threat_button.visible:
+		_fail("inspecting a visible enemy must show the threat and its pin control")
+		return
+	for tile: Dictionary in player.board.threat_tiles:
+		if int(tile.x) == 6 and int(tile.y) == 1:
+			_fail("threat shading must stop at still covered cells")
+			return
+	var shown_threat: Array = player.board.threat_tiles.duplicate()
+	player.threat_button.pressed.emit()
+	var ally: Dictionary = player._unit_by_id(int(player.snapshot.active_unit_id))
+	player._move_cursor(0, Vector2i(ally.x, ally.y) - Vector2i(player.seats[0].cursor))
+	player._accept_at(0)
+	await process_frame
+	if player.pinned_threat != open_id or player.board.threat_tiles != shown_threat or player.board.highlight_tiles[0].is_empty():
+		_fail("pinning must preserve the enemy range alongside allied movement highlights")
+		return
+	var clear := InputEventKey.new()
+	clear.keycode = KEY_T
+	clear.pressed = true
+	player._input(clear)
+	if player.pinned_threat != 0 or not player.board.threat_tiles.is_empty() or player.board.highlight_tiles[0].is_empty():
+		_fail("clearing the threat must leave allied movement highlights intact")
+		return
 	var visibility: Dictionary = player.battle_visual_visibility.duplicate()
 	visibility.recovered_positions = [{"x": 6, "y": 1}]
 	player.board.set_visual_visibility(visibility)
@@ -75,7 +108,7 @@ func _run() -> void:
 	if "Hidden Raider" not in player.initiative_label.text:
 		_fail("the initiative HUD did not update after room exploration")
 		return
-	print("Initiative order, visible names, room reveal, and the native threat query passed")
+	print("Initiative order, room reveal, and enemy threat inspect, pin, and clear passed")
 	player.set_process(false)
 	player.session.stop()
 	player.session = null

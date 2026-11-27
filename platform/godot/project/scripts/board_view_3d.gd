@@ -48,6 +48,7 @@ var seats: Array = []
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
 var highlight_tiles: Array = [[], []]
+var threat_tiles: Array = []
 var camera_impulse_enabled := true
 
 var _viewport: SubViewport
@@ -57,6 +58,7 @@ var _environment: Environment
 var _key_light: DirectionalLight3D
 var _terrain_root: Node3D
 var _marker_root: Node3D
+var _threat_root: Node3D
 var _unit_root: Node3D
 var _effect_root: Node3D
 var _unit_nodes: Dictionary = {}
@@ -189,10 +191,12 @@ func _ready() -> void:
 	_viewport.add_child(_world)
 	_terrain_root = Node3D.new()
 	_marker_root = Node3D.new()
+	_threat_root = Node3D.new()
 	_unit_root = Node3D.new()
 	_effect_root = Node3D.new()
 	_world.add_child(_terrain_root)
 	_world.add_child(_marker_root)
+	_world.add_child(_threat_root)
 	_world.add_child(_unit_root)
 	_world.add_child(_effect_root)
 	_create_environment()
@@ -455,6 +459,18 @@ func set_selected(seat: int, unit_id: int, mode: String) -> void:
 func set_highlights(seat: int, value: Array) -> void:
 	highlight_tiles[seat] = value
 	_rebuild_markers()
+
+
+func set_threat_tiles(value: Array) -> void:
+	if threat_tiles == value or _threat_root == null:
+		return
+	threat_tiles = value
+	_threat_root.hide()
+	_threat_root.queue_free()
+	_threat_root = Node3D.new()
+	_world.add_child(_threat_root)
+	for tile: Dictionary in threat_tiles:
+		_marker_at(int(tile.x), int(tile.y), Color("f56f69"), 0.28, 0.96, false, _threat_root)
 
 
 func cell_at(screen_position: Vector2) -> Vector2i:
@@ -2182,13 +2198,17 @@ func _player_marker_at(x: int, y: int, seat: int) -> void:
 
 func _marker_at(
 	x: int, y: int, colour: Color, alpha: float, scale_value: float,
-	outlined := false
+	outlined := false, parent: Node3D = null
 ) -> void:
+	var ground_wash := parent != null
+	var layer := parent if ground_wash else _marker_root
 	var at := _cell_position(x, y)
 	if _uses_natural_terrain() and _natural_ground != null:
 		var marker := MeshInstance3D.new()
 		marker.position = at
-		marker.mesh = _natural_ground.mesh_for(Vector2i(x, y), 6, scale_value, 0.045)
+		marker.mesh = _natural_ground.mesh_for(
+			Vector2i(x, y), 6, scale_value, 0.022 if ground_wash else 0.045
+		)
 		var key := "natural_marker_%s_%0.2f_%s" % [colour.to_html(), alpha, outlined]
 		if not _materials.has(key):
 			var material := ShaderMaterial.new()
@@ -2198,12 +2218,12 @@ func _marker_at(
 			_materials[key] = material
 		marker.material_override = _materials[key]
 		marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_marker_root.add_child(marker)
+		layer.add_child(marker)
 		return
-	at.y = _surface_height(x, y) + 0.035
+	at.y = _surface_height(x, y) + (0.018 if ground_wash else 0.035)
 	var tinted := colour
 	tinted.a = alpha
-	_box(_marker_root, at, Vector3(scale_value, 0.025, scale_value), _material("marker_%s_%0.2f" % [colour.to_html(), alpha], tinted, 0.35, true, true))
+	_box(layer, at, Vector3(scale_value, 0.025, scale_value), _material("marker_%s_%0.2f" % [colour.to_html(), alpha], tinted, 0.35, true, true))
 	if not outlined:
 		return
 	# A translucent plate alone disappears over bright snow, sand, and water.

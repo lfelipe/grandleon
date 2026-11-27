@@ -18,6 +18,9 @@ var _cache: Dictionary = {}
 var _bootstrap: Dictionary = {}
 var _queries: Dictionary = {}
 var _forecasts: Dictionary = {}
+var _threat_revision := 0
+var _threat_cache: Dictionary = {}
+var _threat_pending: Dictionary = {}
 var _error := ""
 var _last_remote_request := 0
 var _next_state_request := 0
@@ -145,6 +148,7 @@ func _clear_state() -> void:
 	_snapshot.clear()
 	_queries.clear()
 	_forecasts.clear()
+	_invalidate_threats(_threat_revision + 1)
 	_state_generation += 1
 
 func resynchronize() -> void:
@@ -173,6 +177,8 @@ func _remember(event: Dictionary) -> void:
 	if kind in ["snapshot", "battle_begins", "deployment_begins"]:
 		_snapshot = event.get("snapshot", {}).duplicate(true)
 		if not _snapshot.get("deploying", false): _bootstrap.erase("deployment_begins")
+	if net.role == "host" and kind in ["snapshot", "battle_begins", "deployment_begins", "management", "campaign_ended"]:
+		_invalidate_threats(_threat_revision + 1)
 
 func _refresh_queries() -> void:
 	_queries.clear()
@@ -197,9 +203,34 @@ func _query_key(kind: String, id: int, content: int) -> String: return kind + ":
 func _forecast_key(id: int, target: int, weapon: int) -> String:
 	return str(id) + ":" + str(target) + (":" + str(weapon) if weapon != 0 else "")
 func query_tiles(kind: String, id: int, content := 0) -> Array:
+	if kind == "threat": return _query_threat(id)
 	return native.query_tiles(kind, id, content) if net.role == "host" else _queries.get(_query_key(kind, id, content), [])
 func forecast_attack(id: int, target: int, weapon := 0) -> Dictionary:
 	return native.forecast_attack(id, target, weapon) if net.role == "host" else _forecasts.get(_forecast_key(id, target, weapon), {})
+
+func _invalidate_threats(revision: int) -> void:
+	_threat_revision = revision
+	_threat_cache.clear()
+	_threat_pending.clear()
+
+func _query_threat(id: int) -> Array:
+	# Ask only about the unit the guest inspects. Each board revision clears
+	# the cache, including commands that do not end an activation.
+	if _threat_cache.has(id):
+		return _threat_cache[id]
+	if net.role == "host":
+		for unit: Dictionary in _snapshot.get("units", []):
+			if int(unit.id) == id and unit.get("side") == "second" and unit.get("on_board", false):
+				var tiles: Array = native.query_tiles("threat", id, 0)
+				_threat_cache[id] = tiles
+				return tiles
+	elif net.connected and not net.game_paused and not _threat_pending.has(id):
+		_threat_pending[id] = true
+		net.send_message({
+			"type": "threat_query", "unit": id,
+			"revision": _threat_revision, "generation": _state_generation,
+		})
+	return []
 
 func _can_command(id: int, seat: int) -> bool:
 	for unit: Dictionary in _snapshot.get("units", []):
@@ -286,7 +317,10 @@ func poll() -> Array:
 				if not checkpoints.write(0, _journal_base, _journal, _snapshot):
 					_events.append({"type": "network_save_failed"})
 			var remote_events := _translate_requests(events, true)
-			net.send_message({"type": "events", "events": remote_events, "queries": _queries, "forecasts": _forecasts, "generation": _state_generation})
+			net.send_message({
+				"type": "events", "events": remote_events, "queries": _queries, "forecasts": _forecasts,
+				"generation": _state_generation, "threat_revision": _threat_revision,
+			})
 			_events.append_array(_translate_requests(events, false))
 	return _drain()
 
@@ -309,7 +343,10 @@ func peer_rejoined() -> void:
 	send_bootstrap()
 
 func _shop_connection_changed() -> void:
-	if net.connected: return
+	if net.connected:
+		if net.game_paused: _threat_pending.clear()
+		return
+	_invalidate_threats(_threat_revision)
 	_shop_waiting_request = 0
 	if net.role == "host": shop.reconnect()
 	else:
@@ -327,7 +364,10 @@ func send_bootstrap() -> void:
 			event.request_id = 0
 			events.append(event)
 	if shop.active(): events.append(shop.state())
-	net.send_message({"type": "events", "events": events, "queries": _queries, "forecasts": _forecasts, "generation": _state_generation})
+	net.send_message({
+		"type": "events", "events": events, "queries": _queries, "forecasts": _forecasts,
+		"generation": _state_generation, "threat_revision": _threat_revision,
+	})
 
 func _shop_response(request: int, token: String, successful: bool) -> void:
 	var event := {"type":"shop_result", "player":2, "request":request, "token":token, "successful":successful}
@@ -362,6 +402,17 @@ func _message(value: Dictionary) -> void:
 			if Time.get_ticks_msec() < _next_state_request: return
 			_next_state_request = Time.get_ticks_msec() + 250
 			send_bootstrap()
+		elif kind == "threat_query":
+			if (
+				_replaying or net.game_paused or not value.get("unit") is int
+				or value.get("generation") != _state_generation or value.get("revision") != _threat_revision
+			):
+				return
+			var id := int(value.unit)
+			net.send_message({
+				"type": "threat_result", "unit": id, "tiles": _query_threat(id),
+				"revision": _threat_revision, "generation": _state_generation,
+			})
 		elif kind == "intent":
 			var request := int(value.get("request", 0))
 			if request <= _last_remote_request or request >= REMOTE_REQUEST_BASE: return
@@ -377,6 +428,9 @@ func _message(value: Dictionary) -> void:
 		_queries = value.queries
 		_forecasts = value.forecasts
 		_state_generation = int(value.get("generation", _state_generation))
+		var revision := int(value.get("threat_revision", _threat_revision))
+		if revision != _threat_revision:
+			_invalidate_threats(revision)
 		for event: Variant in value.events:
 			if event is Dictionary:
 				if event.get("type") == "shop_state":
@@ -386,6 +440,13 @@ func _message(value: Dictionary) -> void:
 					_shop_waiting_request = 0
 				_remember(event)
 				_events.append(event)
+	elif kind == "threat_result" and (
+		value.get("revision") == _threat_revision and value.get("generation") == _state_generation
+		and value.get("unit") is int and _threat_pending.has(value.unit) and value.get("tiles") is Array
+	):
+		_threat_pending.erase(value.unit)
+		_threat_cache[value.unit] = value.tiles
+		_events.append({"type": "threat_result"})
 	elif kind == "reset_presentation":
 		_events.clear()
 		_events.append({"type": "network_resync"})

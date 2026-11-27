@@ -49,12 +49,32 @@ func run() -> void:
 	check(player.keyboard_seat == 1 and player.mobile_seat == 1 and player.seats[1].active and not player.seats[0].active, "guest keyboard and touch are assigned to P2 only")
 	var p1 := own_unit(1)
 	var p2 := own_unit(2)
+	player.board.finish_stage_overview()
+	var enemy: Dictionary = {}
+	for unit: Dictionary in player.snapshot.get("units", []):
+		if unit.get("side") == "second" and unit.get("on_board", false):
+			enemy = unit
+			break
+	check(not enemy.is_empty(), "the battle has an opposing unit to inspect")
+	if not enemy.is_empty():
+		player._move_cursor(1, Vector2i(enemy.x, enemy.y) - Vector2i(player.seats[1].cursor))
+		check(await wait_until(func(): return not player.board.threat_tiles.is_empty()),
+			"guest receives the requested enemy threat from the host")
+		check(player.board.threat_tiles == host_game.query_tiles("threat", int(enemy.id), 0),
+			"guest draws the exact host range on the uncovered map")
+		var pin := InputEventKey.new()
+		pin.pressed = true
+		pin.keycode = KEY_T
+		player._input(pin)
 	player.seats[1].cursor = Vector2i(int(p1.x), int(p1.y))
 	player._accept_at(1)
 	check(player.selected_units[1] == 0, "guest UI cannot select P1 for commands")
 	player.seats[1].cursor = Vector2i(int(p2.x), int(p2.y))
 	player._accept_at(1)
 	check(player.selected_units[1] == int(p2.id), "guest selects its own army")
+	if not enemy.is_empty():
+		check(player.pinned_threat == int(enemy.id) and not player.board.highlight_tiles[1].is_empty(),
+			"guest keeps the pin while choosing its own movement")
 	var tile: Dictionary = {}
 	for candidate: Dictionary in player.session.query_tiles("move", int(p2.id), 0):
 		if int(candidate.x) != int(p2.x) or int(candidate.y) != int(p2.y): tile = candidate; break
@@ -69,6 +89,9 @@ func run() -> void:
 	player._input(wait_key)
 	check(await wait_until(func(): return player._unit_by_id(int(p2.id)).get("has_acted", false)), "guest keyboard Wait reaches authoritative campaign")
 	check(not own_unit(1).get("has_acted", false), "guest Wait leaves host army ready")
+	if not enemy.is_empty():
+		check(await wait_until(func(): return not player.board.threat_tiles.is_empty() and player.board.threat_tiles == host_game.query_tiles("threat", int(enemy.id), 0)),
+			"the pinned threat resolves against the new authoritative board")
 	player._create_mobile_controls()
 	player._update_mobile_controls()
 	check(not player.mobile_buttons.seat.visible, "network touch UI has no hot-seat army switch")

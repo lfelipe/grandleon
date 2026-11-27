@@ -56,6 +56,18 @@ func _run() -> void:
 	var rowan := 7543913367842920562
 	var target := 7878946346193111832
 	var board: Node = player.board
+	var enemy_sprite: Sprite3D = board._unit_sprites[target]
+	var enemy_screen: Vector2 = board.global_position + board._camera.unproject_position(enemy_sprite.global_position)
+	var before_inspect := int(player.next_request_id)
+	tap(enemy_screen)
+	await process_frame
+	if not expect(not board.threat_tiles.is_empty() and player.threat_button.visible and player.pinned_threat == 0,
+		"tapping an enemy torso inspects its threat before pinning"):
+		return
+	tap(enemy_screen)
+	await process_frame
+	expect(player.pinned_threat == target and player.next_request_id == before_inspect,
+		"a second tap pins the enemy without sending a command")
 	# Tap the actual displayed torso, not a ground coordinate found by search.
 	var actor_sprite: Sprite3D = board._unit_sprites[rowan]
 	var actor_screen: Vector2 = board.global_position + board._camera.unproject_position(actor_sprite.global_position)
@@ -68,6 +80,8 @@ func _run() -> void:
 	tap(pick)
 	if not expect(player.selected_units[0] == rowan, "real screen tap selects Rowan"):
 		return
+	expect(not board.highlight_tiles[0].is_empty() and not board.threat_tiles.is_empty(),
+		"allied movement and enemy threat remain marked together on touch")
 	player._update_mobile_controls()
 	expect(player.mobile_buttons.actions.visible and player.mobile_buttons.cancel.visible, "selection offers Actions and Back")
 	expect(not player.mobile_buttons.end_turn.visible, "selection hides army-wide End turn")
