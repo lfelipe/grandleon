@@ -184,6 +184,20 @@ func _verify_and_capture(
 	board._focus_tactical_camera(spec.focus)
 	board._update_tactical_camera(10.0)
 	board.set_process(false)
+	if String(spec.node) == "cedar_watch":
+		var flames: Array = board._ambient_props.filter(func(prop: Dictionary) -> bool: return prop.flame)
+		_expect_true("Cedar Watch registers the six authored flames", flames.size() >= 6)
+		if not flames.is_empty():
+			var flame: Node3D = flames[0].node
+			var foot := flame.position
+			board._pulse = 0.0
+			board._update_ambient_terrain()
+			var before := flame.scale
+			board._pulse = 0.2
+			board._update_ambient_terrain()
+			_expect_true("the flame flickers in place", not flame.scale.is_equal_approx(before) and flame.position == foot)
+			board.set_ambient_motion_enabled(false)
+			_expect("reduced motion restores the static flame silhouette", flame.scale, Vector3.ONE)
 	if String(spec.node) == "twin_gate":
 		_expect(
 			"Twin Gate capture uses the exact keep",

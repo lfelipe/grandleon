@@ -7,17 +7,26 @@ extends Control
 # art may add detail around a conversation, but it never competes with words.
 
 const SAFE_RECT := Rect2(140, 640, 1640, 380)
+const BackdropMotes = preload("res://scripts/backdrop_motes.gd")
 
 var _selection: Dictionary = {}
 var _layer_nodes: Array[TextureRect] = []
 var _tone: ColorRect
 var _safe_scrim: ColorRect
+var _motes: Control
+var _motion_enabled := false
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+
+
+func set_motion_enabled(value: bool) -> void:
+	_motion_enabled = value
+	if _motes != null:
+		_motes.visible = value
 
 
 func present(selection: Dictionary) -> bool:
@@ -53,6 +62,9 @@ func present(selection: Dictionary) -> bool:
 		layer.texture = texture
 		add_child(layer)
 		_layer_nodes.append(layer)
+	_motes = BackdropMotes.new()
+	_motes.visible = _motion_enabled
+	add_child(_motes)
 	_tone = ColorRect.new()
 	_tone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tone.color = Color(0.004, 0.008, 0.014, 0.12)
@@ -74,6 +86,7 @@ func clear() -> void:
 		remove_child(child)
 		child.free()
 	_layer_nodes.clear()
+	_motes = null
 	_tone = null
 	_safe_scrim = null
 	_selection.clear()
@@ -87,5 +100,6 @@ func presentation_state() -> Dictionary:
 		"safe_rect": SAFE_RECT,
 		"has_overview_tone": _tone != null,
 		"has_text_safe_scrim": _safe_scrim != null,
+		"ambient_motion": _motes != null and _motes.is_visible_in_tree(),
 		"selection": _selection.duplicate(true),
 	}

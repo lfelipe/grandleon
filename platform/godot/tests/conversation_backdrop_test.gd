@@ -79,6 +79,11 @@ func _run() -> void:
 	_expect("resolved layers can be presented", view.present(first), true)
 	var state: Dictionary = view.presentation_state()
 	_expect("every resolved layer is drawn", state.layer_count, first.layer_paths.size())
+	_expect("static backdrops leave ambient motion off", state.ambient_motion, false)
+	view.set_motion_enabled(true)
+	_expect("full motion enables ambient motes without replacing the composition", view.presentation_state().ambient_motion, true)
+	view.set_motion_enabled(false)
+	_expect("reduced motion immediately hides the motes", view.presentation_state().ambient_motion, false)
 	_expect("busy art receives a readability tone", state.has_overview_tone, true)
 	_expect("dialogue panel receives a dedicated scrim", state.has_text_safe_scrim, true)
 	_expect(

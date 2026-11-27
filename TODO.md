@@ -403,6 +403,8 @@ a worthwhile visual improvement. RAM and VRAM allocations must still fit.
 - [ ] Expand ambient terrain motion beyond the existing water and forest crowns
   without invalidating static terrain caches. Review banners and other details, and refine
   Godot/N64 ambient motion where it improves the board's readability.
+  - [x] Animate Godot's signal beacons from their existing flame meshes. Reduced
+    motion keeps the flames still.
 - [ ] Add richer close-combat character animation and terrain packs beyond the
   existing forest, orchard, watch, village and castle coverage. Refine camera
   transitions, grounding, lighting and effects on all three players while
@@ -410,6 +412,8 @@ a worthwhile visual improvement. RAM and VRAM allocations must still fit.
 - [ ] Add optional subtle motion to combat and conversation backgrounds, such
   as water, foliage, weather, light or particles. Keep a static presentation
   available within each platform's budget.
+  - [x] Add drifting light motes above the foreground in Godot close-ups and
+    conversation backdrops. Reduced motion keeps the same art static.
 - [ ] Polish graphical menus, portraits, text boxes, button hints, selection
   and movement highlights. Keep text readable with translations and panels
   clear of relevant units. Add compact non-controller icons only when a player

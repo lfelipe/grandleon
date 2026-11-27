@@ -3,6 +3,7 @@ class_name GrandleonCombatCinematic
 extends Control
 
 const ArtLibrary = preload("res://scripts/art_library.gd")
+const BackdropMotes = preload("res://scripts/backdrop_motes.gd")
 const BackdropPackResolver = preload("res://scripts/conversation_backdrop_resolver.gd")
 const MobileLayout = preload("res://scripts/mobile_layout.gd")
 const TERRAIN_COLOURS := [
@@ -53,6 +54,7 @@ var _terrain: Array = []
 var _theme := 0
 var _beat_index := 0
 var _elapsed := 0.0
+var _backdrop_elapsed := 0.0
 var _sound_launched := false
 var _sound_impacted := false
 var _fast_forward := false
@@ -213,6 +215,7 @@ func stage_render_state() -> Dictionary:
 		"left_ground": ground - Vector2(spacing, 0),
 		"right_ground": ground + Vector2(spacing, 0),
 		"restored": bool(beat.get("restored", false)),
+		"ambient_motion": motion_mode == "full" and not _capture_backdrop_layers.is_empty(),
 	}
 
 
@@ -267,6 +270,7 @@ func clear() -> void:
 func _process(delta: float) -> void:
 	if _current.is_empty() or _playback_paused:
 		return
+	_backdrop_elapsed += delta
 	var presentation_delta := delta * (3.0 if _fast_forward else 1.0)
 	if _phase == PHASE_ENTERING:
 		_transition_elapsed += presentation_delta
@@ -328,6 +332,7 @@ func _start_next() -> void:
 	_theme = int(_current.get("theme", 0))
 	if not _capture_backdrop_forced:
 		_apply_backdrop_selection(_current.get("backdrop", {}))
+	_backdrop_elapsed = 0.0
 	_focus_points.clear()
 	for value: Variant in _current.get("focus_points", []):
 		if value is Vector2:
@@ -710,6 +715,8 @@ func _draw() -> void:
 	else:
 		_draw_capture_backdrop(viewport_size)
 		_draw_capture_floor_strip(viewport_size)
+		if render_state.ambient_motion:
+			BackdropMotes.draw_motes(self, viewport_size, _backdrop_elapsed)
 	var progress := _progress()
 	var actor_slot := String(render_state.actor_slot)
 	var target_slot := String(render_state.target_slot)

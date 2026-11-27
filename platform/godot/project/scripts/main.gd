@@ -1577,6 +1577,8 @@ func _on_combat_sound(beat: Dictionary, action: String, content_id: int, impact:
 func _configure_combat_cinematic() -> void:
 	if board != null and board.has_method("set_ambient_motion_enabled"):
 		board.set_ambient_motion_enabled(cinematic_motion != "reduced")
+	if conversation_backdrop != null:
+		conversation_backdrop.set_motion_enabled(cinematic_motion != "reduced")
 	if combat_cinematic == null or graphics_profiles == null:
 		return
 	combat_cinematic.configure(
@@ -2161,6 +2163,7 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	layer.add_child(dialogue_layer)
 	conversation_backdrop = ConversationBackdrop.new()
 	dialogue_layer.add_child(conversation_backdrop)
+	conversation_backdrop.set_motion_enabled(cinematic_motion != "reduced")
 	dialogue_shade = ColorRect.new()
 	dialogue_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dialogue_shade.color = Color(0.005, 0.009, 0.016, 0.68)

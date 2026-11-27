@@ -156,6 +156,8 @@ func set_ambient_motion_enabled(value: bool) -> void:
 		_natural_scenery.set_motion_enabled(value)
 	for material: ShaderMaterial in _ambient_water_materials.values():
 		material.set_shader_parameter("ambient_strength", 1.0 if value else 0.0)
+	if not value:
+		_update_ambient_terrain()
 
 
 func set_profile(value: String, config := {}) -> void:
@@ -784,7 +786,8 @@ func unit_at(cell: Vector2i) -> Dictionary:
 
 func _process(delta: float) -> void:
 	_pulse += delta
-	_update_ambient_terrain()
+	if _ambient_motion_enabled:
+		_update_ambient_terrain()
 	var now_msec := Time.get_ticks_msec()
 	_update_effects(now_msec)
 	_update_tactical_camera(delta)
@@ -1974,8 +1977,14 @@ func _build_medieval_signal_beacon(
 	for post: Vector3 in [Vector3(-0.09, top + 0.33, 0), Vector3(0.09, top + 0.33, 0)]:
 		_cylinder(beacon, post, 0.025, 0.52, iron, 7)
 	_cone(beacon, Vector3(0, top + 0.55, 0), 0.16, 0.11, 0.13, iron, 9)
-	_cone(beacon, Vector3(0, top + 0.72, 0), 0.10, 0.02, 0.30, ember, 8)
-	_sphere(beacon, Vector3(0.03, top + 0.67, 0), Vector3(0.08, 0.13, 0.07), ember)
+	var flame := Node3D.new()
+	flame.name = "SignalFlame"
+	flame.position.y = top + 0.60
+	flame.set_meta("ambient_flame", true)
+	beacon.add_child(flame)
+	_cone(flame, Vector3(0, 0.12, 0), 0.10, 0.02, 0.30, ember, 8)
+	_sphere(flame, Vector3(0.03, 0.07, 0), Vector3(0.08, 0.13, 0.07), ember)
+	_register_ambient_terrain(flame, 8)
 
 
 func _watch_ruin_edges(cell: Vector2i) -> Array:
@@ -3050,7 +3059,8 @@ func _register_ambient_terrain(node: Node3D, kind: int) -> void:
 	var whole_tree := label in ["TreeA", "TreeB"] or bool(node.get_meta("ambient_tree", false)) or String(node.get_meta("landmark_style", "")) == "orchard_tree"
 	var loose_foliage := label.begins_with("Leaf") or label.begins_with("Grass")
 	var cloth := bool(node.get_meta("ambient_cloth", false))
-	if kind != 0 and (whole_tree or loose_foliage or cloth):
+	var flame := bool(node.get_meta("ambient_flame", false))
+	if kind != 0 and (whole_tree or loose_foliage or cloth or flame):
 		var world := node.position
 		var ancestor := node.get_parent()
 		while ancestor is Node3D and ancestor != _terrain_root:
@@ -3059,7 +3069,7 @@ func _register_ambient_terrain(node: Node3D, kind: int) -> void:
 		_ambient_props.append({
 			"node": node, "rotation": node.rotation, "position": node.position,
 			"phase": world.x * 0.73 + world.z * 1.17 + float(_ambient_props.size()) * 0.31,
-			"tree": whole_tree, "cloth": cloth,
+			"tree": whole_tree, "cloth": cloth, "flame": flame,
 		})
 		if whole_tree:
 			return
@@ -3081,7 +3091,13 @@ func _update_ambient_terrain() -> void:
 		var breeze := (sin(_pulse * 0.88 + phase) + sin(_pulse * 0.39 + phase * 0.7) * 0.35)
 		if not _ambient_motion_enabled:
 			breeze = 0.0
-		if bool(prop.get("cloth", false)):
+		if bool(prop.flame):
+			var flicker := 0.0
+			if _ambient_motion_enabled:
+				flicker = sin(_pulse * 8.3 + phase) * 0.08 + sin(_pulse * 13.4 + phase) * 0.04
+			node.scale = Vector3(1.0 - flicker * 0.25, 1.0 + flicker, 1.0 - flicker * 0.25)
+			node.rotation = Vector3(prop.rotation) + Vector3(flicker * 0.22, 0, flicker * 0.45)
+		elif bool(prop.cloth):
 			node.rotation = Vector3(prop.rotation) + Vector3(breeze * 0.025, 0, breeze * 0.012)
 		elif bool(prop.tree):
 			node.rotation = Vector3(prop.rotation) + Vector3(breeze * 0.010, 0, breeze * 0.018)
