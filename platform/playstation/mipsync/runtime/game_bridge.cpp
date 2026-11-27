@@ -100,6 +100,7 @@ struct BoardMotion final {
     unsigned frame{};
     unsigned total_frames{};
     bool facing_left{};
+    bool reveals_terrain{};
     bool active{};
 };
 
@@ -1219,6 +1220,7 @@ void plan_board_motion(
     s_motion.unit = unit_id;
     s_motion.from = actor->position;
     s_motion.to = destination;
+    s_motion.reveals_terrain = actor->side == sim::Side::first;
     for (unsigned binding = 0; binding < g_grandleon_unit_count; ++binding) {
         if (g_grandleon_unit_ids[binding] == unit_id) {
             s_motion.facing_left = s_unit_facing_left[binding];
@@ -1296,9 +1298,13 @@ void pose_board_motion() {
         binding, *entity, walking_pose(heading, s_motion.frame - 1U),
         s_motion.facing_left
     );
-    entity->mesh_enabled = 1;
+    const auto visible_cell = segment_frame * 2 < board_slide_frames_per_tile
+        ? from : to;
+    const bool visible = s_motion.reveals_terrain ||
+        cell_visible(visible_cell, s_map_width);
+    entity->mesh_enabled = visible;
     s_unit_on_board[binding] = true;
-    s_unit_visible[binding] = true;
+    s_unit_visible[binding] = visible;
 }
 
 std::int32_t clamp_camera_focus(
@@ -1707,11 +1713,9 @@ bool advance_board_motion() {
     if (s_motion.frame < s_motion.total_frames) ++s_motion.frame;
     const unsigned completed_steps = s_motion.frame /
         board_slide_frames_per_tile;
-    for (unsigned index = 0;
-         index < completed_steps && index < s_motion.route_count; ++index) {
-        const sim::Position reached{
-            s_motion.route[index].x, s_motion.route[index].y,
-        };
+    if (s_motion.reveals_terrain && completed_steps != 0U &&
+        s_motion.frame % board_slide_frames_per_tile == 0U) {
+        const auto reached = s_motion.route[completed_steps - 1U];
         const std::size_t cell = static_cast<std::size_t>(
             reached.y * s_map_width + reached.x
         );
@@ -4004,6 +4008,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
             if (apply_command(command, "begin_battle", nullptr, nullptr)) {
                 s_selected = 0U;
                 s_mode = InputMode::browse;
+                finish_side_if_needed(s_snapshot);
                 if (grandleon_generated_allow_battle_retry()) s_battle_opening = s_created->encounter;
                 queue_battle_moments(1U, 0U, true);
                 (void)activate_pending_battle_moment();
@@ -4260,7 +4265,14 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 command.destination = s_cursor;
                 if (apply_command(command, "move", nullptr, &snapshot)) {
                     ++s_move_count;
-                    s_mode = InputMode::action;
+                    const auto* moved = find_unit(snapshot, s_selected);
+                    if (moved && sim::on_board(*moved) && !moved->has_acted) {
+                        s_mode = InputMode::action;
+                    } else {
+                        s_selected = 0U;
+                        s_mode = InputMode::browse;
+                    }
+                    finish_side_if_needed(snapshot);
                     mutated = true;
                 }
             }

@@ -5161,7 +5161,8 @@ bool advance_ai() {
     const sim::EncounterSnapshot& snapshot = board.game.snapshot();
     for (const sim::UnitSnapshot& unit : snapshot.units) {
         if (unit.side != snapshot.active_side || !sim::on_board(unit) ||
-            unit.has_acted) {
+            unit.has_acted || (snapshot.active_unit_id != 0U &&
+                unit.id != snapshot.active_unit_id)) {
             continue;
         }
         const bool friendly = unit.side == sim::Side::first;
@@ -5182,7 +5183,8 @@ bool advance_ai() {
         if (command.type == sim::CommandType::attack || command.type == sim::CommandType::ability) {
             if (command.type == sim::CommandType::attack) {
                 const sim::AttackForecast forecast = sim::forecast_attack(
-                    snapshot, command.unit_id, command.target_id
+                    snapshot, command.unit_id, command.target_id,
+                    board.game.encounter().weapons(), command.weapon_id
                 );
                 assertf(static_cast<bool>(forecast), "Tactics emitted a refused attack");
                 if (!replay.attack_forecast_checkpoint) {
