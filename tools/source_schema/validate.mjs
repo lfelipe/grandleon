@@ -620,11 +620,19 @@ export function validateProject(filename) {
             placement.unitTypeId,
             `${placementPath}/unitTypeId`
           );
-          // Who stands here, in both directions. The first side is the
-          // company, so every tile of it is one named member the campaign
-          // holds; the second side is whoever the campaign is fighting, and
-          // naming a member there would field one of the player's own
-          // characters as an enemy.
+          if (placement.battleOnly === true) {
+            const instancePath = `${placementPath}/battleOnly`;
+            if (placement.side !== "first" || placement.memberId !== undefined) {
+              diagnostics.push(diagnostic(filename, "SOURCE_CAMPAIGN_BATTLE_ONLY_ALLY", instancePath,
+                "Only allied placements without a memberId can be battle-only.",
+                document.pointers[instancePath]?.value));
+            } else if (memberUnitTypes.has(placement.id)) {
+              const idPath = `${placementPath}/id`;
+              diagnostics.push(diagnostic(filename, "SOURCE_CAMPAIGN_BATTLE_ONLY_MEMBER_ID", idPath,
+                `A battle-only ally cannot reuse the roster member id '${placement.id}'.`,
+                document.pointers[idPath]?.value));
+            }
+          }
           if (placement.side === "second") {
             if (placement.memberId !== undefined) {
               const instancePath = `${placementPath}/memberId`;
@@ -639,15 +647,17 @@ export function validateProject(filename) {
               );
             }
           } else if (placement.memberId === undefined) {
-            diagnostics.push(
-              diagnostic(
-                filename,
-                "SOURCE_CAMPAIGN_PLACEMENT_MEMBER_MISSING",
-                placementPath,
-                `placement '${placement.id}' stands on the first side and names no member`,
-                document.pointers[placementPath]?.value
-              )
-            );
+            if (placement.battleOnly !== true) {
+              diagnostics.push(
+                diagnostic(
+                  filename,
+                  "SOURCE_CAMPAIGN_PLACEMENT_MEMBER_MISSING",
+                  placementPath,
+                  `placement '${placement.id}' needs a roster member or battleOnly: true`,
+                  document.pointers[placementPath]?.value
+                )
+              );
+            }
           } else if (!memberUnitTypes.has(placement.memberId)) {
             const instancePath = `${placementPath}/memberId`;
             diagnostics.push(
@@ -794,13 +804,12 @@ export function validateProject(filename) {
               );
             }
           }
-          // How many of the company this board could ever field: one per
-          // first-side placement, because a member takes the field by standing
-          // on one.
+          // The cap applies to roster placements. The region may also
+          // arrange battle-only allies.
           let fieldable = 0;
           for (const placement of node.placements ?? []) {
             if (placement.side !== "first") continue;
-            fieldable += 1;
+            if (!placement.battleOnly) fieldable += 1;
             if (zoneTiles.has(`${placement.x},${placement.y}`)) {
               arrangeable = true;
             }
@@ -844,7 +853,7 @@ export function validateProject(filename) {
               )
             );
           }
-          // A cap at or above the number of first-side placements can never
+          // A cap at or above the number of roster placements can never
           // refuse anybody, because the board has nobody else to field. An
           // author who wrote one meant a smaller number.
           if (zone.capacity !== undefined && zone.capacity >= fieldable) {
@@ -856,7 +865,7 @@ export function validateProject(filename) {
                 instancePath,
                 `deployment '${zone.id}' caps the field at ${zone.capacity}, ` +
                   `which node '${node.id}' never reaches: it authors ` +
-                  `${fieldable} first-side placement` +
+                  `${fieldable} roster placement` +
                   `${fieldable === 1 ? "" : "s"}`,
                 document.pointers[instancePath]?.value
               )

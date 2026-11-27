@@ -95,7 +95,7 @@ func run() -> void:
 		current_scene.sides_button.pressed.emit()
 		await settle()
 		var map = current_scene
-		map.placement_side_button.pressed.emit()
+		map.placement_kind_buttons.hero.pressed.emit()
 		var found := -1
 		for index in map.placement_candidates.size():
 			if str(map.placement_candidates[index].get("member_id", "")) == member_id: found = index
@@ -130,7 +130,7 @@ func run() -> void:
 		map._redo()
 		await settle()
 		map._open_add_placement()
-		map.placement_side_button.pressed.emit()
+		map.placement_kind_buttons.hero.pressed.emit()
 		check(map.placement_candidates.is_empty(), "already placed recruits cannot be duplicated")
 		map._close_add_placement()
 		await settle()
@@ -319,7 +319,7 @@ func check_mobile_picker() -> void:
 		var map = current_scene
 		map._remove_unit_at(16, int(map._current_map().width))
 		map._open_add_placement()
-		map.placement_side_button.pressed.emit()
+		map.placement_kind_buttons.hero.pressed.emit()
 		check(map.placement_candidate_label.text.contains("Sable") and map.placement_candidate_label.text.contains("Hold the Crossing"), "localized picker keeps hero identity and authored join stage")
 		check(not map.placement_candidate_label.text.contains("map.placement.joins_after"), "join timing has a translated message")
 		for density: float in [2.625, 3.6, 1.0]:

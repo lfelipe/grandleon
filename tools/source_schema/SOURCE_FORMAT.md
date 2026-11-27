@@ -339,6 +339,12 @@ appended only when the board holds more than one of that kind. Three
 console and Godot number a crowd the same way. A first-side placement naming
 a `memberId` takes the roster's name; a `name` beside it is accepted and ignored.
 
+Set `battleOnly: true` on a first-side placement to field an archetype for
+this battle. Omit `memberId` and give the placement an ID distinct from the
+campaign's heroes and later recruits. These allies carry their archetype's
+starting gear, support the same `player` and `minimumPlayers` settings as
+other allies, and deploy outside any cap on roster heroes.
+
 **Talking.** A `talk` on a placement makes that character talkable on that board
 and names the world flag raised when somebody talks them off it. Talking takes
 them off the board **alive**: no defeat event, no experience, nobody recorded

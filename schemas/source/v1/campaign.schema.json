@@ -493,7 +493,11 @@
         },
         "memberId": {
           "$ref": "common.schema.json#/$defs/stableId",
-          "description": "The roster member standing here, for a first-side placement in a campaign that authors a roster. The same member may stand on many boards under different placements, and is the same character on all of them. A second-side placement never names one."
+          "description": "The roster member standing here. Required for a first-side placement unless battleOnly is set. The same member may stand on many boards under different placements. A second-side placement never names one."
+        },
+        "battleOnly": {
+          "const": true,
+          "description": "Field a first-side unit from its archetype for this encounter only. Omit memberId and use a placement id distinct from every member in the campaign. It does not count toward the roster deployment cap."
         },
         "name": {
           "$ref": "common.schema.json#/$defs/displayName",

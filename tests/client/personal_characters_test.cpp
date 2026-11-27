@@ -366,4 +366,89 @@ void starting_progression_and_resume() {
     check(!gc::compile(authored), "the compiler refuses reversed starting ranges");
 }
 
-int main(){a_member_with_an_empty_pack_enters_battle_unarmed();starting_progression_and_resume();malformed_personal_inventory_metadata_is_refused();personal_inventory_save_mode_is_checked_without_overwriting();compiler_and_decoder();equipment_and_resume();defeat_commands_and_outcomes();return failures?1:0;}
+void battle_only_ally() {
+    auto authored = source();
+    auto& battle = authored.encounters.front();
+    gc::Placement ally{1003, 303, 0, 60, gc::EncounterSide::first, 2, 0};
+    ally.battle_only = true;
+    ally.local_player = 2;
+    ally.minimum_players = 2;
+    battle.placements.push_back(ally);
+    authored.classes[0].base_stats.health = 1;
+    authored.classes[0].base_stats.defense = 0;
+
+    auto invalid = authored;
+    invalid.encounters[0].placements.back().battle_only = false;
+    invalid.encounters[0].placements.back().minimum_players = 1;
+    check(!gc::compile(invalid), "a missing member does not implicitly create a battle-only ally");
+    invalid = authored;
+    invalid.encounters[0].placements.back().source_key_id = 202;
+    check(!gc::compile(invalid), "a temporary ally cannot claim a roster member's source key");
+    invalid = authored;
+    invalid.encounters[0].deployment = {98, {}, 2};
+    check(!gc::compile(invalid), "a battle-only ally does not make a roster cap of two meaningful");
+
+    auto next_battle = battle;
+    next_battle.id = 101;
+    next_battle.placements.pop_back();
+    authored.encounters.push_back(next_battle);
+    auto& next = authored.campaigns[0].nodes[1];
+    next.kind = gc::CampaignNodeKind::encounter;
+    next.encounter_id = next_battle.id;
+    next.unconditional_targets = {113};
+    authored.campaigns[0].player_mode = gc::LocalPlayerMode::choice;
+    const auto p = package(authored);
+    const auto solo = pr::load_encounter(p, 100);
+    check(solo && solo.definition.units.size() == 3, "the co-op extra is absent in solo");
+
+    storage::MemorySlotStorage device;
+    client::PackageBoards boards{p, 2};
+    client::CampaignSessionOptions options;
+    options.slot = "temporary";
+    options.local_players = 2;
+    client::CampaignSession session{p, 110, boards, device, options};
+    begin(session);
+    const auto prepared = session.prepare_board();
+    if (prepared.error != client::CampaignSessionError::none) {
+        check(false, "the co-op battle opens with a battle-only ally");
+        return;
+    }
+    const auto& units = prepared.encounter.encounter.definition.units;
+    const auto temporary = std::find_if(units.begin(), units.end(),
+        [&ally](const auto& unit) { return unit.id == ally.id; });
+    check(temporary != units.end() && temporary->local_player == 2 &&
+        temporary->weapon_ids == std::vector<sim::ContentId>{41},
+        "the temporary ally belongs to Player 2 and uses the archetype weapon");
+    check(prepared.encounter.binding.persistent_of({ally.id}).value == 0 &&
+        session.management().placeable.size() == 2,
+        "the ally is unbound and does not appear in roster deployment");
+
+    auto created = sim::create_encounter(prepared.encounter.encounter.definition);
+    check(bool(created), "the co-op board plays");
+    if (!created) return;
+    const auto strike = created.encounter.apply({sim::CommandType::attack, ally.id, {}, 1002});
+    const auto snapshot = created.encounter.snapshot();
+    check(strike && snapshot.outcome == sim::Outcome::first_side_won,
+        "the temporary ally can win the encounter with a real attack");
+    if (snapshot.outcome != sim::Outcome::first_side_won) return;
+    client::BattleReport report;
+    report.events = strike.events;
+    report.final_snapshot = snapshot;
+    report.objectives = snapshot.objectives;
+    report.canonical_hash = created.encounter.canonical_hash();
+    report.outcome = snapshot.outcome;
+    client::BattleAftermath aftermath;
+    check(session.commit_battle(report, aftermath) == client::CampaignSessionError::none &&
+        aftermath.progression.rewards.empty() && aftermath.roster.size() == 2,
+        "an extra's battle does not create a persistent character or XP award");
+    check(session.save() == storage::StorageError::none, "the following stage checkpoints");
+    options.resume = true;
+    client::CampaignSession resumed{p, 110, boards, device, options};
+    begin(resumed, true);
+    const auto resumed_board = resumed.prepare_board();
+    check(resumed_board.error == client::CampaignSessionError::none &&
+        resumed_board.encounter.encounter.definition.units.size() == 3 && resumed.roster().size() == 2,
+        "the temporary ally is gone from the next battle after resuming");
+}
+
+int main(){a_member_with_an_empty_pack_enters_battle_unarmed();starting_progression_and_resume();malformed_personal_inventory_metadata_is_refused();personal_inventory_save_mode_is_checked_without_overwriting();compiler_and_decoder();equipment_and_resume();defeat_commands_and_outcomes();battle_only_ally();return failures?1:0;}

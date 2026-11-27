@@ -26,8 +26,8 @@ copy they can play. These instructions follow the 0.6 editor on PC and Android. 
 2. Choose an orchard tree or bell from **Landmarks**, then click or tap where
    you want it. The editor places the whole landmark. Save your map.
 3. Open **Place Heroes and Extras** in the guide. On the **1P** tab, put a
-   hero near the road and an enemy within a short march. You can reuse an
-   enemy archetype for ordinary guards.
+   hero near the road and an enemy within a short march. Reuse archetypes
+   for ordinary enemies and allies who fight in just this battle.
 4. Open **Edit Objective** to read the starter's win condition. Return to the
    guide and choose **Test 1P**. See where the first fight happens. If the
    enemy takes too long to reach, move it closer and test again.

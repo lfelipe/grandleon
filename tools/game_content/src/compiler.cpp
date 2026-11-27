@@ -1441,6 +1441,12 @@ CompileResult compile(const GameSource& source) {
                 placement.unit_type_id, unit_type_ids,
                 path + ".placements.unit_type_id", result.diagnostics
             );
+            if (placement.battle_only &&
+                (placement.side != EncounterSide::first || placement.member_id != 0)) {
+                result.diagnostics.push_back({
+                    DiagnosticCode::invalid_placement, path + ".placements.battle_only", placement.id
+                });
+            }
             // A placement's name is written as a length-prefixed string like
             // every other, so it is bounded like every other: before a byte is
             // encoded, rather than by a `uint16` that wrapped.
@@ -1509,7 +1515,7 @@ CompileResult compile(const GameSource& source) {
                      (placement.side == EncounterSide::second &&
                       placement.member_id == 0) ||
                      (placement.side == EncounterSide::first &&
-                      placement.member_id != 0 &&
+                      (placement.member_id != 0 || placement.battle_only) &&
                       placement.local_player == 2)
                  ))) {
                 result.diagnostics.push_back(
@@ -1641,18 +1647,18 @@ CompileResult compile(const GameSource& source) {
             bool sound = zone.id != 0 &&
                 (!zone.tiles.empty() || zone.capacity != 0);
             // A cap no company could ever exceed refuses nothing, ever. The
-            // board has as many first-side placements as it has, and a cap at
+            // board has as many roster placements as it has, and a cap at
             // or above that number is a knob that cannot turn, which is an
             // author's mistake and not a permissive setting.
             if (zone.capacity != 0) {
-                std::size_t first_side_placements = 0;
+                std::size_t roster_placements = 0;
                 for (const Placement& placement : definition.placements) {
-                    if (placement.side == EncounterSide::first) {
-                        ++first_side_placements;
+                    if (placement.side == EncounterSide::first && !placement.battle_only) {
+                        ++roster_placements;
                     }
                 }
                 if (static_cast<std::size_t>(zone.capacity) >=
-                    first_side_placements) {
+                    roster_placements) {
                     sound = false;
                 }
             }
@@ -2057,10 +2063,8 @@ CompileResult compile(const GameSource& source) {
             if (node.kind != CampaignNodeKind::encounter) continue;
             const auto found = encounters_by_id.find(node.encounter_id);
             if (found == encounters_by_id.end()) continue;
-            // Who stands on this board, in both directions: every first-side
-            // placement fields exactly one member the campaign holds, no
-            // second-side placement fields any, and no member is asked to
-            // stand in two places at once.
+            // First-side placements field a unique roster member or an
+            // explicitly battle-only ally. The roster joins by source key.
             std::set<StableId> fielded;
             for (const Placement& placement : found->second->placements) {
                 const std::string placement_path = path + ".nodes.placements";
@@ -2073,6 +2077,14 @@ CompileResult compile(const GameSource& source) {
                                 placement.member_id
                             }
                         );
+                    }
+                    continue;
+                }
+                if (placement.battle_only) {
+                    if (members_by_id.count(placement.source_key_id) != 0) {
+                        result.diagnostics.push_back({
+                            DiagnosticCode::invalid_member, placement_path, placement.id
+                        });
                     }
                     continue;
                 }

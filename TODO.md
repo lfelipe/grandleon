@@ -689,9 +689,9 @@ iOS exports remain later milestones.
 - [ ] Extend the before-battle shops to merchants on the map and other
   authored interactions. Preserve personal ownership, prices, finite stock
   and saved purchases across both solo and co-op play.
-- [ ] Keep ordinary allied extras easy to author from archetypes with an
-  explicit battle-only lifetime; promoting one to a recurring hero should be
-  deliberate rather than required just to populate a map.
+- [x] Place battle-only allies from archetypes. They take their starting gear
+  into one encounter, support 1P and 2P ownership, and stay outside the roster
+  deployment cap. Use a roster hero for a recurring character.
 
 ## Creator audio customization
 

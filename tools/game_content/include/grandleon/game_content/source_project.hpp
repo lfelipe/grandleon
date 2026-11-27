@@ -255,9 +255,8 @@ struct SourceMapCell final {
 );
 
 // Adds or removes an opening encounter placement by portable identities.
-// Allied placements name the campaign member they field; enemy placements
-// omit that identity. Both operations preserve playability when the input was
-// already playable.
+// Opening allies name a member or explicitly field an archetype for one battle.
+// Both operations preserve playability when the input was already playable.
 [[nodiscard]] SourceTextResult add_source_placement_json(
     std::string_view source_json,
     std::string_view campaign_id,
@@ -267,7 +266,8 @@ struct SourceMapCell final {
     std::string_view side,
     std::string_view member_id,
     std::int64_t x,
-    std::int64_t y
+    std::int64_t y,
+    bool battle_only = false
 );
 
 [[nodiscard]] SourceTextResult remove_source_placement_json(

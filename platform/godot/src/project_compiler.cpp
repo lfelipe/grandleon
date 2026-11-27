@@ -531,9 +531,9 @@ void GrandleonProjectCompiler::_bind_methods() {
     gd::ClassDB::bind_method(
         gd::D_METHOD(
             "add_placement", "source_json", "campaign_id", "node_id",
-            "placement_id", "unit_type_id", "side", "member_id", "x", "y"
+            "placement_id", "unit_type_id", "side", "member_id", "x", "y", "battle_only"
         ),
-        &GrandleonProjectCompiler::add_placement
+        &GrandleonProjectCompiler::add_placement, DEFVAL(false)
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD(
@@ -1189,7 +1189,8 @@ gd::Dictionary GrandleonProjectCompiler::add_placement(
     const gd::String& side,
     const gd::String& member_id,
     std::int64_t x,
-    std::int64_t y
+    std::int64_t y,
+    bool battle_only
 ) const {
     gd::Dictionary result;
     result["ok"] = false;
@@ -1198,7 +1199,7 @@ gd::Dictionary GrandleonProjectCompiler::add_placement(
     const gc::SourceTextResult added = gc::add_source_placement_json(
         narrow(source_json), narrow(campaign_id), narrow(node_id),
         narrow(placement_id), narrow(unit_type_id), narrow(side),
-        narrow(member_id), x, y
+        narrow(member_id), x, y, battle_only
     );
     if (!added) {
         for (const gc::SourceDiagnostic& diagnostic : added.diagnostics) {

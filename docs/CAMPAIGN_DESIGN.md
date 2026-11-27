@@ -59,11 +59,18 @@ In **More → Resize This Map**, type the width and height. New tiles use the
 selected terrain. The preview shows what a smaller map would cut off,
 including starting positions in the 2P formation.
 
-Use **Place Heroes and Extras** to choose a named ally or an enemy archetype,
-then choose its starting tile. Heroes who join later are listed with their
-join stage; a placement appears in the full campaign only after that hero
-has joined. Switch the **1P** and **2P** tabs above the map to compare and edit
-each formation in the same view. Moving a unit in 2P keeps its 1P position.
+Use **Place Heroes and Extras** to choose a **Roster Hero**, **Enemy** or
+**Battle-only Ally**, then pick their starting tile. A battle-only ally uses
+the archetype's starting gear and fights under a player's control. They
+always take the field when present in that player mode, even if the battle
+limits how many roster heroes can deploy. They leave with their pack when
+the battle ends. Create a roster hero for a character you want to bring
+back with their equipment and progress.
+
+The roster picker shows when later heroes join. Their placements appear
+after they've joined the campaign. Switch the **1P** and **2P** tabs above
+the map to compare and edit each formation. Moving a unit in 2P keeps its
+1P position.
 If a 2P test needs an ally for the second player, use **Assign Player 2** in
 the Battle Guide to open the correct formation. In **Battle Setup**, use
 **2P-Only Units** to make a Player 2 ally or an enemy appear only in co-op.

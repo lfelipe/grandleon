@@ -639,6 +639,8 @@ struct Placement final {
     bool states_two_player_position{false};
     core::MapConversation conversation{};
     core::EnemyLevels enemy_levels{};
+    // An allied placement with no campaign roster identity.
+    bool battle_only{};
 };
 
 // What an encounter says about the player's own troops before the first

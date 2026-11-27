@@ -125,7 +125,7 @@ var forces_levels_preview: Label
 var forces_apply_levels_button: Button
 var selected_placement_id := ""
 var pending_placement: Dictionary = {}
-var placement_side := "second"
+var placement_kind := "enemy"
 var placement_candidates: Array[Dictionary] = []
 var placement_candidate_index := 0
 var deployment_editing := false
@@ -198,10 +198,9 @@ var redo_button: Button
 var play_button: Button
 var add_unit_button: Button
 var placement_layer: Control
-var placement_side_button: Button
+var placement_kind_buttons: Dictionary[String, Button] = {}
 var placement_candidate_label: Label
 var placement_apply_button: Button
-var placement_first_button: Button
 var deployment_button: Button
 var deployment_actions: HBoxContainer
 var deployment_apply_button: Button
@@ -1442,7 +1441,8 @@ func _add_placement_badge(cell: Button, placements: Array) -> void:
 				})
 		details.append(
 			_t("map.placement.tooltip", {
-				"side": _side_label(str(placement.get("side", "unit"))),
+				"side": _t("map.placement.kind_battle_ally") if placement.get("battleOnly", false)
+					else _side_label(str(placement.get("side", "unit"))),
 				"player": (
 					_t("map.placement.player_suffix", {
 						"player": clampi(int(placement.get("player", 1)), 1, 2),
@@ -1887,8 +1887,10 @@ func _add_unit_at(index: int, width: int) -> void:
 		return
 	var node: Dictionary = encounter.node
 	var display_name := str(pending_placement.get("name", _t("map.fallback.character")))
+	var battle_only := bool(pending_placement.get("battle_only", false))
 	var placement_id := _unique_placement_id(
-		str(pending_placement.get("member_id", pending_placement.get("unit_type_id", "unit")))
+		str(pending_placement.get("member_id", pending_placement.get("unit_type_id", "unit"))),
+		battle_only
 	)
 	var added: Dictionary = compiler.add_placement(
 		source,
@@ -1899,7 +1901,8 @@ func _add_unit_at(index: int, width: int) -> void:
 		str(pending_placement.get("side", "second")),
 		str(pending_placement.get("member_id", "")),
 		index % width,
-		index / width
+		index / width,
+		battle_only
 	)
 	if not added.ok:
 		_set_status(_t("map.error.add_refused", {"detail": _diagnostic_code(added)}), true)
@@ -2517,7 +2520,7 @@ func _remove_talk_choice() -> void:
 	)
 
 
-func _unique_placement_id(base: String) -> String:
+func _unique_placement_id(base: String, battle_only := false) -> String:
 	var safe_base := base if not base.is_empty() else "unit"
 	var existing: Array[String] = []
 	var encounter := _current_encounter()
@@ -2526,6 +2529,9 @@ func _unique_placement_id(base: String) -> String:
 		for placement_value: Variant in node.get("placements", []):
 			if placement_value is Dictionary:
 				existing.append(str(placement_value.get("id", "")))
+		if battle_only:
+			for member: Dictionary in CampaignRoster.members(encounter.campaign):
+				existing.append(str(member.get("id", "")))
 	if not existing.has(safe_base):
 		return safe_base
 	var sequence := 2
@@ -2669,7 +2675,7 @@ func _deployment_fieldable_count() -> int:
 		return 0
 	var count := 0
 	for value: Variant in encounter.node.get("placements", []):
-		if value is Dictionary and str(value.get("side", "second")) == "first":
+		if value is Dictionary and str(value.get("side", "second")) == "first" and not value.get("battleOnly", false):
 			count += 1
 	return count
 
@@ -3195,11 +3201,9 @@ func _open_add_placement() -> void:
 		_set_status(_t("map.error.placement_needs_battle"), true)
 		return
 	pending_placement = {}
-	placement_side = "second"
-	placement_candidate_index = 0
 	placement_layer.visible = true
-	_refresh_placement_candidates()
-	placement_first_button.call_deferred("grab_focus")
+	_select_placement_kind("enemy")
+	placement_kind_buttons["enemy"].call_deferred("grab_focus")
 
 
 func _close_add_placement() -> void:
@@ -3209,8 +3213,10 @@ func _close_add_placement() -> void:
 	setup_button.call_deferred("grab_focus")
 
 
-func _toggle_placement_side() -> void:
-	placement_side = "first" if placement_side == "second" else "second"
+func _select_placement_kind(kind: String) -> void:
+	placement_kind = kind
+	for key: String in placement_kind_buttons:
+		placement_kind_buttons[key].set_pressed_no_signal(key == kind)
 	placement_candidate_index = 0
 	_refresh_placement_candidates()
 
@@ -3230,7 +3236,7 @@ func _refresh_placement_candidates() -> void:
 	if encounter.is_empty():
 		_update_placement_candidate()
 		return
-	if placement_side == "first":
+	if placement_kind == "hero":
 		var used_members: Array[String] = []
 		var node: Dictionary = encounter.node
 		for placement_value: Variant in node.get("placements", []):
@@ -3263,7 +3269,8 @@ func _refresh_placement_candidates() -> void:
 				"name": str(unit_value.get("name", unit_type_id)),
 				"unit_type_id": unit_type_id,
 				"member_id": "",
-				"side": "second",
+				"side": "second" if placement_kind == "enemy" else "first",
+				"battle_only": placement_kind == "battle_ally",
 			})
 	placement_candidate_index = clampi(
 		placement_candidate_index, 0,
@@ -3273,33 +3280,29 @@ func _refresh_placement_candidates() -> void:
 
 
 func _update_placement_candidate() -> void:
-	placement_side_button.text = (
-		_t("map.placement.side_ally" if placement_side == "first" else "map.placement.side_enemy")
-	)
-	placement_side_button.add_theme_color_override(
-		"font_color", Color("69d9ff") if placement_side == "first" else Color("ff7a83")
-	)
-	placement_inventory_button.visible = placement_side == "second"
+	placement_inventory_button.visible = placement_kind == "enemy"
 	placement_inventory_button.disabled = placement_candidates.is_empty()
 	placement_apply_button.disabled = placement_candidates.is_empty()
 	if placement_candidates.is_empty():
 		placement_candidate_label.text = (
 			_t("map.placement.no_allies")
-			if placement_side == "first"
-			else _t("map.placement.no_enemies")
+			if placement_kind == "hero"
+			else _t("map.placement.no_archetypes")
 		)
 		return
 	var candidate: Dictionary = placement_candidates[placement_candidate_index]
 	placement_candidate_label.text = _t("map.placement.choice", {
 		"name": str(candidate.get("name", _t("map.fallback.unit"))),
-		"side": _t("map.side.ally" if placement_side == "first" else "map.side.enemy"),
+		"side": _t("map.placement.kind_" + placement_kind),
 		"current": placement_candidate_index + 1,
 		"total": placement_candidates.size(),
 	})
 	var join_name := str(candidate.get("join_node_name", ""))
 	if not join_name.is_empty():
 		placement_candidate_label.text += "\n" + _t("map.placement.joins_after", {"stage": join_name})
-	if placement_side == "second":
+	if placement_kind == "battle_ally":
+		placement_candidate_label.text += "\n" + _t("map.placement.battle_ally_help")
+	elif placement_kind == "enemy":
 		placement_candidate_label.text += "\n" + InventoryEditor.summary(_inventory_role(str(candidate.unit_type_id)), project, _t)
 	placement_candidate_label.text += "\n%s" % _target_impact_summary(1)
 
@@ -3328,7 +3331,7 @@ func _inventory_role(identity: String) -> Dictionary:
 
 
 func _open_placement_inventory() -> void:
-	if placement_side != "second" or placement_candidates.is_empty(): return
+	if placement_kind != "enemy" or placement_candidates.is_empty(): return
 	_open_inventory(str(placement_candidates[placement_candidate_index].unit_type_id), placement_inventory_button)
 
 
@@ -6880,10 +6883,16 @@ func _build_placement_overlay() -> void:
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 72
 	column.add_child(explanation)
-	placement_first_button = _button(_t("map.placement.toggle_side"), 360, 64)
-	placement_first_button.pressed.connect(_toggle_placement_side)
-	placement_side_button = placement_first_button
-	column.add_child(placement_side_button)
+	var kinds := BoxContainer.new()
+	kinds.set_meta("mobile_wrap_actions", true)
+	kinds.add_theme_constant_override("separation", 12)
+	column.add_child(kinds)
+	for kind: String in ["enemy", "hero", "battle_ally"]:
+		var button := _button(_t("map.placement.kind_" + kind), 0, 60)
+		button.toggle_mode = true
+		button.pressed.connect(_select_placement_kind.bind(kind))
+		kinds.add_child(button)
+		placement_kind_buttons[kind] = button
 	placement_candidate_label = _label("", 25, Color("f2f7f9"))
 	placement_candidate_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	placement_candidate_label.custom_minimum_size.y = 110

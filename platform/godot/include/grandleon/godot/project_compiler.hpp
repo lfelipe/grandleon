@@ -144,7 +144,8 @@ public:
         const ::godot::String& side,
         const ::godot::String& member_id,
         std::int64_t x,
-        std::int64_t y
+        std::int64_t y,
+        bool battle_only
     ) const;
     [[nodiscard]] ::godot::Dictionary set_placement_minimum_players(
         const ::godot::String& source_json,

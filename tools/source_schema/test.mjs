@@ -120,6 +120,33 @@ const fixtures = path.resolve(directory, "../../tests/fixtures/source_projects")
   } finally { fs.rmSync(temp, {recursive:true, force:true}); }
 }
 
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-battle-only-ally-"));
+  const filename = path.join(temp, "project.json");
+  try {
+    const project = JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
+    const battle = project.campaigns[0].flow.nodes[0];
+    const extra = {id: "ford_guard", unitTypeId: "guardian", side: "first",
+      battleOnly: true, player: 2, minimumPlayers: 2, x: 0, y: 1};
+    battle.placements.push(extra);
+    const codes = () => {
+      fs.writeFileSync(filename, serializeCanonical(project));
+      return validateProject(filename).map(({ code }) => code);
+    };
+    assert.deepEqual(codes(), [], "an explicit battle-only ally can belong just to the co-op army");
+    extra.id = battle.recruits[0].id;
+    assert.ok(codes().includes("SOURCE_CAMPAIGN_BATTLE_ONLY_MEMBER_ID"), "an extra cannot use a late recruit's key");
+    extra.id = "ford_guard";
+    extra.memberId = project.campaigns[0].roster[0].id;
+    assert.ok(codes().includes("SOURCE_CAMPAIGN_BATTLE_ONLY_ALLY"), "a roster placement cannot also be battle-only");
+    delete extra.memberId;
+    battle.deployment = {id: "ford_selection", capacity: 2};
+    assert.ok(codes().includes("SOURCE_CAMPAIGN_DEPLOYMENT_CAPACITY_UNREACHABLE"), "only roster placements count toward capacity");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 // Physical inventory is an explicit campaign choice, with no migration defaults.
 {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-loot-schema-"));

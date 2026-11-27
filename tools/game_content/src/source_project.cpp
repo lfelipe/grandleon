@@ -2631,6 +2631,18 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                                 output_placement.source_key_id =
                                     output_placement.member_id;
                             }
+                            if (const auto* field = mapper.member(
+                                    *placement, "battleOnly", placement_path, false
+                                )) {
+                                const auto* flag = std::get_if<bool>(&field->value);
+                                if (flag == nullptr || !*flag) {
+                                    mapper.error(SourceDiagnosticCode::invalid_value,
+                                        placement_path + ".battleOnly",
+                                        "expected true for a battle-only ally");
+                                } else {
+                                    output_placement.battle_only = true;
+                                }
+                            }
                             output_placement.unit_type_id = mapper.reference(
                                 *placement, "unitTypeId", placement_path
                             );
@@ -5647,7 +5659,8 @@ SourceTextResult add_source_placement_json(
     std::string_view side,
     std::string_view member_id,
     std::int64_t x,
-    std::int64_t y
+    std::int64_t y,
+    bool battle_only
 ) {
     SourceTextResult result;
     EditableEncounterDocument editable;
@@ -5675,13 +5688,14 @@ SourceTextResult add_source_placement_json(
         );
         return result;
     }
-    if ((side == "first" && !valid_source_key(member_id)) ||
+    if ((battle_only && (side != "first" || !member_id.empty())) ||
+        (!battle_only && side == "first" && !valid_source_key(member_id)) ||
         (side == "second" && !member_id.empty())) {
         refuse_edit(
             result,
             SourceDiagnosticCode::invalid_value,
             placements_path,
-            "allied placements require a member id and enemies must omit it"
+            "allies need a roster member or battle-only status; enemies use neither"
         );
         return result;
     }
@@ -5711,7 +5725,21 @@ SourceTextResult add_source_placement_json(
 
     Object added;
     added.emplace("id", Json{std::string(placement_id)});
-    if (!member_id.empty()) {
+    if (battle_only) {
+        const auto& campaigns = editable.before.source.campaigns;
+        const auto campaign_key = core::stable_content_id_v1(campaign_id);
+        const auto campaign = std::find_if(campaigns.begin(), campaigns.end(),
+            [campaign_key](const auto& candidate) { return candidate.id == campaign_key; });
+        const auto key = core::stable_content_id_v1(placement_id);
+        const auto matches = [key](const auto& member) { return member.id == key; };
+        if (campaign != campaigns.end() &&
+            std::any_of(campaign->roster.begin(), campaign->roster.end(), matches)) {
+            refuse_edit(result, SourceDiagnosticCode::invalid_value, placements_path,
+                "a battle-only ally cannot reuse a roster member id");
+            return result;
+        }
+        added.emplace("battleOnly", Json{true});
+    } else if (!member_id.empty()) {
         added.emplace("memberId", Json{std::string(member_id)});
     }
     added.emplace("unitTypeId", Json{std::string(unit_type_id)});
