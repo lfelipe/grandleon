@@ -483,8 +483,19 @@ void write_localizations(
                 output << '}';
             }
         }
-        output << ']';
-        output << ",\"members\":[";
+        output << "],\"ability_names\":[";
+        for (std::size_t index = 0; index < encounter.abilities.size(); ++index) {
+            if (index != 0) output << ',';
+            const auto id = encounter.abilities[index].id;
+            const auto section = pf::SectionType::abilities;
+            output << "{\"id\":";
+            write_id(output, id);
+            output << ",\"name\":";
+            const auto source = pr::content_name(package, section, id);
+            write_string(output, pr::localized_content_name(package, language, section, id, source));
+            output << '}';
+        }
+        output << "],\"members\":[";
         for (std::size_t member_index = 0;
              member_index < campaign.members.size(); ++member_index) {
             if (member_index != 0U) output << ',';

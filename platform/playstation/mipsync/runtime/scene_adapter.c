@@ -409,7 +409,7 @@ static void draw_overview_guides(uint32_t* ot, char** next, const char* end,
 
 static void draw_menu_row(
     uint32_t* ordering_table, char** next_packet, const char* packet_end,
-    int x, int y, const char* label, int selected, int suffix
+    int x, int y, const char* label, int selected
 ) {
     if (selected) {
         draw_focus(ordering_table, next_packet, packet_end, x, y - 2, 124, 16);
@@ -417,10 +417,6 @@ static void draw_menu_row(
     }
     draw_text(ordering_table, next_packet, packet_end, x + 11, y, label,
               selected ? 255 : 210, selected ? 239 : 218, selected ? 162 : 228);
-    if (suffix >= 0) {
-        draw_number(ordering_table, next_packet, packet_end, x + 113, y, suffix,
-                    94, 206, 227);
-    }
 }
 
 static void draw_ground_equipment(uint32_t* ot, char** next, const char* end,
@@ -992,39 +988,16 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         for (row = 0; row < 5 && first + row < state.menu_count; ++row) {
             const unsigned int entry = first + row;
             const uint8_t kind = grandleon_game_action_kind((uint16_t)entry);
-            if (kind == GRANDLEON_ACTION_EQUIPMENT) {
-                const int row_y = panel_y + row_top + row * 17;
-                if (pack) {
-                    if (entry == state.menu_index) draw_focus(ordering_table, next_packet, packet_end, x + 6, row_y - 2, width - 12, 16);
-                    draw_text(ordering_table, next_packet, packet_end, x + 17, row_y,
-                              grandleon_game_action_label((uint16_t)entry), 247, 239, 209);
-                } else draw_menu_row(ordering_table, next_packet, packet_end, x + 6, row_y,
-                                    grandleon_game_action_label((uint16_t)entry), entry == state.menu_index, -1);
-            } else if (kind == GRANDLEON_ACTION_ATTACK) {
-                draw_menu_row(ordering_table, next_packet, packet_end,
-                              x + 6, panel_y + 25 + row * 17,
-                              grandleon_game_action_label((uint16_t)entry),
-                              entry == state.menu_index, -1);
-            } else if (kind == GRANDLEON_ACTION_WAIT) {
-                draw_menu_row(ordering_table, next_packet, packet_end,
-                              x + 6, panel_y + 25 + row * 17,
-                              grandleon_game_text(GRANDLEON_TEXT_WAIT),
-                              entry == state.menu_index, -1);
-            } else if (kind == GRANDLEON_ACTION_ABILITY) {
-                draw_menu_row(ordering_table, next_packet, packet_end,
-                              x + 6, panel_y + 25 + row * 17,
-                              grandleon_game_text(GRANDLEON_TEXT_ABILITY),
-                              entry == state.menu_index, entry);
-            } else if (kind == GRANDLEON_ACTION_ITEM) {
-                draw_menu_row(ordering_table, next_packet, packet_end,
-                              x + 6, panel_y + 25 + row * 17,
-                              grandleon_game_action_label((uint16_t)entry),
-                              entry == state.menu_index, -1);
+            const int row_y = panel_y + row_top + row * 17;
+            const int selected = entry == state.menu_index;
+            const char* label = kind == GRANDLEON_ACTION_WAIT ? grandleon_game_text(GRANDLEON_TEXT_WAIT)
+                : kind == GRANDLEON_ACTION_TALK ? grandleon_game_text(GRANDLEON_TEXT_TALK)
+                : grandleon_game_action_label((uint16_t)entry);
+            if (pack && kind == GRANDLEON_ACTION_EQUIPMENT) {
+                if (selected) draw_focus(ordering_table, next_packet, packet_end, x + 6, row_y - 2, width - 12, 16);
+                draw_text(ordering_table, next_packet, packet_end, x + 17, row_y, label, 247, 239, 209);
             } else {
-                draw_menu_row(ordering_table, next_packet, packet_end,
-                              x + 6, panel_y + 25 + row * 17,
-                              grandleon_game_text(GRANDLEON_TEXT_TALK),
-                              entry == state.menu_index, -1);
+                draw_menu_row(ordering_table, next_packet, packet_end, x + 6, row_y, label, selected);
             }
         }
     }

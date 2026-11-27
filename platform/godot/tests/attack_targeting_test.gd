@@ -41,9 +41,13 @@ func _run() -> void:
 	campaign.flow.nodes[1].placements[1].y = 0
 	source.weapons[1].maximumRange = 1
 	source.weapons[2].accuracy = 100
-	source.abilities = [{"id": "mend", "name": "Mend", "kind": "restore", "damageType": "physical",
-		"areaShape": "single", "power": 8, "minimumRange": 1, "maximumRange": 2}]
-	source.unitTypes[1].abilityIds = ["mend"]
+	source.abilities = [
+		{"id": "spark", "name": "Spark", "kind": "damage", "damageType": "magical",
+			"areaShape": "single", "power": 2, "minimumRange": 1, "maximumRange": 2},
+		{"id": "mend", "name": "Mend", "kind": "restore", "damageType": "physical",
+			"areaShape": "single", "power": 8, "minimumRange": 1, "maximumRange": 1},
+	]
+	source.unitTypes[1].abilityIds = ["spark", "mend"]
 	var compiled: Dictionary = compiler.compile_source_json(JSON.stringify(_integer_numbers(source)))
 	_expect("fixture compiles", bool(compiled.get("ok", false)))
 	if not bool(compiled.get("ok", false)):
@@ -52,6 +56,7 @@ func _run() -> void:
 		return
 	_expect("session starts", session.start_package(compiled.package, "first_adventure", 1, "", "en"))
 	var snapshot: Dictionary = {}
+	var definitions: Dictionary = {}
 	for _frame in 600:
 		await process_frame
 		for event: Dictionary in session.poll():
@@ -59,6 +64,8 @@ func _run() -> void:
 				session.submit_management("proceed")
 			elif event.type == "battle_begins":
 				snapshot = event.snapshot
+			elif event.type == "definitions":
+				definitions = event
 		if not snapshot.is_empty():
 			break
 	_expect("battle begins", not snapshot.is_empty())
@@ -88,6 +95,7 @@ func _run() -> void:
 	root.add_child(player)
 	player.session = session
 	player.snapshot = snapshot
+	player.definitions = definitions
 	player.player_count = 1
 	player.seats = [{"active": true, "cursor": Vector2i(int(actor.x), int(actor.y))}]
 	var board = FakeBoard.new()
@@ -160,8 +168,32 @@ func _run() -> void:
 		player.pending_requests.clear()
 		player.snapshot = settled
 		board.snapshot = settled
-		player.selected_units[0] = int(out_of_reach_actor.id)
-		player.action_modes[0] = "ability"
+		player._open_action_popup(0, int(out_of_reach_actor.id))
+		var rows: Array = player.action_popups[0].options
+		var mend_row := -1
+		var labels: Array[String] = []
+		for index in rows.size():
+			if rows[index].mode == "ability":
+				labels.append(rows[index].label)
+				if rows[index].label == "Mend":
+					mend_row = index
+		_expect("both abilities have their own authored labels", "Spark" in labels and "Mend" in labels)
+		if mend_row < 0:
+			session.stop()
+			player.free()
+			quit(1)
+			return
+		var mend_id := int(rows[mend_row].ability)
+		player._close_action_popup(0)
+		player._cycle_mode(0, 1)
+		_expect("cycling reaches the first available ability", player._selected_action_text(0) == "Spark")
+		player._cycle_mode(0, 1)
+		_expect("cycling reaches the next ability of the same actor", player._selected_action_text(0) == "Mend")
+		player._open_action_popup(0, int(out_of_reach_actor.id))
+		player.action_popups[0].row = mend_row
+		player._activate_action_popup(0)
+		_expect("aiming uses only the chosen ability's range", board.highlight_tiles[0] ==
+			session.query_tiles("ability", int(out_of_reach_actor.id), mend_id))
 		player.seats[0].cursor = Vector2i(int(actor.x), int(actor.y))
 		request = int(player.next_request_id)
 		player._accept_at(0)
@@ -175,7 +207,7 @@ func _run() -> void:
 	session.stop()
 	player.free()
 	if failures == 0:
-		print("native attack forecast, target visibility and allied healing passed")
+		print("native attack forecast, target visibility and named ability selection passed")
 	quit(1 if failures else 0)
 
 

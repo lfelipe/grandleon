@@ -135,6 +135,10 @@ struct ActionMenu final {
     }
 };
 
+// The renderer reads several rows after capturing the UI state. Build their
+// choices once from that snapshot so labels, counts and row kinds agree.
+ActionMenu s_panel_actions;
+
 std::vector<sim::Event> s_battle_events;
 sim::Event s_discovery{};
 std::uint32_t s_discovery_tick{};
@@ -3161,9 +3165,10 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         output->actor_maximum = actor->maximum_health;
         output->ability_count = static_cast<std::uint8_t>(actor->ability_ids.size());
         output->local_player = actor->local_player;
-        output->menu_count = static_cast<std::uint16_t>(
-            action_menu(actor, snapshot).count
-        );
+    }
+    if (output->mode == GRANDLEON_UI_ACTION || output->mode == GRANDLEON_UI_PACK) {
+        s_panel_actions = action_menu(actor, snapshot);
+        output->menu_count = static_cast<std::uint16_t>(s_panel_actions.count);
     }
     output->menu_index = static_cast<std::uint16_t>(s_menu_index);
     output->deployment_selected = s_selected != 0U ? 1U : 0U;
@@ -3219,11 +3224,8 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
 }
 
 extern "C" uint8_t grandleon_game_action_kind(uint16_t index) {
-    if (!s_created || !*s_created) return GRANDLEON_ACTION_WAIT;
-    const sim::UnitSnapshot* actor = find_unit(s_snapshot, s_selected);
-    const ActionMenu menu = action_menu(actor, s_snapshot);
-    if (index >= menu.count) return GRANDLEON_ACTION_WAIT;
-    switch (menu.choices[index].kind) {
+    if (index >= s_panel_actions.count) return GRANDLEON_ACTION_WAIT;
+    switch (s_panel_actions.choices[index].kind) {
         case ActionKind::attack: return GRANDLEON_ACTION_ATTACK;
         case ActionKind::ability: return GRANDLEON_ACTION_ABILITY;
         case ActionKind::item: return GRANDLEON_ACTION_ITEM;
@@ -3286,11 +3288,12 @@ extern "C" const char* grandleon_game_supply_text(std::uint16_t row, std::uint8_
 }
 
 extern "C" const char* grandleon_game_action_label(uint16_t index) {
-
-    const auto* actor = find_unit(s_snapshot, s_selected);
-    const auto menu = action_menu(actor, s_snapshot);
-    if (index >= menu.count) return "";
-    const auto choice = menu.choices[index];
+    if (index >= s_panel_actions.count) return "";
+    const auto& choice = s_panel_actions.choices[index];
+    if (choice.kind == ActionKind::ability) {
+        const auto* name = grandleon_generated_ability_name(s_language_index, choice.content);
+        return *name ? equipment_label(name, 16U) : ui(console::Message::ability);
+    }
     console::Message word = console::Message::pack;
     switch (choice.kind) {
         case ActionKind::attack: word = console::Message::attack; break;

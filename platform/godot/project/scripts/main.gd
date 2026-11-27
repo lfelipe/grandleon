@@ -139,6 +139,7 @@ var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
 var attack_weapons: Array[int] = [0, 0]
 var attack_weapon_actors: Array[int] = [0, 0]
+var selected_abilities: Array[int] = [0, 0]
 var hud_seat := 0
 var snapshot: Dictionary = {}
 var battle_terrain: Array = []
@@ -2836,6 +2837,7 @@ func _clear_session_presentation() -> void:
 	selected_units = [0, 0]
 	attack_weapons = [0, 0]
 	attack_weapon_actors = [0, 0]
+	selected_abilities = [0, 0]
 	if board != null:
 		board.visible = false
 
@@ -3208,6 +3210,7 @@ func _handle_event(event: Dictionary) -> void:
 			action_modes = ["move", "move"]
 			attack_weapons = [0, 0]
 			attack_weapon_actors = [0, 0]
+			selected_abilities = [0, 0]
 			for seat in 2:
 				board.set_selected(seat, 0, "move")
 			_seed_cursors()
@@ -3938,6 +3941,7 @@ func _accept_at(seat: int) -> void:
 			return
 		_close_action_popup(seat)
 		selected_units[seat] = int(occupant.id)
+		selected_abilities[seat] = 0
 		board.set_selected(seat, selected_units[seat], action_modes[seat])
 		_update_highlights(seat)
 		_show_unit(occupant, seat)
@@ -4088,12 +4092,8 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 				options.append({"mode": "attack", "weapon": int(weapon), "label": _action_text("attack") + " · " + _weapon_name(int(weapon)), "disabled": _legal_attack_targets(unit_id, int(weapon)).is_empty()})
 		elif not _legal_attack_targets(unit_id).is_empty():
 			options.append({"mode": "attack", "label": _action_text("attack")})
-	var abilities: Array = unit.get("abilities", [])
-	if (
-		not _collecting_loot() and not abilities.is_empty()
-		and not _visible_target_tiles("ability", unit_id, int(abilities[0])).is_empty()
-	):
-		options.append({"mode": "ability", "label": _action_text("ability")})
+	if not _collecting_loot():
+		options.append_array(_ability_actions(unit))
 	if not _collecting_loot() and not _visible_target_tiles("talk", unit_id, 0).is_empty():
 		options.append({"mode": "talk", "label": _action_text("talk")})
 	if snapshot.get("inventory_mode", "legacy") == "carried":
@@ -4111,6 +4111,9 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 		if not options[index].get("disabled", false):
 			action_popups[seat].row = index
 			break
+	if selected_units[seat] != unit_id:
+		action_modes[seat] = "move"
+		selected_abilities[seat] = 0
 	selected_units[seat] = unit_id
 	board.set_selected(seat, unit_id, action_modes[seat])
 	_render_action_popup(seat)
@@ -4364,6 +4367,7 @@ func _activate_action_popup(seat: int) -> bool:
 	if mode == "attack":
 		attack_weapons[seat] = int(chosen.get("weapon", 0))
 		attack_weapon_actors[seat] = unit_id
+	selected_abilities[seat] = int(chosen.get("ability", 0))
 	board.set_selected(seat, unit_id, mode)
 	_update_highlights(seat)
 	_focus_attack_target(seat)
@@ -4407,8 +4411,25 @@ func _attack_weapon(seat: int) -> int:
 	return attack_weapons[seat]
 
 
+func _ability_actions(unit: Dictionary) -> Array[Dictionary]:
+	var choices: Array[Dictionary] = []
+	for identity: int in unit.get("abilities", []):
+		if not _visible_target_tiles("ability", int(unit.id), identity).is_empty():
+			choices.append({"mode": "ability", "ability": identity, "label": _ability_name(identity)})
+	return choices
+
+
+func _ability_name(identity: int) -> String:
+	for ability: Dictionary in definitions.get("abilities", []):
+		if int(ability.id) == identity:
+			return str(ability.name)
+	return _action_text("ability")
+
+
 func _selected_action_text(seat: int) -> String:
 	var mode := action_modes[seat]
+	if mode == "ability":
+		return _ability_name(selected_abilities[seat])
 	var weapon := _attack_weapon(seat) if mode == "attack" else 0
 	return _action_text(mode) + (" · " + _weapon_name(weapon) if weapon != 0 else "")
 
@@ -4445,6 +4466,7 @@ func _clear_unit_selection(seat: int) -> void:
 	action_modes[seat] = "move"
 	attack_weapons[seat] = 0
 	attack_weapon_actors[seat] = 0
+	selected_abilities[seat] = 0
 	board.set_selected(seat, 0, "move")
 	board.set_highlights(seat, [])
 
@@ -4454,18 +4476,23 @@ func _cycle_mode(seat: int, direction: int) -> void:
 	if _collecting_loot():
 		_open_action_popup(seat, selected_units[seat])
 		return
-	var modes := ["move"]
+	var choices: Array[Dictionary] = [{"mode": "move"}]
 	var selected := selected_units[seat]
 	if selected != 0 and not snapshot.get("deploying", false):
 		if not _legal_attack_targets(selected, _attack_weapon(seat)).is_empty():
-			modes.append("attack")
-		var ability := _action_content(selected, seat, "ability")
-		if ability != 0 and not _visible_target_tiles("ability", selected, ability).is_empty():
-			modes.append("ability")
+			choices.append({"mode": "attack"})
+		choices.append_array(_ability_actions(_unit_by_id(selected)))
 		if not _visible_target_tiles("talk", selected, 0).is_empty():
-			modes.append("talk")
-	var at := modes.find(action_modes[seat])
-	action_modes[seat] = modes[wrapi(at + direction, 0, modes.size())]
+			choices.append({"mode": "talk"})
+	var at := -1
+	for index in choices.size():
+		var choice := choices[index]
+		if choice.mode == action_modes[seat] and int(choice.get("ability", 0)) == selected_abilities[seat]:
+			at = index
+			break
+	var chosen := choices[wrapi(at + direction, 0, choices.size())]
+	action_modes[seat] = chosen.mode
+	selected_abilities[seat] = int(chosen.get("ability", 0))
 	_focus_attack_target(seat)
 	board.set_selected(seat, selected_units[seat], action_modes[seat])
 	_update_highlights(seat)
@@ -4491,6 +4518,7 @@ func _cycle_unit(seat: int, direction: int) -> void:
 			break
 	var chosen: Dictionary = available[wrapi(current + direction, 0, available.size())]
 	action_modes[seat] = "move"
+	selected_abilities[seat] = 0
 	selected_units[seat] = int(chosen.id)
 	seats[seat].cursor = Vector2i(int(chosen.x), int(chosen.y))
 	board.set_seats(seats)
@@ -4504,7 +4532,7 @@ func _action_content(unit: int, seat: int, mode: String) -> int:
 		return _attack_weapon(seat)
 	if mode == "ability":
 		var abilities: Array = _unit_by_id(unit).get("abilities", [])
-		return 0 if abilities.is_empty() else int(abilities[0])
+		return selected_abilities[seat] if selected_abilities[seat] in abilities else 0
 	return 0
 
 
@@ -4548,9 +4576,7 @@ func _wait_selected(seat: int) -> void:
 		if not unit.is_empty() and not unit.get("has_acted", false):
 			_submit("wait", selected)
 			return
-		selected_units[seat] = 0
-		board.set_selected(seat, 0, "move")
-		board.set_highlights(seat, [])
+		_clear_unit_selection(seat)
 	var submitted := 0
 	for unit: Dictionary in snapshot.get("units", []):
 		var unit_id := int(unit.get("id", 0))
@@ -5360,10 +5386,7 @@ func _mobile_action(action: String) -> void:
 			else:
 				# Existing end-turn policy waits only this player's ready units.
 				_close_action_popup(mobile_seat)
-				selected_units[mobile_seat] = 0
-				action_modes[mobile_seat] = "move"
-				board.set_selected(mobile_seat, 0, "move")
-				board.set_highlights(mobile_seat, [])
+				_clear_unit_selection(mobile_seat)
 				_wait_selected(mobile_seat)
 
 

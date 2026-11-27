@@ -19,7 +19,8 @@ beside the orchard road. Confirm or tap to skip the opening camera sweep.
    and read the forecast. It shows the hit chance, damage and possible
    counterattack. On PC and Android, hatched sections of the health bars show
    how much health each unit could lose. Confirm to commit. Choose **Wait** to
-   finish without attacking.
+   finish without attacking. If a unit knows several abilities, choose the
+   one you want by name, then choose a highlighted target.
 3. Select your next hero. Use the game menu when you want to change the
    language, adjust sound or turn off **Battle Close-ups**.
 

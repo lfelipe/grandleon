@@ -377,12 +377,14 @@ def emit_localizations(
         "struct generated_localized_equipment final {",
         "    std::uint32_t category; std::uint64_t id; const char* name;",
         "};",
+        "struct generated_named_ability final { std::uint64_t id; const char* name; };",
         "struct generated_language final {",
         "    const char* code; const char* project_title; const char* objective;",
         "    std::vector<generated_localized_member> members;",
         "    std::vector<generated_localized_node> nodes;",
         "    std::vector<generated_localized_dialogue> moments;",
         "    std::vector<generated_localized_equipment> equipment;",
+        "    std::vector<generated_named_ability> abilities;",
         "};",
         "const std::vector<generated_language>& generated_languages() {",
     ]
@@ -480,6 +482,10 @@ def emit_localizations(
             "{" + f"{int(value['category'])},{int(value['id'])}ULL," + cpp_string(value["name"]) + "}"
             for value in language.get("equipment", [])
         )
+        ability_values = ",".join(
+            "{" + f"{int(value['id'])}ULL," + cpp_string(value["name"]) + "}"
+            for value in language.get("ability_names", [])
+        )
         language_values.append(
             "        {" + ",".join((
                 cpp_string(language.get("code", "en")),
@@ -489,6 +495,7 @@ def emit_localizations(
                 "{" + node_values + "}",
                 "{" + moment_values + "}",
                 "{" + equipment_values + "}",
+                "{" + ability_values + "}",
             )) + "},"
         )
     lines += ["    static const std::vector<generated_language> values = {"] + language_values
@@ -527,6 +534,11 @@ def emit_localizations(
         "    for (const auto& value : generated_language(language).equipment)",
         "        if (value.category == category && value.id == id) return value.name;",
         "    return \"?\";",
+        "}",
+        "const char* grandleon_generated_ability_name(unsigned language, std::uint64_t id) {",
+        "    for (const auto& value : generated_language(language).abilities)",
+        "        if (value.id == id) return value.name;",
+        "    return \"\";",
         "}",
         "unsigned grandleon_generated_language_count() {",
         "    return static_cast<unsigned>(generated_languages().size());",
@@ -975,6 +987,7 @@ inline constexpr bool grandleon_generated_has_healing_rewards = {str(any(profile
 inline constexpr bool grandleon_generated_uses_starting_stats = {str(bool(campaign.get("uses_starting_stats", False))).lower()};
 unsigned grandleon_generated_language_count();
 const char* grandleon_generated_equipment_name(unsigned language, std::uint32_t category, std::uint64_t id);
+const char* grandleon_generated_ability_name(unsigned language, std::uint64_t id);
 const char* grandleon_generated_language_code(unsigned language);
 const char* grandleon_generated_project_title_for(unsigned language);
 const char* grandleon_generated_objective_for(unsigned language);
