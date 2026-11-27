@@ -291,11 +291,12 @@ func _refresh_form() -> void:
 		{"id": "cross", "label_id": "gear.area.cross"},
 		{"id": "diamond", "label_id": "gear.area.diamond"},
 	], str(asset.get("areaShape", "single")))
+	var reach := _effective_range(asset, active_kind == "weapon")
 	for key: String in number_labels:
 		var fallback: int = {
 			"power": 1,
-			"minimumRange": 1,
-			"maximumRange": 1,
+			"minimumRange": reach.x,
+			"maximumRange": reach.y,
 			"accuracy": 100,
 			"stackLimit": 3,
 			"radius": 1,
@@ -305,6 +306,15 @@ func _refresh_form() -> void:
 	form_dirty = false
 	_update_actions()
 	refreshing = false
+
+
+static func _effective_range(asset: Dictionary, weapon: bool) -> Vector2i:
+	var minimum := int(asset.get("minimumRange", 1))
+	if not weapon: return Vector2i(minimum, int(asset.get("maximumRange", 1)))
+	var maximum := int(asset.get("range", 1))
+	if asset.has("minimumRange") or asset.has("maximumRange"):
+		maximum = int(asset.get("maximumRange", minimum))
+	return Vector2i(minimum, maximum)
 
 
 func _populate_type(asset: Dictionary) -> void:
@@ -444,6 +454,7 @@ func _refresh_field_visibility(_index: int = 0) -> void:
 	number_rows.stackLimit.visible = is_item
 	number_rows.radius.visible = is_ability and area == "diamond"
 	if not refreshing:
+		_mark_form_dirty()
 		_commit_form(true)
 
 
@@ -467,12 +478,14 @@ func _change_number(key: String, amount: int) -> void:
 		value = mini(value, _number_value("maximumRange"))
 	elif key == "maximumRange":
 		value = maxi(value, _number_value("minimumRange"))
+	if value == _number_value(key): return
 	number_labels[key].text = str(value)
+	_mark_form_dirty()
 	_commit_form(true)
 
 
 func _commit_form(record_history: bool) -> bool:
-	if active_asset_id.is_empty():
+	if active_asset_id.is_empty() or not form_dirty:
 		return true
 	var name := name_input.text.strip_edges()
 	if name.is_empty():
@@ -491,8 +504,11 @@ func _commit_form(record_history: bool) -> bool:
 	if active_kind == "weapon":
 		_set_optional_id(asset, "weaponTypeId", _selected_metadata(type_select))
 		asset.power = _number_value("power")
-		asset.minimumRange = _number_value("minimumRange")
-		asset.maximumRange = _number_value("maximumRange")
+		var reach := Vector2i(_number_value("minimumRange"), _number_value("maximumRange"))
+		if reach != _effective_range(asset, true):
+			asset.erase("range")
+			asset.minimumRange = reach.x
+			asset.maximumRange = reach.y
 		asset.accuracy = _number_value("accuracy")
 	elif active_kind == "item":
 		_set_optional_id(asset, "itemTypeId", _selected_metadata(type_select))
@@ -1168,6 +1184,26 @@ func _held_weapon(unit: Dictionary) -> Dictionary:
 	return {}
 
 
+func _matchup_bonus(attacker_id: String, defender_id: String, striking_type: String, held_type: String) -> Vector2i:
+	var roles: Dictionary = project.get("roleMatchups", {})
+	var role_damage := int(roles.get("damage", 0))
+	var pairs: Array = roles.get("pairs", [])
+	if roles.get("enabled", true) and role_damage > 0 and not pairs.is_empty():
+		for pair: Dictionary in pairs:
+			if pair.strongRoleId == attacker_id and pair.weakRoleId == defender_id:
+				return Vector2i(role_damage, 0)
+			if pair.strongRoleId == defender_id and pair.weakRoleId == attacker_id:
+				return Vector2i(-role_damage, 0)
+		return Vector2i.ZERO
+	var lean := 0
+	if _weapon_family_beats(striking_type, held_type):
+		lean = 1
+	elif _weapon_family_beats(held_type, striking_type):
+		lean = -1
+	var advantage: Dictionary = project.get("weaponAdvantage", {})
+	return Vector2i(lean * int(advantage.get("damage", 0)), lean * int(advantage.get("accuracy", 0)))
+
+
 func _forecast(attacker_id: String, defender_id: String) -> Dictionary:
 	var attacker := _unit_type(attacker_id)
 	var defender := _unit_type(defender_id)
@@ -1179,29 +1215,22 @@ func _forecast(attacker_id: String, defender_id: String) -> Dictionary:
 	var defender_stats: Dictionary = _class(str(defender.get("classId", ""))).get("baseStats", {})
 	var striking_type := str(striking.get("weaponTypeId", ""))
 	var held_type := str(held.get("weaponTypeId", ""))
-	var lean := 0
-	if _weapon_family_beats(striking_type, held_type):
-		lean = 1
-	elif _weapon_family_beats(held_type, striking_type):
-		lean = -1
-	var advantage: Dictionary = project.get("weaponAdvantage", {})
-	var damage_bonus := lean * int(advantage.get("damage", 0))
-	var accuracy_bonus := lean * int(advantage.get("accuracy", 0))
-	var damage := maxi(1,
+	var bonus := _matchup_bonus(attacker_id, defender_id, striking_type, held_type)
+	var damage := clampi(
 		int(attacker_stats.get("strength", 0)) + int(striking.get("power", 0))
-		+ damage_bonus - int(defender_stats.get("defense", 0))
+		+ bonus.x - int(defender_stats.get("defense", 0)), 1, 32767
 	)
 	var accuracy := clampi(
-		int(striking.get("accuracy", 100)) + accuracy_bonus
+		int(striking.get("accuracy", 100)) + bonus.y
 		+ int(attacker_stats.get("skill", 0)) + int(attacker_stats.get("luck", 0))
 		- int(defender_stats.get("evasion", 0)) - int(defender_stats.get("luck", 0)),
 		0, 100
 	)
+	var reach := _effective_range(striking, true)
 	return {
-		"available": true, "damage": damage, "accuracy": accuracy, "lean": lean,
+		"available": true, "damage": damage, "accuracy": accuracy, "lean": signi(bonus.x if bonus.x != 0 else bonus.y),
 		"weapon": str(striking.get("name", _t("gear.fallback.weapon"))),
-		"minimum": int(striking.get("minimumRange", 1)),
-		"maximum": int(striking.get("maximumRange", 1)),
+		"minimum": reach.x, "maximum": reach.y,
 	}
 
 
@@ -1278,17 +1307,16 @@ func _shape_choice() -> Dictionary:
 
 func _update_shape_preview(_index: int = 0) -> void:
 	var choice := _shape_choice()
-	var minimum := int(choice.get("minimumRange", 1))
-	var maximum := int(choice.get("maximumRange", 1))
+	var reach := _effective_range(choice, choice.get("previewKind", "") == "weapon")
 	var shape := str(choice.get("areaShape", "single"))
 	var radius := int(choice.get("radius", 1)) if shape == "diamond" else (1 if shape == "cross" else 0)
-	_paint_preview_grid(range_preview_grid, 9, minimum, maximum, "range", 0)
+	_paint_preview_grid(range_preview_grid, 9, reach.x, reach.y, "range", 0)
 	_paint_preview_grid(area_preview_grid, 7, 0, 0, shape, radius)
 	shape_summary_label.text = (
 		_t("gear.combat.shape_summary", {
 			"name": str(choice.get("name", _t("gear.combat.choose_preview"))).to_upper(),
-			"minimum": minimum,
-			"maximum": maximum,
+			"minimum": reach.x,
+			"maximum": reach.y,
 			"shape": _shape_label(shape, radius),
 		})
 		if not choice.is_empty() else _t("gear.combat.no_preview")

@@ -315,6 +315,7 @@ func _index_units() -> void:
 		_index_id_array(unit, "startingWeaponIds", "weapon", "Gear", "Character %s starts with this weapon." % _quote(unit_name), base_path, "unit_type", owner_id)
 		_index_id_array(unit, "startingItemIds", "item", "Gear", "Character %s starts with this item." % _quote(unit_name), base_path, "unit_type", owner_id)
 		_record("item", str(unit.get("dropItemId", "")), "Gear", "Character %s may drop this item." % _quote(unit_name), base_path + ".dropItemId", "unit_type", owner_id)
+		_record("weapon", str(unit.get("dropWeaponId", "")), "Gear", "Character %s may drop this weapon." % _quote(unit_name), base_path + ".dropWeaponId", "unit_type", owner_id)
 
 
 func _index_dialogues() -> void:
@@ -408,6 +409,14 @@ func _index_campaign_node(
 	for recruit_index in recruits.size():
 		_index_member(recruits[recruit_index], "Recruit after %s" % owner_label, campaign_name, base_path + ".recruits[%d]" % recruit_index)
 	_index_grants(node.get("grants", []), "Reward after %s in campaign %s" % [owner_label, _quote(campaign_name)], base_path + ".grants", owner_kind, node_id)
+	var offers := _array(_dictionary(node.get("shop", {})).get("offers", []))
+	for offer_index in offers.size():
+		var offer := _dictionary(offers[offer_index])
+		for category: String in ["item", "weapon"]:
+			var field := category + "Id"
+			_record(category, str(offer.get(field, "")), "Gear",
+				"The shop at %s sells this %s." % [owner_label, category],
+				base_path + ".shop.offers[%d].%s" % [offer_index, field], owner_kind, node_id)
 	var placements := _array(node.get("placements", []))
 	for placement_index in placements.size():
 		_index_placement(placements[placement_index], placement_index, owner_label, campaign_name, base_path, node_id)

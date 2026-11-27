@@ -104,6 +104,20 @@ func _init() -> void:
 	_expect("entry-area scene gives its source path", _paths_contain(index.where_used("dialogue", "entry_scene"), ".entryAreas[0].dialogueId"), true)
 	_expect("a gated reinforcement is indexed", _paths_contain(index.where_used("placement", "march_captain"), ".entryAreas[0].wavePlacementIds[0]"), true)
 
+	var stocked := _fixture()
+	stocked.weapons.append({"id": "shop_blade", "name": "Shop Blade"})
+	stocked.campaigns[0].flow.nodes[1]["shop"] = {"offers": [
+		{"itemId": "spare_token"}, {"weaponId": "shop_blade"},
+	]}
+	stocked.unitTypes[1]["dropWeaponId"] = "unused_sword"
+	index.rebuild(stocked)
+	_expect("an item sold only in a shop cannot be deleted", index.can_delete("item", "spare_token"), false)
+	_expect("shop item dependency names the battle", _labels_contain(index.where_used("item", "spare_token"), "Bridge Stand"), true)
+	_expect("a weapon sold only in a shop cannot be deleted", index.can_delete("weapon", "shop_blade"), false)
+	_expect("shop weapon dependency identifies the offer", _paths_contain(index.where_used("weapon", "shop_blade"), ".shop.offers[1].weaponId"), true)
+	_expect("a weapon available only as loot cannot be deleted", index.can_delete("weapon", "unused_sword"), false)
+	_expect("weapon drop dependency names the enemy", _labels_contain(index.where_used("weapon", "unused_sword"), "March Captain"), true)
+
 	if failures == 0:
 		print("project content dependency index smoke passed")
 	quit(1 if failures > 0 else 0)
