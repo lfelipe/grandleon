@@ -11,6 +11,7 @@ var source_input: LineEdit
 var refresh_button: Button
 var back_button: Button
 var busy := false
+var refreshing := false
 
 func configure(value: Node) -> void:
 	catalog = value
@@ -77,7 +78,7 @@ func open() -> void:
 	refresh_catalog()
 
 func close() -> void:
-	if busy: return
+	if busy and not refreshing: return
 	hide()
 	closed.emit()
 
@@ -89,10 +90,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func refresh_catalog() -> void:
 	if busy: return
 	busy = true
+	refreshing = true
 	refresh_button.disabled = true
 	status.text = _t("catalog.loading")
 	_render_entries()
 	var result: Dictionary = await catalog.refresh()
+	refreshing = false
 	busy = false
 	refresh_button.disabled = false
 	var partial := false
@@ -156,20 +159,28 @@ func _render_entries() -> void:
 		if bool(entry.get("installed", false)):
 			var play := _button("catalog.play")
 			play.set_meta("campaign_id", str(entry.get("id", "")))
-			play.disabled = busy
+			play.disabled = busy and not refreshing
 			play.pressed.connect(_play.bind(entry))
 			actions.add_child(play)
-		if not bool(entry.get("installed", false)) or bool(entry.get("update_available", false)):
-			var install := _button("catalog.update" if entry.get("installed", false) else "catalog.download")
-			install.set_meta("campaign_id", str(entry.get("id", "")))
-			install.disabled = not bool(entry.get("available", false)) or busy
-			install.pressed.connect(_install.bind(entry))
-			actions.add_child(install)
+		var repair: Dictionary = entry.get("repair_entry", {})
+		if not repair.is_empty():
+			_add_package_action(actions, "catalog.repair", repair)
+		if bool(entry.get("update_available", false)):
+			_add_package_action(actions, "catalog.update", entry)
+		elif not bool(entry.get("installed", false)) and repair.is_empty():
+			_add_package_action(actions, "catalog.download", entry)
 		if not bool(entry.get("available", false)):
 			var reason := Label.new()
 			reason.text = _error({"error": entry.get("reason", "invalid_catalog")})
 			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			column.add_child(reason)
+
+func _add_package_action(actions: HBoxContainer, key: String, entry: Dictionary) -> void:
+	var button := _button(key)
+	button.set_meta("campaign_id", str(entry.get("id", "")))
+	button.disabled = not bool(entry.get("available", false)) or busy
+	button.pressed.connect(_install.bind(entry))
+	actions.add_child(button)
 
 func _install(entry: Dictionary, accept_fresh_start := false) -> void:
 	if busy: return
@@ -211,10 +222,12 @@ func _play(entry: Dictionary) -> void:
 	var launch: Dictionary = catalog.read_launch(entry)
 	if not launch.get("ok", false):
 		status.text = _error(launch)
+		_render_entries()
 		return
 	launch_requested.emit(launch)
 
 func _progress(downloaded: int, total: int) -> void:
+	if refreshing: return
 	status.text = _t("catalog.progress", {"percent": str(clampi(downloaded * 100 / maxi(total, 1), 0, 100))}) if total > 0 else _t("catalog.downloading")
 
 func _error(result: Dictionary) -> String:

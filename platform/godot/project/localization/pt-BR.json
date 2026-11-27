@@ -2126,6 +2126,7 @@
     "catalog.empty": "Ainda não há campanhas. Conecte-se à internet ou adicione um catálogo.",
     "catalog.play": "Jogar",
     "catalog.download": "Baixar",
+    "catalog.repair": "Baixar novamente",
     "catalog.update": "Atualizar",
     "catalog.downloading": "Baixando…",
     "catalog.installed": "Pronto para jogar.",

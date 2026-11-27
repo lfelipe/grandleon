@@ -54,22 +54,23 @@ func inspect_file(path: String) -> Dictionary:
 func import_file(path: String) -> Dictionary:
 	var staged: Dictionary = load("res://scripts/creator/document_transfer.gd").stage_import(path)
 	if not staged.ok: return _failure("storage_error")
-	var inspected := inspect_file(str(staged.path))
-	if not inspected.ok:
-		if staged.get("temporary", false): DirAccess.remove_absolute(str(staged.path))
-		return inspected
+	var imported_path := str(staged.path)
+	var inspected := inspect_file(imported_path)
+	var result := _store_archive(imported_path, inspected) if inspected.ok else inspected
+	if staged.get("temporary", false): DirAccess.remove_absolute(imported_path)
+	return result
+
+func _store_archive(path: String, inspected: Dictionary) -> Dictionary:
 	var folder := root.path_join(inspected.id)
 	if DirAccess.make_dir_recursive_absolute(folder) != OK: return _failure("storage_error")
 	var destination := folder.path_join("game.grandleon.game.zip")
-	if not FileAccess.file_exists(destination):
-		var bytes := FileAccess.get_file_as_bytes(str(staged.path))
-		var temporary := destination + ".tmp"
-		var file := FileAccess.open(temporary, FileAccess.WRITE)
-		if file == null: return _failure("storage_error")
-		file.store_buffer(bytes)
-		file.close()
-		if DirAccess.rename_absolute(temporary, destination) != OK: return _failure("storage_error")
-	if staged.get("temporary", false): DirAccess.remove_absolute(str(staged.path))
+	if FileAccess.file_exists(destination) and inspect_file(destination).get("id", "") == inspected.id:
+		return inspected
+	var temporary := folder.path_join("." + Crypto.new().generate_random_bytes(16).hex_encode() + ".tmp")
+	var copied := DirAccess.copy_absolute(ProjectSettings.globalize_path(path), temporary)
+	if copied != OK or inspect_file(temporary).get("id", "") != inspected.id or DirAccess.rename_absolute(temporary, destination) != OK:
+		if FileAccess.file_exists(temporary): DirAccess.remove_absolute(temporary)
+		return _failure("storage_error")
 	return inspected
 
 func entries() -> Array[Dictionary]:

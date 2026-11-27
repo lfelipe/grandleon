@@ -22,6 +22,8 @@ var _request: HTTPRequest
 var _progress_clock := 0.0
 var _session: Object
 var _pending_update: Dictionary = {}
+# Launch verifies the checksum. Remember failures without hashing every game in the menu.
+var _damaged_packages: Dictionary = {}
 
 func _init(root := "", default_source := OFFICIAL_URL) -> void:
 	if not root.is_empty():
@@ -210,8 +212,9 @@ func _validate_entry(value: Variant, url: String) -> Dictionary:
 	if assets.kind == "builtin" and (not assets.get("pack") is String or not (assets.get("version") is int or assets.get("version") is float) or assets.version != int(assets.version) or int(assets.version) < 1):
 		return _error("invalid_catalog", "invalid_assets")
 	var entry: Dictionary = value.duplicate(true)
-	# Save lineage belongs to this installation, never to the remote catalogue.
-	entry.erase("_save_scopes")
+	# Only local installation code supplies save lineage and repair state.
+	for field in ["_save_scopes", "_save_identity", "path", "repair_entry", "installed", "installed_version", "update_available"]:
+		entry.erase(field)
 	entry.package.sha256 = entry.package.sha256.to_lower()
 	entry.source_url = url
 	entry.source_title = value.get("source_title", url) if value.get("source_title", url) is String and str(value.get("source_title", url)).length() <= 160 else url
@@ -249,7 +252,7 @@ func _validate_catalog(value: Variant, url: String) -> Dictionary:
 func _installed_pointer(entry: Dictionary) -> String:
 	return _source_dir(entry.source_key).path_join("installed").path_join("entry-" + entry.id.sha256_text() + ".json")
 
-func installed_entry(entry: Dictionary) -> Dictionary:
+func _installation(entry: Dictionary) -> Dictionary:
 	_ensure_loaded()
 	# All filesystem components are derived again from validated source/id data.
 	var checked := _validate_entry(entry, str(entry.get("source_url", "")))
@@ -262,24 +265,37 @@ func installed_entry(entry: Dictionary) -> Dictionary:
 	var result: Dictionary = installed.entry
 	if result.id != checked.entry.id:
 		return {}
-	var path := _source_dir(result.source_key).path_join("packages").path_join(result.package.sha256 + ".gpk")
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {}
-	var size := file.get_length()
-	file.close()
-	if size != int(result.package.sizeBytes):
-		return {}
-	result.path = path
-	result.installed = true
-	result.installed_version = result.version
+	result.path = _source_dir(result.source_key).path_join("packages").path_join(result.package.sha256 + ".gpk")
+	var saved_identity: Variant = saved.get("_save_identity", "")
+	result._save_identity = saved_identity if saved_identity is String and _matches("^[a-f0-9]{64}$", saved_identity) else ""
 	result._save_scopes = {}
 	var scopes: Variant = saved.get("_save_scopes", {})
-	if scopes is Dictionary and scopes.size() <= 128:
+	if scopes is Dictionary:
 		for identity: Variant in scopes:
 			if identity is String and _matches("^[a-f0-9]{64}$", identity) and (scopes[identity] == "legacy" or scopes[identity] == identity):
 				result._save_scopes[identity] = scopes[identity]
 	return result
+
+func _package_present(installation: Dictionary) -> bool:
+	if installation.is_empty() or _damaged_packages.has(installation.path):
+		return false
+	var file := FileAccess.open(installation.path, FileAccess.READ)
+	if file == null:
+		return false
+	var size := file.get_length()
+	file.close()
+	return size == int(installation.package.sizeBytes)
+
+func installed_entry(entry: Dictionary) -> Dictionary:
+	var installation := _installation(entry)
+	if not _package_present(installation):
+		return {}
+	installation.installed = true
+	installation.installed_version = installation.version
+	return installation
+
+func _same_artifact(a: Dictionary, b: Dictionary) -> bool:
+	return a.package.sha256 == b.package.sha256 and a.campaign == b.campaign and a.playerMode == b.playerMode
 
 func entries() -> Array:
 	_ensure_loaded()
@@ -301,10 +317,13 @@ func entries() -> Array:
 				current.append(checked.entry)
 		for entry: Dictionary in current:
 			entry.source_title = _catalogs.get(source.key, {}).get("title", entry.source_title)
-			var installed := installed_entry(entry)
-			entry.installed = not installed.is_empty()
+			var installed := _installation(entry)
+			entry.installed = _package_present(installed)
 			entry.installed_version = installed.get("version", "")
-			entry.update_available = entry.installed and _older(installed.version, entry.version) and entry.package.sha256 != installed.package.sha256
+			if not entry.installed and not installed.is_empty():
+				var current_matches: bool = entry.available and _same_artifact(entry, installed) and not _older(entry.version, installed.version)
+				entry.repair_entry = entry.duplicate() if current_matches else installed
+			entry.update_available = not installed.is_empty() and _older(installed.version, entry.version) and entry.package.sha256 != installed.package.sha256
 			result.append(entry)
 	return result
 
@@ -375,7 +394,7 @@ func refresh() -> Dictionary:
 		any_ready = any_ready or source_result.ok
 	return {"ok": any_ready, "sources": results, "error": "" if any_ready else "network_error"}
 
-func _inspect(bytes: PackedByteArray, entry: Dictionary) -> Dictionary:
+func _inspect(bytes: PackedByteArray, entry: Dictionary, verify_languages := false) -> Dictionary:
 	if bytes.size() != int(entry.package.sizeBytes):
 		return _error("size_mismatch")
 	var hashing := HashingContext.new()
@@ -391,6 +410,12 @@ func _inspect(bytes: PackedByteArray, entry: Dictionary) -> Dictionary:
 		return _error("unsupported_assets" if checked.get("error") == "assets_unsupported" else "invalid_package", str(checked.get("detail", checked.get("error", "invalid_package"))))
 	if checked.get("playerMode", "") != entry.playerMode:
 		return _error("invalid_package", "player_mode_mismatch")
+	if verify_languages:
+		var native_languages: Array = checked.get("languages", [])
+		var supported := native_languages.map(func(language: String) -> String: return language.to_lower())
+		for language: String in entry.languages:
+			if not supported.has(language.to_lower()):
+				return _error("invalid_package", "language_mismatch")
 	return {"ok": true, "compatibility": checked}
 
 func _save_identity(info: Dictionary, entry: Dictionary) -> String:
@@ -423,29 +448,41 @@ func install(entry: Dictionary, accept_fresh_start := false) -> Dictionary:
 		fetched = await _fetch(entry.package.url, int(entry.package.sizeBytes))
 	var result: Dictionary = fetched
 	if fetched.ok:
-		result = _inspect(fetched.body, entry)
+		result = _inspect(fetched.body, entry, true)
 		if result.ok:
-			var previous := installed_entry(entry)
-			var old_launch := read_launch(previous) if not previous.is_empty() else {}
+			var previous := _installation(entry)
 			var identity := _save_identity(result.compatibility, entry)
 			var scopes: Dictionary = previous.get("_save_scopes", {}).duplicate()
 			var compatible := previous.is_empty()
-			if old_launch.get("ok", false):
-				var old_identity := _save_identity(old_launch.compatibility, previous)
-				if not scopes.has(old_identity): scopes[old_identity] = "legacy"
+			if not previous.is_empty():
+				var old_identity: String = previous._save_identity
+				if _same_artifact(previous, entry):
+					old_identity = identity
+				elif old_identity.is_empty():
+					var old_launch := read_launch(previous)
+					if old_launch.get("ok", false):
+						old_identity = _save_identity(old_launch.compatibility, previous)
+				if not old_identity.is_empty() and not scopes.has(old_identity):
+					scopes[old_identity] = "legacy"
 				compatible = identity == old_identity
 			if not compatible and not accept_fresh_start:
 				_pending_update = {"key": entry.key, "sha": entry.package.sha256, "bytes": fetched.body}
 				_busy = false
 				return {"ok": false, "error": "save_incompatible", "installed_version": previous.get("version", ""), "version": entry.version}
 			if not scopes.has(identity): scopes[identity] = "legacy" if previous.is_empty() else identity
+			entry._save_identity = identity
 			entry._save_scopes = scopes
 			var blob := _source_dir(entry.source_key).path_join("packages").path_join(entry.package.sha256 + ".gpk")
-			if not _write_atomic(blob, fetched.body) or not _write_atomic(_installed_pointer(entry), JSON.stringify(entry).to_utf8_buffer()):
+			var pointer := JSON.stringify(entry).to_utf8_buffer()
+			if pointer.size() > CATALOG_LIMIT or not _write_atomic(blob, fetched.body):
 				result = _error("storage_error")
 			else:
-				result.save_compatible = compatible
-				_pending_update.clear()
+				_damaged_packages.erase(blob)
+				if _write_atomic(_installed_pointer(entry), pointer):
+					result.save_compatible = compatible
+					_pending_update.clear()
+				else:
+					result = _error("storage_error")
 	_busy = false
 	changed.emit()
 	return {"ok": true, "entry": installed_entry(entry), "save_compatible": result.get("save_compatible", true)} if result.ok else result
@@ -462,11 +499,13 @@ func read_launch(entry: Dictionary) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(installed.path)
 	var checked := _inspect(bytes, installed)
 	if not checked.ok:
+		if checked.error in ["size_mismatch", "checksum_mismatch"]:
+			_damaged_packages[installed.path] = true
 		return checked
 	var identity := _save_identity(checked.compatibility, installed)
 	var generation: String = installed.get("_save_scopes", {}).get(identity, "legacy")
 	var scope: String = "catalog-" + (installed.source_url + "\n" + installed.id).sha256_text()
 	if generation != "legacy": scope += "-" + generation
 	return {"ok": true, "package": bytes, "bytes": bytes, "campaign": installed.campaign,
-		"playerMode": installed.playerMode, "languages": installed.languages,
+		"playerMode": installed.playerMode, "languages": checked.compatibility.languages,
 		"title": installed.title, "save_scope": scope, "compatibility": checked.compatibility}

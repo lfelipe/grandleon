@@ -93,6 +93,8 @@ def main():
                         entry['package']['sha256'] = hashlib.sha256(corrupt).hexdigest()
                     elif mode == 'missing_campaign':
                         entry['campaign'] = 'absent_campaign'
+                    elif mode == 'missing_language':
+                        entry['languages'] = ['de']
                     elif mode == 'incompatible':
                         entry['minimumPlayerVersion'] = '99.0.0'
                     elif mode == 'external':

@@ -83,13 +83,16 @@ func _ordinary_intent(session, snapshot: Dictionary, abilities: Dictionary) -> D
 				if ally.maximum_health - ally.health < 4: continue
 				for tile: Dictionary in tiles:
 					if tile.x == ally.x and tile.y == ally.y:
-						return {"kind": "ability", "actor": actor.id, "target": ally.id, "content": id}
+						return {"kind": "ability", "actor": actor.id, "x": tile.x, "y": tile.y, "content": id}
 	for actor: Dictionary in allies:
 		if actor.spent_action_points >= actor.action_points: continue
+		var weapons: Array = actor.weapons
+		if weapons.is_empty(): weapons = [0]
 		for enemy: Dictionary in enemies:
-			var forecast: Dictionary = session.forecast_attack(actor.id, enemy.id)
-			if forecast.get("available", false) and forecast.get("damage", 0) > 0:
-				return {"kind": "attack", "actor": actor.id, "target": enemy.id, "content": actor.weapons[0] if not actor.weapons.is_empty() else 0}
+			for weapon: int in weapons:
+				var forecast: Dictionary = session.forecast_attack(actor.id, enemy.id, weapon)
+				if forecast.get("available", false) and forecast.get("damage", 0) > 0:
+					return {"kind": "attack", "actor": actor.id, "target": enemy.id, "content": weapon}
 	for actor: Dictionary in allies:
 		if actor.spent_action_points >= actor.action_points: continue
 		var best_distance := 100000

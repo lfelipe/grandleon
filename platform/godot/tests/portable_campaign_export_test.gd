@@ -77,6 +77,12 @@ func _run() -> void:
 		return
 	check(local.get("ok", false) and local.package == result.package, "Playable envelope must validate and import its actual native GPK")
 	check(local_games.import_file(result.bundle_path).get("id", "") == local.get("id", "missing"), "Identical reimport must preserve local save namespace")
+	var installed_path: String = local_games.root.path_join(local.id).path_join("game.grandleon.game.zip")
+	check(PortableExporter.write_bytes(PackedByteArray([1, 2, 3]), installed_path).ok, "Fixture damages the installed archive")
+	check(local_games.entries().is_empty(), "Damaged local campaign is excluded from the games library")
+	check(local_games.import_file(result.bundle_path).get("ok", false), "Reimport repairs the damaged copy")
+	var repaired: Dictionary = local_games.read_launch(local)
+	check(local_games.entries().size() == 1 and repaired.get("package") == result.package and repaired.get("save_scope") == local.save_scope, "Repaired local campaign stays available with the same saves")
 	var home = load(get_script().resource_path.get_base_dir().path_join("campaign_browser_home.gd")).new()
 	home.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	home.local_campaigns = local_games

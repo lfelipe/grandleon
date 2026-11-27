@@ -2126,6 +2126,7 @@
     "catalog.empty": "No campaigns yet. Connect to the internet or add a catalogue.",
     "catalog.play": "Play",
     "catalog.download": "Download",
+    "catalog.repair": "Download again",
     "catalog.update": "Update",
     "catalog.downloading": "Downloading…",
     "catalog.installed": "Ready to play.",

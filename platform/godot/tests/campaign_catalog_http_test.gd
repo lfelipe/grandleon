@@ -34,6 +34,18 @@ func first(id := "steel-and-cedar", source := "/a/catalog.json") -> Dictionary:
 func _attempt_parallel() -> void:
 	busy_refused = (await library.refresh()).get("error") == "busy" and library.add_source(base + "/busy/catalog.json").get("error") == "busy"
 
+func _campaign_button(browser: Control, campaign_id: String, text: String) -> Button:
+	for button: Button in browser.find_children("*", "Button", true, false):
+		if button.text == text and button.get_meta("campaign_id", "") == campaign_id:
+			return button
+	return null
+
+func _wait_for_browser(browser: Control) -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	while browser.busy and Time.get_ticks_msec() < deadline:
+		await process_frame
+	expect(not browser.busy, "browser finished its real HTTP request")
+
 func _run() -> void:
 	root.get_node("Localization").select_language("en", false)
 	base = OS.get_environment("GRANDLEON_CATALOG_TEST_URL")
@@ -112,12 +124,12 @@ func _run() -> void:
 	one = first()
 	expect(one.update_available and one.installed_version == "0.5.0", "available update keeps installed version pinned")
 	expect(library.read_launch(one).package.hex_encode().sha256_text() == initial_hash, "refresh never replaces installed artifact")
-	for mode in ["checksum", "size", "corrupt", "missing_campaign", "body_oversized", "unsafe_redirect", "redirect_loop"]:
+	for mode in ["checksum", "size", "corrupt", "missing_campaign", "missing_language", "body_oversized", "unsafe_redirect", "redirect_loop"]:
 		control(mode)
 		expect((await library.refresh()).ok, "failure fixture metadata valid: " + mode)
 		var refused: Dictionary = await library.install(first())
 		expect(not refused.ok, "bad install refused: " + mode)
-		var expected_errors := {"checksum": "checksum_mismatch", "size": "size_mismatch", "corrupt": "invalid_package", "missing_campaign": "invalid_package", "body_oversized": "network_error", "unsafe_redirect": "invalid_url", "redirect_loop": "network_error"}
+		var expected_errors := {"checksum": "checksum_mismatch", "size": "size_mismatch", "corrupt": "invalid_package", "missing_campaign": "invalid_package", "missing_language": "invalid_package", "body_oversized": "network_error", "unsafe_redirect": "invalid_url", "redirect_loop": "network_error"}
 		expect(refused.error == expected_errors[mode], "specific install failure reason: " + mode)
 		expect(library.read_launch(one).package.hex_encode().sha256_text() == initial_hash, "failed install retains exact artifact: " + mode)
 		expect(FileAccess.file_exists(local_path), "previous blob retained: " + mode)
@@ -163,7 +175,8 @@ func _run() -> void:
 	hash = HashingContext.new()
 	hash.start(HashingContext.HASH_SHA256)
 	hash.update(breaking.package)
-	control("update", {"sha": hash.finish().hex_encode(), "size": breaking.package.size(), "version": "0.5.2"})
+	var breaking_update := {"sha": hash.finish().hex_encode(), "size": breaking.package.size(), "version": "0.5.2"}
+	control("update", breaking_update)
 	expect((await library.refresh()).ok, "incompatible update listing refreshed")
 	one = first()
 	var browser = load("res://scripts/campaign_browser.gd").new()
@@ -217,11 +230,56 @@ func _run() -> void:
 	expect(library.read_launch(first()).package == update, "offline launch uses validated cached package")
 	expect(first().source_title == "HTTP fixture" and library.installed_entry(first()).source_title == "HTTP fixture", "source title persists for offline and installed metadata")
 	expect(not (await library.refresh()).ok and library.read_launch(first()).ok, "failed refresh leaves offline launch intact")
-	# Corrupt an already installed blob: launch must verify again, not trust cache.
-	file = FileAccess.open(library.installed_entry(first()).path, FileAccess.WRITE)
-	file.store_buffer(PackedByteArray([1, 2, 3]))
+	root.get_node("Localization").select_language("en", false)
+	browser = load("res://scripts/campaign_browser.gd").new()
+	browser.configure(library)
+	root.add_child(browser)
+	var offline_launches: Array[Dictionary] = []
+	browser.launch_requested.connect(func(ready: Dictionary): offline_launches.append(ready))
+	control("slow")
+	browser.open()
+	var play := _campaign_button(browser, first().id, "Play")
+	expect(browser.busy and play != null and not play.disabled, "an installed campaign is playable while the repository is slow")
+	play.pressed.emit()
+	expect(offline_launches.size() == 1 and offline_launches[0].package == update, "Play launches the offline artifact during refresh")
+	browser.back_button.pressed.emit()
+	expect(not browser.visible and browser.busy, "Back leaves the browser while its refresh continues")
+	await _wait_for_browser(browser)
+	control("update", breaking_update)
+	await library.refresh()
+	one = first()
+	var broken_path: String = library.installed_entry(one).path
+	var corrupt: PackedByteArray = update.duplicate()
+	corrupt[0] ^= 255
+	file = FileAccess.open(broken_path, FileAccess.WRITE)
+	file.store_buffer(corrupt)
 	file.close()
-	expect(not library.read_launch(first()).ok, "corrupt installed blob cannot launch")
+	browser.show()
+	play = _campaign_button(browser, one.id, "Play")
+	play.pressed.emit()
+	expect(offline_launches.size() == 1, "same-length damaged bytes cannot launch")
+	var repair := _campaign_button(browser, one.id, "Download again")
+	expect(repair != null and not repair.disabled, "checksum failure exposes a repair action for the installed version")
+	repair.pressed.emit()
+	await _wait_for_browser(browser)
+	expect(library.read_launch(one).save_scope == updated_launch.save_scope, "redownloading the same revision keeps its newer save namespace")
+	var pointer_path := broken_path.get_base_dir().get_base_dir().path_join("installed/entry-" + one.id.sha256_text() + ".json")
+	var legacy_pointer: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(pointer_path))
+	legacy_pointer.erase("_save_identity")
+	legacy_pointer.languages = ["de"]
+	file = FileAccess.open(pointer_path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(legacy_pointer))
+	file.close()
+	expect(library.read_launch(one).get("languages") == updated_launch.languages, "previously installed packages report their actual languages even with stale listing metadata")
+	expect(DirAccess.remove_absolute(broken_path) == OK, "fixture removes the installed artifact while retaining its legacy pointer")
+	await browser.refresh_catalog()
+	repair = _campaign_button(browser, one.id, "Download again")
+	expect(repair != null and not repair.disabled, "a missing artifact also offers to download the installed version again")
+	repair.pressed.emit()
+	await _wait_for_browser(browser)
+	var repaired: Dictionary = library.read_launch(one)
+	expect(repaired.ok and repaired.package == update and repaired.save_scope == updated_launch.save_scope, "repair also preserves save namespaces recorded by older players")
+	browser.queue_free()
 	print("CAMPAIGN_CATALOG_HTTP_PASS checks=%d real_http=true native_inspection=true offline=true atomic_update=true" % checks)
 	compiler = null
 	library.queue_free()
