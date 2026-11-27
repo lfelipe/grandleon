@@ -39,12 +39,14 @@ func _run() -> void:
 	var session = ClassDB.instantiate("GrandleonSession")
 	var source: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/templates/starter_campaign.json"))
 	var campaign: Dictionary = source.campaigns[0]
+	campaign.erase("inventoryMode")
 	campaign.flow.entryNodeId = "first_battle"
 	campaign.flow.nodes[1].placements[2].x = 2
 	campaign.flow.nodes[1].placements[1].erase("player")
 	campaign.flow.nodes[1].placements[1].y = 0
 	source.weapons[1].maximumRange = 1
 	source.weapons[2].accuracy = 100
+	source.classes[0].actsAfterAttacking = true
 	source.abilities = [
 		{"id": "spark", "name": "Spark", "kind": "damage", "damageType": "magical",
 			"areaShape": "single", "power": 2, "minimumRange": 1, "maximumRange": 2},
@@ -52,6 +54,10 @@ func _run() -> void:
 			"areaShape": "single", "power": 8, "minimumRange": 1, "maximumRange": 1},
 	]
 	source.unitTypes[1].abilityIds = ["spark", "mend"]
+	source.itemTypes = [{"id": "tonic", "name": "Tonic"}]
+	source.items = [{"id": "field_tonic", "name": "Field Tonic", "itemTypeId": "tonic", "stackLimit": 5, "kind": "restore", "power": 1}]
+	source.unitTypes[0].startingItemIds = ["field_tonic"]
+	for role: Dictionary in source.unitTypes: role.erase("carryCapacity")
 	var compiled: Dictionary = compiler.compile_source_json(JSON.stringify(_integer_numbers(source)))
 	_expect("fixture compiles", bool(compiled.get("ok", false)))
 	if not bool(compiled.get("ok", false)):
@@ -177,6 +183,25 @@ func _run() -> void:
 		player.pending_requests.clear()
 		player.snapshot = settled
 		board.snapshot = settled
+		player._open_action_popup(0, int(actor.id))
+		var actions: Array = player.action_popups[0].get("options", [])
+		var item_row := -1
+		for index in actions.size():
+			if actions[index].mode == "item" and str(actions[index].label).contains("Field Tonic"):
+				item_row = index
+		_expect("a legacy campaign shows the held tonic in the real action menu", item_row >= 0)
+		if item_row >= 0:
+			request = int(player.next_request_id)
+			player._choose_desktop_action(item_row, 0)
+			var after_item := await _wait_for_snapshot(session, request)
+			_expect("using a legacy potion accepts the native item command", not after_item.is_empty())
+			for unit: Dictionary in after_item.get("units", []):
+				if int(unit.id) == int(actor.id):
+					_expect("the potion consumes a charge and restores HP", int(unit.items[0].count) == 0 and int(unit.health) == int(forecast.attacker_health_after) + 1)
+			if not after_item.is_empty():
+				player.snapshot = after_item
+				board.snapshot = after_item
+			player.pending_requests.clear()
 		player._open_action_popup(0, int(out_of_reach_actor.id))
 		var rows: Array = player.action_popups[0].options
 		var mend_row := -1

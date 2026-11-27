@@ -144,6 +144,10 @@ public:
         const sim::EncounterSnapshot& snapshot,
         const Roster& roster
     ) override {
+        if (snapshot.collecting_loot && !last_snapshot_.collecting_loot) {
+            std::cout << "\nVictory. Type 'loot' to see what you can collect, "
+                         "or 'continue' to leave the rest and move on.\n";
+        }
         remember_board(snapshot);
         std::cout << "\n    ";
         for (std::uint16_t x = 0; x < snapshot.width; ++x) {
@@ -783,7 +787,8 @@ public:
         const sim::EncounterSnapshot& snapshot,
         const Roster& roster
     ) override {
-        std::cout << side_name(snapshot.active_side) << "> " << std::flush;
+        std::cout << (snapshot.collecting_loot ? "Loot" : side_name(snapshot.active_side))
+                  << "> " << std::flush;
         std::string line;
         if (!std::getline(std::cin, line)) {
             std::cout << "\nInput ended.\n";
@@ -795,7 +800,23 @@ public:
 
         if (verb == "quit") return {IntentKind::quit, 0, 0, {}};
         if (verb == "board") return {IntentKind::redraw, 0, 0, {}};
-        if (verb == "help") { print_help(); return {IntentKind::help, 0, 0, {}}; }
+        const bool carried = snapshot.inventory_mode == sim::InventoryMode::carried;
+        if (verb == "help") {
+            print_help(carried, snapshot.collecting_loot);
+            return {IntentKind::help, 0, 0, {}};
+        }
+        if (verb == "continue" && snapshot.collecting_loot) {
+            return {IntentKind::finish_collection};
+        }
+        if (verb == "loot" && carried) {
+            for (const auto& pile : snapshot.ground_items) {
+                std::cout << "  #" << pile.id << ' ' << carried_name(pile.stack).c_str()
+                          << " x" << pile.stack.quantity << " at " << pile.position.x
+                          << ',' << pile.position.y << '\n';
+            }
+            if (snapshot.ground_items.empty()) std::cout << "  No equipment on the ground.\n";
+            return {};
+        }
         if (verb == "units") {
             list_units(snapshot, roster);
             return {IntentKind::list_units, 0, 0, {}};
@@ -822,6 +843,15 @@ public:
         if (unit == 0) {
             std::cout << "  no such unit\n";
             return {};
+        }
+
+        if (carried && (verb == "pack" || verb == "pickup" || verb == "drop" || verb == "exchange")) {
+            const auto subject = std::find_if(
+                snapshot.units.begin(), snapshot.units.end(),
+                [unit](const auto& candidate) { return candidate.id == unit; }
+            );
+            if (subject == snapshot.units.end()) return {};
+            return carried_intent(input, verb, *subject);
         }
 
         // The same sheet the consoles put on screen, printed. A terminal has no
@@ -908,6 +938,16 @@ public:
                 std::cout << "  no such unit\n";
                 return {};
             }
+            if (carried) {
+                const auto& pack = subject->carried_inventory;
+                if (slot < 1 || static_cast<std::size_t>(slot) > pack.size() ||
+                    pack[static_cast<std::size_t>(slot) - 1].category != core::ContentCategory::item) {
+                    std::cout << "  Choose an item slot shown by 'pack'.\n";
+                    return {};
+                }
+                return {IntentKind::use_item, unit, 0, {}, 0, 0,
+                        pack[static_cast<std::size_t>(slot) - 1].content_id};
+            }
             if (slot < 1 ||
                 static_cast<std::size_t>(slot) > subject->item_ids.size()) {
                 std::cout << "  they are not carrying a " << slot << "\n";
@@ -949,6 +989,44 @@ public:
     }
 
 private:
+    [[nodiscard]] sheet::ContentName carried_name(const sim::CarriedStack& stack) const {
+        return stack.category == core::ContentCategory::weapon
+            ? sheet::weapon_name(package_, stack.content_id)
+            : sheet::item_name(package_, stack.content_id);
+    }
+
+    Intent carried_intent(std::istringstream& input, std::string_view verb,
+                          const sim::UnitSnapshot& subject) const {
+        const auto& pack = subject.carried_inventory;
+        if (verb == "pack") {
+            for (std::size_t index = 0; index < pack.size(); ++index) {
+                std::cout << "  " << index + 1 << ' ' << carried_name(pack[index]).c_str()
+                          << " x" << pack[index].quantity << '\n';
+            }
+            if (pack.empty()) std::cout << "  The pack is empty.\n";
+            return {};
+        }
+        Intent intent;
+        intent.unit_id = subject.id;
+        if (verb != "drop" && (!(input >> intent.ground_item_id) || !intent.ground_item_id)) {
+            std::cout << "  Enter the ground number shown by 'loot'.\n";
+            return {};
+        }
+        if (verb == "pickup") {
+            intent.kind = IntentKind::pick_up;
+            return intent;
+        }
+        std::size_t slot = 0;
+        if (!(input >> slot) || slot == 0 || slot > pack.size()) {
+            std::cout << "  Enter a slot shown by 'pack'.\n";
+            return {};
+        }
+        intent.kind = verb == "drop" ? IntentKind::drop_carried : IntentKind::exchange_carried;
+        intent.carried_category = pack[slot - 1].category;
+        intent.carried_content_id = pack[slot - 1].content_id;
+        return intent;
+    }
+
     [[nodiscard]] std::string paint(
         const std::string& text,
         const char* code
@@ -1319,7 +1397,7 @@ private:
         return total;
     }
 
-    static void print_help() {
+    static void print_help(bool carried, bool collecting) {
         std::cout <<
             "  units             list every unit and its numbered label\n"
             "  roster            the company: level, experience, fate, packs\n"
@@ -1333,6 +1411,15 @@ private:
             "  state             show the turn and round\n"
             "  help              this list\n"
             "  quit              leave\n";
+        if (carried) {
+            std::cout <<
+                "  loot              list ground equipment and coordinates\n"
+                "  pack <n>          list the numbered equipment in unit n's pack\n"
+                "  pickup <n> <g>    collect ground equipment g from unit n's tile\n"
+                "  drop <n> <k>      drop one piece from pack slot k\n"
+                "  exchange <n> <g> <k>  pick up g and drop one piece from slot k\n";
+        }
+        if (collecting) std::cout << "  continue          leave the remaining loot and advance\n";
     }
 
     static void print_management_help() {

@@ -4115,6 +4115,13 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 		options.append({"mode": "talk", "label": _action_text("talk")})
 	if snapshot.get("inventory_mode", "legacy") == "carried":
 		options.append({"mode": "pack", "label": _ui("player.pack.open")})
+	elif not _collecting_loot():
+		for held: Dictionary in unit.get("items", []):
+			if int(held.get("count", 0)) <= 0: continue
+			for item: Dictionary in definitions.get("items", []):
+				if item.id == held.id and item.kind != "none":
+					options.append({"mode": "item", "item": int(item.id), "label": _ui("player.pack.use", {"name": item.name})})
+					break
 	if _collecting_loot():
 		options.append({"mode": "move", "label": _action_text("move")})
 	else: options.append({"mode": "wait", "label": _action_text("wait")})
@@ -4384,6 +4391,9 @@ func _activate_action_popup(seat: int) -> bool:
 	_close_action_popup(seat)
 	if mode == "pack":
 		_open_pack(seat, unit_id)
+		return true
+	if mode == "item":
+		_submit("item", unit_id, 0, Vector2i.ZERO, int(chosen.item), seat)
 		return true
 	if mode == "wait":
 		_submit("wait", unit_id, 0, Vector2i.ZERO, 0, seat)

@@ -1286,6 +1286,46 @@ void an_uncapped_boards_screen_is_what_it_was() {
     );
 }
 
+void carried_loot_can_be_collected_and_committed_at_the_terminal() {
+    auto source = capped_source();
+    auto& encounter = source.encounters.front();
+    encounter.deployment = {};
+    encounter.placements.erase(encounter.placements.begin() + 1, encounter.placements.begin() + 3);
+    encounter.placements.back().x = 1;
+    encounter.inventory_mode = gc::InventoryMode::carried;
+    auto& authored_campaign = source.campaigns.front();
+    authored_campaign.roster.resize(1);
+    authored_campaign.inventory_mode = gc::InventoryMode::carried;
+    source.weapons.front().power = 25;
+    source.unit_types.front().states_carry_capacity = true;
+    source.unit_types.front().carry_capacity = 1;
+    source.unit_types.back().drop_item = 50;
+    source.unit_types.back().drop_chance = 100;
+    const auto compiled = gc::compile(source);
+    expect(static_cast<bool>(compiled), "the carried-loot terminal campaign compiles");
+    if (!compiled) return;
+    const auto loaded = pf::load_mock_package(
+        compiled.package, {{0, 1, 0}, pf::TargetProfile::desktop, 0, 32, 10'000}
+    );
+    expect(static_cast<bool>(loaded), "the carried-loot campaign opens");
+    if (!loaded) return;
+    storage::FilesystemSlotStorage device(GRANDLEON_TERMINAL_TEST_ROOT);
+    (void)device.erase("corridor_loot");
+    const auto played = play_campaign(
+        loaded.package, capped_campaign, device, "corridor_loot",
+        "proceed\nattack 1 2\nloot\nmove 1 1 0\npack 1\nexchange 1 1 1\ncontinue\n"
+    );
+    expect_contains(played.printed, "Victory. Type 'loot'", "victory explains how to finish collecting");
+    expect_contains(played.printed, "#1 ", "ground equipment has a selectable number");
+    expect_contains(played.printed, "THE END", "Continue advances the campaign after collection");
+    expect(played.status == client::CampaignSessionError::none && played.aftermaths.size() == 1,
+           "the victory commits exactly once");
+    if (played.aftermaths.empty() || played.aftermaths.front().roster.empty()) return;
+    const auto& pack = played.aftermaths.front().roster.front().carried;
+    expect(pack.size() == 1 && pack.front().item.stable_id == 50,
+           "exchanging a one-slot pack retains the recovered tonic and leaves the sword behind");
+}
+
 }  // namespace
 
 int main() {
@@ -1294,6 +1334,7 @@ int main() {
     a_company_that_benched_everybody_is_told_and_stands();
     a_capped_board_is_counted_and_its_cap_is_refused_by_name();
     an_uncapped_boards_screen_is_what_it_was();
+    carried_loot_can_be_collected_and_committed_at_the_terminal();
     a_damaged_slot_is_named_and_survived();
     return failures == 0 ? 0 : 1;
 }
