@@ -13,14 +13,15 @@ func _run() -> void:
 	root.get_node("Localization").select_language("en", false)
 	await _play_defeat(false)
 	await _play_defeat(true)
+	await _play_defeat(true, false)
 	if failures == 0:
-		print("campaign end statistics show after both kinds of protected hero defeat")
+		print("campaign defeat statistics, authored endings, and save resume passed")
 	root.get_node("PCAudio").request_quit(1 if failures else 0)
 
 
-func _play_defeat(authored_ending: bool) -> void:
+func _play_defeat(authored_ending: bool, show_statistics := true) -> void:
 	var source: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(STARTER))
-	source["showEndStatistics"] = true
+	source["showEndStatistics"] = show_statistics
 	source.classes[2].baseStats.strength = 50
 	source.weapons[2].accuracy = 100
 	source.objectives.append({
@@ -55,7 +56,8 @@ func _play_defeat(authored_ending: bool) -> void:
 	_check(built.ok, "the protected hero fixture compiles: %s" % str(built.get("diagnostics", [])))
 	if not built.ok: return
 
-	root.get_node("LaunchContext").stage_package(built.package, "first_adventure", true, 2)
+	var scope := "authored-defeat-%d" % Time.get_ticks_usec()
+	root.get_node("LaunchContext").stage_package(built.package, "first_adventure", show_statistics, 2, "", "", "en", scope)
 	change_scene_to_file("res://main.tscn")
 	await process_frame
 	await process_frame
@@ -89,14 +91,34 @@ func _play_defeat(authored_ending: bool) -> void:
 				player._submit("wait", int(unit.id))
 				break
 
-	_check(player.campaign_complete and player.campaign_statistics_panel.visible,
-		"losing the required hero ends the game and shows statistics")
+	_check(player.campaign_complete and player.campaign_statistics_panel.visible == show_statistics,
+		"losing the required hero ends the game and respects the statistics setting")
 	_check(player.final_outcome == "second_side_won", "the ending is marked as defeat")
-	_check(player.campaign_statistics.get("battles") == 1 and
-		player.campaign_statistics.get("allies_fallen") == 1 and
-		player.campaign_statistics.get("enemy_defeat_percentage") == 0,
-		"the summary counts the losing battle and the one fallen ally")
+	if show_statistics:
+		_check(player.campaign_statistics.get("battles") == 1 and
+			player.campaign_statistics.get("allies_fallen") == 1 and
+			player.campaign_statistics.get("enemy_defeat_percentage") == 0,
+			"the summary counts the losing battle and the one fallen ally")
 	_check(saw_closing == authored_ending, "only the authored ending displays its closing scene")
+	player.session.stop()
+	player.queue_free()
+	for frame in 3: await process_frame
+	if show_statistics: return
+	root.get_node("LaunchContext").stage_package(built.package, "first_adventure", false, 2, "", "", "en", scope)
+	change_scene_to_file("res://main.tscn")
+	await process_frame
+	await process_frame
+	player = current_scene
+	deadline = Time.get_ticks_msec() + 10000
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		if player._dialogue_visible():
+			player._advance_dialogue()
+		elif player.campaign_complete: break
+	_check(player.campaign_complete and player.final_outcome == "second_side_won",
+		"reopening the saved authored ending preserves defeat without statistics")
+	_check(not player.campaign_statistics_panel.visible and player.session_menu_title.text == "COMPANY DEFEATED",
+		"the reopened ending presents defeat in the player menu")
 	player.session.stop()
 	player.queue_free()
 	for frame in 3: await process_frame

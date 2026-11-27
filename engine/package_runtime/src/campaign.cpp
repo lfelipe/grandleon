@@ -834,8 +834,18 @@ namespace {
 
 bool holds(
     const CampaignPredicate& predicate,
-    const std::vector<simulation::ObjectiveResult>& objectives
+    const std::vector<simulation::ObjectiveResult>& objectives,
+    const std::vector<simulation::BattleRouteFlag>& flags
 ) noexcept {
+    if (predicate.kind == CampaignPredicateKind::world_flag_equals) {
+        const auto flag = std::find_if(flags.begin(), flags.end(),
+            [&predicate](const auto& value) { return value.id == predicate.subject; });
+        const auto kind = static_cast<simulation::BattleRouteFlagKind>(predicate.value_type);
+        if (flag == flags.end()) {
+            return kind == simulation::BattleRouteFlagKind::boolean && predicate.value == 0;
+        }
+        return flag->kind == kind && flag->value == predicate.value;
+    }
     if (predicate.kind != CampaignPredicateKind::objective_result) {
         return false;
     }
@@ -851,22 +861,23 @@ bool holds(
 
 bool matches(
     const CampaignBranch& branch,
-    const std::vector<simulation::ObjectiveResult>& objectives
+    const std::vector<simulation::ObjectiveResult>& objectives,
+    const std::vector<simulation::BattleRouteFlag>& flags
 ) noexcept {
     if (branch.predicates.empty()) return false;
     switch (branch.combinator) {
         case ConditionCombinator::all:
             for (const CampaignPredicate& predicate : branch.predicates) {
-                if (!holds(predicate, objectives)) return false;
+                if (!holds(predicate, objectives, flags)) return false;
             }
             return true;
         case ConditionCombinator::any:
             for (const CampaignPredicate& predicate : branch.predicates) {
-                if (holds(predicate, objectives)) return true;
+                if (holds(predicate, objectives, flags)) return true;
             }
             return false;
         case ConditionCombinator::none:
-            return !holds(branch.predicates.front(), objectives);
+            return !holds(branch.predicates.front(), objectives, flags);
     }
     return false;
 }
@@ -892,6 +903,24 @@ CampaignError CampaignCursor::advance_after(
 
 CampaignError CampaignCursor::advance_after(
     simulation::Outcome outcome,
+    const std::vector<simulation::ObjectiveResult>& objectives,
+    const std::vector<simulation::Event>& events
+) {
+    if (complete()) return CampaignError::already_complete;
+    if (outcome == simulation::Outcome::ongoing) return CampaignError::outcome_incomplete;
+    for (const auto& event : events) {
+        simulation::visit_battle_route_flags(event, [&](const auto& flag) {
+            const auto previous = std::find_if(route_flags_.begin(), route_flags_.end(),
+                [&flag](const auto& value) { return value.id == flag.id; });
+            if (previous == route_flags_.end()) route_flags_.push_back(flag);
+            else *previous = flag;
+        });
+    }
+    return advance_after(outcome, objectives);
+}
+
+CampaignError CampaignCursor::advance_after(
+    simulation::Outcome outcome,
     const std::vector<simulation::ObjectiveResult>& objectives
 ) noexcept {
     if (complete()) return CampaignError::already_complete;
@@ -903,7 +932,7 @@ CampaignError CampaignCursor::advance_after(
     bool decided = false;
     // Branches are already ordered by ascending priority value.
     for (const CampaignBranch& branch : node.branches) {
-        if (matches(branch, objectives)) {
+        if (matches(branch, objectives, route_flags_)) {
             target = branch.target_id;
             decided = true;
             break;

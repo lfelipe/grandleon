@@ -51,12 +51,31 @@ inline campaign::DefinitionRef statistic_key(
     return totals;
 }
 
-[[nodiscard]] inline bool defeated_without_route(const campaign::CampaignState& state) noexcept {
+[[nodiscard]] inline std::size_t last_defeat_visit(const campaign::CampaignState& state) noexcept {
     const auto* lost = campaign::find_world_value(
         state, detail::statistic_key(state, detail::campaign_statistics_fields.back())
     );
-    return lost != nullptr && lost->type == campaign::WorldValueType::integer &&
-        lost->value > 0 && static_cast<std::uint64_t>(lost->value) == state.progress.history.size();
+    if (lost == nullptr || lost->type != campaign::WorldValueType::integer ||
+        lost->value <= 0 || static_cast<std::uint64_t>(lost->value) > state.progress.history.size()) return 0;
+    return static_cast<std::size_t>(lost->value);
+}
+
+[[nodiscard]] inline bool defeated_without_route(const campaign::CampaignState& state) noexcept {
+    const auto visit = last_defeat_visit(state);
+    return visit != 0U && visit == state.progress.history.size();
+}
+
+template <typename IsBattle>
+[[nodiscard]] bool last_battle_was_lost(const campaign::CampaignState& state, IsBattle is_battle) noexcept {
+    const auto visit = last_defeat_visit(state);
+    if (visit == 0U) return false;
+    // Older saves without statistics only wrote losses. A later completed
+    // battle with no newer loss marker was a win. The current node is still open.
+    const auto& history = state.progress.history;
+    for (std::size_t index = visit; index + 1 < history.size(); ++index) {
+        if (is_battle(history[index].node.stable_id)) return false;
+    }
+    return true;
 }
 
 inline void append_defeat_marker(
@@ -64,11 +83,13 @@ inline void append_defeat_marker(
     const campaign::CampaignState& state,
     simulation::Outcome outcome
 ) {
-    if (outcome == simulation::Outcome::second_side_won) {
+    if (outcome == simulation::Outcome::second_side_won ||
+        (outcome == simulation::Outcome::first_side_won && last_defeat_visit(state) != 0U)) {
+        const auto visit = outcome == simulation::Outcome::second_side_won
+            ? static_cast<std::int64_t>(state.progress.history.size()) : 0;
         operations.push_back(campaign::set_world_flag(
             detail::statistic_key(state, detail::campaign_statistics_fields.back()),
-            {campaign::WorldValueType::integer,
-                static_cast<std::int64_t>(state.progress.history.size())}
+            {campaign::WorldValueType::integer, visit}
         ));
     }
 }

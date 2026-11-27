@@ -7142,7 +7142,7 @@ void draw_shell() {
                 ui_button_hint(43, 190, "A", ui(console::Message::return_to_title));
                 break;
             }
-            display_printf(91, 112, "%s", ui(board.campaign->defeated()
+            display_printf(91, 112, "%s", ui(board.campaign->finished_in_defeat()
                 ? console::Message::defeat : console::Message::campaign_ended));
             display_printf(
                 72, 142, "%lu %s",

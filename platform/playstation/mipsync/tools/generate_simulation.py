@@ -773,9 +773,12 @@ def main() -> int:
                     quantity = int(predicate.get("value", 0))
                     if quantity < 1 or quantity > 0xFFFFFFFF:
                         quantity = 0
+                    carried = bool(campaign.get("inventory_mode", 0))
+                    check = "company_inventory_at_least" if carried else "inventory_at_least"
+                    owner = "" if carried else "camp::PersistentEntityId{}, "
                     lines.append(
-                        "        transition.predicates.push_back(camp::inventory_at_least("
-                        "camp::PersistentEntityId{}, generated_ref("
+                        f"        transition.predicates.push_back(camp::{check}("
+                        f"{owner}generated_ref("
                         "grandleon::core::ContentCategory::item, "
                         f"{int(predicate['subject'])}ULL), {quantity}U));"
                     )

@@ -6,7 +6,7 @@
 #include <grandleon/package_runtime/specificity.hpp>
 #include <grandleon/package_runtime/member_rules.hpp>
 #include <grandleon/package_runtime/shop.hpp>
-#include <grandleon/simulation/encounter.hpp>
+#include <grandleon/simulation/battle_route_flags.hpp>
 
 #include <cstdint>
 #include <string_view>
@@ -284,12 +284,19 @@ public:
         const std::vector<simulation::ObjectiveResult>& objectives
     ) noexcept;
 
+    [[nodiscard]] CampaignError advance_after(
+        simulation::Outcome outcome,
+        const std::vector<simulation::ObjectiveResult>& objectives,
+        const std::vector<simulation::Event>& events
+    );
+
     // Advances past a story node, which has no outcome to evaluate.
     [[nodiscard]] CampaignError advance_story() noexcept;
 
 private:
     CampaignDefinition definition_;
     std::size_t current_index_{};
+    std::vector<simulation::BattleRouteFlag> route_flags_;
 };
 
 }  // namespace grandleon::package_runtime

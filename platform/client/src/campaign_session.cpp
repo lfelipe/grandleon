@@ -390,6 +390,13 @@ bool CampaignSession::defeated() const noexcept {
     return cr::defeated_without_route(live_.state);
 }
 
+bool CampaignSession::finished_in_defeat() const noexcept {
+    return cr::last_battle_was_lost(live_.state, [this](std::uint64_t id) {
+        const auto* node = node_by_id(id);
+        return node != nullptr && node->kind == pr::CampaignNodeKind::encounter;
+    });
+}
+
 std::vector<RosterEntry> CampaignSession::roster_now() const {
     std::vector<RosterEntry> entries;
     for (const AuthoredMember& member : members_) {
@@ -1337,7 +1344,7 @@ CampaignSessionError run_persistent_campaign(
 
         if (where.kind == pr::CampaignNodeKind::terminal) {
             if (pr::show_end_statistics(package)) presenter.campaign_ended(session.statistics());
-            else if (session.defeated()) presenter.campaign_defeated();
+            else if (session.finished_in_defeat()) presenter.campaign_defeated();
             else presenter.campaign_ended();
             return CampaignSessionError::none;
         }

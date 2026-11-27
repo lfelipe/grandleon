@@ -2581,6 +2581,25 @@ void an_inventory_grant_opens_a_graph_edge_that_reads_the_store() {
         "an inventory_at_least predicate compiled into the package opens the "
         "branch when the shared store holds enough"
     );
+
+    authored.campaigns.front().inventory_mode = gc::InventoryMode::carried;
+    for (auto& encounter : authored.encounters) encounter.inventory_mode = gc::InventoryMode::carried;
+    const auto carried = compile_and_load(authored);
+    const auto carried_graph = cr::load_campaign_graph(carried, tarnholt_campaign);
+    expect(static_cast<bool>(carried_graph), "the same item condition compiles for personal packs");
+    if (!carried_graph) return;
+    auto company = full_roster(carried);
+    expect(campaign::begin_campaign(company, carried_graph.source.graph) == campaign::ProgressionError::none,
+           "carried company begins at the ford");
+    const auto tonic = ref(carried, core::ContentCategory::item, 50U);
+    const auto carried_branch = campaign::complete_node(company, carried_graph.source.graph,
+        campaign::make_outcome_batch(
+            {ref(carried, core::ContentCategory::encounter, ford_encounter), 0xc3ULL, 0U},
+            {campaign::add_item(kestrel, tonic, 1), campaign::add_item(brand, tonic, 1)}));
+    expect(carried_branch.advanced && !carried_branch.used_fallback &&
+        carried_branch.target == cr::campaign_node_ref(carried.game_id, watch_node) &&
+        campaign::item_quantity(company, {}, tonic) == 0U,
+        "two items split across packs satisfy the route while ownership remains personal");
 }
 
 

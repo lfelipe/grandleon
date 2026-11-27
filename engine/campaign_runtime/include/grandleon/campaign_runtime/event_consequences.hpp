@@ -2,7 +2,7 @@
 #pragma once
 
 #include <grandleon/campaign/outcome.hpp>
-#include <grandleon/simulation/encounter.hpp>
+#include <grandleon/simulation/battle_route_flags.hpp>
 
 namespace grandleon::campaign_runtime {
 
@@ -19,29 +19,14 @@ inline void append_event_consequences(
     // Routes read the authored identities of battlefield events. Those flags
     // belong to the campaign even when the actor is a temporary ally.
     for (const simulation::Event& event : events) {
-        if (event.type == simulation::EventType::hidden_item_found && event.world_flag != 0) {
+        simulation::visit_battle_route_flags(event, [&](const auto& flag) {
             operations.push_back(campaign::set_world_flag(
-                {package, core::ContentCategory::world_flag, event.world_flag},
-                {campaign::WorldValueType::boolean, 1}
+                {package, core::ContentCategory::world_flag, flag.id},
+                {flag.kind == simulation::BattleRouteFlagKind::boolean
+                     ? campaign::WorldValueType::boolean : campaign::WorldValueType::integer,
+                 flag.value}
             ));
-            continue;
-        }
-        if (event.type != simulation::EventType::unit_talked) continue;
-        if (event.content_id == 0U) continue;
-        operations.push_back(
-            campaign::set_world_flag(
-                {package,
-                 core::ContentCategory::world_flag,
-                 event.content_id},
-                {campaign::WorldValueType::boolean, 1}
-            )
-        );
-        if (event.world_flag != 0) {
-            operations.push_back(campaign::set_world_flag(
-                {package, core::ContentCategory::world_flag, event.world_flag},
-                {campaign::WorldValueType::integer, event.reply}
-            ));
-        }
+        });
     }
 }
 

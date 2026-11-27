@@ -670,7 +670,7 @@ SessionError run_campaign(
             sim::tally_battle(statistics, battle.final_snapshot, battle.events,
                 statistics.battles + 1U);
         }
-        const auto advanced = cursor.advance_after(battle.outcome, battle.objectives);
+        const auto advanced = cursor.advance_after(battle.outcome, battle.objectives, battle.events);
         if (advanced != pr::CampaignError::none) {
             if (advanced == pr::CampaignError::unsupported_flow &&
                 battle.outcome == sim::Outcome::second_side_won) {

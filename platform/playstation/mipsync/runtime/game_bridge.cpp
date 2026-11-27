@@ -3012,16 +3012,21 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
                     grandleon_generated_objective_for(s_language_index)
                 ));
                 break;
-            case CampaignMode::aftermath:
+            case CampaignMode::aftermath: {
                 output->mode = GRANDLEON_UI_AFTERMATH;
                 if (character::defeated_without_route(s_campaign_save.state)) {
                     output->headline = ui(console::Message::defeat);
                     output->body = ui(console::Message::return_to_title);
                     break;
                 }
+                const bool terminal_loss = node && node->kind == 2U &&
+                    character::last_battle_was_lost(s_campaign_save.state, [](std::uint64_t id) {
+                        const auto* visit = grandleon_generated_campaign_node_for(id);
+                        return visit != nullptr && visit->kind == 1U;
+                    });
                 keep_ui_text(s_ui_headline, substitute_player_names(
                     node && node->kind == 2U
-                    ? ui(console::Message::campaign_ended)
+                    ? ui(terminal_loss ? console::Message::defeat : console::Message::campaign_ended)
                     : node_name[0] ? node_name
                     : s_campaign_victory ? ui(console::Message::story)
                     : ui(console::Message::defeat)
@@ -3036,6 +3041,7 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
                 ));
                 output->headline = s_ui_headline.data();
                 break;
+            }
             case CampaignMode::statistics: {
                 output->mode = GRANDLEON_UI_STATISTICS;
                 const auto totals = character::campaign_statistics(s_campaign_save.state);

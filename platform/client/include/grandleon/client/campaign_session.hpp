@@ -917,6 +917,7 @@ public:
     [[nodiscard]] std::size_t completed_encounters() const;
     [[nodiscard]] simulation::CampaignStatistics statistics() const;
     [[nodiscard]] bool defeated() const noexcept;
+    [[nodiscard]] bool finished_in_defeat() const noexcept;
 
     // Where the campaign stands. `kind` says what to do next, and
     // `encounter_id` is meaningful only for an encounter node.

@@ -51,3 +51,21 @@ endif()
 if(NOT output MATCHES "canonical hash: [0-9a-f]+")
     message(FATAL_ERROR "Canonical hash was not reported:\n${output}")
 endif()
+
+execute_process(
+    COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_content_compile${test_exe_suffix}"
+        "@CMAKE_SOURCE_DIR@/games/demo/source/project.json" "${package}"
+    RESULT_VARIABLE compile_result OUTPUT_QUIET
+)
+if(NOT compile_result EQUAL 0)
+    message(FATAL_ERROR "The Last Signal failed to compile")
+endif()
+file(WRITE "${script}" "move 3 4 2\nwait 3\nmove 4 4 4\nwait 4\nmove 3 6 2\ntalk 3 2\nattack 4 1\n")
+execute_process(
+    COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_play${test_exe_suffix}" "${package}"
+        --campaign=last_signal --no-colour
+    INPUT_FILE "${script}" OUTPUT_VARIABLE output RESULT_VARIABLE play_result
+)
+if(NOT play_result EQUAL 0 OR NOT output MATCHES "Weather front detected" OR output MATCHES "The warning array still works")
+    message(FATAL_ERROR "Negotiating with Morrow without a save must select the negotiated ending:\n${output}")
+endif()

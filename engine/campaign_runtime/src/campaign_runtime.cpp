@@ -126,17 +126,12 @@ CampaignGraphSource build_campaign_graph(
                 if (predicate.kind ==
                     package_runtime::CampaignPredicateKind::
                         inventory_at_least) {
-                    transition.predicates.push_back(
-                        campaign::inventory_at_least(
-                            campaign::PersistentEntityId{},
-                            {package, core::ContentCategory::item,
-                             predicate.subject},
-                            predicate.value >= 1 &&
-                                    predicate.value <= 0xffffffffLL
-                                ? static_cast<std::uint32_t>(predicate.value)
-                                : 0U
-                        )
-                    );
+                    const campaign::DefinitionRef item{package, core::ContentCategory::item, predicate.subject};
+                    const auto quantity = predicate.value >= 1 && predicate.value <= 0xffffffffLL
+                        ? static_cast<std::uint32_t>(predicate.value) : 0U;
+                    transition.predicates.push_back(definition.inventory_mode == simulation::InventoryMode::carried
+                        ? campaign::company_inventory_at_least(item, quantity)
+                        : campaign::inventory_at_least({}, item, quantity));
                     continue;
                 }
                 transition.predicates.push_back(campaign::objective_result_is(
