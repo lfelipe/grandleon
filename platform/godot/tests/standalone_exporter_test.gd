@@ -39,6 +39,21 @@ func _run() -> void:
 	if OS.has_feature("windows"):
 		var mixed_case = StandaloneExporter.new(library, shell, shell.to_upper().path_join("exports"))
 		_expect("Windows case differences cannot bypass shell containment", str(mixed_case.availability().code), "export_directory_unsafe")
+	var runtime_sibling = StandaloneExporter.new(library, shell, shell.path_join("runtime-backup/exports"))
+	_expect("only the excluded runtime directory may hold exports", str(runtime_sibling.availability().get("code", "")), "export_directory_unsafe")
+
+	# Match the Linux launcher's user:// hierarchy under its bundle.
+	var installed_library = ProjectLibrary.new(shell.path_join("runtime/data/godot/app_userdata/Grandleon/projects"))
+	var installed_project: Dictionary = installed_library.create_project("Installed Adventure", template)
+	_expect("installed project is created under runtime", installed_project.ok, true)
+	if installed_project.ok:
+		var installed_exporter = StandaloneExporter.new(installed_library, shell)
+		var installed_build: Dictionary = installed_exporter.export_player(str(installed_project.id))
+		_expect("an installed author can build to the default export directory", installed_build.ok, true)
+		if installed_build.ok:
+			var output := str(installed_build.path)
+			_expect("installed export stays in user data", output.begins_with(installed_library.root_path.get_base_dir().path_join("exports/games/")), true)
+			_expect("installed export omits the runtime tree that contains itself", DirAccess.dir_exists_absolute(output.path_join("runtime")), false)
 
 	var policy_project: Dictionary = JSON.parse_string(str(created.source))
 	var policy_campaign: Dictionary = policy_project.campaigns[0]
@@ -91,6 +106,7 @@ func _run() -> void:
 		_expect("export preserves the tested launcher", FileAccess.file_exists(output.path_join(_launcher_name())), true)
 		_expect("export preserves runtime licenses", FileAccess.file_exists(output.path_join("licenses/NOTICE.txt")), true)
 		_expect("export removes runtime saves", DirAccess.dir_exists_absolute(output.path_join("runtime")), false)
+		_expect("export omits optional console builder toolchains", DirAccess.dir_exists_absolute(output.path_join("builders")), false)
 		_expect("export removes local controls", FileAccess.file_exists(output.path_join("controls.local.json")), false)
 		_expect("export removes creator scenes", FileAccess.file_exists(output.path_join("project/creator.tscn")), false)
 		for creator_file: String in ["first_battle.tscn", "campaign_editor.tscn", "scripts/creator/first_battle.gd", "scripts/creator/campaign_editor.gd"]:
@@ -235,6 +251,8 @@ func _make_fake_shell(root_path: String) -> void:
 	_write(root_path.path_join("project/scripts/creator/standalone_exporter.gd"), "exporter\n")
 	_write(root_path.path_join("project/content/templates/starter_campaign.json"), "{}\n")
 	_write(root_path.path_join("runtime/data/private.save"), "private\n")
+	_write(root_path.path_join("builders/nintendo64/builder.json"), "{}\n")
+	_write(root_path.path_join("builders/playstation/builder.json"), "{}\n")
 	_write(root_path.path_join("controls.local.json"), "{\"private\":true}\n")
 
 

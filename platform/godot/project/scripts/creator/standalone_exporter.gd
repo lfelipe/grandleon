@@ -20,8 +20,10 @@ const WINDOWS_SHELL_FILES := [
 	"project/project.godot",
 	"project/bin/grandleon_godot.dll",
 ]
+const RUNTIME_DIRECTORY := "runtime"
 const EXCLUDED_DIRECTORIES := [
-	"runtime",
+	RUNTIME_DIRECTORY,
+	"builders",
 	"project/content/templates",
 	"project/content/included",
 ]
@@ -95,10 +97,13 @@ func availability() -> Dictionary:
 		return _failure("host_not_supported", "PC export requires the Linux or Windows edition.")
 	var compared_export := export_root.to_lower() if OS.has_feature("windows") else export_root
 	var compared_shell := shell_root.to_lower() if OS.has_feature("windows") else shell_root
-	if compared_export == compared_shell or compared_export.begins_with(compared_shell + "/"):
+	var inside_shell := compared_export == compared_shell or compared_export.begins_with(compared_shell + "/")
+	# The Linux launcher keeps user:// in runtime, which is skipped during copying.
+	var inside_runtime := compared_export.begins_with(compared_shell.path_join(RUNTIME_DIRECTORY) + "/")
+	if inside_shell and not inside_runtime:
 		return _failure(
 			"export_directory_unsafe",
-			"The game export directory must be outside the installed player shell."
+			"The game export directory cannot be inside the installed program files."
 		)
 	var required := WINDOWS_SHELL_FILES if OS.has_feature("windows") else REQUIRED_SHELL_FILES
 	for relative: String in required:
