@@ -108,10 +108,15 @@ func run() -> void:
 	game = null
 	await process_frame
 	snapshot = {}
+	events_seen.clear()
 	game = Session.new()
 	check(game.start_package(bytes, "steel_and_cedar", 2, root_path, "en"), "start actual local co-op variant")
 	check(not game.is_restoring(), "solo recovery is isolated from local co-op")
+	check(not game.has_progress(), "new co-op does not open the solo campaign boundary")
+	check(not game.checkpoint_slots()[0].exists, "new co-op does not see numbered solo checkpoints")
 	check(await until(func(): return not snapshot.is_empty()), "co-op battle reached")
+	var coop_start := events_seen.filter(func(event): return event.get("type") == "campaign_begun")
+	check(coop_start.size() == 1 and not coop_start[0].get("resumed", true), "first co-op starts a new campaign at the normal entry")
 	check(snapshot.units.size() == 8, "co-op has its distinct authored roster")
 	check(game.checkpoints.root.contains("local-2"), "co-op recovery has a separate namespace")
 	var ally: Dictionary = snapshot.units.filter(func(u): return u.get("player") == 2 and u.side == "first")[0]

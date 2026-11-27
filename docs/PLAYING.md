@@ -72,8 +72,10 @@ progress in the current battle.
 ## Keep playing
 
 The 0.6 PC and Android player can resume a local battle when you reopen the
-campaign. Manual save slots hold between-battle checkpoints. Nintendo 64 saves
-to SRAM, and PlayStation uses a memory card.
+campaign. Games that offer both 1p and 2p keep separate saves for each mode.
+Manual save slots hold between-battle checkpoints. In games played with an
+earlier build that shared those slots, choose 1p to find the old checkpoints.
+Nintendo 64 saves to SRAM, and PlayStation uses a memory card.
 
 Choose **Browse Campaigns** in the 0.6 player to install another game. Installed
 campaigns work offline. For an update that needs a fresh save, you can keep

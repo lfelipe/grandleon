@@ -1396,6 +1396,15 @@ bool GrandleonSession::start_bytes(
     if (!root.empty()) {
         std::filesystem::path scoped = std::filesystem::u8path(root);
         scoped /= hexadecimal(package_.game_id.data(), package_.game_id.size());
+        // Choice campaigns can have different rosters, encounters and routes
+        // in co-op. Keep their native auto and numbered saves apart, as with
+        // their battle journals. Fixed modes keep their original save paths.
+        if (local_players_ == 2) {
+            const auto authored = pr::load_campaign(package_, campaign_id_);
+            if (authored && authored.definition.player_mode == pr::LocalPlayerMode::choice) {
+                scoped /= "local-2";
+            }
+        }
         storage_ = std::make_unique<storage::FilesystemSlotStorage>(
             scoped.u8string()
         );
