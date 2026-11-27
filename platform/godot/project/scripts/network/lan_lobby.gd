@@ -116,5 +116,6 @@ func _rooms() -> void:
 		var unavailable := bool(room.occupied) and not bool(room.get("rejoin", false))
 		button.set_meta("occupied", unavailable)
 		button.disabled = unavailable or _joining()
+		if unavailable: button.tooltip_text = Localization.text("lan.seat_reserved")
 		button.pressed.connect(transport.join.bind(str(room.address), int(room.port)))
 		room_list.add_child(button)

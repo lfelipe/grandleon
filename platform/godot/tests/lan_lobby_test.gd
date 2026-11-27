@@ -9,6 +9,13 @@ func check(value: bool, message: String) -> void:
 	if not value:
 		failed = true
 		push_error("LAN lobby: " + message)
+
+func wait_for(predicate: Callable) -> bool:
+	var deadline := Time.get_ticks_msec() + 10000
+	while not predicate.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	return predicate.call()
+
 func run() -> void:
 	var transport = load("res://scripts/network/lan_session.gd")
 	var host: Node = transport.new()
@@ -54,6 +61,30 @@ func run() -> void:
 			button.pressed.emit()
 			break
 	check(closed and not guest.active() and guest.peer == null, "Back leaves and closes the connection")
+	check(await wait_for(func(): return not host.connected and host.has_reserved_seat()), "departed guest keeps the reserved army")
+	var newcomer: Node = transport.new()
+	newcomer.storage_root = base + "/newcomer"
+	root.add_child(newcomer)
+	var newcomer_lobby: Control = load("res://scripts/network/lan_lobby.gd").new()
+	root.add_child(newcomer_lobby)
+	newcomer_lobby.configure(newcomer, newcomer.leave)
+	newcomer.browse(port + 1)
+	guest.browse(port + 1)
+	check(await wait_for(func(): return newcomer_lobby.room_list.get_child_count() == 1 and lobby.room_list.get_child_count() == 1), "both guests discover the disconnected host")
+	if newcomer_lobby.room_list.get_child_count() == 1 and lobby.room_list.get_child_count() == 1:
+		check(newcomer_lobby.room_list.get_child(0).disabled, "a new guest sees the reserved army as unavailable")
+		check(not lobby.room_list.get_child(0).disabled, "returning guest can still choose the reserved room")
+		lobby.room_list.get_child(0).pressed.emit()
+		check(await wait_for(func(): return host.connected and guest.connected), "returning guest reconnects through discovery")
+		guest.leave()
+		check(await wait_for(func(): return not host.connected), "host sees the returning guest leave again")
+		host.release_seat()
+		check(await wait_for(func(): return not newcomer_lobby.room_list.get_child(0).disabled), "releasing the army makes the room available to newcomers")
+		newcomer_lobby.room_list.get_child(0).pressed.emit()
+		check(await wait_for(func(): return host.connected and newcomer.connected), "another player can then join the released army")
+	newcomer.leave()
+	newcomer_lobby.queue_free()
+	newcomer.queue_free()
 	host.leave()
 	lobby.queue_free()
 	host.queue_free()

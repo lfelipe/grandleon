@@ -207,7 +207,7 @@ func _process(_delta: float) -> void:
 			if not value is Dictionary or value.get("magic") != MAGIC or value.get("version") != PROTOCOL: continue
 			if role == "host" and value.get("type") == "discover":
 				discovery.set_dest_address(ip, source_port)
-				discovery.put_packet(JSON.stringify({"magic": MAGIC, "version": PROTOCOL, "type": "room", "room": metadata.room, "title": metadata.title, "port": port, "occupied": connected}).to_utf8_buffer())
+				discovery.put_packet(JSON.stringify({"magic": MAGIC, "version": PROTOCOL, "type": "room", "room": metadata.room, "title": metadata.title, "port": port, "occupied": connected or has_reserved_seat()}).to_utf8_buffer())
 			elif discovering and value.get("type") == "room" and typeof(value.get("port")) in [TYPE_INT, TYPE_FLOAT]:
 				var room_id := str(value.get("room", ""))
 				if room_id.length() != 48 or rooms.size() > 64: continue
