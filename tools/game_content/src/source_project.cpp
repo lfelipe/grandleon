@@ -3931,7 +3931,7 @@ bool placement_destination_is_valid(
     const EditableEncounterDocument& editable,
     std::int64_t x,
     std::int64_t y,
-    const Object* ignored,
+    const Object* moving,
     const std::string& path,
     SourceTextResult& result
 ) {
@@ -3962,17 +3962,40 @@ bool placement_destination_is_valid(
         return placement.find("arrival") != placement.end() ||
             (id != nullptr && entry_waves.count(*id) != 0U);
     };
-    if (ignored != nullptr && is_later_arrival(*ignored)) return true;
+    if (moving != nullptr && is_later_arrival(*moving)) return true;
+
+    using Position = std::pair<std::int64_t, std::int64_t>;
+    const auto coop_position = [](const Object* placement, Position base) -> Position {
+        const auto* position = placement == nullptr
+            ? nullptr : object_member(*placement, "twoPlayerPosition");
+        if (position != nullptr) {
+            const auto* coop_x = integer_member(*position, "x");
+            const auto* coop_y = integer_member(*position, "y");
+            if (coop_x != nullptr && coop_y != nullptr) return {*coop_x, *coop_y};
+        }
+        return base;
+    };
+    const auto appears_in_solo = [](const Object* placement) {
+        const auto* minimum = placement == nullptr
+            ? nullptr : integer_member(*placement, "minimumPlayers");
+        return minimum == nullptr || *minimum == 1;
+    };
+    const Position solo_destination{x, y};
+    const Position coop_destination = coop_position(moving, solo_destination);
+    const bool check_solo = appears_in_solo(moving);
     for (const Json& value : *editable.placements) {
         const auto* other = std::get_if<Object>(&value.value);
-        if (other == nullptr || other == ignored ||
+        if (other == nullptr || other == moving ||
             is_later_arrival(*other)) {
             continue;
         }
         const std::int64_t* other_x = integer_member(*other, "x");
         const std::int64_t* other_y = integer_member(*other, "y");
-        if (other_x != nullptr && other_y != nullptr && *other_x == x &&
-            *other_y == y) {
+        if (other_x == nullptr || other_y == nullptr) continue;
+        const Position other_base{*other_x, *other_y};
+        const bool solo_taken = check_solo && appears_in_solo(other) &&
+                                other_base == solo_destination;
+        if (solo_taken || coop_position(other, other_base) == coop_destination) {
             refuse_edit(
                 result,
                 SourceDiagnosticCode::invalid_value,

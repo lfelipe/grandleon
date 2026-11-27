@@ -3734,6 +3734,7 @@ func _update_objective_view() -> void:
 
 
 func _begin_objective_area(entry := false) -> void:
+	if touch_brush_pointer >= 0: _cancel_touch_brush()
 	painting_entry_area = entry
 	objective_area_previous.assign(objective_area_cells)
 	objective_area_painting = true
@@ -7990,6 +7991,7 @@ func _fit_mobile_canvas() -> void:
 
 func _input(event: InputEvent) -> void:
 	if _mobile_pan_input(event): return
+	if objective_area_painting: return
 	# The brush consumes real touch events itself. Ignore their synthesized
 	# mouse events on the board so a stroke cannot also trigger a button click.
 	if not mobile_pan_mode and active_tool == "brush" and event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and grid != null and _touch_cell_at(event.position) >= 0:

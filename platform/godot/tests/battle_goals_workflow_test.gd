@@ -160,9 +160,14 @@ func check_escort_authoring() -> void:
 	check(editor.objective_exits_button.is_visible_in_tree(), "Escort exposes its exit-area paint tool")
 	check(editor.objective_primary_button.disabled, "Escort requires at least one safe tile")
 	editor.objective_name_input.text = "Escape through the north gate"
+	editor._select_tool("brush")
+	editor._select_terrain("forest")
 	editor.objective_exits_button.pressed.emit()
 	var width: int = editor._current_map().width
-	editor._paint_cell(width + 3)
+	var before_exit: String = editor.source
+	await tap_board_cell(editor, width + 3)
+	check(width + 3 in editor.objective_area_cells, "a touch can mark an exit tile while the terrain brush is selected")
+	check(editor.source == before_exit, "marking an exit by touch never paints terrain")
 	editor._finish_objective_area(false)
 	check(editor.objective_primary_button.disabled, "Cancel discards painted exit tiles")
 	editor.objective_exits_button.pressed.emit()
@@ -187,13 +192,33 @@ func check_escort_authoring() -> void:
 	check(editor.entry_areas_layer.visible, "battle setup opens the entry area form")
 	editor.entry_area_name.text = "North Gate"
 	editor.entry_area_paint.pressed.emit()
-	editor._paint_cell(width + 2)
+	var before_entry: String = editor.source
+	await tap_board_cell(editor, width + 2)
+	check(width + 2 in editor.objective_area_cells, "a touch can mark an entry tile while the terrain brush is selected")
+	check(editor.source == before_entry, "marking an entry by touch never paints terrain")
 	editor._finish_objective_area(true)
 	editor.entry_area_dialogue.select(1)
 	editor._apply_entry_area(false)
 	var areas: Array = editor._current_encounter().node.get("entryAreas", [])
 	check(areas.size() == 1 and areas[0].name == "North Gate" and areas[0].tiles.size() == 1, "named area and conversation are compiled by the editor")
 	check(editor._save(), "the entry area saves through the map editor")
+
+
+func tap_board_cell(editor, index: int) -> void:
+	await settle()
+	var cell: Control = editor.grid.get_child(editor._map_grid_child(index))
+	var touch := InputEventScreenTouch.new()
+	touch.position = cell.get_global_rect().get_center()
+	var mouse := InputEventMouseButton.new()
+	mouse.device = InputEvent.DEVICE_ID_EMULATION
+	mouse.button_index = MOUSE_BUTTON_LEFT
+	mouse.position = touch.position
+	for down: bool in [true, false]:
+		touch.pressed = down
+		mouse.pressed = down
+		root.push_input(touch, true)
+		root.push_input(mouse, true)
+		await process_frame
 
 
 func route(id: String, destination: String, condition: Dictionary = {}, priority := 0) -> Dictionary:

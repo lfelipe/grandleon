@@ -2935,6 +2935,28 @@ void updates_one_dialogue_line_without_retyping_the_project() {
     );
 }
 
+void placement_edits_use_each_opening_formation() {
+    const auto with_guard = source_with(
+        R"json("placements":[)json",
+        R"json("placements":[
+           {"id":"coop_guard","unitTypeId":"red_unit","side":"second","x":1,"y":1,
+            "minimumPlayers":2,"twoPlayerPosition":{"x":0,"y":1}},)json"
+    );
+    const auto fixture = gc::resize_source_map_json(with_guard, "field", 2, 2, "plain");
+    const auto initial = gc::parse_source_project_json(fixture.json);
+    expect(initial && gc::compile(initial.source), "both opening formations compile with the guard's override");
+    const auto moved = gc::move_source_placement_json(fixture.json, "demo", "battle", "blue_1", 1, 1);
+    expect(static_cast<bool>(moved), "move accepts a tile unused in both formations");
+    const auto added = gc::add_source_placement_json(
+        fixture.json, "demo", "battle", "red_2", "red_unit", "second", "", 1, 1
+    );
+    expect(static_cast<bool>(added), "add accepts a tile unused in both formations");
+    expect(!gc::move_source_placement_json(fixture.json, "demo", "battle", "blue_1", 0, 1),
+        "moving onto a co-op opening tile is refused");
+    expect(!gc::move_source_placement_json(fixture.json, "demo", "battle", "blue_1", 1, 0),
+        "moving onto a shared opening tile is refused");
+}
+
 void chapter_reuse_preserves_reinforcement_triggers() {
     auto fixture = source_with(
         R"json("placements":[)json",
@@ -3977,6 +3999,7 @@ int main() {
     instantiates_a_template_without_float_round_tripping();
     updates_one_map_cell_without_retyping_the_project();
     updates_one_dialogue_line_without_retyping_the_project();
+    placement_edits_use_each_opening_formation();
     chapter_reuse_preserves_reinforcement_triggers();
     adds_and_renames_campaign_members_without_retyping_the_project();
     creates_a_role_from_a_known_good_template();
