@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -187,6 +188,9 @@ struct BoardResources final {
     std::size_t unit_count{};
     std::size_t cursor_vertex_count{kCursorVerticesPerPlayer};
     std::size_t cursor_vertex_capacity{};
+    std::vector<sim::Position> movement_tiles;
+    sim::UnitId movement_actor{};
+    std::size_t movement_commands{};
     client::EnemyThreatPreview threat;
     client::ConsoleInitiativeLine initiative{};
     std::size_t initiative_commands{};
@@ -2314,6 +2318,10 @@ void build_unit_vertices() {
     board.rowan_x = -1;
     board.rowan_y = -1;
     board.rowan_health = 0;
+    const float camera_x = current_camera.target_x * P64::Renderer::getRenderScale();
+    const float camera_z = current_camera.target_z * P64::Renderer::getRenderScale();
+    const auto selected_one = board.game.selected(0);
+    const auto selected_two = board.game.local_players() > 1 ? board.game.selected(1) : 0;
     for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
         if (board.unit_count >= kMaxUnits || !board_figure_visible(unit)) continue;
@@ -2416,7 +2424,12 @@ void build_unit_vertices() {
         set_vertex(board.units, first + 1U, cx + right_x, bottom, cz + right_z, white, right_u, uv_end, normal);
         set_vertex(board.units, first + 2U, cx + right_x + top_sway, bottom + sprite_height, cz + right_z + top_sway, white, right_u, 0, normal);
         set_vertex(board.units, first + 3U, cx - right_x + top_sway, bottom + sprite_height, cz - right_z + top_sway, white, left_u, 0, normal);
-        board.shadows.add(cx, static_cast<std::int16_t>(lift + 2), cz, 12);
+        const float dx = cx - camera_x;
+        const float dz = cz - camera_z;
+        const float score = motion.active && motion.unit == unit.id ? -2.0F
+            : unit.id == selected_one || unit.id == selected_two || unit.id == battle_ui.actor
+                ? -1.0F : dx * dx + dz * dz;
+        board.shadows.add(cx, static_cast<std::int16_t>(lift + 2), cz, 12, score);
         if (unit.id == board.rowan_id) {
             board.rowan_x = unit.position.x;
             board.rowan_y = unit.position.y;
@@ -2492,12 +2505,18 @@ void build_cursor_vertices() {
     const sim::EncounterSnapshot& snapshot = board.game.snapshot();
     const std::uint8_t active = board.game.active_player();
     const sim::UnitId selected = board.game.selected(active);
-    const std::vector<sim::Position> reach = !snapshot.deploying && selected != 0U
-        ? sim::reachable_tiles(snapshot, selected) : std::vector<sim::Position>{};
-    const auto& highlights = snapshot.deploying && !board.scouting ? snapshot.deployment_tiles : reach;
+    const auto movement_actor = snapshot.deploying ? 0U : selected;
+    const auto commands = board.game.accepted_commands();
+    if (board.movement_actor != movement_actor || board.movement_commands != commands) {
+        board.movement_actor = movement_actor;
+        board.movement_commands = commands;
+        board.movement_tiles = movement_actor != 0U
+            ? sim::reachable_tiles(snapshot, movement_actor) : std::vector<sim::Position>{};
+    }
+    const auto& highlights = snapshot.deploying && !board.scouting
+        ? snapshot.deployment_tiles : board.movement_tiles;
     const bool show_threat = can_preview_threat();
     if (show_threat) {
-        const auto commands = board.game.accepted_commands();
         if (board.threat_snapshot_commands != commands) {
             board.threat.invalidate();
             board.threat_snapshot_commands = commands;
@@ -2507,7 +2526,21 @@ void build_cursor_vertices() {
             encounter.abilities(), threat_cell_visible);
     }
     const auto& threat = board.threat.tiles();
-    reserve_cursor_vertices(highlights.size() * kReachVerticesPerCell +
+    std::bitset<kMaxCells> highlighted_cells;
+    for (const auto tile : highlights) highlighted_cells[tile.y * width + tile.x] = true;
+    const auto highlighted = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < width && y < height &&
+            highlighted_cells[y * width + x];
+    };
+    const auto perimeter = [&](sim::Position tile) {
+        return (!highlighted(tile.x, tile.y - 1) ? 1U : 0U) |
+            (!highlighted(tile.x, tile.y + 1) ? 2U : 0U) |
+            (!highlighted(tile.x - 1, tile.y) ? 4U : 0U) |
+            (!highlighted(tile.x + 1, tile.y) ? 8U : 0U);
+    };
+    std::size_t reach_vertices = highlights.size() * 4U;
+    for (const auto tile : highlights) reach_vertices += std::bitset<4>(perimeter(tile)).count() * 4U;
+    reserve_cursor_vertices(reach_vertices +
                             (show_threat ? threat.size() * kThreatVerticesPerCell : 0U) +
                             board.game.local_players() * kCursorVerticesPerPlayer);
     constexpr std::int16_t outer = kHalfCell - 2;
@@ -2532,17 +2565,23 @@ void build_cursor_vertices() {
             (cell < board.content->terrain.size() ? terrain_lift(board.content->terrain[cell]) : 0) + 3);
         const std::int16_t cx = world_x(tile.x, width);
         const std::int16_t cz = world_z(tile.y, height);
-        assert(first + (fill ? kReachVerticesPerCell : 16U) <= board.cursor_vertex_capacity);
         if (fill) {
-            cursor_quad(first, cx - outer, cz - outer, cx + outer, cz + outer, floor,
+            cursor_quad(first, cx - kHalfCell, cz - kHalfCell, cx + kHalfCell, cz + kHalfCell, floor,
                 (colour & 0xffffff00U) | 38U);
             first += 4U;
         }
-        cursor_quad(first, cx - outer, cz - outer, cx + outer, cz - inner, floor, colour);
-        cursor_quad(first + 4U, cx - outer, cz + inner, cx + outer, cz + outer, floor, colour);
-        cursor_quad(first + 8U, cx - outer, cz - inner, cx - inner, cz + inner, floor, colour);
-        cursor_quad(first + 12U, cx + inner, cz - inner, cx + outer, cz + inner, floor, colour);
-        first += 16U;
+        const auto edge = [&](bool show, int x0, int z0, int x1, int z1) {
+            if (!show) return;
+            cursor_quad(first, cx + x0, cz + z0, cx + x1, cz + z1, floor, colour);
+            first += 4U;
+        };
+        const auto edges = fill ? perimeter(tile) : 15U;
+        const auto span = fill ? kHalfCell : outer;
+        const auto vertical = fill ? kHalfCell : inner;
+        edge(edges & 1U, -span, -span, span, -inner);
+        edge(edges & 2U, -span, inner, span, span);
+        edge(edges & 4U, -span, -vertical, -inner, vertical);
+        edge(edges & 8U, inner, -vertical, span, vertical);
     };
     const std::uint32_t reach_colour = active == 0U
         ? pack_rgba(104U, 207U, 231U, 175U) : pack_rgba(235U, 147U, 184U, 175U);
@@ -2569,6 +2608,7 @@ void build_cursor_vertices() {
             }
         }
     }
+    assert(first <= board.cursor_vertex_capacity);
     board.cursor_vertex_count = first;
 }
 
@@ -2781,6 +2821,8 @@ void configure_campaign_board(const pr::EncounterLoadResult& content) {
     );
     board.game = {};
     board.threat = {};
+    board.movement_actor = 0;
+    board.movement_tiles.clear();
     board.initiative_dirty = true;
     board.scouting = false;
     board.battle_opening.reset();
@@ -5015,6 +5057,8 @@ bool physical_input_for(
             if (board.retry_votes == (1U << board.game.local_players()) - 1U) {
                 board.game = *board.battle_opening;
                 board.threat = {};
+                board.movement_actor = 0;
+                board.movement_tiles.clear();
                 board.initiative_dirty = true;
                 board.threat_snapshot_commands = 0U;
                 board.discovery = {};
@@ -7245,7 +7289,9 @@ void onScenePreDraw3D() {
     board.keep.draw(!hidden.empty() && !board.visibility_revealed[hidden.front()]);
     board.modular_castle.draw(board.visibility_revealed.data(), board.content->terrain.size());
     draw_trees();
-    board.scenery_sprites.draw(current_camera.eye_x,current_camera.eye_y,current_camera.eye_z,current_camera.target_x,current_camera.target_y,current_camera.target_z);
+    board.scenery_sprites.draw(current_camera.eye_x, current_camera.eye_y, current_camera.eye_z,
+        current_camera.target_x, current_camera.target_y, current_camera.target_z,
+        current_camera.ortho, P64::Renderer::getRenderScale());
     draw_visual_visibility();
     board.shadows.draw();
     if (!stage_overview.active()) draw_cursor();

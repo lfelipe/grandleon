@@ -1,6 +1,6 @@
 #include "BoardShadows.hpp"
 
-#include <cassert>
+#include <algorithm>
 
 namespace grandleon::nintendo64::pyrite {
 namespace {
@@ -45,15 +45,23 @@ void BoardShadows::add(
     std::int16_t x,
     std::int16_t y,
     std::int16_t z,
-    std::int16_t radius
+    std::int16_t radius,
+    float score
 ) {
-    if (count_ >= capacity) return;
-    const std::size_t first = count_ * kVerticesPerShadow;
+    std::size_t index = count_;
+    if (index == capacity) {
+        const auto worst = std::max_element(scores_.begin(), scores_.end());
+        if (score >= *worst) return;
+        index = static_cast<std::size_t>(worst - scores_.begin());
+    } else {
+        ++count_;
+    }
+    scores_[index] = score;
+    const std::size_t first = index * kVerticesPerShadow;
     set_vertex(vertices_, first + 0U, x - radius, y, z - radius, 0, kUvEnd);
     set_vertex(vertices_, first + 1U, x + radius, y, z - radius, kUvEnd, kUvEnd);
     set_vertex(vertices_, first + 2U, x + radius, y, z + radius, kUvEnd, 0);
     set_vertex(vertices_, first + 3U, x - radius, y, z + radius, 0, 0);
-    ++count_;
 }
 
 void BoardShadows::draw() const {

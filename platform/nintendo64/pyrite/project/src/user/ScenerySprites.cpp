@@ -32,7 +32,8 @@ bool ScenerySprites::add_grove(int x, int floor, int z) {
     houses_[count_++] = {x, floor, z, scenery_style::house_drawing_count, false, scenery_style::grove_side};
     return true;
 }
-void ScenerySprites::draw(float ex,float ey,float ez,float tx,float ty,float tz) {
+void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, float tz,
+                          float half_height, float render_scale) {
     if (!count_) return;
     float fx=tx-ex, fy=ty-ey, fz=tz-ez;
     const float length=std::sqrt(fx*fx+fy*fy+fz*fz);
@@ -94,8 +95,16 @@ void ScenerySprites::draw(float ex,float ey,float ez,float tx,float ty,float tz)
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_TEXTURED | T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT));
     for(unsigned i=0;i<count_;++i) {
-        auto* sprite = sprites_[houses_[i].drawing];
-        if (houses_[i].drawing == scenery_style::house_drawing_count) {
+        const auto& house = houses_[i];
+        const float half = house.side * 26.0F;
+        const float x = house.x - tx * render_scale;
+        const float y = house.y + uy * half - ty * render_scale;
+        const float z = house.z - tz * render_scale;
+        const float margin = half * 1.5F + 4.0F;
+        if (std::fabs(x * rx + z * rz) > half_height * render_scale * (4.0F / 3.0F) + margin ||
+            std::fabs(x * ux + y * uy + z * uz) > half_height * render_scale + margin) continue;
+        auto* sprite = sprites_[house.drawing];
+        if (house.drawing == scenery_style::house_drawing_count) {
             rdpq_sprite_upload(TILE0,sprite,nullptr);
             t3d_vert_load(vertices_+i*scenery_slices::pairs_per_house,0,4);
             t3d_tri_draw(0,1,2);t3d_tri_draw(0,2,3);t3d_tri_sync();

@@ -12,11 +12,14 @@ Choose **Steel and Cedar** on the home screen, choose **1 Player**, and select
 a language when prompted. After the opening scene, find Rowan and Tomas
 beside the orchard road. Confirm or tap to skip the opening camera sweep.
 
-1. Select Rowan to see the tiles he can reach. Choose a highlighted tile beside
-   an enemy to move there.
+1. Select Rowan to see the tiles he can reach. On PC, Android and Nintendo 64,
+   the outline shows the edge of the whole reachable area. Choose a highlighted
+   tile beside an enemy to move there.
 2. Choose **Attack** or the name of a weapon from the actions. Select an enemy
    and read the forecast. It shows the hit chance, damage and possible
-   counterattack. Confirm to commit. Choose **Wait** to finish without attacking.
+   counterattack. On PC and Android, hatched sections of the health bars show
+   how much health each unit could lose. Confirm to commit. Choose **Wait** to
+   finish without attacking.
 3. Select your next hero. Use the game menu when you want to change the
    language, adjust sound or turn off **Battle Close-ups**.
 

@@ -3,6 +3,7 @@
 #include <libdragon.h>
 #include <t3d/t3d.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -14,13 +15,14 @@ public:
 
     bool open(const char* sprite_path);
     void begin_frame();
-    void add(std::int16_t x, std::int16_t y, std::int16_t z, std::int16_t radius);
+    void add(std::int16_t x, std::int16_t y, std::int16_t z, std::int16_t radius, float score);
     void draw() const;
 
 private:
     T3DVertPacked* vertices_{};
     sprite_t* texture_{};
     std::size_t count_{};
+    std::array<float, capacity> scores_{};
 };
 
 }  // namespace grandleon::nintendo64::pyrite
