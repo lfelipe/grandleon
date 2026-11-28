@@ -163,6 +163,7 @@ unsigned s_menu_index{};
 std::uint64_t s_pack_ground{};
 sim::ContentId s_attack_weapon{};
 unsigned s_pause_menu_index{};
+unsigned s_pause_player{};
 unsigned s_settings_menu_index{};
 unsigned s_board_zoom{GRANDLEON_ZOOM_NORMAL};
 unsigned s_music_volume{45U};
@@ -4064,17 +4065,18 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         sync_scene(s_snapshot);
         return mutated ? 1 : 0;
     }
+    const auto pause_buttons = s_pause_player == 0U ? player_one : player_two;
     if (s_mode == InputMode::pause) {
         bool committed = false;
-        if (player_one & pad_up) {
+        if (pause_buttons & pad_up) {
             s_pause_menu_index = s_pause_menu_index == 0U
                 ? 2U : s_pause_menu_index - 1U;
         }
-        if (player_one & pad_down) {
+        if (pause_buttons & pad_down) {
             s_pause_menu_index = (s_pause_menu_index + 1U) % 3U;
         }
-        if (player_one & (pad_circle | pad_start)) s_mode = InputMode::browse;
-        else if (player_one & pad_cross) {
+        if (pause_buttons & (pad_circle | pad_start)) s_mode = InputMode::browse;
+        else if (pause_buttons & pad_cross) {
             if (s_pause_menu_index == 0U) {
                 if (s_snapshot.collecting_loot) {
                     sim::Command command;
@@ -4096,20 +4098,24 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         return committed ? 1 : 0;
     }
     if (s_mode == InputMode::help) {
-        if (player_one & (pad_cross | pad_circle | pad_start)) {
+        if (pause_buttons & (pad_cross | pad_circle | pad_start)) {
             s_mode = InputMode::pause;
         }
         return 0;
     }
     if (s_mode == InputMode::settings) {
-        adjust_settings_menu(player_one);
-        if (player_one & (pad_circle | pad_start)) s_mode = InputMode::pause;
+        adjust_settings_menu(pause_buttons);
+        if (pause_buttons & (pad_circle | pad_start)) s_mode = InputMode::pause;
         return 0;
     }
-    if ((player_one & pad_start) && (s_snapshot.outcome == sim::Outcome::ongoing || s_snapshot.collecting_loot) &&
+    const bool first_paused = (player_one & pad_start) != 0;
+    const bool second_paused = s_local_players == 2U && (player_two & pad_start) != 0;
+    if ((first_paused || second_paused) &&
+        (s_snapshot.outcome == sim::Outcome::ongoing || s_snapshot.collecting_loot) &&
         s_mode == InputMode::browse &&
         !s_result_frames && !s_camera_return_frames && !s_ai_active) {
         s_pause_menu_index = 0U;
+        s_pause_player = first_paused ? 0U : 1U;
         s_mode = InputMode::pause;
         psx::Line().text("MIPSYNC_BATTLE_MENU screen=pause").flush();
         return 0;
