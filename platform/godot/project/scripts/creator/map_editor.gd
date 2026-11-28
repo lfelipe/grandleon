@@ -8027,7 +8027,7 @@ func _terrain_touch(event: InputEvent) -> void:
 			var changed := touch_brush_terrain
 			var last := touch_brush_last
 			_cancel_touch_brush()
-			if last >= 0:
+			if last >= 0 and not event.canceled:
 				_apply_terrain(changed, last, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
 		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag and event.index == touch_brush_pointer:

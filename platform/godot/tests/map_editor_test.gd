@@ -434,6 +434,22 @@ func _run() -> void:
 	doorway_touch.index = 0
 	doorway_touch.pressed = true
 	doorway_touch.position = editor.grid.get_child(4).get_global_rect().get_center()
+	var before_cancel_undo: int = editor.undo_stack.size()
+	var before_cancel_dirty: bool = editor.dirty
+	root.push_input(doorway_touch, true)
+	await process_frame
+	_expect("touch records the stamp preview", editor.touch_brush_last, 4)
+	doorway_touch.pressed = false
+	doorway_touch.canceled = true
+	root.push_input(doorway_touch, true)
+	await process_frame
+	_expect("canceled touch discards the pending doorway", editor.source, doorway_original)
+	_expect("canceled touch leaves undo history intact", editor.undo_stack.size(), before_cancel_undo)
+	_expect("canceled touch preserves the dirty state", editor.dirty, before_cancel_dirty)
+	_expect("canceled touch releases the brush", editor.touch_brush_pointer, -1)
+	_expect("canceled touch clears the preview", editor.grid.get_child(4).self_modulate, Color.WHITE)
+	doorway_touch.pressed = true
+	doorway_touch.canceled = false
 	root.push_input(doorway_touch, true)
 	await process_frame
 	var doorway_drag := InputEventScreenDrag.new()
