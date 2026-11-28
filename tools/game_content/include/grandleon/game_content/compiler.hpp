@@ -1038,6 +1038,7 @@ struct TranslationEntry final {
     std::string id;
     std::string source;
     std::string text;
+    bool fuzzy{};
 };
 
 struct TranslationCatalog final {

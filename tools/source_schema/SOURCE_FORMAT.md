@@ -112,8 +112,9 @@ translation. It never replaces the source.
 
 The source snapshot is deliberate. If the current source no longer equals the
 snapshot, editors report the translation as outdated and runtimes use the
-current source string. Missing languages and missing messages follow the same
-fallback. This makes incomplete work visible without producing blank labels or
+current source string. A draft marked `fuzzy` stays in the project and is omitted
+from game exports until reviewed. Missing languages and missing messages follow
+the same fallback. This makes incomplete work visible without producing blank labels or
 shipping a translation for an older line. Catalogs compile into the optional
 `localizations` package section, so every export carries the same reviewed work
 while runtimes that do not yet present language selection continue to use their

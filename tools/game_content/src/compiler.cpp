@@ -3663,7 +3663,8 @@ CompileResult compile(const GameSource& source) {
     // A runtime that does not know the section skips it and uses the source
     // strings already present in normal content records. A runtime that does
     // know it compares each entry's source snapshot before using its text, so
-    // edited copy never silently displays an obsolete translation.
+    // edited copy never silently displays an obsolete translation. Drafts
+    // marked fuzzy are kept in the source project and omitted here.
     {
         std::vector<const TranslationCatalog*> catalogs;
         catalogs.reserve(source.translations.size());
@@ -3685,7 +3686,7 @@ CompileResult compile(const GameSource& source) {
             std::vector<const TranslationEntry*> entries;
             entries.reserve(catalog->entries.size());
             for (const TranslationEntry& entry : catalog->entries) {
-                entries.push_back(&entry);
+                if (!entry.fuzzy) entries.push_back(&entry);
             }
             std::sort(
                 entries.begin(), entries.end(),

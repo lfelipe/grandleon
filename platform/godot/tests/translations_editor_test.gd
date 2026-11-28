@@ -205,6 +205,7 @@ func _run() -> void:
 		"pt-BR", editor.messages, editor._catalog("pt-BR")
 	)
 	_expect("gettext import rejects the wrong language", wrong_language.error, "language_mismatch")
+	await _verify_fuzzy_without_old_source(editor, po_path)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(po_path))
 
 	editor._add_language_code("es")
@@ -229,6 +230,49 @@ func _expect(label: String, actual: Variant, expected: Variant) -> void:
 	if actual != expected:
 		failures += 1
 		push_error("%s: expected %s, got %s" % [label, expected, actual])
+
+
+func _verify_fuzzy_without_old_source(editor: Control, path: String) -> void:
+	var identity := "dialogues.first_steps_dialogue.lines.0.text"
+	var original: String = editor._message_by_id(identity).source
+	var draft := "A estrada voltou a ficar quieta."
+	var records := 'msgctxt %s\nmsgid %s\nmsgstr %s\n' % [
+		JSON.stringify(identity), JSON.stringify(original), JSON.stringify(draft),
+	]
+	for previous: String in ["", "#| msgid %s\n" % JSON.stringify(original)]:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_string("#, fuzzy\n" + previous + records)
+		file.close()
+		_expect("still-current draft imports", editor._import_po_from(path), true)
+		_expect("fuzzy text still needs review", editor.translation_status("pt-BR", identity), "outdated")
+		_expect("fuzzy text previews the original", editor.fallback_text("pt-BR", identity), original)
+		_expect("re-export keeps the draft flagged", editor._export_po_to(path), true)
+		_expect("draft and fuzzy flag round-trip", FileAccess.get_file_as_string(path).contains("#, fuzzy\n" + records), true)
+
+	editor.preview_player_select.select(0)
+	_expect("a compiled game skips unpublished draft dialogue", await _preview_first_dialogue(editor), original)
+	_select_message_id(editor, identity)
+	_expect("the original draft is available to review", editor.translation_input.text, draft)
+	_expect("the author can approve the draft as written", editor.save_translation_button.disabled, false)
+	editor.save_translation_button.pressed.emit()
+	_expect("approved draft is translated", editor.translation_status("pt-BR", identity), "translated")
+	_expect("approved dialogue is used in the compiled game", await _preview_first_dialogue(editor), draft)
+
+
+func _preview_first_dialogue(editor: Control) -> String:
+	var launch: Dictionary = editor._language_preview_request()
+	var session = ClassDB.instantiate("GrandleonSession")
+	if not launch.ok or not session.start_package(launch.package, launch.campaign, launch.players, "", launch.language):
+		return ""
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline:
+		for event: Dictionary in session.poll():
+			if event.type == "dialogue":
+				session.stop()
+				return str(event.lines[0].text)
+		await process_frame
+	session.stop()
+	return ""
 
 
 func _messages_contain_source(messages: Array[Dictionary], needle: String) -> bool:

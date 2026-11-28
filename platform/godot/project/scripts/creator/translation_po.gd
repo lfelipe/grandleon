@@ -42,9 +42,9 @@ static func export_catalog(
 		var reviewed_source := str(entry.get("source", ""))
 		var translated := str(entry.get("text", ""))
 		rows.append("#. %s" % str(message.get("context", "")).replace("\n", " "))
-		if not translated.is_empty() and reviewed_source != source:
+		if not translated.is_empty() and (entry.get("fuzzy", false) or reviewed_source != source):
 			rows.append("#, fuzzy")
-			if not reviewed_source.is_empty():
+			if not reviewed_source.is_empty() and reviewed_source != source:
 				rows.append("#| msgid %s" % _quote(reviewed_source))
 		rows.append("msgctxt %s" % _quote(message_id))
 		rows.append("msgid %s" % _quote(source))
@@ -60,7 +60,7 @@ static func export_catalog(
 	for entry_id: String in orphan_ids:
 		var orphan: Dictionary = entries[entry_id]
 		rows.append("#. Preserved entry whose source field is no longer in this project")
-		rows.append("#, grandleon-orphaned")
+		rows.append("#, fuzzy, grandleon-orphaned" if orphan.get("fuzzy", false) else "#, grandleon-orphaned")
 		rows.append("msgctxt %s" % _quote(entry_id))
 		rows.append("msgid %s" % _quote(str(orphan.get("source", ""))))
 		rows.append("msgstr %s" % _quote(str(orphan.get("text", ""))))
@@ -126,8 +126,9 @@ static func import_catalog(
 				cleared += 1
 			continue
 		var reviewed_source := str(record.get("id", ""))
+		var fuzzy := flags.has("fuzzy")
 		if known:
-			if flags.has("fuzzy"):
+			if fuzzy:
 				var previous := str(record.get("previous_id", ""))
 				if not previous.is_empty():
 					reviewed_source = previous
@@ -135,11 +136,14 @@ static func import_catalog(
 			# the current source snapshot are used in the game.
 			if _placeholders(reviewed_source) != _placeholders(translated):
 				return {"ok": false, "error": "placeholder_mismatch", "id": message_id}
-		merged[message_id] = {
+		var entry := {
 			"id": message_id,
 			"source": reviewed_source,
 			"text": translated,
 		}
+		if fuzzy:
+			entry["fuzzy"] = true
+		merged[message_id] = entry
 		imported += 1
 
 	var entries: Array[Dictionary] = []

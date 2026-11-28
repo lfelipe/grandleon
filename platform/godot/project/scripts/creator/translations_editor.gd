@@ -233,7 +233,7 @@ func translation_status(language: String, message_id: String) -> String:
 	var entry := _entry(language, message_id)
 	if entry.is_empty() or str(entry.get("text", "")).is_empty():
 		return "missing"
-	if str(entry.get("source", "")) != str(message.source):
+	if entry.get("fuzzy", false) or str(entry.get("source", "")) != str(message.source):
 		return "outdated"
 	return "translated"
 
@@ -245,7 +245,7 @@ func fallback_text(language: String, message_id: String) -> String:
 	if language == str(project.get("sourceLanguage", "en")):
 		return str(message.source)
 	var entry := _entry(language, message_id)
-	if entry.is_empty() or str(entry.get("source", "")) != str(message.source):
+	if entry.get("fuzzy", false) or str(entry.get("source", "")) != str(message.source):
 		return str(message.source)
 	return str(entry.get("text", message.source))
 

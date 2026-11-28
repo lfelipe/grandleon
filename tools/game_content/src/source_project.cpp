@@ -1186,6 +1186,14 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     }
                     if (source) entry.source = *source;
                     if (text) entry.text = *text;
+                    if (const auto* fuzzy = mapper.member(*entry_object, "fuzzy", entry_path, false)) {
+                        if (const auto* flag = std::get_if<bool>(&fuzzy->value)) {
+                            entry.fuzzy = *flag;
+                        } else {
+                            mapper.error(SourceDiagnosticCode::invalid_value,
+                                         entry_path + ".fuzzy", "expected a boolean");
+                        }
+                    }
                     catalog.entries.push_back(std::move(entry));
                 }
             }
