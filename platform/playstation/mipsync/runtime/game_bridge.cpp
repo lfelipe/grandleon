@@ -2457,7 +2457,12 @@ bool save_company_deployment() {
 }
 
 bool start_encounter() {
-    if (s_created) return static_cast<bool>(*s_created);
+    // A completed campaign can return to this executable's title screen.
+    // Starting another playthrough must also start a new encounter.
+    delete s_created;
+    s_created = nullptr;
+    s_snapshot = {};
+    s_battle_opening.reset();
     auto definition = grandleon_generated_definition(s_local_players);
     {
         // Validate generated content before joining saved campaign state. A
@@ -2527,10 +2532,10 @@ bool start_encounter() {
     s_action_content = 0U;
     s_conversation = {};
     s_result_close_combat = false;
+    s_campaign_completion_handled = false;
     s_mode = snapshot.deploying ? InputMode::deployment : InputMode::browse;
     s_selected = 0;
     s_scouting = false;
-    s_battle_opening.reset();
     s_retry_prompt = false;
     s_retry_votes = 0U;
     if (grandleon_generated_allow_battle_retry() && !snapshot.deploying) {
@@ -2539,6 +2544,9 @@ bool start_encounter() {
     s_threat = {};
     s_initiative_dirty = true;
     s_threat_edges.clear();
+    s_movement_tiles_unit = 0;
+    s_ai_delay = 0;
+    std::fill_n(s_unit_facing_left, std::size(s_unit_facing_left), false);
     for (unsigned index = 0; index < maximum_board_cells; ++index) {
         s_visibility_revealed[index] = false;
     }

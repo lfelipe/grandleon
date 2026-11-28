@@ -66,12 +66,29 @@ image=${GRANDLEON_PLAYSTATION_EMULATOR_IMAGE:-grandleon/playstation-emulator:$re
 if test "$#" -eq 3; then
     cp "$3" "$output/project.mcd"
 fi
+if test "$mode" = one; then
+    symbols=$build/stages/01/build/grandleon_mipsync.map
+    local_address() {
+        awk -v symbol="$1" '$3 ~ (symbol "E([.]lto_priv[.][0-9]+)?$") {
+            print "0x" $1; found = 1
+        } END { if (!found) exit 1 }' "$symbols"
+    }
+    mode_address=$(local_address s_campaign_mode)
+    input_address=$(local_address s_mode)
+    cursor_address=$(local_address s_cursor)
+    ai_address=$(local_address s_ai_active)
+    result_address=$(local_address s_result_frames)
+    victory_address=$(local_address s_campaign_victory)
+    GRANDLEON_DEMO_REPLAY_ADDRESSES="$mode_address $input_address $cursor_address $ai_address $result_address $victory_address"
+    export GRANDLEON_DEMO_REPLAY_ADDRESSES
+fi
 log=$output/project.log
 timeout --kill-after=10 90 \
     "$docker" run --rm --user "$(id -u):$(id -g)" \
         --env HOME=/tmp \
         --env "GRANDLEON_UPDATE_ADDRESS=$update" \
         --env "GRANDLEON_PROJECT_MODE=$mode" \
+        --env GRANDLEON_DEMO_REPLAY_ADDRESSES \
         --volume "$build:/disc:ro" \
         --volume "$script_dir:/probe:ro" \
         --volume "$output:/out" \
@@ -96,9 +113,12 @@ require() {
 require "MIPSYNC_PROJECT_PROBE_READY mode=$mode" 'the update breakpoint'
 require 'MIPSYNC_CAMPAIGN_READY card=1 continue=0' 'a fresh campaign card'
 require "$expected" "$label"
-if test "$mode" = one && grep -Eq 'MIPSYNC_SIM_READY .* players=2' "$log"; then
-    echo "one-player project started a two-player simulation" >&2
-    exit 1
+if test "$mode" = one; then
+    require 'MIPSYNC_PROJECT_REPLAY_PASS victories=2' 'two complete playthroughs without rebooting'
+    if grep -Eq 'MIPSYNC_SIM_READY .* players=2' "$log"; then
+        echo "one-player project started a two-player simulation" >&2
+        exit 1
+    fi
 fi
 if test "$#" -eq 3; then
     python3 - "$3" "$output/project.mcd" <<'PYTHON'
