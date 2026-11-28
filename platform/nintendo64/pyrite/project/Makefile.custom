@@ -100,4 +100,15 @@ GRANDLEON_DFS_INPUTS := \
 .PHONY: grandleon-assets-force
 grandleon-assets-force:
 $(GRANDLEON_DFS_INPUTS): grandleon-assets-force
-$(BUILD_DIR)/$(ROM_NAME).dfs: $(GRANDLEON_DFS_INPUTS)
+
+# The converter can report success after a temporary-file write failure. Its
+# output is then empty or contains just a nine-byte compression header.
+.PHONY: grandleon-assets-check
+grandleon-assets-check: $(GRANDLEON_DFS_INPUTS) filesystem/p64/font.ia4.sprite
+	@for sprite in $(filter %.sprite,$^); do \
+		if ! bytes=$$(wc -c < "$$sprite") || [ "$$bytes" -le 9 ]; then \
+			printf 'Nintendo 64 export refused: incomplete sprite %s. Check free space and the temporary-directory quota.\n' "$$sprite" >&2; \
+			exit 1; \
+		fi; \
+	done
+$(BUILD_DIR)/$(ROM_NAME).dfs: grandleon-assets-check
