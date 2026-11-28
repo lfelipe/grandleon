@@ -5630,13 +5630,18 @@ func _build_interface() -> void:
 	inventory_editor.edited.connect(_accept_inventory_edit)
 
 
-func _open_setup() -> void:
+func _can_change_map_setup() -> bool:
 	if deployment_editing:
 		_set_status(_t("map.error.finish_deployment_first"), true)
-		return
-	if patrol_editing:
+	elif patrol_editing:
 		_set_status(_t("map.error.finish_patrol_first"), true)
-		return
+	else:
+		return true
+	return false
+
+
+func _open_setup() -> void:
+	if not _can_change_map_setup(): return
 	_collect_copy_setup_candidates()
 	copy_setup_button.disabled = copy_setup_candidates.is_empty()
 	copy_setup_button.text = (
@@ -6150,6 +6155,7 @@ func _build_copy_setup_overlay() -> void:
 
 
 func _open_more() -> void:
+	if not _can_change_map_setup(): return
 	more_layer.visible = true
 	more_first_button.call_deferred("grab_focus")
 
