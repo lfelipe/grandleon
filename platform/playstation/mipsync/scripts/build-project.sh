@@ -384,8 +384,10 @@ for line in stage_files.read_text().splitlines():
 warnings_path.write_text(json.dumps(warnings, ensure_ascii=False) + "\n", encoding="utf-8")
 PY
 
+# The manifests above already verify every executable against the packed disc.
+# Audit the contiguous boot executable so CD sector headers cannot split its marker.
 "$repo_root/tools/upstream_patches/cutover-audit.sh" \
-    "$mipsync_dir/cutover-contract.tsv" "$repo_root" "$output/game.bin"
+    "$mipsync_dir/cutover-contract.tsv" "$repo_root" "$disc/$boot_file"
 sha256sum "$output/game.cue" "$output/game.bin" > "$output/SHA256SUMS"
 printf 'GRANDLEON_PS1_RENDERER=MIPSYNC fallback=none stages=%s mode=%s\n' \
     "$(wc -l < "$stage_files")" "$mode"
