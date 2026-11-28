@@ -282,7 +282,10 @@ public:
     [[nodiscard]] bool checkpoint_save_ready() const;
     [[nodiscard]] bool save_checkpoint(std::int64_t slot);
     [[nodiscard]] bool load_checkpoint(std::int64_t slot);
-    [[nodiscard]] ::godot::PackedByteArray campaign_checkpoint_bytes() const;
+    // Read the current slot (-1), autosave (0), or a numbered checkpoint.
+    [[nodiscard]] ::godot::PackedByteArray campaign_checkpoint_bytes(
+        std::int64_t slot = -1
+    ) const;
     [[nodiscard]] bool restore_campaign_checkpoint(const ::godot::PackedByteArray& bytes);
     [[nodiscard]] bool reset_progress();
     void stop();
@@ -351,6 +354,7 @@ private:
         const ::godot::String& language
     );
     [[nodiscard]] bool launch_worker();
+    [[nodiscard]] std::string automatic_slot_name() const;
     [[nodiscard]] std::string manual_slot_name(std::int64_t slot) const;
     void join_worker();
 

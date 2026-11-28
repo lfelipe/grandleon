@@ -978,8 +978,8 @@ void GrandleonSession::_bind_methods() {
         &GrandleonSession::load_checkpoint
     );
     gd::ClassDB::bind_method(
-        gd::D_METHOD("campaign_checkpoint_bytes"),
-        &GrandleonSession::campaign_checkpoint_bytes
+        gd::D_METHOD("campaign_checkpoint_bytes", "slot"),
+        &GrandleonSession::campaign_checkpoint_bytes, DEFVAL(-1)
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD("restore_campaign_checkpoint", "bytes"),
@@ -1414,7 +1414,7 @@ bool GrandleonSession::start_bytes(
             last_error_ = "campaign save storage is unavailable";
             return false;
         }
-        save_slot_ = "campaign-" + hexadecimal(campaign_id_);
+        save_slot_ = automatic_slot_name();
     }
     return launch_worker();
 }
@@ -1502,6 +1502,10 @@ bool GrandleonSession::launch_worker() {
 bool GrandleonSession::has_progress() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     return progress_available_;
+}
+
+std::string GrandleonSession::automatic_slot_name() const {
+    return "campaign-" + hexadecimal(campaign_id_);
 }
 
 std::string GrandleonSession::manual_slot_name(std::int64_t slot) const {
@@ -1610,10 +1614,13 @@ bool GrandleonSession::load_checkpoint(std::int64_t slot) {
 // Network battle checkpoints pair this portable campaign boundary with an
 // ordered intent journal. Keep storage access here instead of teaching the
 // Godot transport about native slot filenames or encodings.
-gd::PackedByteArray GrandleonSession::campaign_checkpoint_bytes() const {
+gd::PackedByteArray GrandleonSession::campaign_checkpoint_bytes(std::int64_t slot) const {
     gd::PackedByteArray result;
     if (!storage_) return result;
-    const storage::StorageRead read = storage_->read(save_slot_);
+    const std::string name = slot == -1 ? save_slot_
+        : (slot == 0 ? automatic_slot_name() : manual_slot_name(slot));
+    if (name.empty()) return result;
+    const storage::StorageRead read = storage_->read(name);
     if (!read) return result;
     result.resize(static_cast<int64_t>(read.bytes.size()));
     std::copy(read.bytes.begin(), read.bytes.end(), result.ptrw());
@@ -1675,7 +1682,7 @@ bool GrandleonSession::reset_progress() {
         last_error_ = "campaign progress is disabled";
         return false;
     }
-    save_slot_ = "campaign-" + hexadecimal(campaign_id_);
+    save_slot_ = automatic_slot_name();
     const storage::StorageError erased = storage_->erase(save_slot_);
     if (erased != storage::StorageError::none &&
         erased != storage::StorageError::not_found) {

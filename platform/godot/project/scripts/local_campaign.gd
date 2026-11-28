@@ -19,6 +19,7 @@ var _pending: Dictionary = {}
 var _base := PackedByteArray()
 var _fallback := PackedByteArray()
 var _saved: Dictionary = {}
+var _native_slot := 0
 var _replaying := false
 var _replay_next := 0
 var _replay_request := 0
@@ -83,6 +84,14 @@ func start_package(bytes: PackedByteArray, campaign: String, players := 1, save_
 		_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
 	if not native.start_package(bytes, campaign, players, save_root, chosen_language): return false
 	if saved.is_empty(): return true
+	var slot := _journal_slot(saved)
+	if slot < 0 or (slot > 0 and not native.load_checkpoint(slot)):
+		if not checkpoints.keep_rejected_auto():
+			_error = Localization.text("player.recovery.unavailable")
+			return false
+		_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
+		return true
+	_native_slot = slot
 	_fallback = native.campaign_checkpoint_bytes()
 	if _fallback.is_empty(): _fallback = saved.base
 	if not native.restore_campaign_checkpoint(saved.base):
@@ -100,6 +109,19 @@ func start_package(bytes: PackedByteArray, campaign: String, players := 1, save_
 	_replaying = true
 	_replay_progress_at = Time.get_ticks_msec()
 	return true
+
+func _journal_slot(saved: Dictionary) -> int:
+	if saved.has("native_slot"): return saved.native_slot
+	# Older journals omitted their slot. Match the saved boundary before
+	# replaying onto an independent checkpoint.
+	var automatic: PackedByteArray = native.campaign_checkpoint_bytes()
+	if saved.base == automatic: return 0
+	var matched := -1
+	for entry: Dictionary in native.checkpoint_slots():
+		if not entry.exists or saved.base != native.campaign_checkpoint_bytes(entry.index): continue
+		if matched != -1: return -1
+		matched = entry.index
+	return 0 if matched == -1 and automatic.is_empty() else matched
 
 func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content := 0, request := 0, ground := 0, category := "item", carried := 0) -> void:
 	if _replaying or _pending.has(request):
@@ -187,7 +209,7 @@ func _drain() -> Array:
 
 func _persist() -> void:
 	if checkpoints == null or _base.is_empty() or not _pending.is_empty(): return
-	var ok: bool = checkpoints.write(0, _base, _commands, _snapshot)
+	var ok: bool = checkpoints.write(0, _base, _commands, _snapshot, _native_slot)
 	if not ok and not _write_failed:
 		_events.append({"type": "recovery_notice", "key": "player.recovery.save_failed"})
 	_write_failed = not ok
@@ -261,11 +283,13 @@ func set_backgrounded(value: bool) -> void:
 func load_checkpoint(slot: int) -> bool:
 	if shop.busy(): return false
 	if not native.load_checkpoint(slot): return false
+	_native_slot = slot
 	_clear_recovery()
 	return true
 func reset_progress() -> bool:
 	if shop.busy(): return false
 	if not native.reset_progress(): return false
+	_native_slot = 0
 	_clear_recovery()
 	return true
 func _clear_recovery() -> void:

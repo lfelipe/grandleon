@@ -45,6 +45,10 @@ func read(slot: int) -> Dictionary:
 	if not value is Dictionary or value.get("version") != VERSION or value.get("campaign") != campaign or value.get("package_hash") != package_hash or not value.get("base") is PackedByteArray or not value.get("commands") is Array or not value.get("snapshot") is Dictionary or value.commands.size() > 100000:
 		error = "lan.invalid_save"
 		return {}
+	var native_slot: Variant = value.get("native_slot", 0)
+	if not native_slot is int or native_slot < 0 or native_slot > 3:
+		error = "lan.invalid_save"
+		return {}
 	for command: Variant in value.commands:
 		if not valid_command(command):
 			error = "lan.invalid_save"
@@ -74,10 +78,12 @@ static func keep_deployment(commands: Array) -> void:
 			break
 	commands.resize(length)
 
-func write(slot: int, base: PackedByteArray, commands: Array, snapshot: Dictionary) -> bool:
+func write(slot: int, base: PackedByteArray, commands: Array, snapshot: Dictionary, native_slot := -1) -> bool:
 	error = ""
 	if root.is_empty() or base.is_empty(): return false
-	var payload := var_to_bytes({"version": VERSION, "campaign": campaign, "package_hash": package_hash, "base": base, "commands": commands, "snapshot": snapshot})
+	var record := {"version": VERSION, "campaign": campaign, "package_hash": package_hash, "base": base, "commands": commands, "snapshot": snapshot}
+	if native_slot >= 0: record["native_slot"] = native_slot
+	var payload := var_to_bytes(record)
 	if commands.size() > 100000 or payload.size() > MAX_BYTES or DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(root)) != OK:
 		error = "lan.storage_error"
 		return false
