@@ -191,27 +191,28 @@ bool in_deployment_zone(
     );
 }
 
-// Whether a side still has anybody in the battle: the predicate behind
-// `defeat_all_opponents`, behind the elimination backstop, and behind the rule
-// an encounter with no authored objectives plays by.
-//
-// It asks `in_the_battle` rather than `on_board`, and that is the deliberate
-// answer to what a wave does to "kill them all": **a side with a wave still to
-// come is not beaten.** The opposite reading would make the scenario waves
-// exist for unauthorable. A survive-seven map with arrivals on rounds three and
-// six would be over on round one, and the six rounds the author wrote would
-// never be played. It is also the honest reading of the sentence: "this side has
-// nobody left" is false while more are marching. On a board with no arrivals the
-// two predicates coincide, so nothing shipped changed answer.
+bool waits_for_entry_area(const EncounterSnapshot& state, UnitId id) noexcept {
+    return std::any_of(state.entry_areas.begin(), state.entry_areas.end(),
+        [id](const EntryArea& area) {
+            return std::find(area.arrivals.begin(), area.arrivals.end(), id) !=
+                   area.arrivals.end();
+        });
+}
+
+// A scheduled wave can keep a side in the battle. Only the first side opens
+// entry areas, so a first-side reserve waiting behind one contributes no way
+// to continue once every ally able to open it has fallen or departed.
 bool has_living_unit(
-    const std::vector<UnitSnapshot>& units,
+    const EncounterSnapshot& state,
     Side side
 ) noexcept {
     return std::any_of(
-        units.begin(),
-        units.end(),
-        [side](const UnitSnapshot& unit) {
-            return unit.side == side && in_the_battle(unit);
+        state.units.begin(),
+        state.units.end(),
+        [&state, side](const UnitSnapshot& unit) {
+            return unit.side == side && in_the_battle(unit) &&
+                   (side != Side::first || unit.arrived ||
+                    !waits_for_entry_area(state, unit.id));
         }
     );
 }
@@ -2120,9 +2121,9 @@ void Encounter::evaluate_objectives(
         const Side owner = objective.side;
         switch (objective.kind) {
             case ObjectiveKind::defeat_all_opponents:
-                if (!has_living_unit(state_.units, other_side(owner))) {
+                if (!has_living_unit(state_, other_side(owner))) {
                     record.state = ObjectiveState::satisfied;
-                } else if (!has_living_unit(state_.units, owner)) {
+                } else if (!has_living_unit(state_, owner)) {
                     record.state = ObjectiveState::failed;
                 }
                 break;
@@ -2168,7 +2169,7 @@ void Encounter::evaluate_objectives(
                 // the round.
                 if (state_.round >= objective.round_count) {
                     record.state = ObjectiveState::satisfied;
-                } else if (!has_living_unit(state_.units, owner)) {
+                } else if (!has_living_unit(state_, owner)) {
                     // And failed when there is nobody left to survive,
                     // symmetrically with `defeat_all_opponents` above, and for
                     // a reason beyond the outcome: `campaign_runtime` steers
@@ -2218,9 +2219,9 @@ void Encounter::evaluate_objectives(
             }
             return false;
         };
-        if (!has_living_unit(state_.units, other) && !awaits_escort(first_check)) {
+        if (!has_living_unit(state_, other) && !awaits_escort(first_check)) {
             decided = first_check == Side::first ? Outcome::first_side_won : Outcome::second_side_won;
-        } else if (!has_living_unit(state_.units, first_check) && !awaits_escort(other)) {
+        } else if (!has_living_unit(state_, first_check) && !awaits_escort(other)) {
             decided = other == Side::first ? Outcome::first_side_won : Outcome::second_side_won;
         }
     }
@@ -2268,10 +2269,7 @@ void Encounter::land_arrivals(CommandResult& result, const std::vector<UnitId>* 
         if (unit.arrived || unit.arrival_round > in_progress) continue;
         if (only && std::find(only->begin(), only->end(), unit.id) == only->end()) continue;
         if (!in_the_battle(unit)) continue;
-        if (std::any_of(state_.entry_areas.begin(), state_.entry_areas.end(),
-                [&unit](const auto& area) {
-                    return std::find(area.arrivals.begin(), area.arrivals.end(), unit.id) != area.arrivals.end();
-                })) continue;
+        if (waits_for_entry_area(state_, unit.id)) continue;
         Position landing{};
         // Nowhere to stand at all: still marching, and asked again next round.
         // See above.

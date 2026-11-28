@@ -783,6 +783,23 @@ void a_second_weapon_reaches_what_the_first_cannot() {
             sim::CommandType::move,
         "the weapon-free overload keeps the pre-choice behaviour"
     );
+
+    definition.weapons[1].maximum_reach = 2;
+    expect(
+        tac::decide(snapshot_of(definition), 10, tac::Behavior::hold, {}, {}, definition.weapons)
+                .command.type == sim::CommandType::wait,
+        "the holding unit waits when its reserve weapon cannot reach"
+    );
+    definition.units[0].reach_bonus = 1;
+    const auto trained = tac::decide(
+        snapshot_of(definition), 10, tac::Behavior::hold, {}, {}, definition.weapons
+    );
+    expect(
+        trained.command.type == sim::CommandType::attack &&
+            trained.command.weapon_id == 71,
+        "a holding unit uses its personal reach bonus with a reserve weapon"
+    );
+    engine_accepts(definition, trained.command, "the engine accepts the widened bow shot");
 }
 
 void the_weapon_that_removes_more_health_is_chosen() {

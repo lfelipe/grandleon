@@ -6453,6 +6453,50 @@ void surviving_with_nobody_left_is_failing() {
     );
 }
 
+void only_reserves_able_to_arrive_keep_allies_in_battle() {
+    sim::EncounterDefinition authored{
+        4, 1,
+        {
+            {10, 100, sim::Side::first, {0, 0}, 1, 1, 0, 0},
+            {20, 200, sim::Side::second, {1, 0}, 6, 9, 0, 0},
+            {30, 100, sim::Side::first, {3, 0}, 6, 3, 0, 0},
+        },
+    };
+    const auto after_last_defeat = [&authored]() {
+        auto created = sim::create_encounter(authored);
+        expect(static_cast<bool>(created), "the reserve scenario is playable");
+        if (!created) return sim::EncounterSnapshot{};
+        expect(static_cast<bool>(created.encounter.apply({sim::CommandType::wait, 10})),
+            "the opening ally ends their action");
+        expect(static_cast<bool>(created.encounter.apply({sim::CommandType::attack, 20, {}, 10})),
+            "the opponent defeats the only deployed ally");
+        return created.encounter.snapshot();
+    };
+    for (const auto order :
+         {sim::TurnOrder::alternating, sim::TurnOrder::side_blocks, sim::TurnOrder::initiative}) {
+        authored.turn_order = order;
+        authored.units.back().arrival_round = 0;
+        authored.entry_areas = {{99, {{2, 0}}, 0, {30}}};
+        for (const auto& objective : {
+                sim::ObjectiveDefinition{1, sim::ObjectiveKind::defeat_all_opponents, sim::Side::first},
+                survive(sim::Side::first, 2),
+            }) {
+            authored.objectives = {objective};
+            const auto stranded = after_last_defeat();
+            expect(stranded.outcome == sim::Outcome::second_side_won &&
+                    !stranded.objectives.empty() &&
+                    stranded.objectives.front().state == sim::ObjectiveState::failed,
+                "a reserve behind an unopened entry cannot prevent immediate defeat");
+        }
+        authored.entry_areas.clear();
+        authored.units.back().arrival_round = 2;
+        const auto incoming = after_last_defeat();
+        const auto* reserve = unit(incoming, 30);
+        expect(incoming.outcome == sim::Outcome::ongoing && reserve && reserve->arrived,
+            "a scheduled reserve arrives and keeps the player's battle going");
+    }
+}
+
 void a_survive_count_is_authored_with_its_kind() {
     auto missing = rounds_definition();
     missing.objectives = {survive(sim::Side::first, 0)};
@@ -7584,6 +7628,7 @@ int main() {
     a_round_is_one_pass_through_the_turn_order();
     surviving_is_won_as_the_round_closes();
     surviving_with_nobody_left_is_failing();
+    only_reserves_able_to_arrive_keep_allies_in_battle();
     a_survive_count_is_authored_with_its_kind();
     an_escort_requires_the_named_unit_to_reach_safety();
     a_wave_arrives_on_the_round_it_was_authored_for();

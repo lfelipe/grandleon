@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/tactics/policy.hpp>
+#include <grandleon/simulation/carried_inventory.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -435,7 +436,8 @@ Strike best_strike(
         const simulation::WeaponDefinition* weapon =
             find_weapon(weapons, actor.weapon_ids[index]);
         if (weapon == nullptr) continue;
-        consider(weapon->id, weapon->minimum_reach, weapon->maximum_reach);
+        consider(weapon->id, weapon->minimum_reach,
+            simulation::widened_reach(weapon->maximum_reach, actor.reach_bonus));
     }
     return best;
 }

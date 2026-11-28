@@ -938,7 +938,7 @@ struct UnitSnapshot final {
 // It is deliberately *not* about tiles: a character marching towards a board it
 // has not reached yet answers true. "Does this side still have anybody" and
 // "who is standing where" are two questions the moment waves can arrive.
-// `defeat_all_opponents` and the elimination backstop read this one.
+// Elimination also checks whether an entry-gated ally can still be called in.
 [[nodiscard]] constexpr bool in_the_battle(const UnitSnapshot& unit) noexcept {
     return unit.health > 0 && !unit.departed;
 }
