@@ -188,6 +188,11 @@ func handle_input(event: InputEvent, controls) -> bool:
 		if event.keycode == KEY_ESCAPE: session_menu_requested.emit(); return true
 		if event.keycode in [KEY_ENTER, KEY_SPACE]: activate_choice(); return true
 	if event is InputEventJoypadButton and event.pressed:
+		match event.button_index:
+			JOY_BUTTON_DPAD_UP: move_choice(Vector2i.UP); return true
+			JOY_BUTTON_DPAD_DOWN: move_choice(Vector2i.DOWN); return true
+			JOY_BUTTON_DPAD_LEFT: move_choice(Vector2i.LEFT); return true
+			JOY_BUTTON_DPAD_RIGHT: move_choice(Vector2i.RIGHT); return true
 		if controls.matches("confirm", event.button_index): activate_choice(); return true
 		if controls.matches("cancel", event.button_index): session_menu_requested.emit(); return true
 		if controls.matches("menu", event.button_index): _continue(); return true

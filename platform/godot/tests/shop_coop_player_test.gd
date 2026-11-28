@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 extends "shop_workflow_test.gd"
 func press_pad(device: int, action: String) -> void:
+	press_pad_button(device, player.controls.button(action))
+func press_pad_button(device: int, button: int) -> void:
 	var event := InputEventJoypadButton.new()
 	event.device = device
 	event.pressed = true
-	event.button_index = player.controls.button(action)
+	event.button_index = button
 	root.push_input(event)
 func empty_second_army(source: Dictionary) -> void:
 	var authored := source.duplicate(true)
@@ -61,11 +63,11 @@ func run() -> void:
 	check(shop().split and first.visible and second.visible, "wide screen shows both independent army panels")
 	check(first.recipient.item_count == 1 and second.recipient.item_count == 2, "each panel lists only its own living heroes, including second-army reserve")
 	check(second.recipient.get_item_text(1).begins_with("Sera"), "off-stage reserve remains with second army")
-	player._on_stick_direction(502, Vector2i.RIGHT)
-	check(second.member_id != first.member_id and second.recipient.selected == 1, "second controller independently selects its reserve")
-	player._on_stick_direction(501, Vector2i.DOWN)
-	player._on_stick_direction(502, Vector2i.DOWN)
-	check(first.row == 1 and second.row == 1, "controllers maintain independent highlighted rows")
+	press_pad_button(502, JOY_BUTTON_DPAD_RIGHT)
+	check(second.member_id != first.member_id and second.recipient.selected == 1, "second controller's D-pad independently selects its reserve")
+	press_pad_button(501, JOY_BUTTON_DPAD_DOWN)
+	press_pad_button(502, JOY_BUTTON_DPAD_DOWN)
+	check(first.row == 1 and second.row == 1, "both D-pads move their own highlighted rows")
 	var gold_before_resume := int(shop().company.gold)
 	player._mobile_set_backgrounded(true)
 	player._mobile_set_backgrounded(false)
