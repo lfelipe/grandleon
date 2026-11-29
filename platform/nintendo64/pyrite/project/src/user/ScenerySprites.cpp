@@ -6,6 +6,21 @@
 #include <cstdio>
 
 namespace grandleon::nintendo64::pyrite {
+void ScenerySprites::begin() {
+    bool any = false;
+    for (auto* sprite : sprites_) any = any || (sprite != nullptr);
+    if (any) {
+        rspq_wait();
+        for (auto*& sprite : sprites_) {
+            if (sprite) {
+                sprite_free(sprite);
+                sprite = nullptr;
+            }
+        }
+    }
+    count_ = 0;
+    dirty_ = true;
+}
 bool ScenerySprites::add_house(int tile_x, int tile_y, int x, int floor, int z, unsigned family) {
     if (count_ >= houses_.size()) return false;
     if (!vertices_) vertices_ = static_cast<T3DVertPacked*>(malloc_uncached(sizeof(T3DVertPacked)*houses_.size()*scenery_slices::pairs_per_house));

@@ -6,7 +6,7 @@ namespace grandleon::nintendo64::pyrite {
 namespace {
 
 constexpr std::size_t kVerticesPerShadow = 4U;
-constexpr std::int16_t kUvEnd = 32 << 5;
+constexpr std::int16_t kUvEnd = 31 << 5;
 
 void set_vertex(
     T3DVertPacked* buffer,
@@ -72,10 +72,10 @@ void BoardShadows::draw() const {
         rdpq_mode_filter(FILTER_BILINEAR);
         rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-        rdpq_mode_alphacompare(24);
+        rdpq_mode_alphacompare(2);
         rdpq_mode_fog(0);
     rdpq_mode_end();
-    rdpq_set_prim_color({0, 0, 0, 0x42});
+    rdpq_set_prim_color({10, 14, 24, 0x58});
     rdpq_sprite_upload(TILE0, texture_, nullptr);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED

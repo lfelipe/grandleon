@@ -36,15 +36,17 @@ def material_tile(repo, kind, theme, side, n64=False):
     image = ground_image(repo, kind, theme).resize((side, side), Image.Resampling.BOX)
     if not n64:
         return image
-    # Match the N64's neutral atlas modulated by the terrain kind's hue.
-    grey = image.convert("L")
-    mean = max(1, sum(i * n for i, n in enumerate(grey.histogram())) / (side * side))
+    # Preserve Godot's coloured surface grain while matching the N64 unbaked
+    # atlas's mean channel brightness so baked and unbaked neighbours blend.
     palette = n64_ground_palette(repo, theme)[kind]
-    return Image.merge("RGB", tuple(
-        grey.point([min(255, round(min(255, value * 238 / mean) * channel / 225))
-                    for value in range(256)])
-        for channel in palette
-    ))
+    channels = image.split()
+    area = side * side
+    adjusted = []
+    for channel, target in zip(channels, palette):
+        mean = max(1.0, sum(i * n for i, n in enumerate(channel.histogram())) / area)
+        scale = (target * 238.0 / 225.0) / mean
+        adjusted.append(channel.point([min(255, round(value * scale)) for value in range(256)]))
+    return Image.merge("RGB", tuple(adjusted))
 
 
 def smooth(value):
@@ -201,7 +203,10 @@ def floor_edges(kind, x, y, kind_at):
 
 
 def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side,
-               *, n64=False, water_axis=None):
+               *, n64=False, water_axis=None, gutter=0):
+    inner = side - 2 * gutter
+    if inner <= 0:
+        raise ValueError(f"surface bake side {side} is too small for gutter {gutter}")
     structures = placements(identities, width, height, content_id)
     footprints = tuple(contact_footprints(repo, structures))
     well = next(((x + size / 2, y + size / 2) for x, y, kind, size in structures
@@ -217,19 +222,90 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
                            (min(rows) + max(rows) + 1) / 2)
     if not keep_centre:
         structures.extend(castle)
-    light = cast_shadows(repo, width, height, side, structures, theme, keep_centre)
+    light = cast_shadows(repo, width, height, inner, structures, theme, keep_centre)
     if well is None:
         # The settlement mesh already supplies shadows for orchard trees,
         # buildings and castle walls. General terrain shades the gaps.
         occupied = {(x + dx, y + dy) for x, y, kind, size in structures + castle
                     if kind != "ancient_grove"
                     for dx in range(size) for dy in range(size)}
-        light = ImageChops.lighter(light, canopy_shadows(width, height, side, kind_at, occupied))
+        light = ImageChops.lighter(light, canopy_shadows(width, height, inner, kind_at, occupied))
+    light_pixels = light.load()
     has_shade = light.getbbox() is not None
     warm_route = 1.95 + max(0, height - 9) * .23
-    water = channel_water(side) if n64 and water_axis else None
+    water = channel_water(32 if n64 else side) if n64 and water_axis else None
     if water is not None and water_axis == "horizontal":
         water = water.transpose(Image.Transpose.TRANSPOSE)
+
+    base_cache = {}
+    def base_pixels_for(cx, cy, kind):
+        mirrored = bool((cx + cy) & 1)
+        key = (kind, mirrored)
+        cached = base_cache.get(key)
+        if cached is None:
+            tile = material_tile(repo, kind, theme, inner, n64)
+            if mirrored:
+                tile = ImageOps.mirror(tile)
+            cached = tile.load()
+            base_cache[key] = cached
+        return cached
+
+    accent_cache = {}
+    def accent_pixels_for(material):
+        key = 1 if material == 0 else material
+        cached = accent_cache.get(key)
+        if cached is None:
+            cached = material_tile(repo, key, theme, inner, n64).load()
+            accent_cache[key] = cached
+        return cached
+
+    def cell_state(cx, cy):
+        kind = kind_at(cx, cy)
+        square = bool(well and kind in (1, 3, 12) and abs(cx + .5 - well[0]) < 6 and abs(cy + .5 - well[1]) < 4)
+        edges = () if square else floor_edges(kind, cx, cy, kind_at)
+        nearby = [(fx, fy, rx, ry) for fx, fy, rx, ry in footprints
+                  if cx - 1.25 * rx < fx < cx + 1 + 1.25 * rx and
+                     cy - 1.25 * ry < fy < cy + 1 + 1.25 * ry]
+        clearing = bool(has_shade and well is None and kind in (1, 9) and abs(cy + .5 - warm_route - .23 * cx) < 1.65)
+        return kind, square, edges, nearby, clearing
+
+    def shade_pixel(cx, cy, ix, iy, state):
+        kind, square, edges, nearby, clearing = state
+        u, v = (ix + .5) / inner, (iy + .5) / inner
+        wx, wy = cx + u, cy + v
+        original = colour = base_pixels_for(cx, cy, kind)[ix, iy]
+        if square:
+            colour = village_paving(colour, wx, wy, well, n64)
+            if kind in (1, 12):
+                colour = village_ruts(colour, wx, wy, well)
+        for direction, material in edges:
+            bank = material == 0
+            across = (v, 1 - u, 1 - v, u)[direction]
+            along = cx + u if direction % 2 == 0 else cy + v
+            drift = .052 * sin(along * 9) + .035 * sin(along * 19)
+            reach = (.51 if bank else .40) + drift * 1.55
+            amount = smooth((reach - across) / (.28 if bank else .32))
+            stain = .69 if bank else .90
+            colour = blended(colour, accent_pixels_for(material)[ix, iy], amount * stain)
+            if bank:
+                wet = smooth((.21 + drift * .5 - across) / .21)
+                stone = smooth((grain(wx, wy, 7) - .64) / .36) * amount
+                colour = blended(colour, (84, 96, 71), wet * .86)
+                colour = blended(colour, (204, 182, 135), stone * .91)
+        contact = contact_shade(wx, wy, nearby)
+        shadow = max(contact * 1.64, light_pixels[cx * inner + ix, cy * inner + iy] / 255)
+        sun = smooth(1 - abs(wy - warm_route - .23 * wx) / 2.05) if clearing else 0
+        colour = light_filter(colour, shadow, sun)
+        return colour, colour != original
+
+    states = {}
+    def get_state(cx, cy):
+        state = states.get((cx, cy))
+        if state is None:
+            state = cell_state(cx, cy)
+            states[cx, cy] = state
+        return state
+
     tiles = {}
     for y in range(height):
         for x in range(width):
@@ -238,52 +314,35 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
                 if water is not None:
                     tiles[x, y] = water
                 continue
-            square = well and kind in (1, 3, 12) and abs(x + .5 - well[0]) < 6 and abs(y + .5 - well[1]) < 4
-            edges = () if square else floor_edges(kind, x, y, kind_at)
-            nearby = [(cx, cy, rx, ry) for cx, cy, rx, ry in footprints
-                      if x - 1.25*rx < cx < x + 1 + 1.25*rx and
-                         y - 1.25*ry < cy < y + 1 + 1.25*ry]
-            mask = light.crop((x * side, y * side, (x + 1) * side, (y + 1) * side))
-            clearing = has_shade and well is None and kind in (1, 9) and abs(y + .5 - warm_route - .23*x) < 1.65
+            state = get_state(x, y)
+            _kind, square, edges, nearby, clearing = state
+            mask = light.crop((x * inner, y * inner, (x + 1) * inner, (y + 1) * inner))
             if not (edges or nearby or square or clearing or mask.getextrema()[1] > 20):
                 continue
-            base = material_tile(repo, kind, theme, side, n64)
-            if (x + y) & 1:
-                base = ImageOps.mirror(base)
-            tile = base.copy()
+            tile = Image.new("RGB", (side, side))
             pixels = tile.load()
-            accents = [(direction, material == 0, material_tile(
-                repo, 1 if material == 0 else material, theme, side, n64
-            ).load()) for direction, material in edges]
             changed = False
             for py in range(side):
                 for px in range(side):
-                    u, v = (px + .5) / side, (py + .5) / side
-                    wx, wy = x + u, y + v
-                    original = colour = pixels[px, py]
-                    if square:
-                        colour = village_paving(colour, wx, wy, well, n64)
-                        if kind in (1, 12):
-                            colour = village_ruts(colour, wx, wy, well)
-                    for direction, bank, accent in accents:
-                        across = (v, 1 - u, 1 - v, u)[direction]
-                        along = x + u if direction % 2 == 0 else y + v
-                        drift = .052 * sin(along * 9) + .035 * sin(along * 19)
-                        reach = (.51 if bank else .40) + drift * 1.55
-                        amount = smooth((reach - across) / (.28 if bank else .32))
-                        stain = .69 if bank else .90
-                        colour = blended(colour, accent[px, py], amount * stain)
-                        if bank:
-                            wet = smooth((.21 + drift * .5 - across) / .21)
-                            stone = smooth((grain(wx, wy, 7) - .64) / .36) * amount
-                            colour = blended(colour, (84, 96, 71), wet * .86)
-                            colour = blended(colour, (204, 182, 135), stone * .91)
-                    contact = contact_shade(wx, wy, nearby)
-                    shadow = max(contact * 1.64, mask.getpixel((px, py)) / 255)
-                    sun = smooth(1 - abs(wy - warm_route - .23*wx) / 2.05) if clearing else 0
-                    colour = light_filter(colour, shadow, sun)
-                    pixels[px, py] = colour
-                    changed |= colour != original
+                    rel_x = px - gutter
+                    rel_y = py - gutter
+                    if 0 <= rel_x < inner and 0 <= rel_y < inner:
+                        colour, diff = shade_pixel(x, y, rel_x, rel_y, state)
+                        pixels[px, py] = colour
+                        changed |= diff
+                    else:
+                        sx = x + (rel_x // inner)
+                        sy = y + (rel_y // inner)
+                        if 0 <= sx < width and 0 <= sy < height and kind_at(sx, sy) != 0:
+                            ix = rel_x % inner
+                            iy = rel_y % inner
+                            colour, _ = shade_pixel(sx, sy, ix, iy, get_state(sx, sy))
+                            pixels[px, py] = colour
+                        else:
+                            ix = max(0, min(inner - 1, rel_x))
+                            iy = max(0, min(inner - 1, rel_y))
+                            colour, _ = shade_pixel(x, y, ix, iy, state)
+                            pixels[px, py] = colour
             if changed:
                 tiles[x, y] = tile
     return tiles

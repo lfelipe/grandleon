@@ -78,11 +78,12 @@ def ground_image(repo: Path, kind: int, theme: int = 0) -> Image.Image:
 
 def n64_ground_palette(repo: Path, theme: int = 0) -> list[list[int]]:
     # The small CI4 luminance atlas cannot retain Godot's coloured grain or
-    # local lighting. Restore colour separation before neutral modulation.
+    # local lighting. Restore colour separation before neutral modulation,
+    # keeping neutral stonework true once scene daylight is balanced.
     result = []
     for colour in materials(repo)["palettes"][theme]:
         luminance = sum(value * weight for value, weight in zip(colour, (.2126, .7152, .0722)))
-        result.append([max(0, min(255, round((luminance + (v - luminance) * 1.4) * 255 / 238))) for v in colour])
+        result.append([max(0, min(255, round((luminance + (v - luminance) * 1.15) * 255 / 238))) for v in colour])
     return result
 
 
@@ -147,6 +148,12 @@ def save_ci8_house(repo: Path, drawing: int, output: Path) -> None:
     result.putdata(indices)
     result.info["transparency"] = 0
     result.save(output, bits=8)
+
+
+def save_ci8_opaque(image: Image.Image, output: Path) -> None:
+    rgb = image.convert("RGB")
+    quantized = rgb.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    quantized.save(output, bits=8)
 
 
 def save_ci4_image(image: Image.Image, output: Path) -> None:

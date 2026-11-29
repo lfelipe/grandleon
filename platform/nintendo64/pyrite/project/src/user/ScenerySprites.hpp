@@ -8,7 +8,7 @@
 namespace grandleon::nintendo64::pyrite {
 class ScenerySprites final {
 public:
-    void begin() { count_ = 0; dirty_ = true; }
+    void begin();
     bool add_house(int tile_x, int tile_y, int x, int floor, int z, unsigned family = 0);
     bool add_grove(int x, int floor, int z);
     void draw(float eye_x, float eye_y, float eye_z, float target_x, float target_y, float target_z,

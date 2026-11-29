@@ -4,18 +4,22 @@
 #include <limits>
 #include <array>
 #include <algorithm>
+#include <cmath>
 
 namespace grandleon::nintendo64::pyrite {
 void SettlementScenery::begin() {
     // Recorded draws read the world-space vertex and index arenas. Retire
     // them before either arena or the instance list is changed for a new map.
-    if (commands_[0] || commands_[1]) rspq_wait();
+    if (commands_[0] || commands_[1] || vertices_ || indices_) rspq_wait();
     for (auto& block : commands_) {
         if (block) rspq_block_free(block);
         block = nullptr;
     }
     if (indices_) free_uncached(indices_);
     indices_ = nullptr;
+    if (vertices_) free_uncached(vertices_);
+    vertices_ = nullptr;
+    capacity_ = 0;
     instances_.clear();
     batches_.clear();
 }
@@ -39,15 +43,33 @@ bool SettlementScenery::finish() {
     }
     if (required && !masonry_) masonry_ = sprite_load("rom:/castle_masonry.sprite");
     if (required && !masonry_) return false;
-    const fm_vec3_t up = {{0.0F,1.0F,0.0F}};
-    const auto normal = t3d_vert_pack_normal(&up);
     std::size_t next = 0;
+    std::array<float, T3D_VERTEX_CACHE_SIZE> pnx{}, pny{}, pnz{};
     for (const auto& instance : instances_) {
         const auto& model = settlement_art::models[instance.model];
         for (std::size_t p=0; p<model.count; ++p) {
             const std::size_t source_index = model.first+p;
             const auto& part = settlement_art::batches[source_index];
             batches_.push_back({static_cast<std::uint16_t>(source_index),static_cast<std::uint16_t>(next),0});
+            const std::size_t vcount = std::min<std::size_t>(part.count, T3D_VERTEX_CACHE_SIZE);
+            for (std::size_t i = 0; i < vcount; ++i) { pnx[i] = pny[i] = pnz[i] = 0.0F; }
+            for (std::size_t i = 0; i + 2U < part.index_count; i += 3U) {
+                const auto ia = settlement_art::indices[part.index_first + i];
+                const auto ib = settlement_art::indices[part.index_first + i + 1U];
+                const auto ic = settlement_art::indices[part.index_first + i + 2U];
+                if (ia >= vcount || ib >= vcount || ic >= vcount) continue;
+                const auto& a = settlement_art::vertices[part.first + ia];
+                const auto& b = settlement_art::vertices[part.first + ib];
+                const auto& c = settlement_art::vertices[part.first + ic];
+                const float ux = static_cast<float>(b.x - a.x), uy = static_cast<float>(b.y - a.y), uz = static_cast<float>(b.z - a.z);
+                const float vx = static_cast<float>(c.x - a.x), vy = static_cast<float>(c.y - a.y), vz = static_cast<float>(c.z - a.z);
+                const float cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+                const float len = std::sqrt(cx * cx + cy * cy + cz * cz);
+                if (len < 0.001F) continue;
+                for (const auto idx : {ia, ib, ic}) {
+                    pnx[idx] += cx / len; pny[idx] += cy / len; pnz[idx] += cz / len;
+                }
+            }
             for (std::size_t i=0; i<part.count; ++i) {
                 const auto& source = settlement_art::vertices[part.first+i];
                 const auto at = next+i;
@@ -56,6 +78,16 @@ bool SettlementScenery::finish() {
                 auto* uv = t3d_vertbuffer_get_uv(vertices_, static_cast<int>(at));
                 uv[0]=source.u; uv[1]=source.v;
                 *t3d_vertbuffer_get_color(vertices_, static_cast<int>(at)) = source.colour;
+                float fx = i < vcount ? pnx[i] : 0.0F;
+                float fy = i < vcount ? pny[i] : 1.0F;
+                float fz = i < vcount ? pnz[i] : 0.0F;
+                const float flen = std::sqrt(fx * fx + fy * fy + fz * fz);
+                if (flen > 0.001F) { fx /= flen; fy /= flen; fz /= flen; }
+                else { fx = 0.0F; fy = 1.0F; fz = 0.0F; }
+                fx *= 0.40F; fy = 0.60F + fy * 0.40F; fz *= 0.40F;
+                const float blen = std::max(0.001F, std::sqrt(fx * fx + fy * fy + fz * fz));
+                const fm_vec3_t n = {{fx / blen, fy / blen, fz / blen}};
+                const auto normal = t3d_vert_pack_normal(&n);
                 auto& packed = vertices_[at/2U];
                 if (at&1U) packed.normB=normal; else packed.normA=normal;
             }

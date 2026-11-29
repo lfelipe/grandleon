@@ -58,8 +58,31 @@ bool ModularCastle::finish() {
             sizeof(T3DVertPacked) * ((vertex_count + 1U) / 2U)));
         masonry_ = sprite_load("rom:/castle_masonry.sprite");
         if (!vertices_ || !masonry_) return false;
-        const fm_vec3_t up = {{0.0F, 1.0F, 0.0F}};
-        const auto normal = t3d_vert_pack_normal(&up);
+        std::vector<float> nx(vertex_count, 0.0F), ny(vertex_count, 0.0F), nz(vertex_count, 0.0F);
+        for (unsigned model_id = settlement_art::model_castle_wall_horizontal;
+             model_id <= settlement_art::model_visual_cover; ++model_id) {
+            const auto& model = settlement_art::models[model_id];
+            for (unsigned p = 0; p < model.count; ++p) {
+                const auto& part = settlement_art::batches[model.first + p];
+                for (unsigned i = 0; i + 2U < part.index_count; i += 3U) {
+                    const unsigned ia = part.first + settlement_art::indices[part.index_first + i] - first_vertex;
+                    const unsigned ib = part.first + settlement_art::indices[part.index_first + i + 1U] - first_vertex;
+                    const unsigned ic = part.first + settlement_art::indices[part.index_first + i + 2U] - first_vertex;
+                    if (ia >= vertex_count || ib >= vertex_count || ic >= vertex_count) continue;
+                    const auto& a = settlement_art::vertices[first_vertex + ia];
+                    const auto& b = settlement_art::vertices[first_vertex + ib];
+                    const auto& c = settlement_art::vertices[first_vertex + ic];
+                    const float ux = float(b.x - a.x), uy = float(b.y - a.y), uz = float(b.z - a.z);
+                    const float vx = float(c.x - a.x), vy = float(c.y - a.y), vz = float(c.z - a.z);
+                    const float cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+                    const float len = std::sqrt(cx * cx + cy * cy + cz * cz);
+                    if (len < 0.001F) continue;
+                    for (const unsigned idx : {ia, ib, ic}) {
+                        nx[idx] += cx / len; ny[idx] += cy / len; nz[idx] += cz / len;
+                    }
+                }
+            }
+        }
         for (unsigned i = 0; i < vertex_count; ++i) {
             const auto& source = settlement_art::vertices[first_vertex + i];
             auto* pos = t3d_vertbuffer_get_pos(vertices_, i);
@@ -67,6 +90,14 @@ bool ModularCastle::finish() {
             auto* uv = t3d_vertbuffer_get_uv(vertices_, i);
             uv[0] = source.u; uv[1] = source.v;
             *t3d_vertbuffer_get_color(vertices_, i) = source.colour;
+            float fx = nx[i], fy = ny[i], fz = nz[i];
+            const float flen = std::sqrt(fx * fx + fy * fy + fz * fz);
+            if (flen > 0.001F) { fx /= flen; fy /= flen; fz /= flen; }
+            else { fx = 0.0F; fy = 1.0F; fz = 0.0F; }
+            fx *= 0.40F; fy = 0.60F + fy * 0.40F; fz *= 0.40F;
+            const float blen = std::max(0.001F, std::sqrt(fx * fx + fy * fy + fz * fz));
+            const fm_vec3_t n = {{fx / blen, fy / blen, fz / blen}};
+            const auto normal = t3d_vert_pack_normal(&n);
             if (i & 1U) vertices_[i / 2U].normB = normal;
             else vertices_[i / 2U].normA = normal;
         }

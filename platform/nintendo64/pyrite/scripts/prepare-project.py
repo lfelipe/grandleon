@@ -20,7 +20,7 @@ import sys
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "platform/console_art"))
-from scenery_style import document as scenery_document, write_n64_header as write_style_header, save_ci8_house, save_ci4_image, grove_image, ground_image
+from scenery_style import document as scenery_document, write_n64_header as write_style_header, save_ci8_house, save_ci8_opaque, save_ci4_image, grove_image, ground_image
 from settlement_scenery import write_n64_header as write_settlement_header
 from stone_keep import write_n64_header
 from keep_motion import write_n64_motion_header
@@ -55,10 +55,12 @@ ATLAS_COLUMNS = 3
 # upper bank. Libdragon aligns each 60-pixel row to 32 bytes, so 20x20 cells
 # produce a 60x60 atlas occupying 1,920 texel bytes.
 ATLAS_CELL = 20
-# A full CI4 page fits in the RDP's 2 KiB indexed-texel bank.
-SURFACE_PAGE_SIDE = 64
-SURFACE_TILE_SIDE = 16
-SURFACE_PAGE_LIMIT = 12
+# A 64x32 CI8 page occupies 2 KiB of texels plus a 256-colour TLUT in upper
+# TMEM, uploading in one pass while eliminating CI4 per-page palette jumps.
+SURFACE_PAGE_WIDTH = 64
+SURFACE_PAGE_HEIGHT = 32
+SURFACE_TILE_SIDE = 32
+SURFACE_PAGE_LIMIT = 60
 
 
 class ProjectError(RuntimeError):
@@ -164,21 +166,26 @@ def selected_maps(project: dict, encounters: list[dict]) -> list[dict]:
 
 def draw_atlas(path: Path, kinds: list[int], theme: int = 0) -> None:
     rows = 3
+    inner = ATLAS_CELL - 2
     image = Image.new(
         "RGB", (ATLAS_COLUMNS * ATLAS_CELL, rows * ATLAS_CELL), (237, 237, 237)
     )
     for slot, kind in enumerate(kinds):
         # Vertex colours carry terrain identity; a neutral detail atlas avoids
         # double tinting and shares all sixteen luminance levels across kinds.
+        # Wrap a 1-texel periodic border inside each 20x20 slot so bilinear
+        # filtering across exact half-texel edges never bleeds into neighbours.
         x0 = (slot % ATLAS_COLUMNS) * ATLAS_CELL
         y0 = (slot // ATLAS_COLUMNS) * ATLAS_CELL
-        tile = ground_image(Path(__file__).resolve().parents[4], kind, theme).resize((ATLAS_CELL, ATLAS_CELL), RESAMPLING.BOX).convert("L")
+        tile = ground_image(Path(__file__).resolve().parents[4], kind, theme).resize((inner, inner), RESAMPLING.BOX).convert("L")
         values = list(tile.getdata())
         mean = max(1.0, sum(values) / len(values))
         for y in range(ATLAS_CELL):
+            sy = (y - 1) % inner
             for x in range(ATLAS_CELL):
-                value = max(0,min(255,round(values[y*ATLAS_CELL+x] * 238 / mean)))
-                image.putpixel((x0+x,y0+y),(value,value,value))
+                sx = (x - 1) % inner
+                value = max(0, min(255, round(values[sy * inner + sx] * 238 / mean)))
+                image.putpixel((x0 + x, y0 + y), (value, value, value))
     image.quantize(colors=16, method=QUANTIZE.MEDIANCUT).convert("RGBA").save(path)
 
 
@@ -189,8 +196,10 @@ def write_surface_bakes(repo, maps, theme, assets, output):
         "struct GrandleonSurfaceBake {",
         "    std::uint64_t map; const std::uint16_t* slots; std::size_t cells;",
         "    const char* const* paths; std::size_t pages; int tile_side;",
+        "    int water_page; int water_axis;",
         "};",
-        f"inline constexpr int grandleon_surface_page_side = {SURFACE_PAGE_SIDE};",
+        f"inline constexpr int grandleon_surface_page_width = {SURFACE_PAGE_WIDTH};",
+        f"inline constexpr int grandleon_surface_page_height = {SURFACE_PAGE_HEIGHT};",
     ]
     rows = []
     for selected in maps:
@@ -202,6 +211,14 @@ def write_surface_bakes(repo, maps, theme, assets, output):
         def authored_kind(x, y):
             if not (0 <= x < width and 0 <= y < height):
                 return None
+            name = terrain[y * width + x]
+            if name == "mountain_ancient_grove":
+                return 2
+            if name == "mountain_walled_garden" or (name.startswith("mountain_") and name.endswith("_house")):
+                return 9
+            if name in ("mountain_village_well", "mountain_abandoned_cart",
+                        "mountain_town_wall", "mountain_watchtower"):
+                return 12
             kind = kinds[y * width + x]
             if kind == 1 and (
                 0 < y < height - 1 and kinds[(y - 1) * width + x] == kinds[(y + 1) * width + x] == 0
@@ -210,17 +227,26 @@ def write_surface_bakes(repo, maps, theme, assets, output):
                 return 0
             return kind
 
-        tiles = bake_tiles(repo, width, height, authored_kind, list(map(stable_id, terrain)),
-                           stable_id, theme, SURFACE_TILE_SIDE, n64=True,
-                           water_axis=channel_axis(width, height, authored_kind))
+        axis = channel_axis(width, height, authored_kind)
+        axis_code = 1 if axis == "vertical" else 2 if axis == "horizontal" else 0
+        tile_side = SURFACE_TILE_SIDE
+        tiles = None
+        for candidate_side in (SURFACE_TILE_SIDE, 21, 16, 8):
+            tile_side = candidate_side
+            tiles = bake_tiles(repo, width, height, authored_kind, list(map(stable_id, terrain)),
+                               stable_id, theme, tile_side, n64=True,
+                               water_axis=axis, gutter=1)
+            if not tiles:
+                break
+            unique_land = len({tile.tobytes() for (x, y), tile in tiles.items() if authored_kind(x, y) != 0})
+            page_slots = (SURFACE_PAGE_WIDTH // tile_side) * (SURFACE_PAGE_HEIGHT // tile_side)
+            if unique_land <= SURFACE_PAGE_LIMIT * page_slots:
+                break
         if not tiles:
             continue
-        tile_side = SURFACE_TILE_SIDE
-        if len(tiles) > SURFACE_PAGE_LIMIT * (SURFACE_PAGE_SIDE // tile_side)**2:
-            # In base 4 MiB, trade texel density for coverage on larger maps.
-            tile_side //= 2
-        columns = SURFACE_PAGE_SIDE // tile_side
-        page_slots = columns * columns
+        columns = SURFACE_PAGE_WIDTH // tile_side
+        page_rows = SURFACE_PAGE_HEIGHT // tile_side
+        page_slots = columns * page_rows
         key = f"surface_{map_id:016x}"
         names = []
         slots = [0] * (width * height)
@@ -231,7 +257,6 @@ def write_surface_bakes(repo, maps, theme, assets, output):
             if authored_kind(x, y) == 0:
                 water_cells.append((x, y))
                 continue
-            tile = tile.resize((tile_side, tile_side), RESAMPLING.BOX)
             pixels = tile.tobytes()
             if pixels in unique_tiles:
                 slots[y * width + x] = unique_tiles[pixels]
@@ -241,31 +266,31 @@ def write_surface_bakes(repo, maps, theme, assets, output):
             slot = index % page_slots
             if slot == 0:
                 if atlas is not None:
-                    save_ci4_image(atlas, assets / f"{names[-1]}.png")
-                atlas = Image.new("RGBA", (SURFACE_PAGE_SIDE, SURFACE_PAGE_SIDE), (149, 150, 132, 255))
+                    save_ci8_opaque(atlas, assets / f"{names[-1]}.png")
+                atlas = Image.new("RGB", (SURFACE_PAGE_WIDTH, SURFACE_PAGE_HEIGHT), (149, 150, 132))
                 names.append(f"{key}_{len(names)}")
-                write_asset_config(assets / f"{names[-1]}.png.conf", names[-1], 4)
+                write_asset_config(assets / f"{names[-1]}.png.conf", names[-1], 3)
             atlas.paste(tile, (slot % columns * tile_side, slot // columns * tile_side))
             slots[y * width + x] = index + 1
         if atlas is not None:
-            save_ci4_image(atlas, assets / f"{names[-1]}.png")
+            save_ci8_opaque(atlas, assets / f"{names[-1]}.png")
+        water_page = -1
         if water_cells:
-            # A shared land palette threw away the river's teal ramp. The
-            # whole channel reuses one animated slot on its own CI4 page.
-            first_slot = len(names) * page_slots + 1
+            # A dedicated 32x32 seamless CI8 water page repeats infinitely so
+            # currents scroll smoothly across the whole river channel.
+            water_page = len(names)
+            first_slot = water_page * page_slots + 1
             name = f"{key}_{len(names)}"
             names.append(name)
-            water = tiles[water_cells[0]].convert("RGBA").resize((tile_side, tile_side), RESAMPLING.BOX)
-            atlas = water.resize((SURFACE_PAGE_SIDE, SURFACE_PAGE_SIDE), RESAMPLING.NEAREST)
-            atlas.paste(water, (0, 0))
-            save_ci4_image(atlas, assets / f"{name}.png")
-            write_asset_config(assets / f"{name}.png.conf", name, 4)
+            water = tiles[water_cells[0]].convert("RGB")
+            save_ci8_opaque(water, assets / f"{name}.png")
+            write_asset_config(assets / f"{name}.png.conf", name, 3)
             for x, y in water_cells:
                 slots[y * width + x] = first_slot
         lines.append(f"inline constexpr std::uint16_t {key}_slots[] = {{{','.join(map(str, slots))}}};")
         paths = ",".join(cpp_string(f"rom:/{name}.sprite") for name in names)
         lines.append(f"inline constexpr const char* {key}_paths[] = {{{paths}}};")
-        rows.append(f"    {{{map_id}ULL, {key}_slots, {len(slots)}, {key}_paths, {len(names)}, {tile_side}}},")
+        rows.append(f"    {{{map_id}ULL, {key}_slots, {len(slots)}, {key}_paths, {len(names)}, {tile_side}, {water_page}, {axis_code}}},")
     lines += [f"inline constexpr std::array<GrandleonSurfaceBake, {len(rows)}> grandleon_surface_bakes{{{{",
               *rows, "}};", ""]
     output.write_text("\n".join(lines))
@@ -313,6 +338,49 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def draw_tree_detail(path: Path) -> None:
+    """Two-band 32x32 RGBA16 foliage & bark swatch for 3D trees.
+
+    Rows 0..23 hold dappled overlapping leaf clusters; rows 24..31 hold
+    vertical striated bark grain so tree canopies and trunks read cleanly
+    within a single 2 KiB TMEM load.
+    """
+    image = Image.new("RGB", (32, 32))
+    pixels = image.load()
+    clusters = (
+        (6, 5, 5), (15, 4, 6), (25, 6, 5),
+        (4, 12, 5), (12, 11, 6), (21, 12, 6), (29, 11, 5),
+        (7, 19, 5), (16, 18, 6), (25, 19, 5),
+    )
+    for y in range(24):
+        for x in range(32):
+            best = 0.0
+            highlight = 0.0
+            for cx, cy, r in clusters:
+                dx = ((x - cx + 16) % 32) - 16
+                dy = y - cy
+                d2 = dx * dx + dy * dy
+                if d2 < r * r:
+                    w = 1.0 - (d2 / float(r * r))
+                    if w > best:
+                        best = w
+                        highlight = max(0.0, (-dx * 0.4 - dy * 0.8) / float(r))
+            grain = ((x * 19 + y * 31) % 9) - 4
+            value = round(184 + best * 54 + highlight * 22 + grain)
+            pixels[x, y] = (
+                max(150, min(255, value - 4)),
+                max(155, min(255, value + 4)),
+                max(145, min(255, value - 6)),
+            )
+    for y in range(24, 32):
+        for x in range(32):
+            furrow = ((x * 7 + (y // 2) * 3) % 9) - 4
+            knot = ((x * 13 + y * 17) % 7) - 3
+            value = max(145, min(250, 212 + furrow * 8 + knot * 2))
+            pixels[x, y] = (value, max(135, value - 6), max(125, value - 14))
+    image.save(path)
+
+
 def draw_surface_detail(path: Path) -> None:
     """Neutral relief grain: vertex colours still define each material.
 
@@ -325,7 +393,7 @@ def draw_surface_detail(path: Path) -> None:
         for x in range(32):
             cluster = ((x // 4 * 13 + y // 4 * 7) % 11) - 5
             grain = ((x * 17 + y * 29) % 13) - 6
-            value = max(140, min(255, 218 + cluster * 5 + grain))
+            value = max(192, min(255, 238 + cluster * 4 + grain))
             pixels[x, y] = (value, value, value)
     image.save(path)
 
@@ -337,6 +405,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     maps = selected_maps(project, encounters)
     max_map_cells = 0
+    max_apron_cells = 0
     kinds_used = set()
     # Reject unsupported layouts before producing any cartridge assets. A
     # compiled package can be larger than this renderer's current buffers.
@@ -364,6 +433,11 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
                     f"at depth {depth}; Nintendo 64 supports at most {MAX_APRON_CELLS}. "
                     "Reduce the surroundings depth."
                 )
+            max_apron_cells = max(max_apron_cells, apron)
+        elif mode is None:
+            # Default packaged surroundings use depth 5 automatic when omitted.
+            apron = (width + 10) * (height + 10) - cells
+            max_apron_cells = max(max_apron_cells, min(MAX_APRON_CELLS, apron))
         if mode == "manual":
             kinds_used.update(terrain_kind(cell) for cell in outside["terrain"])
         elif mode in ("fill", "blend"):
@@ -436,6 +510,8 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
                        theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
     draw_surface_detail(assets / "surface_detail.png")
     write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 0)
+    draw_tree_detail(assets / "tree_detail.png")
+    write_asset_config(assets / "tree_detail.png.conf", "tree_detail", 0)
     castle_source = Path(__file__).resolve().parents[4] / "platform/console_art"
     masonry = Image.open(castle_source / "stone_keep_masonry.png").convert("RGBA")
     masonry.resize((32, 32), RESAMPLING.BOX).save(assets / "castle_masonry.png")
@@ -513,6 +589,7 @@ inline constexpr std::uint64_t grandleon_project_campaign_id = {stable_id(campai
 inline constexpr std::uint64_t grandleon_project_first_encounter_id = {stable_id(campaign_id + '/' + first_encounter)}ULL;
 inline constexpr std::size_t grandleon_project_encounter_count = {len(encounters)}U;
 inline constexpr std::size_t grandleon_project_max_map_cells = {max_map_cells}U;
+inline constexpr std::size_t grandleon_project_max_apron_cells = {max(1, max_apron_cells)}U;
 inline constexpr std::array<std::uint64_t, {len(encounters)}> grandleon_project_encounter_ids{{{{
     {','.join(str(stable_id(campaign_id + '/' + str(value.get('id')))) + 'ULL' for value in encounters)}
 }}}};
