@@ -1,2 +1,12 @@
 0001-Support-optional-zero-run-encoded-PS1-textures.patch
 0002-Allow-painted-vertex-modulation-on-static-meshes.patch
+0003-Reduce-redundant-PlayStation-visibility-arithmetic.patch
+0004-Skip-identity-rotation-and-scale-work-on-PlayStation.patch
+0005-Resolve-the-floor-eye-only-for-planar-visibility-batches.patch
+0006-Allow-fixed-name-PlayStation-scenes-to-skip-shell-bias-scans.patch
+0007-Validate-PlayStation-visibility-batch-indices-once.patch
+0008-Pack-PlayStation-clip-codes-and-skip-identity-matrix-products.patch
+0009-Keep-immutable-PlayStation-visibility-topology.patch
+0010-Size-PlayStation-visibility-and-quad-topology-tables-independently.patch
+0011-Reuse-fitting-disabled-PlayStation-entity-cache-rese.patch
+0012-Allow-faster-PlayStation-visibility-code-when-RAM-permits.patch

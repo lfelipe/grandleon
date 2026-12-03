@@ -1,0 +1,163 @@
+From 9a86409496983f858bc55b970973276160f5cfc7 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 02:55:14 -0800
+Subject: [PATCH] Pack PlayStation clip codes and skip identity matrix products
+
+Share the far bit between the camera outcode and static projection clipping. Reuse one byte per vertex for the face AND and OR tests. In the matrix multiply, an exact Q12 identity on the right preserves the parent basis.
+---
+ templates/ps1/starter/runtime/mipsync_gte.c |  8 ++++
+ templates/ps1/starter/runtime/render.c      | 52 ++++++++++++---------
+ 2 files changed, 37 insertions(+), 23 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/mipsync_gte.c b/templates/ps1/starter/runtime/mipsync_gte.c
+index 40839fc..aff0810 100644
+--- a/templates/ps1/starter/runtime/mipsync_gte.c
++++ b/templates/ps1/starter/runtime/mipsync_gte.c
+@@ -77,6 +77,14 @@ void mipsync_gte_init(void) {
+ 
+ MATRIX* mipsync_gte_mul_matrix(const MATRIX* left, const MATRIX* right,
+                                MATRIX* out) {
++    if (right->m[0][0] == ONE && right->m[1][1] == ONE && right->m[2][2] == ONE &&
++        !right->m[0][1] && !right->m[0][2] && !right->m[1][0] &&
++        !right->m[1][2] && !right->m[2][0] && !right->m[2][1]) {
++        /* Q12 multiplication by ONE preserves each coefficient exactly. */
++        *out = *left;
++        out->t[0] = out->t[1] = out->t[2] = 0;
++        return out;
++    }
+     MATRIX result;
+     int row, column;
+     for (row = 0; row < 3; ++row) {
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 6916a16..12aa96d 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -737,8 +737,14 @@ static int32_t s_static_depth_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+  * conservative frustum rejection. GTE screen/depth output alone loses signed
+  * Z and saturates XY for the large triangles adjacent to the camera. */
+ static VECTOR s_static_camera_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-static uint8_t s_static_outcode_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-static uint8_t s_static_projection_flags[PS1_STATIC_VERTEX_CACHE_TOTAL];
++/* Reuse the far-plane outcode as a reason for software clipping. */
++enum {
++    PS1_STATIC_OUTCODE_FAR = 1u << 1,
++    PS1_STATIC_OUTCODE_MASK = 0x3f,
++    PS1_STATIC_PROJECTION_WINDING_UNSAFE = 1u << 6,
++    PS1_STATIC_PROJECTION_GPU_EDGE = 1u << 7
++};
++static uint8_t s_static_clip_codes[PS1_STATIC_VERTEX_CACHE_TOTAL];
+ /* Fog is Q8 in the inclusive 0..256 range. uint8_t would wrap fully opaque
+  * fog (256) back to zero and make distant cached meshes appear unfogged. */
+ static uint16_t s_static_fog_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+@@ -1318,7 +1324,7 @@ static uint8_t __attribute__((noinline)) camera_outcode(const VECTOR* p, int nea
+         const int32_t x = s_geom_screen * p->vx;
+         const int32_t y = s_geom_screen * p->vy;
+         const int32_t z = p->vz;
+-        return (z < near_z ? 1 : 0) | (z > s_far_z ? 2 : 0) |
++        return (z < near_z ? 1 : 0) | (z > s_far_z ? PS1_STATIC_OUTCODE_FAR : 0) |
+             (x < -(s_screen_w / 2 + 2) * z ? 4 : 0) |
+             (x > (s_screen_w - s_screen_w / 2 + 2) * z ? 8 : 0) |
+             (y < -(s_screen_h / 2 + 2) * z ? 16 : 0) |
+@@ -1329,7 +1335,7 @@ static uint8_t __attribute__((noinline)) camera_outcode(const VECTOR* p, int nea
+     const int64_t z = p->vz;
+     uint8_t result = 0;
+     if (z < near_z) result |= 1;
+-    if (z > s_far_z) result |= 2;
++    if (z > s_far_z) result |= PS1_STATIC_OUTCODE_FAR;
+     /* Two pixels retain GTE rounding and the one-pixel seam expansion. */
+     if (x < -(s_screen_w / 2 + 2) * z) result |= 4;
+     if (x > (s_screen_w - s_screen_w / 2 + 2) * z) result |= 8;
+@@ -3098,14 +3104,14 @@ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
+     gte_stsz(&s_static_depth_cache[slot]);
+     gte_stlvnl(&s_static_camera_cache[slot]);
+     s_static_vertex_flags[slot] |= PS1_STATIC_VERTEX_CAMERA_VALID;
+-    s_static_outcode_cache[slot] = camera_outcode(&s_static_camera_cache[slot], near_z);
+     xy = s_static_screen_cache[slot];
+     z = s_static_depth_cache[slot];
+     const int sx = (int16_t)xy, sy = (int16_t)(xy >> 16);
+-    s_static_projection_flags[slot] =
+-        (ps1_projection_vertex_needs_clip(xy, z, near_z, INT32_MAX, s_geom_screen) ? 1 : 0) |
+-        (s_static_camera_cache[slot].vz > s_far_z ? 2 : 0) |
+-        (sx < -1020 || sx > 1019 || sy < -1020 || sy > 1019 ? 4 : 0);
++    s_static_clip_codes[slot] = camera_outcode(&s_static_camera_cache[slot], near_z) |
++        (ps1_projection_vertex_needs_clip(xy, z, near_z, INT32_MAX, s_geom_screen)
++            ? PS1_STATIC_PROJECTION_WINDING_UNSAFE : 0) |
++        (sx < -1020 || sx > 1019 || sy < -1020 || sy > 1019
++            ? PS1_STATIC_PROJECTION_GPU_EDGE : 0);
+     s_static_fog_cache[slot] = scene_fog_amount_q8(z);
+ }
+ 
+@@ -3169,8 +3175,7 @@ static void __attribute__((noinline)) cache_world_visibility(
+                         s_far_z, s_geom_screen, s_screen_w, s_screen_h)) {
+                     s_static_screen_cache[slot] = xy[j];
+                     s_static_depth_cache[slot] = depth[j];
+-                    s_static_outcode_cache[slot] = 0;
+-                    s_static_projection_flags[slot] = 0;
++                    s_static_clip_codes[slot] = 0;
+                     s_static_fog_cache[slot] = scene_fog_amount_q8(depth[j]);
+                 } else {
+                     cache_world_vertex_scalar(m, static_vertex_offset, indices[j], entity_near_z);
+@@ -3187,9 +3192,9 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                 ? &s_visibility_batches[visibility->batch_offset+bi] : 0;
+                             if(batch) {
+                                 if (s_visibility_batch_outside[visibility->batch_offset+bi]) continue;
+-                                uint8_t common=0xff;
++                                uint8_t common = PS1_STATIC_OUTCODE_MASK;
+                                 for(uint16_t vi=0;vi<batch->vertex_count && common;++vi)
+-                                    common &= s_static_outcode_cache[static_vertex_offset+
++                                    common &= s_static_clip_codes[static_vertex_offset+
+                                         s_visibility_vertices[batch->vertex_offset+vi]];
+                                 if(common)continue;
+                             }
+@@ -3209,9 +3214,10 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                     if (r2 < m->vert_count) p2 = r2;
+                                 }
+                             }
+-                            if (s_static_outcode_cache[static_vertex_offset + p0] &
+-                                s_static_outcode_cache[static_vertex_offset + p1] &
+-                                s_static_outcode_cache[static_vertex_offset + p2])
++                            const unsigned clip0 = s_static_clip_codes[static_vertex_offset + p0];
++                            const unsigned clip1 = s_static_clip_codes[static_vertex_offset + p1];
++                            const unsigned clip2 = s_static_clip_codes[static_vertex_offset + p2];
++                            if ((clip0 & clip1 & clip2) & PS1_STATIC_OUTCODE_MASK)
+                                 continue;
+                             /* Clipped faces need camera-space winding. A
+                              * saturated GTE XY can reverse the projected area;
+@@ -3220,9 +3226,8 @@ static void __attribute__((noinline)) cache_world_visibility(
+                             const int32_t xy0 = s_static_screen_cache[static_vertex_offset + p0];
+                             const int32_t xy1 = s_static_screen_cache[static_vertex_offset + p1];
+                             const int32_t xy2 = s_static_screen_cache[static_vertex_offset + p2];
+-                            const unsigned projection_flags=s_static_projection_flags[static_vertex_offset+p0] |
+-                                s_static_projection_flags[static_vertex_offset+p1] | s_static_projection_flags[static_vertex_offset+p2];
+-                            const int valid_projection = !(projection_flags & 1);
++                            const unsigned clip_codes = clip0 | clip1 | clip2;
++                            const int valid_projection = !(clip_codes & PS1_STATIC_PROJECTION_WINDING_UNSAFE);
+                             if (valid_projection) {
+                                 if (!screen_front_facing_strict((int16_t)xy0, (int16_t)(xy0 >> 16),
+                                         (int16_t)xy1, (int16_t)(xy1 >> 16), (int16_t)xy2, (int16_t)(xy2 >> 16)))
+@@ -3237,7 +3242,8 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                     &s_static_camera_cache[static_vertex_offset + p2]))
+                                     continue;
+                             }
+-                            int needs_clip = projection_flags != 0;
++                            int needs_clip = (clip_codes & (PS1_STATIC_OUTCODE_FAR |
++                                PS1_STATIC_PROJECTION_WINDING_UNSAFE | PS1_STATIC_PROJECTION_GPU_EDGE)) != 0;
+                             if (!needs_clip) {
+                                 int min_x=(int16_t)xy0,max_x=min_x,min_y=(int16_t)(xy0>>16),max_y=min_y;
+                                 const int x1=(int16_t)xy1,x2=(int16_t)xy2,y1=(int16_t)(xy1>>16),y2=(int16_t)(xy2>>16);
+@@ -4292,9 +4298,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                     z1 = s_static_depth_cache[static_vertex_offset + p1];
+                     z2 = s_static_depth_cache[static_vertex_offset + p2];
+                     if (!rigid_frame && ent->vertex_anim_frame_count == 0 &&
+-                        (s_static_outcode_cache[static_vertex_offset + p0] &
+-                         s_static_outcode_cache[static_vertex_offset + p1] &
+-                         s_static_outcode_cache[static_vertex_offset + p2]))
++                        (s_static_clip_codes[static_vertex_offset + p0] &
++                         s_static_clip_codes[static_vertex_offset + p1] &
++                         s_static_clip_codes[static_vertex_offset + p2] & PS1_STATIC_OUTCODE_MASK))
+                         continue;
+                     if (split_cached_flat && !(static_cache->visible_list_valid
+                         ? s_static_safe_clip_cache[static_triangle_offset+ti] : cached_triangle_needs_safe_clip(
+-- 
+2.53.0
+

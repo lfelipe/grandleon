@@ -1,0 +1,24 @@
+From 0897e5925e7a2268d2e3455177eee41bbb5b1ecd Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 17:49:31 -0800
+Subject: [PATCH] Allow faster PlayStation visibility code when RAM permits
+
+Let constrained builds keep the size-optimized visibility pass. On larger boards, allow GCC to optimize only this hot function for speed while preserving its projection and face decisions.
+---
+ templates/ps1/starter/runtime/render.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 551aa8e5ca48aafd045f8990f8d3e2567a5ca8f5..fe8bf761952bd6bd19000479778e5342a0db3a3e 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -3175,6 +3175,9 @@ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
+     s_static_fog_cache[slot] = scene_fog_amount_q8(z);
+ }
+ 
++#if defined(PS1_RENDER_FAST_WORLD_VISIBILITY) && defined(__GNUC__) && !defined(__clang__)
++__attribute__((optimize("O3")))
++#endif
+ static void __attribute__((noinline)) cache_world_visibility(
+         const ps1_entity* ent, const ps1_mesh* m,
+         ps1_static_entity_cache* static_cache, int entity_near_z, const MATRIX* composed) {

@@ -1,0 +1,56 @@
+From 244af3220400af461c96c2b406c1699a0a16bd8d Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 12:33:58 -0800
+Subject: [PATCH] Size PlayStation visibility and quad topology tables
+ independently
+
+---
+ templates/ps1/starter/runtime/render.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 07791b8..bf4ce7f 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -81,6 +81,11 @@ static void add_world_primitive(uint32_t* bucket, void* primitive) {
+ #ifndef PS1_STATIC_TOPOLOGY_CACHE_MAX
+ #define PS1_STATIC_TOPOLOGY_CACHE_MAX 32
+ #endif
++/* Visibility lists and paired-quad flags have independent entry budgets.
++ * A larger visibility table need not change which faces draw as quads. */
++#ifndef PS1_VISIBILITY_TOPOLOGY_CACHE_MAX
++#define PS1_VISIBILITY_TOPOLOGY_CACHE_MAX PS1_STATIC_TOPOLOGY_CACHE_MAX
++#endif
+ #ifndef PS1_UI_PACKET_RESERVE
+ #define PS1_UI_PACKET_RESERVE 4096
+ #endif
+@@ -763,7 +768,7 @@ static uint8_t s_static_quad_valid[PS1_STATIC_TRI_CACHE_TOTAL];
+ static uint16_t s_static_visible_triangles[PS1_STATIC_TRI_CACHE_TOTAL];
+ static uint8_t s_static_safe_clip_cache[PS1_STATIC_TRI_CACHE_TOTAL];
+ #define PS1_VISIBILITY_BATCH_TRIANGLES 32
+-#define PS1_VISIBILITY_BATCH_MAX ((PS1_STATIC_TRI_CACHE_TOTAL + 31) / 32 + PS1_STATIC_TOPOLOGY_CACHE_MAX)
++#define PS1_VISIBILITY_BATCH_MAX ((PS1_STATIC_TRI_CACHE_TOTAL + 31) / 32 + PS1_VISIBILITY_TOPOLOGY_CACHE_MAX)
+ typedef struct {
+     uint32_t vertex_offset;
+     uint16_t vertex_count, triangle_begin, triangle_end;
+@@ -778,7 +783,7 @@ typedef struct {
+     const ps1_mesh* mesh;
+     uint16_t batch_offset, batch_count;
+ } ps1_visibility_topology;
+-static ps1_visibility_topology s_visibility_topology[PS1_STATIC_TOPOLOGY_CACHE_MAX];
++static ps1_visibility_topology s_visibility_topology[PS1_VISIBILITY_TOPOLOGY_CACHE_MAX];
+ static ps1_visibility_batch s_visibility_batches[PS1_VISIBILITY_BATCH_MAX];
+ static uint16_t s_visibility_vertices[PS1_STATIC_TRI_CACHE_TOTAL * 3];
+ static uint32_t s_visibility_vertex_used;
+@@ -875,7 +880,7 @@ static const ps1_visibility_topology* visibility_topology_for(const ps1_mesh* me
+     ps1_visibility_topology* free_entry = 0;
+     const unsigned batches = (mesh->tri_count + PS1_VISIBILITY_BATCH_TRIANGLES - 1) / PS1_VISIBILITY_BATCH_TRIANGLES;
+     unsigned i;
+-    for(i=0;i<PS1_STATIC_TOPOLOGY_CACHE_MAX;++i) {
++    for(i=0;i<PS1_VISIBILITY_TOPOLOGY_CACHE_MAX;++i) {
+         if(s_visibility_topology[i].mesh == mesh) return &s_visibility_topology[i];
+         if(!s_visibility_topology[i].mesh && !free_entry) free_entry=&s_visibility_topology[i];
+     }
+-- 
+2.53.0
+

@@ -10,6 +10,7 @@ usage() {
 usage:
   manage.sh verify [engine|all]
   manage.sh apply <engine> <clean-upstream-checkout>
+  manage.sh stage <engine> <clean-upstream-checkout>
   manage.sh check <engine> [clone-source]
   manage.sh export <engine> <upstream-topic-checkout> <empty-output-directory>
 EOF
@@ -79,17 +80,20 @@ verify_engine() {
         "$UPSTREAM_NAME" "$UPSTREAM_REVISION" "$count"
 }
 
+verify_checkout() {
+    verify_engine "$1" >/dev/null
+    test -d "$2/.git" || die "not a Git checkout: $2"
+    test -z "$(git -C "$2" status --porcelain)" ||
+        die "upstream checkout must be clean: $2"
+    actual_revision=$(git -C "$2" rev-parse HEAD)
+    test "$actual_revision" = "$UPSTREAM_REVISION" ||
+        die "$1 checkout is at $actual_revision, expected $UPSTREAM_REVISION"
+}
+
 apply_engine() {
     engine=$1
     checkout=$2
-    verify_engine "$engine" >/dev/null
-    test -d "$checkout/.git" || die "not a Git checkout: $checkout"
-    test -z "$(git -C "$checkout" status --porcelain)" ||
-        die "upstream checkout must be clean: $checkout"
-    actual_revision=$(git -C "$checkout" rev-parse HEAD)
-    test "$actual_revision" = "$UPSTREAM_REVISION" ||
-        die "$engine checkout is at $actual_revision, expected $UPSTREAM_REVISION"
-
+    verify_checkout "$engine" "$checkout"
     count=0
     for patch_name in $(patch_names); do
         if ! git -C "$checkout" am --3way --keep-cr "$engine_dir/$patch_name"; then
@@ -103,6 +107,32 @@ apply_engine() {
         "$count" "$engine" "$result_revision"
 }
 
+check_patch_series() (
+    # Later patches can depend on earlier ones in the series.
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/grandleon-patch-index.XXXXXX")
+    trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
+    export GIT_INDEX_FILE="$scratch/index"
+    git -C "$checkout" read-tree "$UPSTREAM_REVISION" &&
+        git -C "$checkout" apply --cached "$@"
+)
+
+stage_engine() {
+    engine=$1
+    checkout=$2
+    verify_checkout "$engine" "$checkout"
+    set --
+    for patch_name in $(patch_names); do
+        set -- "$@" "$engine_dir/$patch_name"
+    done
+    if test "$#" -gt 0; then
+        check_patch_series "$@" ||
+            die "cannot stage the $engine patch series at the pinned revision"
+        git -C "$checkout" apply --index "$@" ||
+            die "failed to stage the $engine patch series"
+    fi
+    git -C "$checkout" write-tree
+}
+
 check_engine() {
     engine=$1
     source=${2:-}
@@ -112,7 +142,8 @@ check_engine() {
     trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
     git clone --quiet --no-checkout "$source" "$scratch/upstream"
     git -C "$scratch/upstream" checkout --quiet --detach "$UPSTREAM_REVISION"
-    apply_engine "$engine" "$scratch/upstream"
+    tree=$(stage_engine "$engine" "$scratch/upstream")
+    printf 'checked %s against %s; patched tree=%s\n' "$engine" "$UPSTREAM_REVISION" "$tree"
     rm -rf -- "$scratch"
     trap - EXIT HUP INT TERM
 }
@@ -178,6 +209,10 @@ case "$command" in
     apply)
         test "$#" -eq 3 || usage
         apply_engine "$2" "$3"
+        ;;
+    stage)
+        test "$#" -eq 3 || usage
+        stage_engine "$2" "$3"
         ;;
     check)
         test "$#" -ge 2 && test "$#" -le 3 || usage

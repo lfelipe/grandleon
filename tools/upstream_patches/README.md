@@ -5,10 +5,38 @@ Mipsync. Each engine directory records the upstream repository and exact
 revision in `upstream.env`. Its `series` file lists the patches in application
 order.
 
-The build applies the Mipsync series to a clean source checkout. The Nintendo
-64 build also applies its patch to the engine source that the pinned Pyrite
-CLI puts in the generated game project. Game-specific code lives under
-`platform/`.
+The PlayStation build stages the Mipsync series in a disposable checkout
+and records the resulting Git tree ID in the build manifest. This works
+without a Git identity. The Nintendo 64 build applies the Pyrite series to
+the engine source that the pinned CLI puts in the generated game project.
+Game-specific code lives under `platform/`.
+
+## Release 0.6 patch status
+
+Pyrite64 [PR #358](https://github.com/HailToDodongo/pyrite64/pull/358) merged
+after the pinned v0.10.0 release. The local patch preserves the measured
+late-frame pacing improvement on that release. The release scene uses plain
+resampling, so we retired the VI divot and default RDP patch from
+[PR #360](https://github.com/HailToDodongo/pyrite64/pull/360) after the 4 MiB
+[Bell Orchard and Twin Gate comparison](../../docs/COMPONENT_BACKLOG.md#pyrite64-filter-patch-trial).
+
+The current Mipsync pin includes PRs
+[#1](https://github.com/KasaBranca/Mipsync/pull/1) and
+[#2](https://github.com/KasaBranca/Mipsync/pull/2). Patch `0001` matches the
+texture-compression change in [PR #3](https://github.com/KasaBranca/Mipsync/pull/3),
+which merged after the pin. Patches `0002` through `0010` are carried locally
+and rebased for review in [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10).
+The rebase preserves upstream's closed-form rotation and authored depth bias.
+The [pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
+records the separate timing check for adopting the new engine.
+Patch `0011` is a subsequent local change. Campaign exports enable it to reuse
+disabled entity cache reservations that fit, reducing long redraws in the
+[dense-board replay](../../docs/COMPONENT_BACKLOG.md#study-02-result).
+Patch `0012` lets the exporter compile the visibility pass for speed on
+larger baked-scroll stages. The exporter checks linked RAM and keeps the
+smaller pass for stages close to the budget.
+
+## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:
 
@@ -17,7 +45,9 @@ tools/upstream_patches/manage.sh verify mipsync
 tools/upstream_patches/manage.sh check mipsync /path/to/Mipsync
 ```
 
-Use `pyrite` for Nintendo 64. The check applies the series in a temporary
-checkout and leaves the supplied checkout intact. See
+Use `pyrite` for Nintendo 64. The check stages the series in a temporary
+checkout and leaves the supplied checkout intact. To create topic commits
+for upstream review, use `manage.sh apply` in a separate clean checkout
+at the pin with your normal Git identity. See
 [Setting up](../../docs/SETUP.md#console-builds) for the full build and test
 commands.
