@@ -70,6 +70,12 @@ and `--artifact-check windows-launcher=windows`. The generator checks the
 report's tested byte count and SHA-256. Verification with `--with-logs`
 checks that binding again.
 
+For a check that covers several files together, such as a boot test for a
+PlayStation BIN/CUE pair, put the named identities in the report's
+`tested_artifacts` object. Use one `--artifact-check CHECK=ARTIFACT` option per
+file. The verifier checks every identity against the same report. Reports
+that cover a single file can keep using `tested_artifact`.
+
 For the Android rendered-startup check, bind its `startup.json` to the named
 APK in the same way. The result covers the recorded emulator and renderer.
 [Android startup checkpoint](../../docs/SETUP.md#android-development-build-for-06)

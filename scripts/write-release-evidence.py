@@ -23,6 +23,19 @@ def named_values(values, option):
     return result
 
 
+def artifact_bindings(values):
+    result = {}
+    for item in values:
+        check, separator, artifact = item.partition("=")
+        if not check or not separator or not artifact:
+            raise ValueError(f"--artifact-check needs CHECK=ARTIFACT: {item}")
+        targets = result.setdefault(check, set())
+        if artifact in targets:
+            raise ValueError(f"Duplicate artifact binding: {item}")
+        targets.add(artifact)
+    return result
+
+
 def file_record(name, output):
     path = Path(name)
     if path.resolve() == output.resolve() or (output.exists() and path.samefile(output)):
@@ -37,15 +50,25 @@ def git(source_root, *args):
     return subprocess.check_output(["git", "-C", str(source_root), *args], text=True).strip()
 
 
-def require_tested_artifact(report, recorded, expected, check):
+def require_tested_artifacts(report, recorded, artifacts, targets, check):
     contents = report.read_bytes()
     if len(contents) != recorded["bytes"] or hashlib.sha256(contents).hexdigest() != recorded["sha256"]:
         raise ValueError(f"Report for {check} changed while checking the artifact binding")
     result = json.loads(contents)
-    tested = result.get("tested_artifact") if isinstance(result, dict) and result.get("passed") is True else None
-    if (not isinstance(tested, dict) or type(tested.get("bytes")) is not int or
-            any(tested.get(field) != expected[field] for field in ("bytes", "sha256"))):
-        raise ValueError(f"Passing report for {check} does not identify the exact artifact bytes")
+    if not isinstance(result, dict) or result.get("passed") is not True:
+        raise ValueError(f"Artifact binding for {check} needs a passing report")
+    if len(targets) == 1 and "tested_artifacts" not in result:
+        tested = {targets[0]: result.get("tested_artifact")}
+    else:
+        tested = result.get("tested_artifacts")
+        if not isinstance(tested, dict) or tested.keys() != set(targets) or "tested_artifact" in result:
+            raise ValueError(f"Passing report for {check} must identify every bound artifact in tested_artifacts")
+    for name in targets:
+        identity = tested[name]
+        expected = artifacts[name]
+        if (not isinstance(identity, dict) or type(identity.get("bytes")) is not int or
+                any(identity.get(field) != expected[field] for field in ("bytes", "sha256"))):
+            raise ValueError(f"Passing report for {check} does not identify the exact artifact bytes for {name}")
 
 
 def verify_manifest(path, search_roots, with_logs):
@@ -63,11 +86,13 @@ def verify_manifest(path, search_roots, with_logs):
         if not isinstance(entries, dict) or (group != "checks" and not entries):
             raise ValueError(f"Invalid manifest group: {group}")
         for key, recorded in entries.items():
-            target = None
+            targets = []
             if group == "checks" and isinstance(recorded, dict) and "artifact" in recorded:
-                target = recorded["artifact"]
-                if (not isinstance(target, str) or target not in manifest["artifacts"] or
-                        recorded.get("verdict") != "passed"):
+                binding = recorded["artifact"]
+                targets = [binding] if isinstance(binding, str) else binding
+                if (not isinstance(targets, list) or not targets or
+                        any(not isinstance(name, str) or name not in manifest["artifacts"] for name in targets) or
+                        len(set(targets)) != len(targets) or recorded.get("verdict") != "passed"):
                     raise ValueError(f"Invalid artifact binding in {group}/{key}")
             if group == "checks" and not with_logs:
                 continue
@@ -84,8 +109,8 @@ def verify_manifest(path, search_roots, with_logs):
             if (type(recorded.get("bytes")) is not int or recorded["bytes"] != actual["bytes"] or
                     recorded.get("sha256") != actual["sha256"]):
                 raise ValueError(f"Size or SHA-256 mismatch for {group}/{key} ({matches[0]})")
-            if target is not None:
-                require_tested_artifact(matches[0], recorded, manifest["artifacts"][target], key)
+            if targets:
+                require_tested_artifacts(matches[0], recorded, manifest["artifacts"], targets, key)
             verified += 1
     print(f"Verified {verified} release files against {path}")
 
@@ -106,7 +131,7 @@ def main():
     parser.add_argument("--passed", metavar="CHECK=LOG", action="append", default=[])
     parser.add_argument("--failed", metavar="CHECK=LOG", action="append", default=[])
     parser.add_argument("--artifact-check", metavar="CHECK=ARTIFACT", action="append", default=[],
-                        help="Bind a passing JSON report to a named artifact using its tested_artifact identity")
+                        help="Bind a passing JSON report to an artifact. Repeat for a report with tested_artifacts")
     parser.add_argument("--unverified", metavar="SCENARIO", action="append", default=[])
     args = parser.parse_args()
     if args.verify:
@@ -134,7 +159,7 @@ def main():
         toolchains = named_values(args.toolchain, "--toolchain")
         passed = named_values(args.passed, "--passed")
         failed = named_values(args.failed, "--failed")
-        bindings = named_values(args.artifact_check, "--artifact-check")
+        bindings = artifact_bindings(args.artifact_check)
         if passed.keys() & failed.keys():
             raise ValueError("Each check must have one verdict")
         manifest = {
@@ -151,12 +176,13 @@ def main():
             },
             "unverified": sorted(set(args.unverified)),
         }
-        for check, artifact in bindings.items():
-            if check not in passed or artifact not in artifacts:
-                raise ValueError(f"An artifact binding needs a passing report and an artifact: {check}={artifact}")
+        for check, targets in bindings.items():
+            if check not in passed or targets - artifacts.keys():
+                raise ValueError(f"Artifact binding for {check} needs a passing report and existing artifacts")
+            ordered = sorted(targets)
             report = manifest["checks"][check]
-            require_tested_artifact(Path(passed[check]), report, manifest["artifacts"][artifact], check)
-            report["artifact"] = artifact
+            require_tested_artifacts(Path(passed[check]), report, manifest["artifacts"], ordered, check)
+            report["artifact"] = ordered[0] if len(ordered) == 1 else ordered
         basenames = {}
         for group in ("artifacts", "notices", "checks"):
             for record in manifest[group].values():

@@ -147,6 +147,38 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("does not identify the exact artifact bytes", refused.stderr)
 
+    def test_disc_report_binds_both_files(self):
+        image = self.root / "game.bin"
+        cue = self.root / "game.cue"
+        image.write_bytes(b"disc image")
+        cue.write_bytes(b'FILE "game.bin" BINARY')
+        self.result.write_text(json.dumps({
+            "passed": True, "tested_artifacts": {"bin": identity(image), "cue": identity(cue)},
+        }), encoding="utf-8")
+        inputs = ("--output", self.manifest, "--source-root", self.source,
+                  "--artifact", f"bin={image}", "--artifact", f"cue={cue}",
+                  "--notice", f"project={self.notice}", "--toolchain", "test=1",
+                  "--passed", f"boot={self.result}", "--artifact-check", "boot=bin")
+        partial = self.command(*inputs)
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertFalse(self.manifest.exists())
+
+        generated = self.command(*inputs, "--artifact-check", "boot=cue")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        manifest = json.loads(self.manifest.read_bytes())
+        self.assertEqual(manifest["checks"]["boot"]["artifact"], ["bin", "cue"])
+        verified = self.command("--verify", self.manifest, "--with-logs")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIn("Verified 4 release files", verified.stdout)
+
+        cue.write_bytes(b'FILE "another.bin" BINARY')
+        manifest["artifacts"]["cue"] = identity(cue)
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.command("--verify", self.manifest).returncode, 0)
+        refused = self.command("--verify", self.manifest, "--with-logs")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("does not identify the exact artifact bytes for cue", refused.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
