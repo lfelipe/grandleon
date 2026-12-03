@@ -54,12 +54,6 @@ LIMITS = json.loads(
 MAX_BOARD_CELLS = LIMITS["mapCells"]
 MAX_APRON_CELLS = LIMITS["exteriorCells"]
 MAX_DRAWINGS = LIMITS["characterDrawings"]
-MAX_TERRAIN_KINDS = 9
-ATLAS_COLUMNS = 3
-# CI textures can use only TMEM's lower 2 KiB while the TLUT occupies the
-# upper bank. Libdragon aligns each 60-pixel row to 32 bytes, so 20x20 cells
-# produce a 60x60 atlas occupying 1,920 texel bytes.
-ATLAS_CELL = 20
 # A 64x32 CI8 page occupies 2 KiB of texels plus a 256-colour TLUT in upper
 # TMEM, uploading in one pass while eliminating CI4 per-page palette jumps.
 SURFACE_PAGE_WIDTH = 64
@@ -168,26 +162,27 @@ def selected_maps(project: dict, encounters: list[dict]) -> list[dict]:
     return result
 
 
-def draw_atlas(path: Path, kinds: list[int], theme: int = 0, fixed_levels: bool = False) -> None:
-    rows = 3
-    inner = ATLAS_CELL - 2
+def draw_atlas(path: Path, kinds: list[int], theme: int, columns: int, cell_size: int,
+               *, fixed_levels: bool = False) -> None:
+    inner = cell_size - 2
+    side = columns * cell_size
     image = Image.new(
-        "RGB", (ATLAS_COLUMNS * ATLAS_CELL, rows * ATLAS_CELL), (241, 241, 241)
+        "RGB", (side, side), (241, 241, 241)
         if fixed_levels else (237, 237, 237)
     )
     for slot, kind in enumerate(kinds):
         # Vertex colours carry terrain identity; a neutral detail atlas avoids
         # double tinting and shares all sixteen luminance levels across kinds.
-        # Wrap a 1-texel periodic border inside each 20x20 slot so bilinear
+        # Wrap a 1-texel periodic border inside each slot so bilinear
         # filtering across exact half-texel edges never bleeds into neighbours.
-        x0 = (slot % ATLAS_COLUMNS) * ATLAS_CELL
-        y0 = (slot // ATLAS_COLUMNS) * ATLAS_CELL
+        x0 = (slot % columns) * cell_size
+        y0 = (slot // columns) * cell_size
         tile = ground_image(Path(__file__).resolve().parents[4], kind, theme).resize((inner, inner), RESAMPLING.BOX).convert("L")
         values = list(tile.getdata())
         mean = max(1.0, sum(values) / len(values))
-        for y in range(ATLAS_CELL):
+        for y in range(cell_size):
             sy = (y - 1) % inner
-            for x in range(ATLAS_CELL):
+            for x in range(cell_size):
                 sx = (x - 1) % inner
                 value = max(0, min(255, round(values[sy * inner + sx] * 238 / mean)))
                 if fixed_levels:
@@ -472,11 +467,15 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             covered = len(stage_map.get("visualVisibility", {}).get("hiddenCells", []))
         max_visibility_cells = max(max_visibility_cells, covered)
     kinds = sorted(kinds_used)
-    if len(kinds) > MAX_TERRAIN_KINDS:
+    # CI4 texels share TMEM with the TLUT. Both layouts have a 32-byte
+    # aligned stride and use 1,920 or 2,048 bytes of the lower 2 KiB.
+    atlas_columns, atlas_cell = (3, 20) if len(kinds) <= 9 else (4, 16)
+    atlas_capacity = atlas_columns * atlas_columns
+    if len(kinds) > atlas_capacity:
         labels = ", ".join(TERRAIN_KINDS[index][1] for index in kinds)
         raise ProjectError(
             f"campaign uses {len(kinds)} terrain kinds ({labels}); the base-memory "
-            f"Nintendo 64 atlas supports at most {MAX_TERRAIN_KINDS}. "
+            f"Nintendo 64 atlas supports at most {atlas_capacity}. "
             "Reuse terrain kinds across the campaign's maps and surroundings."
         )
     drawings = manifest.get("drawings", [])
@@ -535,7 +534,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     for slot, kind in enumerate(kinds):
         slot_by_kind[kind] = slot
     theme = ["temperate", "autumn", "winter", "ashland"].index(project.get("themeId", "temperate"))
-    draw_atlas(assets / "material_atlas.png", kinds, theme,
+    draw_atlas(assets / "material_atlas.png", kinds, theme, atlas_columns, atlas_cell,
                fixed_levels=any("alliedSightRadius" in encounter for encounter in encounters))
     write_asset_config(assets / "material_atlas.png.conf", "material_atlas", 4)
     write_surface_bakes(Path(__file__).resolve().parents[4], maps,
@@ -652,8 +651,8 @@ inline constexpr std::array<const char*, {len(dialogue_plates)}> grandleon_proje
     {','.join(dialogue_plates)}
 }}}};
 inline constexpr bool grandleon_project_requires_scroll = {'true' if scroll else 'false'};
-inline constexpr int grandleon_project_atlas_columns = {ATLAS_COLUMNS};
-inline constexpr int grandleon_project_atlas_cell = {ATLAS_CELL};
+inline constexpr int grandleon_project_atlas_columns = {atlas_columns};
+inline constexpr int grandleon_project_atlas_cell = {atlas_cell};
 inline constexpr std::array<std::uint8_t, {len(slot_by_kind)}> grandleon_project_terrain_slots{{{{
     {','.join(str(value) + 'U' for value in slot_by_kind)}
 }}}};

@@ -80,8 +80,10 @@ platform/nintendo64/pyrite/scripts/build.sh \
 An unsupported project is refused with a human diagnostic; the exporter never
 substitutes Steel content. Assets include every reachable battle, including
 defeat branches; the campaign runtime decides which route players take.
-The current base-memory contract accepts a campaign without cycles, up to
-16 distinct character drawings and up to nine recognized terrain families.
+The base-memory contract accepts a campaign without cycles, up to
+16 distinct character drawings and all 13 recognized terrain families.
+Campaigns with ten or more families use 16×16 slots in a 64×64 CI4 fallback
+atlas. Smaller terrain sets use 20×20 slots in a 60×60 atlas.
 
 The wrapper requires Docker or Podman, CMake, Python 3, curl, unzip, and the
 AppImage runtime's normal host libraries. It creates a pinned toolchain image,

@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+from PIL import Image
+
 
 REPO = Path(__file__).resolve().parents[4]
 PYRITE = REPO / "platform/nintendo64/pyrite"
@@ -135,6 +137,29 @@ def main() -> None:
         assert "13 drawings, 9 terrain kinds" in steel_log
         assert len(list((demo / "assets").glob("unit_*.png"))) == 66
         assert len(list((steel / "assets").glob("unit_*.png"))) == 143
+        for staged in (demo, steel):
+            with Image.open(staged / "assets/material_atlas.png") as atlas:
+                assert atlas.size == (60, 60)
+
+        wide_project = json.loads(demo_source.read_text())
+        families = [aliases[0] for aliases, *_ in prepare.TERRAIN_KINDS]
+        wide_project["maps"][0]["terrain"][:len(families)] = families
+        wide_source = base / "wide-atlas.json"
+        wide_source.write_text(json.dumps(wide_project), encoding="utf-8")
+        wide = base / "wide-atlas"
+        (wide / "src/user").mkdir(parents=True)
+        result = subprocess.run([
+            "python3", str(PREPARE), "--project", str(wide_source),
+            "--art-manifest", str(base / "demo/console-art/manifest.json"),
+            "--project-root", str(wide),
+        ], check=True, capture_output=True, text=True)
+        assert "6 drawings, 13 terrain kinds" in result.stderr
+        wide_header = (wide / "src/user/GeneratedProject.hpp").read_text()
+        assert "grandleon_project_atlas_columns = 4;" in wide_header
+        assert "grandleon_project_atlas_cell = 16;" in wide_header
+        with Image.open(wide / "assets/material_atlas.png") as atlas:
+            assert atlas.size == (64, 64)
+            assert atlas.getcolors(maxcolors=16) is not None
 
         # Match the Creator preflight: every factionless archetype produces
         # two side colours. A legacy class match reuses a drawing and one
@@ -171,7 +196,6 @@ def main() -> None:
         )
         # Generic fallback plates are shared by terrain family, not project.
         # A new layout can make both projects predominantly forest.
-        from PIL import Image
         for staged in (demo, steel):
             with Image.open(staged / "assets/combat_backdrop.png") as plate:
                 assert plate.size == (320, 240)
@@ -215,20 +239,12 @@ def main() -> None:
             demo / "src/user/GeneratedProject.hpp"
         ).read_text()
 
-        # Unsupported content is diagnosed instead of silently receiving
-        # Steel's terrain or art. Ten recognized kinds exceed the base-memory
-        # atlas contract.
+        # Unrecognized terrain is refused before the exporter stages assets.
         unsupported = json.loads(demo_source.read_text())
-        unsupported["maps"][0]["terrain"][:10] = [
-            "water", "road", "forest", "mountain", "sand",
-            "snow", "swamp", "hills", "ruins", "grass",
-        ]
+        unsupported["maps"][0]["terrain"][0] = "unrecognized"
         unsupported_source = base / "unsupported.json"
         unsupported_source.write_text(json.dumps(unsupported), encoding="utf-8")
         refused_root = base / "refused"
-        (refused_root / "assets").mkdir(parents=True)
-        (refused_root / "generated").mkdir()
-        (refused_root / "src/user").mkdir(parents=True)
         refused = subprocess.run(
             [
                 "python3", str(PREPARE), "--project", str(unsupported_source),
@@ -239,8 +255,9 @@ def main() -> None:
             text=True,
         )
         assert refused.returncode == 2
-        assert "supports at most 9" in refused.stderr
+        assert "unrecognized' has no Nintendo 64 presentation kind" in refused.stderr
         assert "export refused" in refused.stderr
+        assert not refused_root.exists()
 
         # Both an explicit manual border and a fill material can introduce
         # terrain absent from every playable tile.

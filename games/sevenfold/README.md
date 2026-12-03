@@ -17,11 +17,10 @@ between Players 1 and 2 and one additional opponent enters the board.
 
 ## Build the Nintendo 64 campaign
 
-The current Nintendo 64 exporter refuses the full Sevenfold project. The
-seven maps use 13 terrain families in the console asset pipeline, and the
-project needs 56 character drawings. The base-memory exporter accepts up to
-nine terrain families and 16 drawings per project. The renderer comparison
-uses separate single-gate builds for Sci-Fi, Nature and Pirates. [Capture and export evidence](../../docs/COMPONENT_BACKLOG.md#study-05-inventory)
+The Nintendo 64 fallback atlas covers all 13 terrain families across the
+seven maps. The full Sevenfold project needs 56 character drawings, beyond
+the base-memory exporter limit of 16. The renderer comparison uses separate
+single-gate builds for Sci-Fi, Nature and Pirates. [Capture and export evidence](../../docs/COMPONENT_BACKLOG.md#study-05-inventory)
 
 ## Regenerate the campaign
 

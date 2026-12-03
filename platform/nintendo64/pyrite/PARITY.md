@@ -18,6 +18,6 @@ ares checkpoint.
 | Audio | Ready baseline | Original deterministic ambience, UI, impact and victory cues are generated at build time and converted by the pinned libdragon toolchain. |
 | Exact hardware-style budget | Ready for two projects | Distinct demo and Steel ROMs pass in real-RSP ares with Expansion Pak disabled and renderer identity `pyrite-tiny3d`. |
 | Normal creator/export path | Ready | CMake, the creator payload and release builds all invoke the same generic source-to-ROM wrapper and record `fallback=none`. |
-| General project/content coverage | Ready, bounded and fail-closed | The exporter derives package, campaign, saves, terrain atlas, close plate and character bindings from the selected project. It refuses ambiguous routes, unknown terrains, more than nine terrain families or more than 16 drawings instead of substituting demo content. |
+| General project/content coverage | Ready, bounded and fail-closed | The exporter derives package, campaign, saves, terrain atlas, close plate and character bindings from the selected project. The fallback atlas covers all 13 recognized terrain families. The exporter diagnoses ambiguous routes, unknown terrains and more than 16 drawings. |
 
 The demo and Steel and Cedar share the same base-memory artifact gate. The [port parity review](../../../docs/PORT_PARITY.md) compares current release players and records remaining verification.

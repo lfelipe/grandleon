@@ -88,8 +88,8 @@ drawings required by that project:
 
 The generated headers, terrain atlases, close plates, character counts and ROM
 hashes differ. The focused project-preparation test repeats the demo export
-byte-for-byte and also proves that a project beyond the nine-terrain budget is
-refused with a useful diagnostic instead of receiving Steel assets:
+byte-for-byte, checks the 64×64 fallback atlas with all 13 terrain families
+and verifies that unrecognized terrain produces an export diagnostic.
 
 ```sh
 TMPDIR=/path/with-space \
