@@ -82,6 +82,7 @@ func _ready() -> void:
 	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.scroll_deadzone = 10
 	column.add_child(scroll)
 	rows = VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -230,6 +231,8 @@ func _render_entries() -> void:
 		rows.add_child(empty)
 	for entry: Dictionary in visible_entries:
 		var panel := PanelContainer.new()
+		# The styled card sits between the touch target and the scroll container.
+		panel.mouse_filter = Control.MOUSE_FILTER_PASS
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("142735")
 		style.set_content_margin_all(18)
@@ -268,6 +271,7 @@ func _render_entries() -> void:
 		column.add_child(actions)
 		if bool(entry.get("installed", false)):
 			var play := _button("catalog.play")
+			play.mouse_filter = Control.MOUSE_FILTER_PASS
 			play.set_meta("campaign_id", str(entry.get("id", "")))
 			play.set_meta("catalog_action", [entry.get("key", ""), "catalog.play"])
 			_play_buttons.append(play)
@@ -332,6 +336,7 @@ func _add_size(column: VBoxContainer, key: String, entry: Dictionary) -> void:
 
 func _add_package_action(actions: HFlowContainer, key: String, entry: Dictionary) -> void:
 	var button := _button(key)
+	button.mouse_filter = Control.MOUSE_FILTER_PASS
 	button.set_meta("campaign_id", str(entry.get("id", "")))
 	button.set_meta("catalog_action", [entry.get("key", ""), key])
 	button.disabled = not bool(entry.get("available", false))

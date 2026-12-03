@@ -147,6 +147,9 @@ func _run() -> void:
 	var download := _campaign_button(home.browser, "steel", localization.text("catalog.download"))
 	check(download != null and not download.disabled, "Compatible native campaign must offer download")
 	if download != null:
+		check(download.mouse_filter == Control.MOUSE_FILTER_PASS
+			and home.browser.rows.get_child(0).mouse_filter == Control.MOUSE_FILTER_PASS,
+			"Card and download button must pass touch drags to the scroll container")
 		download.pressed.emit()
 		await _idle(home.browser)
 	for arg: String in OS.get_cmdline_user_args():
@@ -157,7 +160,9 @@ func _run() -> void:
 	var unavailable_download := _campaign_button(home.browser, "custom", localization.text("catalog.download"))
 	check(unavailable_download != null and unavailable_download.disabled, "Unsupported custom artwork must disable Download")
 	check(play != null, "Verified native package must offer Play")
-	if play != null: play.pressed.emit()
+	if play != null:
+		check(play.mouse_filter == Control.MOUSE_FILTER_PASS, "Play button must pass touch drags to the scroll container")
+		play.pressed.emit()
 	check(home.player_choice_overlay.visible, "Downloaded campaign must reuse real player choice")
 	check(not home.pending_save_scope.is_empty(), "Downloaded launch must isolate its saves")
 	var offline = load("res://scripts/campaign_catalog.gd").new(catalog.storage_root, "")
