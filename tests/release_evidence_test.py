@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -51,6 +53,44 @@ class WindowsArchiveTest(unittest.TestCase):
                     bundle.writestr(entry, b"invalid")
                 with self.assertRaises(ValueError):
                     acceptance.install_windows_archive(archive, install)
+                self.assertFalse(install.exists())
+
+
+class LinuxArchiveTest(unittest.TestCase):
+    @staticmethod
+    def write_file(bundle, name, data, mode=0o644):
+        member = tarfile.TarInfo(name)
+        member.mode = mode
+        member.size = len(data)
+        bundle.addfile(member, io.BytesIO(data))
+
+    def test_install_preserves_archive_identity_and_executable_mode(self):
+        for prefix in ("", "grandleon/"):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
+                archive = Path(directory) / "linux.tar.gz"
+                install = Path(directory) / "source creator revisão"
+                with tarfile.open(archive, "w:gz") as bundle:
+                    self.write_file(bundle, prefix + "launch-pc.sh", b"#!/bin/sh\n", 0o755)
+                    self.write_file(bundle, prefix + "project/game.gpk", b"campaign")
+                source, recorded = acceptance.install_linux_archive(archive, install)
+                self.assertEqual(recorded, identity(archive))
+                self.assertTrue((source / "launch-pc.sh").stat().st_mode & 0o100)
+                self.assertEqual((source / "project/game.gpk").read_bytes(), b"campaign")
+
+    def test_refuses_links_duplicate_paths_and_files_outside_enclosing_folder(self):
+        for name in ("../outside", "grandleon/launch-pc.sh", "grandleon/project/link", "outside"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                archive = Path(directory) / "linux.tar.gz"
+                install = Path(directory) / "source creator revisão"
+                with tarfile.open(archive, "w:gz") as bundle:
+                    self.write_file(bundle, "grandleon/launch-pc.sh", b"#!/bin/sh\n", 0o755)
+                    member = tarfile.TarInfo(name)
+                    if name.endswith("/link"):
+                        member.type = tarfile.SYMTYPE
+                        member.linkname = "game.gpk"
+                    bundle.addfile(member)
+                with self.assertRaises(ValueError):
+                    acceptance.install_linux_archive(archive, install)
                 self.assertFalse(install.exists())
 
 

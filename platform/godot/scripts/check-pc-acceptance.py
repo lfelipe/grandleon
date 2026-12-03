@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Create, export and win a campaign using an installed Linux/Windows bundle."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import ntpath
@@ -11,6 +12,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 import uuid
@@ -20,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[3]
 IS_WINDOWS_RESERVED = getattr(ntpath, "isreserved", lambda part: PureWindowsPath(part).is_reserved())
 
 
-def install_windows_archive(archive, destination):
+@contextmanager
+def archive_snapshot(archive, destination):
     # Both the digest and the install must come from the same snapshot.
     with tempfile.TemporaryFile(dir=destination.parent) as snapshot:
         with archive.open("rb") as stream:
@@ -28,6 +31,12 @@ def install_windows_archive(archive, destination):
         size = snapshot.tell()
         snapshot.seek(0)
         digest = hashlib.file_digest(snapshot, "sha256").hexdigest()
+        snapshot.seek(0)
+        yield snapshot, {"file": archive.name, "bytes": size, "sha256": digest}
+
+
+def install_windows_archive(archive, destination):
+    with archive_snapshot(archive, destination) as (snapshot, identity):
         with zipfile.ZipFile(snapshot) as package:
             paths = set()
             launcher_roots = []
@@ -49,14 +58,38 @@ def install_windows_archive(archive, destination):
             if root and any(not entry.filename.startswith(root[0] + "/") for entry in package.infolist()):
                 raise ValueError("The Windows archive must contain a single enclosing folder")
             package.extractall(destination)
-    return destination.joinpath(*root), {"file": archive.name, "bytes": size, "sha256": digest}
+    return destination.joinpath(*root), identity
+
+
+def install_linux_archive(archive, destination):
+    with archive_snapshot(archive, destination) as (snapshot, identity):
+        with tarfile.open(fileobj=snapshot, mode="r:gz") as package:
+            paths = set()
+            launcher_roots = []
+            for entry in package.getmembers():
+                components = tuple(entry.name.split("/"))
+                if any(part in ("", ".", "..") or "\\" in part for part in components):
+                    raise ValueError(f"Unsafe archive path: {entry.name!r}")
+                if components in paths or not (entry.isdir() or entry.isfile()):
+                    raise ValueError(f"Duplicate or unsupported archive entry: {entry.name!r}")
+                paths.add(components)
+                if (entry.isfile() and entry.mode & 0o100
+                        and components[-1] == "launch-pc.sh" and len(components) <= 2):
+                    launcher_roots.append(components[:-1])
+            if len(launcher_roots) != 1:
+                raise ValueError("Expected one executable Linux launcher at the archive root or in one enclosing folder")
+            root, = launcher_roots
+            if root and any(path[:1] != root for path in paths):
+                raise ValueError("The Linux archive must contain a single enclosing folder")
+            package.extractall(destination, filter="data")
+    return destination.joinpath(*root), identity
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     installed = parser.add_mutually_exclusive_group(required=True)
     installed.add_argument("--bundle", type=Path, help="Use an existing installation directory")
-    installed.add_argument("--archive", type=Path, help="Install and verify an exact Windows distribution ZIP")
+    installed.add_argument("--archive", type=Path, help="Install and verify a Linux tar.gz or Windows ZIP download")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wine", type=Path, help="Run a Windows bundle under Wine")
     args = parser.parse_args()
@@ -64,7 +97,8 @@ def main():
     if output.exists():
         parser.error("Use a new output directory so old results cannot pass this run")
     bundle = args.bundle.resolve() if args.bundle else None
-    windows = args.archive is not None or (bundle / "launch-pc.cmd").is_file()
+    windows = (not args.archive.name.endswith((".tar.gz", ".tgz")) if args.archive
+               else (bundle / "launch-pc.cmd").is_file())
     if args.wine and not windows:
         parser.error("--wine needs a Windows bundle")
     if windows and os.name != "nt" and not args.wine:
@@ -81,10 +115,11 @@ def main():
     install = output / "source creator revisão"
     tested_artifact = None
     if args.archive:
+        installer = install_windows_archive if windows else install_linux_archive
         try:
-            source, tested_artifact = install_windows_archive(args.archive.resolve(), install)
-        except (OSError, ValueError, zipfile.BadZipFile) as error:
-            parser.exit(1, f"Windows archive refused: {error}\n")
+            source, tested_artifact = installer(args.archive.resolve(), install)
+        except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
+            parser.exit(1, f"PC archive refused: {error}\n")
     else:
         shutil.copytree(bundle, install)
         source = install

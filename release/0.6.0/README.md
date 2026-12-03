@@ -62,8 +62,8 @@ The verifier checks filenames beside the manifest and directly inside each
 those directories. Add `--with-logs` and the log directories to verify the
 bytes behind the recorded verdicts, including any failed checks.
 
-Run Windows launcher acceptance with `check-pc-acceptance.py --archive`
-against the ZIP you plan to distribute. When writing the manifest, name that
+Run desktop launcher acceptance with `check-pc-acceptance.py --archive`
+against the Linux tar.gz and Windows ZIP you plan to distribute. For Windows, name the
 download with `--artifact windows=staging/downloads/windows.zip` and bind the
 result with `--passed windows-launcher=out/windows-acceptance/result.json`
 and `--artifact-check windows-launcher=windows`. The generator checks the
