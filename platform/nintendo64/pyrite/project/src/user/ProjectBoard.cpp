@@ -2516,7 +2516,7 @@ void build_visibility_vertices() {
         const std::int16_t cx = world_x(x, width);
         const std::int16_t cz = world_z(y, height);
         const std::size_t first = board.visibility_vertex_count;
-        assert(first + 4U <= grandleon_project_max_map_cells * kCellVertexCount);
+        assert(first + 4U <= grandleon_project_max_visibility_cells * kCellVertexCount);
         set_vertex(board.visibility, first + 0U, cx - kHalfCell, roof,
             cz - kHalfCell, colour, 0, 0, normal);
         set_vertex(board.visibility, first + 1U, cx + kHalfCell, roof,
@@ -3826,16 +3826,19 @@ void build_cursor_vertices() {
 void allocate_terrain_vertices() {
     constexpr auto cells = grandleon_project_max_map_cells;
     static_assert(cells > 0U && cells <= kMaxCells);
-    constexpr auto vertices_per_cell = kCellVertexCount * 2U + kElevationVerticesPerCell;
-    constexpr auto bytes_per_cell = sizeof(T3DVertPacked) * vertices_per_cell / 2U;
-    static_assert(bytes_per_cell == pr::target_budget::nintendo64_terrain_bytes_per_cell);
-    const auto bytes = cells * bytes_per_cell;
+    constexpr auto covered = grandleon_project_max_visibility_cells;
+    static_assert(covered <= cells);
+    constexpr auto terrain_vertices = cells * (kCellVertexCount + kElevationVerticesPerCell);
+    constexpr auto visibility_vertices = covered * kCellVertexCount;
+    constexpr auto bytes = sizeof(T3DVertPacked) * (terrain_vertices + visibility_vertices) / 2U;
+    static_assert(bytes <= cells * pr::target_budget::nintendo64_terrain_bytes_per_cell);
     board.cells = static_cast<T3DVertPacked*>(malloc_uncached(bytes));
     assertf(board.cells, "Authored terrain exceeds available Nintendo 64 memory");
     board.elevation = board.cells + cells * kCellVertexCount / 2U;
-    board.visibility = board.cells + cells * (kCellVertexCount + kElevationVerticesPerCell) / 2U;
-    debugf("GRANDLEON_N64_TERRAIN_BUFFER cells=%lu bytes=%lu\n",
-           static_cast<unsigned long>(cells), static_cast<unsigned long>(bytes));
+    board.visibility = board.cells + terrain_vertices / 2U;
+    debugf("GRANDLEON_N64_TERRAIN_BUFFER cells=%lu bytes=%lu visibility_cells=%lu\n",
+           static_cast<unsigned long>(cells), static_cast<unsigned long>(bytes),
+           static_cast<unsigned long>(covered));
 }
 
 void load_combat_backdrop(const char* path) {

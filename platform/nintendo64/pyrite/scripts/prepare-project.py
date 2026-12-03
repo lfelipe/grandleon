@@ -420,6 +420,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     encounters = [node for node in route if node.get("kind") == "encounter"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     maps = selected_maps(project, encounters)
+    maps_by_id = {str(value["id"]): value for value in maps}
     max_map_cells = 0
     max_apron_cells = 0
     kinds_used = set()
@@ -458,6 +459,18 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             kinds_used.update(terrain_kind(cell) for cell in outside["terrain"])
         elif mode in ("fill", "blend"):
             kinds_used.add(terrain_kind(outside["terrainId"]))
+
+    # Allied sight can cover every cell. The authored reveal masks only need
+    # room for the cells they name. Check each encounter because two battles
+    # on the same map can have different sight rules.
+    max_visibility_cells = 0
+    for encounter in encounters:
+        stage_map = maps_by_id[str(encounter["mapId"])]
+        if "alliedSightRadius" in encounter:
+            covered = len(stage_map["terrain"])
+        else:
+            covered = len(stage_map.get("visualVisibility", {}).get("hiddenCells", []))
+        max_visibility_cells = max(max_visibility_cells, covered)
     kinds = sorted(kinds_used)
     if len(kinds) > MAX_TERRAIN_KINDS:
         labels = ", ".join(TERRAIN_KINDS[index][1] for index in kinds)
@@ -566,7 +579,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
                      if encounter_hash in pack.get("compatibility", {}).get("stage_ids", [])), None)
         sight = "alliedSightRadius" in encounter
         if pack is None and not sight and int(manifest["defaultStyle"]) == 0:
-            stage_map = next(value for value in maps if value.get("id") == encounter.get("mapId"))
+            stage_map = maps_by_id[str(encounter["mapId"])]
             stage_kinds = [terrain_kind(str(cell)) for cell in stage_map.get("terrain", [])]
             dominant_name = TERRAIN_KINDS[max(set(stage_kinds), key=stage_kinds.count)][1]
             pack = next((value for value in backdrop_manifest["packs"]
@@ -627,6 +640,7 @@ inline constexpr std::uint64_t grandleon_project_campaign_id = {stable_id(campai
 inline constexpr std::uint64_t grandleon_project_first_encounter_id = {stable_id(campaign_id + '/' + first_encounter)}ULL;
 inline constexpr std::size_t grandleon_project_encounter_count = {len(encounters)}U;
 inline constexpr std::size_t grandleon_project_max_map_cells = {max_map_cells}U;
+inline constexpr std::size_t grandleon_project_max_visibility_cells = {max_visibility_cells}U;
 inline constexpr std::size_t grandleon_project_max_apron_cells = {max(1, max_apron_cells)}U;
 inline constexpr std::array<std::uint64_t, {len(encounters)}> grandleon_project_encounter_ids{{{{
     {','.join(str(stable_id(campaign_id + '/' + str(value.get('id')))) + 'ULL' for value in encounters)}

@@ -111,6 +111,13 @@ def main() -> None:
         assert count(steel_header, "grandleon_project_encounter_count") == 7
         assert count(demo_header, "grandleon_project_max_map_cells") == 24
         assert count(steel_header, "grandleon_project_max_map_cells") == 280
+        assert count(demo_header, "grandleon_project_max_visibility_cells") == 0
+        assert count(steel_header, "grandleon_project_max_visibility_cells") == 18
+        sight_source = REPO / "tests/fixtures/campaign_projects/night_watch.json"
+        _sight_log, sight = run_project(sight_source, base / "night-watch")
+        sight_header = (sight / "src/user/GeneratedProject.hpp").read_text()
+        assert count(sight_header, "grandleon_project_encounter_count") == 2
+        assert count(sight_header, "grandleon_project_max_visibility_cells") == 48
         maps = json.loads(steel_source.read_text())["maps"]
         for battle in maps:
             prefix = f"surface_{prepare.stable_id(battle['id']):016x}_"

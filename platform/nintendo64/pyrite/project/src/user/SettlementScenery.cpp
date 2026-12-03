@@ -10,16 +10,15 @@ namespace grandleon::nintendo64::pyrite {
 void SettlementScenery::begin() {
     // Recorded draws read the world-space vertex and index arenas. Retire
     // them before either arena or the instance list is changed for a new map.
-    if (commands_[0] || commands_[1] || vertices_ || indices_) rspq_wait();
+    if (commands_[0] || commands_[1] || !vertex_pages_.empty() || indices_) rspq_wait();
     for (auto& block : commands_) {
         if (block) rspq_block_free(block);
         block = nullptr;
     }
     if (indices_) free_uncached(indices_);
     indices_ = nullptr;
-    if (vertices_) free_uncached(vertices_);
-    vertices_ = nullptr;
-    capacity_ = 0;
+    for (auto* page : vertex_pages_) free_uncached(page);
+    vertex_pages_.clear();
     instances_.clear();
     batches_.clear();
 }
@@ -27,20 +26,43 @@ void SettlementScenery::add(std::uint8_t model, std::int16_t x, std::int16_t y, 
     instances_.push_back({model,x,y,z});
 }
 bool SettlementScenery::finish() {
+    // Each draw transfers one complete source batch, so it only needs that
+    // batch to be contiguous. Pack consecutive batches in small allocations
+    // that can fit between earlier boards' live heap blocks.
+    constexpr std::size_t vertices_per_page = 512U;
+    static_assert(T3D_VERTEX_CACHE_SIZE <= vertices_per_page);
     std::size_t required = 0;
+    std::size_t page_vertices = 0;
+    const auto allocate_page = [&] {
+        const auto bytes = sizeof(T3DVertPacked) * (page_vertices / 2U);
+        auto* page = static_cast<T3DVertPacked*>(malloc_uncached(bytes));
+        if (!page) {
+            debugf("GRANDLEON_N64_SETTLEMENT_MEMORY vertices page=%lu bytes=%lu\n",
+                   static_cast<unsigned long>(vertex_pages_.size()), static_cast<unsigned long>(bytes));
+            return false;
+        }
+        vertex_pages_.push_back(page);
+        page_vertices = 0;
+        return true;
+    };
     for (const auto& instance : instances_) {
         if (instance.model >= settlement_art::models.size()) return false;
         const auto& model = settlement_art::models[instance.model];
-        for (std::size_t p=0; p<model.count; ++p) required += settlement_art::batches[model.first+p].count;
+        for (std::size_t p = 0; p < model.count; ++p) {
+            const auto source = model.first + p;
+            const auto count = settlement_art::batches[source].count;
+            // The generated batches hold whole Tiny3D packed vertex pairs.
+            if (!count || (count & 1U) || count > T3D_VERTEX_CACHE_SIZE) return false;
+            required += count;
+            if (required > std::numeric_limits<std::uint16_t>::max()) return false;
+            if (page_vertices + count > vertices_per_page && !allocate_page()) return false;
+            batches_.push_back({static_cast<std::uint16_t>(source),
+                                static_cast<std::uint16_t>(vertex_pages_.size()),
+                                static_cast<std::uint16_t>(page_vertices), 0});
+            page_vertices += count;
+        }
     }
-    if (required > std::numeric_limits<std::uint16_t>::max()) return false;
-    if (required > capacity_) {
-        rspq_wait();
-        if (vertices_) free_uncached(vertices_);
-        vertices_ = static_cast<T3DVertPacked*>(malloc_uncached(sizeof(T3DVertPacked) * ((required+1U)/2U)));
-        if (!vertices_) { capacity_ = 0; return false; }
-        capacity_ = required;
-    }
+    if (page_vertices && !allocate_page()) return false;
     if (required && !masonry_) masonry_ = sprite_load("rom:/castle_masonry.sprite");
     if (required && !masonry_) return false;
     std::size_t next = 0;
@@ -48,9 +70,9 @@ bool SettlementScenery::finish() {
     for (const auto& instance : instances_) {
         const auto& model = settlement_art::models[instance.model];
         for (std::size_t p=0; p<model.count; ++p) {
-            const std::size_t source_index = model.first+p;
-            const auto& part = settlement_art::batches[source_index];
-            batches_.push_back({static_cast<std::uint16_t>(source_index),static_cast<std::uint16_t>(next),0});
+            const auto& batch = batches_[next++];
+            const auto& part = settlement_art::batches[batch.source];
+            auto* vertices = vertex_pages_[batch.page] + batch.first / 2U;
             const std::size_t vcount = std::min<std::size_t>(part.count, T3D_VERTEX_CACHE_SIZE);
             for (std::size_t i = 0; i < vcount; ++i) { pnx[i] = pny[i] = pnz[i] = 0.0F; }
             for (std::size_t i = 0; i + 2U < part.index_count; i += 3U) {
@@ -72,12 +94,11 @@ bool SettlementScenery::finish() {
             }
             for (std::size_t i=0; i<part.count; ++i) {
                 const auto& source = settlement_art::vertices[part.first+i];
-                const auto at = next+i;
-                auto* pos = t3d_vertbuffer_get_pos(vertices_, static_cast<int>(at));
+                auto* pos = t3d_vertbuffer_get_pos(vertices, static_cast<int>(i));
                 pos[0]=instance.x+source.x; pos[1]=instance.y+source.y; pos[2]=instance.z+source.z;
-                auto* uv = t3d_vertbuffer_get_uv(vertices_, static_cast<int>(at));
+                auto* uv = t3d_vertbuffer_get_uv(vertices, static_cast<int>(i));
                 uv[0]=source.u; uv[1]=source.v;
-                *t3d_vertbuffer_get_color(vertices_, static_cast<int>(at)) = source.colour;
+                *t3d_vertbuffer_get_color(vertices, static_cast<int>(i)) = source.colour;
                 float fx = i < vcount ? pnx[i] : 0.0F;
                 float fy = i < vcount ? pny[i] : 1.0F;
                 float fz = i < vcount ? pnz[i] : 0.0F;
@@ -88,10 +109,9 @@ bool SettlementScenery::finish() {
                 const float blen = std::max(0.001F, std::sqrt(fx * fx + fy * fy + fz * fz));
                 const fm_vec3_t n = {{fx / blen, fy / blen, fz / blen}};
                 const auto normal = t3d_vert_pack_normal(&n);
-                auto& packed = vertices_[at/2U];
-                if (at&1U) packed.normB=normal; else packed.normA=normal;
+                auto& packed = vertices[i / 2U];
+                if (i & 1U) packed.normB = normal; else packed.normA = normal;
             }
-            next += part.count;
         }
     }
     // Keep one encoded index list per used source part, sharing it between
@@ -118,7 +138,11 @@ bool SettlementScenery::finish() {
     }
     if (words) {
         indices_ = static_cast<std::int16_t*>(malloc_uncached_aligned(16, words * 2U));
-        if (!indices_) return false;
+        if (!indices_) {
+            debugf("GRANDLEON_N64_SETTLEMENT_MEMORY indices bytes=%lu\n",
+                   static_cast<unsigned long>(words * 2U));
+            return false;
+        }
         // Padding is initialized as well as the actual indices because the
         // RSP's final DMA read is aligned to eight bytes.
         for (std::size_t word = 0; word < words; ++word) indices_[word] = 0;
@@ -134,6 +158,12 @@ bool SettlementScenery::finish() {
             if (part.index_count) t3d_indexbuffer_convert(target, part.index_count);
         }
     }
+    if (required) {
+        debugf("GRANDLEON_N64_SETTLEMENT_BUFFER pages=%lu vertex_bytes=%lu index_bytes=%lu\n",
+               static_cast<unsigned long>(vertex_pages_.size()),
+               static_cast<unsigned long>(sizeof(T3DVertPacked) * (required / 2U)),
+               static_cast<unsigned long>(words * 2U));
+    }
     for (unsigned pass = 0; pass < 2U; ++pass) {
         const bool textured = pass == 0U;
         const bool present = std::any_of(batches_.begin(), batches_.end(), [&](const auto& batch) {
@@ -144,7 +174,7 @@ bool SettlementScenery::finish() {
         for (const auto& batch : batches_) {
             const auto& part = settlement_art::batches[batch.source];
             if (part.masonry != textured) continue;
-            t3d_vert_load(vertices_ + batch.first / 2U, 0, part.count);
+            t3d_vert_load(vertex_pages_[batch.page] + batch.first / 2U, 0, part.count);
             if (part.index_count)
                 t3d_tri_draw_strip_and_sync(indices_ + batch.index_word, part.index_count);
             else t3d_tri_sync();
