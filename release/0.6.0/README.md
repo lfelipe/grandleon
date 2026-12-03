@@ -116,6 +116,7 @@ controller models and the save media for each console. [Console setup](../../doc
 | Two-controller interruptions | For deployment, menus, combat and aftermath, record which controller disconnects, whether the other seat retains control, and which input first takes effect after reconnecting. Include a held button and an off-center stick. |
 | Dense-board fixture | The closed room, doorway reveal and each scrolling axis, with the scene and display mode for any measured holds. |
 | Save capacity and recovery | With disposable test saves, record what happens at full capacity. Check card replacement and reinsertion during checkpoint and settings writes on PS1, and interrupted cartridge SRAM writes on N64. Record whether the last valid checkpoint loads or the player reports damage and refuses to replace the data. |
+| PlayStation replacement sectors | With the disposable Market Ford card images, buy the tonic on the normal and remapped cards, then cold-resume. Keep a raw card dump after the remapped run and record the changed frames. [Spare-sector fixture](../../docs/COMPONENT_BACKLOG.md#ps1-card-spare-sectors) |
 
 For Android, record the ARM64 phone or tablet model, Android version, renderer
 and APK digest. Carry a two-player save and settings through a same-signer
