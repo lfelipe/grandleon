@@ -403,16 +403,19 @@ test -n "$boot_file" || { echo "campaign has no boot stage" >&2; exit 1; }
 printf 'BOOT = cdrom:\\%s;1\nTCB = 4\nEVENT = 16\nSTACK = 801FFFF0\n' \
     "$boot_file" > "$disc/system.cnf"
 install -m 0644 "$repo_root/assets/fonts/spleen/LICENSE" "$disc/SPLEEN.TXT"
+# Use a fixed UTC timestamp for the volume and all files so mastering is reproducible.
+disc_date=2000010100000000+0
 {
     printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' \
-        '<iso_project><track type="data">' \
-        '<identifiers system="PLAYSTATION" volume="GRANDLEON" volume_set="GRANDLEON" publisher="GRANDLEON" data_preparer="GRANDLEON" application="PLAYSTATION" copyright="SYSTEM.CNF;1" />' \
-        '<directory_tree>' \
-        '<file name="SYSTEM.CNF" type="data" source="system.cnf" />' \
-        '<file name="SPLEEN.TXT" type="data" source="SPLEEN.TXT" />'
+        '<iso_project><track type="data">'
+    printf '<identifiers system="PLAYSTATION" volume="GRANDLEON" volume_set="GRANDLEON" publisher="GRANDLEON" data_preparer="GRANDLEON" application="PLAYSTATION" copyright="SYSTEM.CNF;1" creation_date="%s" />\n' \
+        "$disc_date"
+    printf '%s\n' '<directory_tree>'
+    printf '<file name="SYSTEM.CNF" type="data" source="system.cnf" date="%s" />\n' "$disc_date"
+    printf '<file name="SPLEEN.TXT" type="data" source="SPLEEN.TXT" date="%s" />\n' "$disc_date"
     while IFS="$tab" read -r index filename encounter; do
-        printf '<file name="%s" type="data" source="%s" />\n' \
-            "$filename" "$filename"
+        printf '<file name="%s" type="data" source="%s" date="%s" />\n' \
+            "$filename" "$filename" "$disc_date"
     done < "$stage_files"
     printf '%s\n' '<dummy sectors="1024" />' '</directory_tree></track>'
     for theme in cedar_overture banners_afar willow_village stone_and_shadow drums_at_the_gate first_light; do

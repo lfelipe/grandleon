@@ -77,6 +77,14 @@ build_project() {
         "/src/$project" "/work/$name"
 }
 build_project demo games/demo/source/project.json
+cp -a "$work/demo/disc" "$work/demo-remaster"
+find "$work/demo-remaster" -type f -exec touch -t 203211021415.16 {} +
+"$docker" run --rm --network none --user "$(id -u):$(id -g)" \
+    --env TZ=Pacific/Auckland \
+    --volume "$work/demo-remaster:/disc" --workdir /disc "$toolchain" \
+    mkpsxiso -q -o game.bin -c game.cue disc.xml
+cmp "$work/demo/game.bin" "$work/demo-remaster/game.bin"
+cmp "$work/demo/game.cue" "$work/demo-remaster/game.cue"
 build_project steel games/steel_and_cedar/source/project.json
 for project in demo steel; do
     python3 "$mipsync_dir/tests/verify-campaign-disc.py" "$work/$project"
