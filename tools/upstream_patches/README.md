@@ -35,6 +35,11 @@ disabled entity cache reservations that fit, reducing long redraws in the
 Patch `0012` lets the exporter compile the visibility pass for speed on
 larger baked-scroll stages. The exporter checks linked RAM and keeps the
 smaller pass for stages close to the budget.
+Patch `0013` adds a separate speed option for drawing cached flat meshes
+and emitting fogged triangles. The exporter checks the combined link and
+retries with the smaller drawing code if it exceeds available RAM.
+Patch `0014` stores cached screen depth in the GTE's unsigned 16-bit
+format and keeps camera-space clipping coordinates at full width.
 
 ## Verify the series
 

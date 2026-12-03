@@ -10,3 +10,5 @@
 0010-Size-PlayStation-visibility-and-quad-topology-tables-independently.patch
 0011-Reuse-fitting-disabled-PlayStation-entity-cache-rese.patch
 0012-Allow-faster-PlayStation-visibility-code-when-RAM-permits.patch
+0013-Allow-faster-cached-PlayStation-drawing-when-RAM-permits.patch
+0014-Store-cached-PlayStation-screen-depth-at-native-width.patch

@@ -1,0 +1,37 @@
+From 20cb9bafa0e494982912adee281891e53462a23b Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 19:04:41 -0800
+Subject: [PATCH] Allow faster cached PlayStation drawing when RAM permits
+
+On larger scrolling scenes, let GCC optimize flat-mesh drawing and its fog packet emitter for speed. Leave constrained builds on the size-optimized path.
+---
+ templates/ps1/starter/runtime/render.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index fe8bf761952bd6bd19000479778e5342a0db3a3e..1a79965223213da20998884ec340e6e2f524b16f 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -2550,6 +2550,9 @@ typedef struct {
+ 
+ /* The Gouraud fog case is uncommon but packet-heavy. Keep it out of the
+  * ordinary FT3/F3 loop so that loop remains inside the PS1 instruction cache. */
++#if defined(PS1_RENDER_FAST_CACHED_FLAT_MESH) && defined(__GNUC__) && !defined(__clang__)
++__attribute__((optimize("O3")))
++#endif
+ static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
+     const ps1_cached_fog_triangle_context* ctx) {
+     if (ctx->use_tex) {
+@@ -2596,6 +2599,9 @@ static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
+  * cache: world props and vertex-animated characters do not need to execute
+  * the view-model, near-clip, terrain and smooth-shading decision tree for
+  * every triangle. */
++#if defined(PS1_RENDER_FAST_CACHED_FLAT_MESH) && defined(__GNUC__) && !defined(__clang__)
++__attribute__((optimize("O3")))
++#endif
+ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* ot,
+                                  const ps1_entity* ent, const ps1_mesh* mesh,
+                                  uint16_t vertex_offset, uint16_t triangle_offset,
+-- 
+2.53.0
+

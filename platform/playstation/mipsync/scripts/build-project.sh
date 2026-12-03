@@ -169,6 +169,7 @@ compile_stage() {
         -DGRANDLEON_MIPSYNC_HISTORY_TRIAL="${GRANDLEON_MIPSYNC_HISTORY_TRIAL:-OFF}" \
         -DGRANDLEON_MIPSYNC_VISIBILITY_ENTRIES="${1:-32}" \
         -DGRANDLEON_MIPSYNC_FAST_WORLD_VISIBILITY="${2:-OFF}" \
+        -DGRANDLEON_MIPSYNC_FAST_CACHED_FLAT_MESH="${3:-OFF}" \
         -DGRANDLEON_MIPSYNC_CAMPAIGN=ON
     cmake --build "$stage/build" --target grandleon_mipsync --parallel
 }
@@ -176,6 +177,36 @@ measure_stage_budget() {
     python3 "$mipsync_dir/tools/write_build_manifest.py" --budget-only \
         --elf "$stage/build/grandleon_mipsync.elf" \
         --size-tool "$psn_size" --nm-tool "$psn_nm" --output "$1"
+}
+compile_baked_ground() {
+    set -- --baked-scroll --scroll-texels-per-cell "$1"
+    if test -n "$standard_camera"; then set -- "$@" --standard-camera-budget; fi
+    if test -n "$surface_reason"; then set -- "$@" --surface-budget-reason "$surface_reason"; fi
+    python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" "$@"
+    compile_stage
+}
+scroll_render_options() {
+    python3 - "$metrics" "$1" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+scene, memory = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+headroom = memory["main_ram_bytes"] - memory["playable_slice_committed_bytes"]
+large_scroll = scene["scroll_ground"]["mode"] == "baked" and scene["entities"] > 64
+# Each extra entry takes an 8-byte record and 29 bytes of batch storage.
+extra_cache = 16 * (8 + 29)
+if large_scroll and headroom >= extra_cache:
+    # Three Courts used 4 KiB more for visibility and 2 KiB for cached drawing.
+    headroom -= extra_cache
+    fast_visibility = headroom >= 4096
+    if fast_visibility:
+        headroom -= 4096
+    fast_flat_mesh = headroom >= 2048
+    print(f"large:48:{'ON' if fast_visibility else 'OFF'}:{'ON' if fast_flat_mesh else 'OFF'}")
+else:
+    print("large:32:OFF:OFF" if large_scroll else "standard:32:OFF:OFF")
+PY
 }
 while IFS="$tab" read -r kind index encounter; do
     test "$kind" = stage || continue
@@ -205,25 +236,47 @@ while IFS="$tab" read -r kind index encounter; do
             *) exit "$budget_status" ;;
         esac
     fi
+    compact=no
     if test "$scroll_mode" = baked; then
+        scroll_budget=$stage/baked-scroll-budget.json
         budget_status=0
-        measure_stage_budget "$stage/baked-scroll-budget.json" || budget_status=$?
-        scroll_texels=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["texels_per_cell"])' "$metrics")
-        if test "$budget_status" = 3 && test "$scroll_texels" -gt 4; then
-            # Both variants use the same geometry and the settled view keeps
-            # its full-detail materials. Try smaller pages before dropping
-            # the baked scroll path entirely.
-            set -- --baked-scroll --scroll-texels-per-cell 4
-            if test -n "$standard_camera"; then set -- "$@" --standard-camera-budget; fi
+        measure_stage_budget "$scroll_budget" || budget_status=$?
+        baked_texels=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["texels_per_cell"])' "$metrics")
+        if test "$baked_texels" -gt 4; then
+            case "$budget_status" in
+                3) compact=required ;;
+                0)
+                    current_options=$(scroll_render_options "$scroll_budget")
+                    case "$current_options" in
+                        large:32:OFF:OFF) compact=for_speed ;;
+                    esac
+                    ;;
+                *) exit "$budget_status" ;;
+            esac
+        fi
+        if test "$compact" != no; then
+            # Smaller scrolling pages leave the settled view's materials intact.
             surface_reason=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["surface_bake"]["reason"] or "")' "$metrics")
-            if test -n "$surface_reason"; then set -- "$@" --surface-budget-reason "$surface_reason"; fi
-            python3 "$mipsync_dir/tools/generate_scene.py" "$primary" "$repo_root" "$generated" "$@"
-            compile_stage
-            budget_status=0
-            measure_stage_budget "$stage/compact-scroll-budget.json" || budget_status=$?
+            compile_baked_ground 4
             scroll_budget=$stage/compact-scroll-budget.json
-        else
-            scroll_budget=$stage/baked-scroll-budget.json
+            budget_status=0
+            measure_stage_budget "$scroll_budget" || budget_status=$?
+            if test "$compact" = for_speed; then
+                case "$budget_status" in
+                    0) compact_options=$(scroll_render_options "$scroll_budget") ;;
+                    3) compact_options=over_budget ;;
+                    *) exit "$budget_status" ;;
+                esac
+                case "$compact_options" in
+                    *:OFF:OFF|over_budget)
+                        compile_baked_ground "$baked_texels"
+                        compact=no
+                        scroll_budget=$stage/baked-scroll-budget.json
+                        budget_status=0
+                        measure_stage_budget "$scroll_budget" || budget_status=$?
+                        ;;
+                esac
+            fi
         fi
         case "$budget_status" in
             0) ;;
@@ -292,32 +345,24 @@ PY
             ;;
         *) exit "$budget_status" ;;
     esac
-    # Give large scrolling stages more visibility storage and faster projection
-    # after settling the stage's art and camera budgets.
-    visibility_options=$(python3 - "$metrics" "$stage/final-linked-budget.json" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-scene, memory = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
-headroom = memory["main_ram_bytes"] - memory["playable_slice_committed_bytes"]
-large_scroll = scene["scroll_ground"]["mode"] == "baked" and scene["entities"] > 64
-# Each extra entry takes an 8-byte record and 29 bytes of batch storage.
-extra_cache = 16 * (8 + 29)
-if large_scroll and headroom >= extra_cache:
-    # The speed-optimized visibility function took 4 KiB more in Three Courts.
-    print("48:ON" if headroom >= extra_cache + 4096 else "48:OFF")
-else:
-    print("32:OFF")
-PY
-    )
-    visibility_entries=${visibility_options%:*}
-    fast_visibility=${visibility_options#*:}
+    # Spend the remaining linked RAM on faster rendering for large scrolling stages.
+    render_options=$(scroll_render_options "$stage/final-linked-budget.json")
+    render_options=${render_options#*:}
+    IFS=: read -r visibility_entries fast_visibility fast_flat_mesh <<EOF
+$render_options
+EOF
     if test "$visibility_entries" -eq 48; then
-        compile_stage "$visibility_entries" "$fast_visibility"
+        compile_stage "$visibility_entries" "$fast_visibility" "$fast_flat_mesh"
         budget_status=0
         measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
+        if test "$budget_status" = 3 && test "$fast_flat_mesh" = ON; then
+            fast_flat_mesh=OFF
+            compile_stage "$visibility_entries" "$fast_visibility"
+            budget_status=0
+            measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
+        fi
         if test "$budget_status" = 3 && test "$fast_visibility" = ON; then
+            fast_visibility=OFF
             compile_stage "$visibility_entries"
             budget_status=0
             measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
@@ -330,6 +375,10 @@ PY
                 ;;
             *) exit "$budget_status" ;;
         esac
+    fi
+    if test "$compact" = for_speed && test "$fast_visibility" = OFF && test "$fast_flat_mesh" = OFF; then
+        compile_baked_ground "$baked_texels"
+        measure_stage_budget "$stage/final-linked-budget.json"
     fi
 done < "$plan"
 
