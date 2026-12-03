@@ -62,8 +62,9 @@ def press(*keys, delay=0.48):
 
 
 def start():
-    return ["wait:2", "advance:Return/PYRITE_TITLE/2.5", "wait:1", "press:Down/0.4", "wait:0.8",
-            "advance:Return/PYRITE_PLAYERS/2.5", "wait:1", "advance:Return/PYRITE_SAVE/2.5"]
+    # Give the cold ares window time to present and poll the player chooser.
+    return ["wait:5", "advance:Return/PYRITE_TITLE/3", "wait:4", "press:Down/0.7", "wait:2",
+            "advance:Return/PYRITE_PLAYERS/3", "wait:2", "advance:Return/PYRITE_SAVE/3"]
 
 
 def open_offer():
@@ -108,24 +109,25 @@ def main():
     if args.prepared_sram:
         prepared = args.prepared_sram.read_bytes()
     else:
-        setup = (start() + press("Return", delay=7) + press("Return", "Return", "Down", "Return")
-                 + press("Return", delay=7) + ["await:PYRITE_AFTERMATH"] + press("Return", delay=6)
-                 + ["await:PYRITE_STAGE_OVERVIEW_END#2"] + press("f", "a", "f") + ["wait:8"])
+        setup = (start() + ["await:PYRITE_STAGE_OVERVIEW_END", "wait:1"]
+                 + press("Return", "Return", "Down", "Return") + ["wait:1.5"]
+                 + press("Return", delay=10) + ["await:PYRITE_AFTERMATH"] + press("Return", delay=6)
+                 + ["await:PYRITE_STAGE_OVERVIEW_END#2", "wait:1"] + press("f", "a", "f") + ["wait:8"])
         # ares v148 flushes cartridge memory to disk every 30 seconds.
-        _, prepared = play(rom, work, "start", setup, "PYRITE_MERCHANT opening", seconds=80)
+        _, prepared = play(rom, work, "start", setup, "PYRITE_MERCHANT opening", seconds=115)
     assert MERCHANT_JOURNAL in campaign_section_types(next(iter(slots(prepared).values())))
 
     full = with_quota(prepared)
     refusal = (open_offer() + press("f") + ["await:PYRITE_MERCHANT_WRITE_FAILED", "view-shot:full-sram.png"]
                + press("g", delay=2) + ["view-shot:back-to-save.png"] + press("Return")
                + ["await:PYRITE_MERCHANT#2", "wait:6"])
-    refused, refused_sram = play(rom, work, "full", refusal, "PYRITE_MERCHANT_WRITE_FAILED", full, 46)
+    refused, refused_sram = play(rom, work, "full", refusal, "PYRITE_MERCHANT_WRITE_FAILED", full, 61)
     before, returned = states(refused, "resume")
     assert before == returned and before[1:] == ("1", "10", "1") and refused_sram == full
     assert not states(refused, "purchase")
 
     buy = open_offer() + press("f") + ["await:PYRITE_MERCHANT#2", "view-shot:purchased.png", "wait:6"]
-    bought, paid_sram = play(rom, work, "buy", buy, "PYRITE_MERCHANT purchase", prepared, 48)
+    bought, paid_sram = play(rom, work, "buy", buy, "PYRITE_MERCHANT purchase", prepared, 63)
     paid, = states(bought, "purchase")
     buyer = "PYRITE_MERCHANT_BUYER seat=2 x=3 y=1 acted=1 points_left=0 items=1"
     assert paid[1:] == ("2", "4", "0") and buyer in bought
@@ -138,7 +140,7 @@ def main():
              + ["await:PYRITE_MERCHANT_WRITE_FAILED", "view-shot:enemy-save-failed.png"]
              + press("Tab", delay=2) + press("Return")
              + ["await:PYRITE_MERCHANT#2", "await:PYRITE_MERCHANT_WRITE_FAILED#2", "wait:6"])
-    stalled, stalled_sram = play(rom, work, "enemy-full", enemy, "PYRITE_MERCHANT_WRITE_FAILED", enemy_full, 46)
+    stalled, stalled_sram = play(rom, work, "enemy-full", enemy, "PYRITE_MERCHANT_WRITE_FAILED", enemy_full, 61)
     first, second = states(stalled, "resume")
     assert first == paid and second[1:] == ("3", "4", "0")
     assert stalled.count("CHECKPOINT PYRITE_MERCHANT_WRITE_FAILED") == 2
@@ -151,7 +153,7 @@ def main():
             + press("Tab", "Down", "Return") + ["wait:6"] + press("f", "d", "f")
             + ["wait:2"] + press("s", "f", "f") + ["wait:7", "await:PYRITE_AFTERMATH"]
             + press("Return") + ["await:PYRITE_CAMPAIGN_COMPLETE", "view-shot:complete.png", "wait:6"])
-    recovered, settled = play(rom, work, "cold", cold, "PYRITE_CAMPAIGN_COMPLETE", paid_sram, 62, linger=34)
+    recovered, settled = play(rom, work, "cold", cold, "PYRITE_CAMPAIGN_COMPLETE", paid_sram, 77, linger=34)
     assert states(recovered, "resume") == [paid] and buyer in recovered
     assert "PYRITE_AFTERMATH outcome=1" in recovered
     assert MERCHANT_JOURNAL not in campaign_section_types(slots(settled)[active])
