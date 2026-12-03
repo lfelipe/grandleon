@@ -17,15 +17,11 @@ between Players 1 and 2 and one additional opponent enters the board.
 
 ## Build the Nintendo 64 campaign
 
-```sh
-platform/nintendo64/scripts/build-n64.sh \
-  --project games/sevenfold/source/project.json
-```
-
-The playable ROM is `build-n64/platform/nintendo64/grandleon_n64.z64`. It asks for
-one or two players on its main menu. Review builds also show live FPS and add
-**Go to another Stage** to the pause menu, so every style and map can be reached
-without recording victories for skipped stages.
+The current Nintendo 64 exporter refuses the full Sevenfold project. The
+seven maps use 13 terrain families in the console asset pipeline, and the
+project needs 56 character drawings. The base-memory exporter accepts up to
+nine terrain families and 16 drawings per project. The renderer comparison
+uses separate single-gate builds for Sci-Fi, Nature and Pirates. [Capture and export evidence](../../docs/COMPONENT_BACKLOG.md#study-05-inventory)
 
 ## Regenerate the campaign
 

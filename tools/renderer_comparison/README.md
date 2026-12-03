@@ -65,6 +65,40 @@ encoding it. Current PS1 cadence and remaining misses are recorded in
 and its original movement capture are documented in
 [n64-native-movement-06.json](n64-native-movement-06.json).
 
+### Godot Android graphics measurements
+
+Use a development APK and an explicit ADB serial. Enable the local review
+inbox, then cold-launch the installed app with the
+[Android startup check](../../docs/SETUP.md#android-development-build-for-06).
+Set the desired graphics preset and open the same dense board on each run.
+
+```sh
+app=org.grandleon.app.dev
+adb -s "$SERIAL" shell run-as "$app" mkdir -p files
+adb -s "$SERIAL" shell run-as "$app" touch files/enable-automation
+```
+
+Advance opening dialogue before sampling. Publish the request as a temporary
+file and rename it into the inbox. Once it appears in `processed`, pan the
+board. Repeat the same touch path and duration across presets.
+
+```sh
+review=files/device-review
+sample="pan-$(date +%s)-$$"
+printf '%s\n' '{"op":"measure","seconds":45}' |
+  adb -s "$SERIAL" shell -T "run-as $app sh -c 'cat > $review/inbox/$sample.tmp && mv $review/inbox/$sample.tmp $review/inbox/$sample.json'"
+# After the sample completes
+adb -s "$SERIAL" shell -T run-as "$app" cat "$review/results/$sample.json" > "$sample.json"
+```
+
+Use successful reports with `performance.source` set to `frame_post_draw`.
+Capture thermal readings with `dumpsys thermalservice` before and after each
+run, and record peak RSS from `VmHWM` in the app process's `/proc/<pid>/status`
+where available. Outside the timed window, capture the board at native
+resolution and verify that a tap on the same visible unit selects it at
+each preset. Remove `files/enable-automation` with `run-as` and restart the
+app when the session is finished. [Android emulator trial](../../docs/COMPONENT_BACKLOG.md#study-04-frame-pacing-measurement-check)
+
 ### Target readability at game resolution
 
 The [Greywater targeting study](../../docs/COMPONENT_BACKLOG.md#study-06-greywater-targeting-trial)
