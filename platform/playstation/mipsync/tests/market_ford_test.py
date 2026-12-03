@@ -247,6 +247,55 @@ def verify_card_links(build, work):
     print("PS1 Market Ford preserved intact and damaged shared links, a damaged save entry and a linked free block.")
 
 
+def verify_card_remaps(build, work):
+    _, prepared = play(build, work, "prepared", 2)
+    clean_log, paid = play(build, work, "resume_purchase", 2, prepared, case="normal-purchase")
+    purchase, = checkpoints(clean_log, "purchase")
+    assert purchase[2:] == ("4", "0")
+
+    def region(frame):
+        return slice(frame * FRAME, (frame + 1) * FRAME)
+
+    def record(frame):
+        entry = bytearray(FRAME)
+        struct.pack_into("<I", entry, 0, frame)
+        entry[-1] = reduce(xor, entry[:-1], 0)
+        return entry
+
+    changed = [frame for frame in range(BLOCK // FRAME, len(prepared) // FRAME)
+               if prepared[region(frame)] != paid[region(frame)]]
+    _, header, _ = container(prepared)
+    assert changed[0] == header // FRAME and len(changed) > 1
+    remap = dict(zip(changed[:2], (36, 55), strict=True))
+    remapped = bytearray(prepared)
+    expected = bytearray(paid)
+    for logical, physical in remap.items():
+        mapping = region(16 + physical - 36)
+        remapped[mapping] = expected[mapping] = record(logical)
+        remapped[region(physical)] = prepared[region(logical)]
+        expected[region(physical)] = paid[region(logical)]
+        remapped[region(logical)] = expected[region(logical)] = b"\xa5" * FRAME
+
+    (work / "remapped-before-purchase.mcd").write_bytes(remapped)
+    log, saved = play(build, work, "resume_purchase", 2, remapped, case="remapped-purchase")
+    assert checkpoints(log, "purchase") == [purchase]
+    assert saved == expected
+    log, unchanged = play(build, work, "reload", 2, saved, case="remapped-reload")
+    assert checkpoints(log, "resume") == [purchase] and unchanged == saved
+
+    for case, mapping in (
+        ("remap-bad-checksum", record(75)[:-1] + b"\0"),
+        ("remap-duplicate", record(changed[0])),
+        ("remap-reserved", record(36)),
+        ("remap-past-card", record(len(prepared) // FRAME)),
+    ):
+        damaged = bytearray(remapped)
+        damaged[region(17)] = mapping
+        log, unchanged = play(build, work, "linked-file", 2, damaged, case=case)
+        assert "MIPSYNC_CAMPAIGN_READY card=0 continue=0" in log and unchanged == damaged, case
+    print("PS1 Market Ford wrote mapped replacement frames and preserved damaged card remap tables.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="directory produced by build-project.sh for Market Ford")
@@ -258,6 +307,8 @@ def main():
                        help="test two connected seats and interrupted input with the deployment variant")
     modes.add_argument("--card-links", action="store_true",
                        help="test a cross-linked save and a referenced free card block")
+    modes.add_argument("--card-remaps", action="store_true",
+                       help="test cold recovery and purchases using the card's spare sectors")
     args = parser.parse_args()
     build, work = args.build.resolve(strict=True), args.output.resolve()
     work.mkdir(parents=True)
@@ -266,6 +317,9 @@ def main():
     prepare_bindings(build, work, os.environ.get("GRANDLEON_PSN00B_NM", "nm"))
     if args.card_links:
         verify_card_links(build, work)
+        return
+    if args.card_remaps:
+        verify_card_remaps(build, work)
         return
     if args.defeat_retry:
         verify_defeat_retry(build, work)

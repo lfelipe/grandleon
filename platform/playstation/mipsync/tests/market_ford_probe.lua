@@ -164,7 +164,7 @@ local function decide(stage)
   if ui.mode==U.browse then
     local at=ptr(stage.cursors,'const int16_t*')[(players-1)*2]
     local target=players==1 and 0 or 4
-    if phase=='full' then target=players==1 and 1 or 3 end
+    if phase=='full' or phase=='resume_purchase' then target=players==1 and 1 or 3 end
     return at==target and B.cross or at>target and B.left or B.right,players
   end
   if ui.mode==U.move then

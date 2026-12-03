@@ -221,6 +221,9 @@ python3 platform/playstation/mipsync/tests/market_ford_test.py \
 
 To check card directory cross-links, build the unmodified Market Ford fixture
 and pass `--card-links` to `market_ford_test.py` with a fresh evidence directory.
+Use `--card-remaps` with the same disc to test a card whose save header and
+payload are stored in spare sectors. The probe compares the complete card
+after a purchase and cold resume and checks that malformed maps cause no writes.
 
 ## Battle history reader trial
 

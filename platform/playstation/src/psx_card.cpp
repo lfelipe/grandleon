@@ -253,10 +253,9 @@ Fault write_frame(
 // blocks the file is, the title the manager prints and the icon's palette.
 // Frame one is the icon itself.
 //
-// A card is shared. Nothing here formats one, nothing here touches a block this
-// file does not own, and nothing here writes frame zero of block zero: a game
-// that could not make sense of a card and reformatted it would be erasing
-// somebody's afternoon. An unformatted card is reported and left alone.
+// A card is shared. Writes are limited to this file's directory entries, its
+// data frames, and spares already assigned to those data frames. The card
+// format and replacement map stay under the card manager's control.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -268,15 +267,13 @@ void put_checksum(std::uint8_t* frame) noexcept {
     frame[frame_bytes - 1U] = sum;
 }
 
-// Whether the entry's own last byte still describes the 127 before it. The
-// card's manager maintains this byte and so does `put_checksum` above, so an
-// entry that fails it is an entry nothing on this card wrote intact.
-[[nodiscard]] bool entry_checksum_holds(const std::uint8_t* entry) noexcept {
+// The card manager checksums both directory frames and the spare-sector map.
+[[nodiscard]] bool frame_checksum_holds(const std::uint8_t* frame) noexcept {
     std::uint8_t sum = 0;
     for (std::size_t i = 0; i < frame_bytes - 1U; ++i) {
-        sum = static_cast<std::uint8_t>(sum ^ entry[i]);
+        sum = static_cast<std::uint8_t>(sum ^ frame[i]);
     }
-    return sum == entry[frame_bytes - 1U];
+    return sum == frame[frame_bytes - 1U];
 }
 
 [[nodiscard]] bool entry_is_free(const std::uint8_t* entry) noexcept {
@@ -417,7 +414,7 @@ MemoryCardWindow::MemoryCardWindow(const FileName& name) : name_(name) {
 
 bool MemoryCardWindow::fetch_frame(std::size_t at, std::uint8_t* into) {
     bool inserted = false;
-    fault_ = read_frame(at, into, &inserted);
+    fault_ = read_frame(physical_frame(at), into, &inserted);
     if (fault_ != Fault::none) return false;
     ++frames_read_;
     if (inserted && insertion_flag_cleared_) {
@@ -429,11 +426,41 @@ bool MemoryCardWindow::fetch_frame(std::size_t at, std::uint8_t* into) {
 }
 
 bool MemoryCardWindow::store_frame(std::size_t at, const std::uint8_t* from) {
-    fault_ = write_frame(at, from, insertion_flag_cleared_);
+    fault_ = write_frame(physical_frame(at), from, insertion_flag_cleared_);
     if (fault_ != Fault::none) return false;
     insertion_flag_cleared_ = true;
     ++frames_written_;
     return true;
+}
+
+bool MemoryCardWindow::read_replacements(bool verify) {
+    std::uint8_t frame[frame_bytes];
+    for (std::size_t slot = 0; slot < replacement_count; ++slot) {
+        if (!fetch_frame(replacement_list_first + slot, frame)) return false;
+        if (!frame_checksum_holds(frame)) {
+            fault_ = Fault::bad_checksum;
+            return false;
+        }
+        const std::uint32_t logical = std::uint32_t{frame[0]} | (std::uint32_t{frame[1]} << 8U) |
+            (std::uint32_t{frame[2]} << 16U) | (std::uint32_t{frame[3]} << 24U);
+        auto* entry = replacement_frames_ + slot;
+        const bool unused = logical == 0xFFFFFFFFu;
+        if (verify ? logical != (*entry == 0 ? 0xFFFFFFFFu : *entry)
+                   : !unused && (logical < block_frames || logical >= card_frames ||
+                       std::find(replacement_frames_, entry, logical) != entry)) {
+            fault_ = Fault::foreign_file;
+            return false;
+        }
+        if (!verify) *entry = unused ? 0 : static_cast<std::uint16_t>(logical);
+    }
+    return true;
+}
+
+std::size_t MemoryCardWindow::physical_frame(std::size_t logical) const noexcept {
+    if (logical < block_frames) return logical;
+    const auto* end = replacement_frames_ + replacement_count;
+    const auto* slot = std::find(replacement_frames_, end, logical);
+    return slot == end ? logical : replacement_data_first + static_cast<std::size_t>(slot - replacement_frames_);
 }
 
 // Where on the card the file is, or where it is going to go.
@@ -452,6 +479,8 @@ bool MemoryCardWindow::claim_blocks() {
         fault_ = Fault::unformatted;
         return false;
     }
+    // Raw SIO reads bypass the BIOS file layer's spare-sector mapping.
+    if (!read_replacements(false)) return false;
 
     std::uint8_t entries[directory_blocks][frame_bytes];
     for (std::size_t block = 0; block < directory_blocks; ++block) {
@@ -468,7 +497,7 @@ bool MemoryCardWindow::claim_blocks() {
     bool intact[directory_blocks]{};
     std::uint8_t incoming_links[directory_blocks]{};
     for (std::size_t block = 0; block < directory_blocks; ++block) {
-        intact[block] = entry_checksum_holds(entries[block]);
+        intact[block] = frame_checksum_holds(entries[block]);
         // A damaged active entry can still point to another file's block.
         // Reserve the destination until the directory can be repaired.
         const std::size_t link = active_link(entries[block]);
@@ -583,7 +612,7 @@ void MemoryCardWindow::reload() {
     // against itself and report a pass on a machine with no card in it.
     std::memset(shadow_, 0x5A, sizeof shadow_);
     transfer_microseconds = 0;
-    present_ = present_ && fill();
+    present_ = present_ && read_replacements(true) && fill();
     microseconds_ += transfer_microseconds;
 }
 
@@ -621,7 +650,7 @@ bool MemoryCardWindow::verify_mounted_file() {
         const bool written = directory_written_ || block < published_entries_;
         const auto next = block + 1U == save_blocks ? 0xFFFFU :
             blocks_[block + 1U] - first_data_block;
-        if (!entry_checksum_holds(frame) || (written
+        if (!frame_checksum_holds(frame) || (written
                 ? frame[0] != chain_state(block) || entry_next(frame) != next ||
                     (block == 0 && !entry_has_name(frame, name_))
                 : !entry_is_free(frame))) {
@@ -689,7 +718,8 @@ bool MemoryCardWindow::commit() {
     const bool verify_exclusivity = !insertion_flag_cleared_ &&
         (!directory_written_ || std::memcmp(shadow_, landed_, sizeof shadow_) != 0);
     // Check the owned entries and generation last, closest to the write.
-    if ((verify_exclusivity && !verify_exclusive_blocks()) || !verify_mounted_file()) {
+    if ((verify_exclusivity && (!read_replacements(true) || !verify_exclusive_blocks())) ||
+        !verify_mounted_file()) {
         microseconds_ += transfer_microseconds;
         return false;
     }

@@ -116,6 +116,9 @@ inline constexpr std::size_t save_bytes = save_blocks * block_bytes;
 // The directory sits in block zero and describes the fifteen after it.
 inline constexpr std::size_t directory_blocks = 15U;
 inline constexpr std::size_t first_data_block = 1U;
+inline constexpr std::size_t replacement_list_first = 16U;
+inline constexpr std::size_t replacement_count = 20U;
+inline constexpr std::size_t replacement_data_first = replacement_list_first + replacement_count;
 
 // The head of the file is the card's, not the campaign's. Frame zero of the
 // first block is the title frame every card manager reads to find out what to
@@ -243,6 +246,8 @@ public:
 private:
     [[nodiscard]] bool fetch_frame(std::size_t at, std::uint8_t* into);
     [[nodiscard]] bool store_frame(std::size_t at, const std::uint8_t* from);
+    [[nodiscard]] bool read_replacements(bool verify);
+    [[nodiscard]] std::size_t physical_frame(std::size_t logical) const noexcept;
     [[nodiscard]] bool claim_blocks();
     [[nodiscard]] bool fill();
     [[nodiscard]] bool verify_mounted_file();
@@ -254,6 +259,9 @@ private:
     // directory rather than assumed, because a card is shared: a game that
     // wrote to a fixed block would overwrite whatever else was in it.
     std::size_t blocks_[save_blocks]{};
+    // One logical frame per spare, with zero for unused entries. Only file
+    // frames can be redirected here. The card's directory and map stay raw.
+    std::uint16_t replacement_frames_[replacement_count]{};
 
     std::uint8_t shadow_[window_bytes]{};
     // What the card was last known to hold, frame for frame. `commit` writes
