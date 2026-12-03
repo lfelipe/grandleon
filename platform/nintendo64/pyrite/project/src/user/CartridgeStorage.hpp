@@ -67,6 +67,16 @@ public:
         data_cache_hit_writeback(shadow_, sizeof shadow_);
         dma_write_raw_async(shadow_, cartridge_base, sizeof shadow_);
         dma_wait();
+        // PI signals transfer completion even when no writable SRAM responds.
+        // Compare the cartridge itself, keeping the intended image for the
+        // slot storage's rollback on failure.
+        alignas(16) std::uint8_t observed[1024];
+        for (std::size_t offset = 0; offset < sizeof shadow_; offset += sizeof observed) {
+            data_cache_hit_writeback_invalidate(observed, sizeof observed);
+            dma_read_raw_async(observed, cartridge_base + offset, sizeof observed);
+            dma_wait();
+            if (std::memcmp(observed, shadow_ + offset, sizeof observed) != 0) return false;
+        }
         return true;
     }
 

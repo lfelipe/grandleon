@@ -243,6 +243,7 @@ public:
 private:
     [[nodiscard]] bool claim_blocks();
     [[nodiscard]] bool fill();
+    [[nodiscard]] bool verify_mounted_file();
     [[nodiscard]] bool publish_directory();
     [[nodiscard]] std::size_t frame_of(std::size_t index) const noexcept;
 
@@ -260,6 +261,7 @@ private:
     bool present_{false};
     bool adopted_{false};
     bool directory_written_{false};
+    std::uint8_t published_entries_{};
     Fault fault_{Fault::none};
     std::uint32_t frames_read_{0};
     std::uint32_t frames_written_{0};
@@ -281,7 +283,7 @@ private:
 // failure can be reported by name.
 [[nodiscard]] Fault read_frame(std::size_t frame, std::uint8_t* into) noexcept;
 [[nodiscard]] Fault write_frame(
-    std::size_t frame, const std::uint8_t* from
+    std::size_t frame, const std::uint8_t* from, bool reject_fresh = false
 ) noexcept;
 
 }  // namespace grandleon::playstation::card

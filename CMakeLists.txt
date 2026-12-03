@@ -413,6 +413,7 @@ include(cmake/GrandleonPlayStation.cmake)
 # and no engine library can link one. Nothing in `engine/` depends on it; a
 # desktop binary constructs one and hands the base-class reference along.
 add_library(grandleon_storage_filesystem
+    platform/storage/src/atomic_file.cpp
     platform/storage/src/filesystem_storage.cpp
 )
 add_library(grandleon::storage_filesystem ALIAS grandleon_storage_filesystem)

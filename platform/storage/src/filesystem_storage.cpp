@@ -1,10 +1,27 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/storage/filesystem_storage.hpp>
+#include <grandleon/storage/atomic_file.hpp>
 
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <system_error>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 namespace grandleon::storage {
 namespace {
@@ -19,70 +36,95 @@ fs::path path_of(const std::string& root, std::string_view slot) {
     return path;
 }
 
+StorageError slot_file_status(const fs::path& path) {
+    std::error_code code;
+    const auto status = fs::status(path, code);
+    if (fs::is_regular_file(status)) return StorageError::none;
+    if (status.type() == fs::file_type::not_found &&
+        fs::symlink_status(path, code).type() == fs::file_type::not_found) {
+        return StorageError::not_found;
+    }
+    return StorageError::io_failure;
+}
+
 // Keep the path native all the way to the C file API. Narrow Windows fopen
 // interprets its filename in the process code page rather than as UTF-8.
-std::FILE* open_binary_file(const fs::path& path, bool writing) {
+std::FILE* open_binary_file(const fs::path& path) {
 #ifdef _WIN32
-    return _wfopen(path.c_str(), writing ? L"wb" : L"rb");
+    return _wfopen(path.c_str(), L"rb");
 #else
-    return std::fopen(path.c_str(), writing ? "wb" : "rb");
+    return std::fopen(path.c_str(), "rb");
 #endif
 }
 
-// A slot's whole contents, or the reason there are none.
-//
-// `maximum` is the device's own per-slot budget, and it is consulted before a
-// byte is read. A slot file is untrusted: `write` cannot produce one larger
-// than the budget, so one that is larger was dropped into the directory,
-// grown by another program, or is not a save at all, and reading it means
-// allocating whatever its directory entry claims. Refusing on the size is what
-// keeps a file somebody put there from choosing this process's allocation.
-//
-// The buffer is also sized before the file is opened, so an allocation that
-// throws cannot leave a `FILE*` behind: there is not one yet.
+// Size the open file itself. A concurrent rename can change which generation
+// the path refers to without changing the file this reader already holds.
 StorageError read_whole_file(
     const fs::path& path, std::size_t maximum, std::vector<std::uint8_t>& out
 ) {
-    std::error_code code;
-    const std::uintmax_t size = fs::file_size(path, code);
-    if (code) {
-        return StorageError::io_failure;
-    }
-    if (size > static_cast<std::uintmax_t>(maximum)) {
+    const auto close_file = [](std::FILE* handle) { std::fclose(handle); };
+    const std::unique_ptr<std::FILE, decltype(close_file)> file(open_binary_file(path), close_file);
+    if (!file || std::fseek(file.get(), 0, SEEK_END) != 0) return StorageError::io_failure;
+    const long size = std::ftell(file.get());
+    if (size < 0 || std::fseek(file.get(), 0, SEEK_SET) != 0) return StorageError::io_failure;
+    if (static_cast<std::uintmax_t>(size) > maximum) {
         return StorageError::too_large;
     }
     out.resize(static_cast<std::size_t>(size));
-    std::FILE* file = open_binary_file(path, false);
-    if (file == nullptr) {
-        out.clear();
-        return StorageError::io_failure;
-    }
     const std::size_t read =
-        out.empty() ? 0U : std::fread(out.data(), 1, out.size(), file);
-    const bool complete = read == out.size();
-    std::fclose(file);
-    if (!complete) {
+        out.empty() ? 0U : std::fread(out.data(), 1, out.size(), file.get());
+    if (read != out.size()) {
         out.clear();
         return StorageError::io_failure;
     }
     return StorageError::none;
 }
 
-bool write_whole_file(const fs::path& path, const std::vector<std::uint8_t>& bytes) {
-    std::FILE* file = open_binary_file(path, true);
-    if (file == nullptr) {
-        return false;
+// One lock per save directory covers the quota check as well as publication.
+// The OS releases it if the writer exits. Keep the lock file in place so all
+// instances, including those already waiting, continue to lock the same file.
+class SaveDirectoryLock final {
+public:
+    explicit SaveDirectoryLock(const fs::path& root) {
+        const auto path = root / ".grandleon-write.lock";
+#ifdef _WIN32
+        handle_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            OVERLAPPED range{};
+            locked_ = LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &range) != 0;
+        }
+#else
+        descriptor_ = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (descriptor_ >= 0) {
+            int result;
+            do { result = flock(descriptor_, LOCK_EX); } while (result < 0 && errno == EINTR);
+            locked_ = result == 0;
+        }
+#endif
     }
-    const std::size_t written =
-        bytes.empty() ? 0U : std::fwrite(bytes.data(), 1, bytes.size(), file);
-    const bool complete = written == bytes.size();
-    // A save is worth the flush: a slot that reads back short because the
-    // buffer never reached the device is exactly the failure the staged write
-    // below exists to prevent.
-    const bool flushed = std::fflush(file) == 0;
-    const bool closed = std::fclose(file) == 0;
-    return complete && flushed && closed;
-}
+
+    ~SaveDirectoryLock() {
+#ifdef _WIN32
+        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+#else
+        if (descriptor_ >= 0) close(descriptor_);
+#endif
+    }
+
+    SaveDirectoryLock(const SaveDirectoryLock&) = delete;
+    SaveDirectoryLock& operator=(const SaveDirectoryLock&) = delete;
+    [[nodiscard]] bool locked() const noexcept { return locked_; }
+
+private:
+#ifdef _WIN32
+    HANDLE handle_{INVALID_HANDLE_VALUE};
+#else
+    int descriptor_{-1};
+#endif
+    bool locked_{};
+};
 
 }  // namespace
 
@@ -109,6 +151,8 @@ StorageError FilesystemSlotStorage::write(
     if (bytes.size() > budget_.maximum_slot_bytes) {
         return StorageError::too_large;
     }
+    const SaveDirectoryLock lock(fs::u8path(root_));
+    if (!lock.locked()) return StorageError::io_failure;
 
     const std::vector<std::string> existing = slots();
     const bool replacing =
@@ -131,25 +175,8 @@ StorageError FilesystemSlotStorage::write(
         return StorageError::out_of_space;
     }
 
-    // Staged, then renamed. Between these two lines the slot still holds the
-    // save it held before; after the rename it holds all of the new one. There
-    // is no moment at which it holds part of each.
-    const fs::path final_path = path_of(root_, slot);
-    fs::path staged = final_path;
-    staged += ".tmp";
-    if (!write_whole_file(staged, bytes)) {
-        std::error_code discard;
-        fs::remove(staged, discard);
-        return StorageError::io_failure;
-    }
-    std::error_code code;
-    fs::rename(staged, final_path, code);
-    if (code) {
-        std::error_code discard;
-        fs::remove(staged, discard);
-        return StorageError::io_failure;
-    }
-    return StorageError::none;
+    return write_file_atomically(path_of(root_, slot), bytes) == AtomicWriteError::none
+        ? StorageError::none : StorageError::io_failure;
 }
 
 StorageRead FilesystemSlotStorage::read(std::string_view slot) const {
@@ -163,11 +190,8 @@ StorageRead FilesystemSlotStorage::read(std::string_view slot) const {
         return result;
     }
     const fs::path path = path_of(root_, slot);
-    std::error_code code;
-    if (!fs::is_regular_file(path, code)) {
-        result.error = StorageError::not_found;
-        return result;
-    }
+    result.error = slot_file_status(path);
+    if (result.error != StorageError::none) return result;
     result.error =
         read_whole_file(path, budget_.maximum_slot_bytes, result.bytes);
     return result;
@@ -188,11 +212,12 @@ StorageError FilesystemSlotStorage::erase(std::string_view slot) {
     if (!available_) {
         return StorageError::unavailable;
     }
+    const SaveDirectoryLock lock(fs::u8path(root_));
+    if (!lock.locked()) return StorageError::io_failure;
     const fs::path path = path_of(root_, slot);
     std::error_code code;
-    if (!fs::is_regular_file(path, code)) {
-        return StorageError::not_found;
-    }
+    const auto status = slot_file_status(path);
+    if (status != StorageError::none) return status;
     return fs::remove(path, code) && !code ? StorageError::none
                                            : StorageError::io_failure;
 }

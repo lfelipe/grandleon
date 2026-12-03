@@ -66,6 +66,8 @@ enum class StorageError : std::uint8_t {
     // The device took the request and then failed it. A short write, a read
     // that returned fewer bytes than the slot holds.
     io_failure,
+    // A recognizable slot directory failed validation. Retain its bytes.
+    damaged,
 };
 
 [[nodiscard]] std::string_view storage_error_name(StorageError error) noexcept;

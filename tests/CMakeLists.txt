@@ -826,6 +826,7 @@ add_test(
 # adapter keeps is not a contract. The third is the one a console supplies bytes
 # to, so the Nintendo 64's save path is proved here at a cartridge's own budget
 # and an emulator is left only what a host cannot check.
+find_package(Threads REQUIRED)
 add_executable(grandleon_storage_tests
     storage/storage_contract_test.cpp
 )
@@ -835,6 +836,7 @@ target_link_libraries(
         grandleon::storage
         grandleon::storage_filesystem
         grandleon::campaign
+        Threads::Threads
 )
 target_compile_definitions(
     grandleon_storage_tests

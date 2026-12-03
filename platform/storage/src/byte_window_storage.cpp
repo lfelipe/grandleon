@@ -110,6 +110,7 @@ ByteWindowSlotStorage::ByteWindowSlotStorage(
 void ByteWindowSlotStorage::adopt_window() {
     slots_.clear();
     formatted_ = false;
+    damaged_ = false;
 
     std::vector<std::uint8_t> header(byte_window_header_bytes);
     if (!window_->read(0, header.data(), header.size())) {
@@ -118,7 +119,14 @@ void ByteWindowSlotStorage::adopt_window() {
         available_ = false;
         return;
     }
-    if (std::memcmp(header.data(), magic, sizeof(magic)) != 0) return;
+    // A single damaged signature byte still identifies this directory.
+    // Leave unrecognized cartridge contents available for first use.
+    unsigned matching = 0;
+    for (unsigned index = 0; index < sizeof magic; ++index) {
+        matching += header[index] == magic[index];
+    }
+    damaged_ = matching >= sizeof magic - 1U;
+    if (matching != sizeof magic) return;
     if (get16(header.data() + 4) != byte_window_format_version) return;
 
     const std::size_t count = get16(header.data() + 6);
@@ -180,6 +188,7 @@ void ByteWindowSlotStorage::adopt_window() {
 
     slots_ = std::move(parsed);
     formatted_ = true;
+    damaged_ = false;
 }
 
 bool ByteWindowSlotStorage::publish() {
@@ -217,7 +226,7 @@ bool ByteWindowSlotStorage::publish() {
 
     // The body first and the header last. A device that dies between them
     // leaves a header describing the image that was there before, which the
-    // checksum then rejects: an empty card rather than a plausible wrong one.
+    // checksum then rejects. Keep that image intact for recovery.
     if (!window_->write(byte_window_header_bytes, body.data(), body.size())) {
         return false;
     }
@@ -240,6 +249,7 @@ StorageError ByteWindowSlotStorage::write(
 ) {
     if (!is_valid_slot_name(slot)) return StorageError::invalid_slot_name;
     if (!available_) return StorageError::unavailable;
+    if (damaged_) return StorageError::damaged;
     if (bytes.size() > budget_.maximum_slot_bytes) return StorageError::too_large;
 
     // Ascending by name, so the insertion point and the existing slot are the
@@ -300,6 +310,10 @@ StorageRead ByteWindowSlotStorage::read(std::string_view slot) const {
         result.error = StorageError::unavailable;
         return result;
     }
+    if (damaged_) {
+        result.error = StorageError::damaged;
+        return result;
+    }
     const Slot* held = find(slot);
     if (held == nullptr) {
         result.error = StorageError::not_found;
@@ -317,6 +331,7 @@ bool ByteWindowSlotStorage::contains(std::string_view slot) const {
 StorageError ByteWindowSlotStorage::erase(std::string_view slot) {
     if (!is_valid_slot_name(slot)) return StorageError::invalid_slot_name;
     if (!available_) return StorageError::unavailable;
+    if (damaged_) return StorageError::damaged;
     const auto at = std::lower_bound(
         slots_.begin(),
         slots_.end(),

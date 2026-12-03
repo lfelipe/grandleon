@@ -5,6 +5,8 @@
 #include <grandleon/storage/filesystem_storage.hpp>
 #include <grandleon/storage/memory_storage.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +15,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace campaign = grandleon::campaign;
@@ -466,7 +470,7 @@ void a_byte_window_survives_the_device_that_wrote_it() {
         storage::VectorByteWindow noise(sram_bytes, fill);
         storage::ByteWindowSlotStorage device(noise, budget);
         expect(
-            device.available() && !device.was_formatted() &&
+            device.available() && !device.damaged() && !device.was_formatted() &&
                 device.slots().empty(),
             "an unwritten cartridge is an empty device"
         );
@@ -491,10 +495,17 @@ void a_byte_window_survives_the_device_that_wrote_it() {
             damaged.bytes()[at] ^ 0x01U
         );
         storage::ByteWindowSlotStorage device(damaged, budget);
+        const auto original = damaged.bytes();
         expect(
-            !device.was_formatted() && device.slots().empty(),
+            device.damaged() && !device.was_formatted() && device.slots().empty(),
             "a single flipped byte is refused rather than half-read"
         );
+        expect(device.read("chapter_one").error == storage::StorageError::damaged,
+               "a damaged window reports why the original save is unreadable");
+        expect(device.erase("chapter_one") == storage::StorageError::damaged &&
+                   device.write("new_game", payload(128, 4)) == storage::StorageError::damaged &&
+                   damaged.bytes() == original,
+               "a damaged window preserves the original bytes across erase and new game");
     }
 
     // A window too small for the budget it is given is a device that is not
@@ -517,6 +528,50 @@ void a_byte_window_survives_the_device_that_wrote_it() {
             storage::StorageError::invalid_slot_name,
         "and a bad name is still a bad name before the device is consulted"
     );
+}
+
+void torn_console_writes_preserve_the_bytes_of_a_damaged_image() {
+    // Sample prefix writes of the console images at the PS1 frame size and
+    // 256-byte SRAM intervals. Run against populated one- and two-player slots.
+    for (const auto& layout : {std::make_pair(16128U, 128U), std::make_pair(32768U, 256U)}) {
+        const auto budget = storage::ByteWindowSlotStorage::budget_for(layout.first, 4U);
+        storage::VectorByteWindow window(layout.first, 0xFF);
+        const auto older = payload(1700, 11);
+        const auto newer = payload(2100, 12);
+        const auto two_players = payload(1250, 200);
+        const auto settings = payload(18, 47);
+        storage::ByteWindowSlotStorage live(window, budget);
+        expect(live.write("campaign_1p", older) == storage::StorageError::none &&
+                   live.write("campaign_2p", two_players) == storage::StorageError::none &&
+                   live.write("settings", settings) == storage::StorageError::none,
+               "populate three slots before a torn console write");
+        const auto before = window.bytes();
+        expect(live.write("campaign_1p", newer) == storage::StorageError::none,
+               "produce an intact new generation of all three slots");
+        const auto after = window.bytes();
+
+        bool detected = false;
+        for (std::size_t cut = 0; cut <= layout.first; cut += layout.second) {
+            storage::VectorByteWindow torn(layout.first);
+            torn.bytes() = before;
+            std::copy_n(after.begin(), cut, torn.bytes().begin());
+            storage::ByteWindowSlotStorage reopened(torn, budget);
+            if (reopened.damaged()) {
+                detected = true;
+                const auto damaged = torn.bytes();
+                expect(reopened.write("campaign_1p", older) == storage::StorageError::damaged &&
+                           torn.bytes() == damaged,
+                       "a torn container refuses to overwrite any of its slots");
+            } else {
+                const auto first_player = reopened.read("campaign_1p").bytes;
+                expect((first_player == older || first_player == newer) &&
+                           reopened.read("campaign_2p").bytes == two_players &&
+                           reopened.read("settings").bytes == settings,
+                       "any readable generation has complete campaign and settings slots");
+            }
+        }
+        expect(detected, "mixed console image generations exercise damage detection");
+    }
 }
 
 // What only a device with a disk behind it can be wrong about.
@@ -557,18 +612,18 @@ void the_desktop_directory_is_a_directory() {
         "and the real slot is unaffected by what is sitting next to it"
     );
 
-    // A completed write leaves nothing staged behind.
+    // A completed write removes the staging it owns and ignores older debris.
     expect(
         reopened.write("chapter_one", payload(64, 5)) == storage::StorageError::none,
         "the slot is rewritten"
     );
-    std::error_code code;
     expect(
-        !std::filesystem::exists(
-            std::filesystem::path(root) / "chapter_one.gls.tmp", code
-        ),
-        "and the staged file it was written through is gone"
+        std::filesystem::file_size(std::filesystem::path(root) / "chapter_one.gls.tmp") == 11,
+        "and the legacy staged file is preserved"
     );
+    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+        expect(!entry.is_directory(), "a completed write cleans its staging directory");
+    }
     expect(
         reopened.read("chapter_one").bytes == payload(64, 5),
         "and the slot holds the new save whole"
@@ -644,6 +699,47 @@ void the_desktop_directory_is_a_directory() {
     );
 }
 
+void concurrent_desktop_writes_keep_the_budget_and_complete_bytes() {
+    const std::string root = test_root("concurrent");
+    a_fresh_directory(root);
+    const storage::StorageBudget budget{128 * 1024, 192 * 1024, 2};
+    storage::FilesystemSlotStorage first(root, budget);
+    storage::FilesystemSlotStorage second(root, budget);
+    const auto older = payload(128 * 1024, 7);
+    const auto newer = payload(96 * 1024, 8);
+
+    const auto write_pair = [&](const char* first_slot, const char* second_slot) {
+        std::atomic<bool> start{false};
+        storage::StorageError result[2]{};
+        std::thread writer([&] {
+            while (!start.load()) std::this_thread::yield();
+            result[0] = first.write(first_slot, older);
+        });
+        start.store(true);
+        result[1] = second.write(second_slot, newer);
+        writer.join();
+        return std::make_pair(result[0], result[1]);
+    };
+
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const auto result = write_pair("campaign", "campaign");
+        const auto saved = first.read("campaign");
+        expect(result.first == storage::StorageError::none &&
+                   result.second == storage::StorageError::none &&
+                   (saved.bytes == older || saved.bytes == newer),
+               "two writers can replace one slot with complete bytes");
+    }
+    expect(first.erase("campaign") == storage::StorageError::none, "remove contested slot");
+    const auto result = write_pair("campaign", "settings");
+    expect((result.first == storage::StorageError::none &&
+                result.second == storage::StorageError::out_of_space &&
+                first.read("campaign").bytes == older) ||
+               (result.first == storage::StorageError::out_of_space &&
+                result.second == storage::StorageError::none &&
+                second.read("settings").bytes == newer),
+           "concurrent writes to different slots share one quota");
+}
+
 // The seam this whole suite is for: a campaign, through the save layer, through
 // a device, and back to the same campaign.
 void a_campaign_survives_a_device() {
@@ -708,7 +804,9 @@ int main() {
     the_desktop_directory_keeps_unicode_paths();
     the_byte_window_device_keeps_the_contract();
     a_byte_window_survives_the_device_that_wrote_it();
+    torn_console_writes_preserve_the_bytes_of_a_damaged_image();
     the_desktop_directory_is_a_directory();
+    concurrent_desktop_writes_keep_the_budget_and_complete_bytes();
     a_campaign_survives_a_device();
     return failures == 0 ? 0 : 1;
 }

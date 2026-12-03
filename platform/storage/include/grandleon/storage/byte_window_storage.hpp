@@ -142,6 +142,7 @@ public:
     ByteWindowSlotStorage(ByteWindow& window, StorageBudget budget);
 
     [[nodiscard]] bool available() const noexcept { return available_; }
+    [[nodiscard]] bool damaged() const noexcept { return available_ && damaged_; }
 
     // Whether the window held a directory this build could read. False for a
     // window that has never been written, which is what a fresh cartridge
@@ -187,6 +188,7 @@ private:
     std::vector<Slot> slots_;
     bool available_{false};
     bool formatted_{false};
+    bool damaged_{false};
 };
 
 }  // namespace grandleon::storage
