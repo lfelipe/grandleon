@@ -19,6 +19,15 @@ else
 fi
 players=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert (s["width"],s["height"])==(32,24); print(s["local_players"])' "$scene")
 baseline=${GRANDLEON_PS1_CASTLE_BASELINE:-}
+target_phase=${GRANDLEON_PS1_CASTLE_TARGET_PHASE:-}
+target_args=()
+if [[ -n $target_phase ]]; then
+    if [[ -z $baseline || ! $target_phase =~ ^(room|horizontal|vertical)$ ]]; then
+        echo "the castle cadence target needs a baseline and a room, horizontal or vertical phase" >&2
+        exit 2
+    fi
+    target_args=(--target-phase "$target_phase")
+fi
 if [[ -n $baseline && $cue != game.cue ]]; then
     echo "the castle regression comparison requires a campaign export" >&2
     exit 2
@@ -166,7 +175,8 @@ if [[ -n $image_id ]]; then
     python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" > "$output/castle-metrics.json"
     if [[ -n $baseline ]]; then
         status=0
-        python3 "$script_dir/castle_metrics.py" compare "$baseline" "$output/castle-metrics.json" > "$output/castle-comparison.json" || status=$?
+        python3 "$script_dir/castle_metrics.py" compare "$baseline" "$output/castle-metrics.json" \
+            "${target_args[@]}" > "$output/castle-comparison.json" || status=$?
         cat "$output/castle-comparison.json"
         if [[ $status != 0 ]]; then exit "$status"; fi
     fi

@@ -165,6 +165,12 @@ that count, memory headroom and any changed stills. These checks measure
 regressions against the matched emulator reference. Physical display timing
 remains a hardware check.
 
+Set `GRANDLEON_PS1_CASTLE_TARGET_PHASE=horizontal` alongside the chosen baseline
+to enforce the backlog's performance trial criteria. The comparison requires at
+least 10% higher cadence in the selected phase and matching checkpoint stills,
+in addition to the existing regression checks. Run it for both seat counts.
+The same option accepts `room` or `vertical` when testing those phases.
+
 Set `GRANDLEON_MEASURE_PS1_RENDERER_CYCLES=1` on the same castle probe command
 to include linked renderer function timings. The probe also measures display
 swaps and packets in this mode. `renderer-cycles.csv` gives completed calls and

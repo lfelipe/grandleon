@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from castle_metrics import (
-    CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, compare, read_packet_types, read_renderer_cycles, read_timing,
+    CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, STILLS, compare, read_packet_types, read_renderer_cycles, read_timing,
 )
 
 
@@ -38,7 +38,7 @@ class CastleMetricsTest(unittest.TestCase):
             "observer": "PutDispEnv execution, emulated CPU cycles", "scene_sha256": "scene",
             "probe_sha256": "probe", "emulator_image_id": "image",
             "identities": {"game.bin": "disc"},
-            "stills": {"entry": "frame"},
+            "stills": dict.fromkeys(STILLS, "frame"),
             "memory": {"ram": {"bytes": 2096924, "capacity": 2097152},
                        "texture_vram": {"bytes": 200256, "capacity": 720896},
                        "packets": {"bytes": 38860, "capacity": 57344}},
@@ -106,6 +106,25 @@ class CastleMetricsTest(unittest.TestCase):
         result = compare(self.baseline, self.report())
         self.assertFalse(result["passed"])
         self.assertIn("room: observed cadence fell by more than 3%", result["failures"])
+
+    def test_target_requires_full_gain_and_matches_every_checkpoint(self):
+        candidate = self.report()
+        old_phase = self.baseline["phases"]["horizontal"]
+        new_phase = candidate["phases"]["horizontal"]
+        old_phase["intervals"], new_phase["intervals"] = 20, 21
+        result = compare(self.baseline, candidate, target_phase="horizontal")
+        self.assertEqual(result["failures"], ["horizontal: observed cadence improved by less than 10%"])
+        self.assertEqual(result["target"], {"phase": "horizontal", "minimum_gain_percent": 10})
+        new_phase["intervals"] = 22
+        self.assertTrue(compare(self.baseline, candidate, target_phase="horizontal")["passed"])
+        candidate["stills"]["far-corner"] = "changed"
+        self.assertTrue(compare(self.baseline, candidate)["passed"])
+        result = compare(self.baseline, candidate, target_phase="horizontal")
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["changed_stills"], ["far-corner"])
+        del candidate["stills"]["closed"]
+        with self.assertRaisesRegex(ValueError, "all three checkpoint stills"):
+            compare(self.baseline, candidate, target_phase="horizontal")
 
     def test_longest_hold_grows_with_same_interval_count(self):
         self.samples = [(phase, cycle + 2 * RETRACE_CYCLES - 1 if 160 <= update <= 230 else cycle, update)

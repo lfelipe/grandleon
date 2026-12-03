@@ -14,8 +14,10 @@ RETRACE_CYCLES = CPU_HZ // 60
 MAIN_RAM_CAPACITY = 2 * 1024 * 1024
 TEXTURE_CAPACITY = 704 * 512 * 2
 PHASES = ("room", "horizontal", "vertical")
+STILLS = ("closed", "entry", "far-corner")
 SCHEMA = "grandleon.ps1-castle-metrics.v1"
 RATE_TOLERANCE = Fraction(3, 100)
+TARGET_GAIN = Fraction(1, 10)
 
 
 def require(condition, message):
@@ -200,7 +202,7 @@ def measure(capture, build, scene, emulator):
     }
     validate_memory(memory)
     frames = {}
-    for name in ("closed", "entry", "far-corner"):
+    for name in STILLS:
         still = capture / f"castle-{name}.bin"
         require(still.stat().st_size == 320 * 240 * 2, f"incomplete {name} checkpoint framebuffer")
         frames[name] = digest(still)
@@ -230,7 +232,11 @@ def validate_memory(memory):
         require(0 < usage["bytes"] <= usage["capacity"], f"{name} exceeds its budget or has no measurement")
 
 
-def compare(baseline, candidate):
+def compare(baseline, candidate, *, target_phase=None):
+    if target_phase is not None:
+        require(target_phase in PHASES, "unknown target phase")
+        require(all(set(report["stills"]) == set(STILLS) for report in (baseline, candidate)),
+                "target comparison needs all three checkpoint stills")
     for field in ("schema", "players", "cpu_hz", "observer", "scene_sha256", "probe_sha256", "emulator_image_id"):
         require(baseline[field] == candidate[field], f"comparison needs a matched {field}")
     require(candidate["schema"] == SCHEMA and candidate["cpu_hz"] == CPU_HZ, "unknown timing report schema")
@@ -257,6 +263,8 @@ def compare(baseline, candidate):
             phases[phase]["long_hold_count_delta"] = new[long_holds] - old[long_holds]
         if relative_rate < 1 - RATE_TOLERANCE:
             failures.append(f"{phase}: observed cadence fell by more than 3%")
+        if phase == target_phase and relative_rate < 1 + TARGET_GAIN:
+            failures.append(f"{phase}: observed cadence improved by less than 10%")
         if hold_steps >= 2:
             failures.append(f"{phase}: longest hold grew by at least two nominal retraces")
         elif hold_steps == 1:
@@ -268,13 +276,19 @@ def compare(baseline, candidate):
             "headroom_bytes": new["capacity"] - new["bytes"],
             "capacity_delta_bytes": new["capacity"] - old["capacity"],
         }
-    return {
+    changed_stills = [name for name, value in baseline["stills"].items() if candidate["stills"][name] != value]
+    if target_phase is not None and changed_stills:
+        failures.append("target comparison requires unchanged checkpoint stills")
+    result = {
         "players": candidate["players"], "baseline_bin": baseline["identities"]["game.bin"],
         "candidate_bin": candidate["identities"]["game.bin"],
         "passed": not failures, "failures": failures, "warnings": warnings,
         "phases": phases, "memory": memory,
-        "changed_stills": [name for name, value in baseline["stills"].items() if candidate["stills"][name] != value],
+        "changed_stills": changed_stills,
     }
+    if target_phase is not None:
+        result["target"] = {"phase": target_phase, "minimum_gain_percent": int(TARGET_GAIN * 100)}
+    return result
 
 
 def main():
@@ -288,9 +302,12 @@ def main():
     comparison = commands.add_parser("compare")
     comparison.add_argument("baseline", type=Path)
     comparison.add_argument("candidate", type=Path)
+    comparison.add_argument("--target-phase", choices=PHASES,
+                            help="require at least 10%% higher cadence in this phase and unchanged checkpoint stills")
     args = parser.parse_args()
     result = (measure(args.capture, args.build, args.scene, args.image_id) if args.action == "measure"
-              else compare(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text())))
+              else compare(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text()),
+                           target_phase=args.target_phase))
     print(json.dumps(result, indent=2))
     return 0 if result.get("passed", True) else 1
 
