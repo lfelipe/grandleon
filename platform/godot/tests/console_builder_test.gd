@@ -181,15 +181,33 @@ func _run() -> void:
 	spatial.factions = [{"id": "green", "color": "green"}]
 	spatial.classes = [{"id": "scout", "name": "Rogue"}]
 	spatial.unitTypes = []
+	var drawing_campaign: Dictionary = spatial.campaigns[0]
+	var drawing_battle: Dictionary = CampaignReadiness.route_graph(drawing_campaign).reached.first_battle
+	drawing_battle.placements = []
 	for archetype: String in GrandleonArtLibrary.ARCHETYPE_NAMES:
-		spatial.unitTypes.append({"characterArchetypeId": archetype})
-	spatial.unitTypes.append({"classId": "scout", "name": "Mage scout"})
+		spatial.unitTypes.append({"id": archetype, "characterArchetypeId": archetype})
+		for side: String in ["first", "second"]:
+			drawing_battle.placements.append({"unitTypeId": archetype, "side": side})
+	spatial.unitTypes.append({"id": "scout", "classId": "scout", "name": "Mage scout"})
 	_expect("sixteen distinct drawings include both side defaults and reuse the class drawing",
 		CampaignReadiness.nintendo64_limits(spatial, spatial_id).ok, true)
-	spatial.unitTypes.append({"factionId": "green", "name": "Mage scout"})
+	spatial.unitTypes.append({"id": "reserve", "factionId": "green", "name": "Mage scout"})
+	drawing_battle.placements.append({
+		"unitTypeId": "reserve", "side": "second", "minimumPlayers": 2, "arrival": {"round": 3},
+	})
+	drawing_campaign.playerMode = "one"
+	_expect("a cartridge drawing used only by a co-op reinforcement fits a solo battle",
+		CampaignReadiness.nintendo64_limits(spatial, spatial_id).ok, true)
+	drawing_campaign.playerMode = "choice"
 	var drawings := CampaignReadiness.nintendo64_limits(spatial, spatial_id)
-	_expect("seventeenth drawing is refused early", drawings.get("code", ""), "nintendo64_character_drawing_limit")
-	_expect("drawing warning reports both counts", str(drawings.get("message", "")).contains("17 character drawings. Nintendo 64 supports 16."), true)
+	_expect("seventeenth battle drawing is refused early", drawings.get("code", ""), "nintendo64_battle_character_drawing_limit")
+	_expect("drawing warning reports the authored battle", drawings.get("node_id", ""), "first_battle")
+	_expect("drawing warning reports both counts", str(drawings.get("message", "")).contains("17 character drawings. Nintendo 64 supports 16 per battle."), true)
+	for style: String in ["scifi", "mythical", "nature", "sengoku"]:
+		for archetype: String in GrandleonArtLibrary.ARCHETYPE_NAMES:
+			spatial.unitTypes.append({"characterStyleId": style, "characterArchetypeId": archetype})
+	var bank := CampaignReadiness.nintendo64_limits(spatial, spatial_id)
+	_expect("oversized cartridge art bank is refused early", bank.get("code", ""), "nintendo64_character_drawing_limit")
 	spatial.factions = null
 	spatial.classes = {"unfinished": true}
 	spatial.unitTypes = false

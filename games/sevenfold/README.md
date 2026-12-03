@@ -17,10 +17,16 @@ between Players 1 and 2 and one additional opponent enters the board.
 
 ## Build the Nintendo 64 campaign
 
-The Nintendo 64 fallback atlas covers all 13 terrain families across the
-seven maps. The full Sevenfold project needs 56 character drawings, beyond
-the base-memory exporter limit of 16. The renderer comparison uses separate
-single-gate builds for Sci-Fi, Nature and Pirates. [Capture and export evidence](../../docs/COMPONENT_BACKLOG.md#study-05-inventory)
+The Nintendo 64 export fits all 13 terrain families and 56 drawings in one
+cartridge, with a separate drawing budget for each battle.
+
+```sh
+platform/nintendo64/scripts/build-n64.sh \
+  --project games/sevenfold/source/project.json
+```
+
+Open `build-n64/platform/nintendo64/grandleon_n64.z64` and choose one or two
+players at the title screen. [Capture and export evidence](../../docs/COMPONENT_BACKLOG.md#study-05-inventory)
 
 ## Regenerate the campaign
 

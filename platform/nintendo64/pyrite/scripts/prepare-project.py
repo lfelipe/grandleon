@@ -54,6 +54,7 @@ LIMITS = json.loads(
 MAX_BOARD_CELLS = LIMITS["mapCells"]
 MAX_APRON_CELLS = LIMITS["exteriorCells"]
 MAX_DRAWINGS = LIMITS["characterDrawings"]
+MAX_BATTLE_DRAWINGS = LIMITS["battleCharacterDrawings"]
 # A 64x32 CI8 page occupies 2 KiB of texels plus a 256-colour TLUT in upper
 # TMEM, uploading in one pass while eliminating CI4 per-page palette jumps.
 SURFACE_PAGE_WIDTH = 64
@@ -407,6 +408,31 @@ def check_supported_features(project: dict) -> None:
         raise ProjectError("the selected project must be a JSON object")
 
 
+def check_battle_drawings(encounters: list[dict], manifest: dict, players: int) -> None:
+    unit_drawings = manifest.get("unitTypeDrawings", {})
+    if not isinstance(unit_drawings, dict):
+        raise ProjectError("console art generator produced invalid unit drawing bindings")
+    for encounter in encounters:
+        drawings = set()
+        for placement in encounter.get("placements", []):
+            if placement.get("minimumPlayers", 1) > players:
+                continue
+            unit = placement["unitTypeId"]
+            pair = unit_drawings.get(unit)
+            if (not isinstance(pair, list) or len(pair) != 2 or
+                    any(type(index) is not int or not 0 <= index < len(manifest["drawings"])
+                        for index in pair)):
+                raise ProjectError(f"console art generator produced no valid drawings for unit {unit!r}")
+            drawings.add(pair[placement["side"] == "second"])
+        if len(drawings) > MAX_BATTLE_DRAWINGS:
+            name = encounter.get("name") or encounter["id"]
+            raise ProjectError(
+                f"battle {name!r} needs {len(drawings)} character drawings; the base-memory "
+                f"Nintendo 64 cache supports at most {MAX_BATTLE_DRAWINGS} per battle. "
+                "Reuse a style, figure, archetype and faction colour in this battle."
+            )
+
+
 def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             review_driver: bool = False) -> None:
     project = json.loads(project_path.read_text(encoding="utf-8"))
@@ -483,10 +509,13 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         raise ProjectError("console art generator produced no character drawings")
     if len(drawings) > MAX_DRAWINGS:
         raise ProjectError(
-            f"campaign needs {len(drawings)} character drawings; the base-memory "
-            f"Nintendo 64 cache supports at most {MAX_DRAWINGS}. "
+            f"project needs {len(drawings)} character drawings; the Nintendo 64 "
+            f"cartridge art bank supports at most {MAX_DRAWINGS}. "
             "Reuse a style, figure, archetype and faction colour across more units."
         )
+    if len(drawings) > MAX_BATTLE_DRAWINGS:
+        players = 1 if campaign.get("playerMode", "one") == "one" else 2
+        check_battle_drawings(encounters, manifest, players)
 
     assets = project_root / "assets"
     generated = project_root / "generated"

@@ -11,6 +11,7 @@ inputs for libdragon's pinned ``mksprite`` or native PS1 CI4 arrays.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 import json
 from dataclasses import dataclass
 from functools import lru_cache
@@ -99,7 +100,7 @@ class Binding:
         return self.directional_source is not None and self.directional_mask is not None
 
 
-def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
+def unit_drawings(project: dict[str, object]) -> Iterator[tuple[object, tuple[Drawing, ...]]]:
     default_style = str(project.get("characterStyleId") or "medieval")
     default_figure = str(project.get("characterFigureId") or "first")
     factions = {
@@ -113,7 +114,6 @@ def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
         if isinstance(value, dict) and value.get("id")
     }
 
-    result: set[Drawing] = set()
     for unit in project.get("unitTypes", []):
         if not isinstance(unit, dict):
             continue
@@ -142,8 +142,11 @@ def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
         for colour in colours:
             if colour not in COLOURS:
                 raise ValueError(f"project asks for unknown faction colour {colour!r}")
-            result.add(Drawing(style, figure, archetype, colour))
-    return tuple(sorted(result))
+        yield unit.get("id"), tuple(Drawing(style, figure, archetype, colour) for colour in colours)
+
+
+def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
+    return tuple(sorted({drawing for _, options in unit_drawings(project) for drawing in options}))
 
 
 def project_resource(path: object) -> Path:
@@ -477,6 +480,7 @@ def write_n64(
             "assets": assets,
         })
     directional_count, directional_bytes = directional_budget(drawings, bindings)
+    drawing_indices = {drawing: index for index, drawing in enumerate(drawings)}
     manifest = {
         "format": "Grandleon project console cutouts v1",
         "boardSide": BOARD_SIDE,
@@ -500,6 +504,12 @@ def write_n64(
         },
         "poses": [name for name, _ in POSES],
         "drawings": records,
+        # Faction colours apply to both sides. Unfactioned units use the
+        # first drawing for allies and the last for opponents.
+        "unitTypeDrawings": {
+            identity: [drawing_indices[options[0]], drawing_indices[options[-1]]]
+            for identity, options in unit_drawings(project) if isinstance(identity, str)
+        },
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

@@ -89,7 +89,9 @@ drawings required by that project:
 The generated headers, terrain atlases, close plates, character counts and ROM
 hashes differ. The focused project-preparation test repeats the demo export
 byte-for-byte, checks the 64×64 fallback atlas with all 13 terrain families
-and verifies that unrecognized terrain produces an export diagnostic.
+and verifies that unrecognized terrain produces an export diagnostic. The
+character test stages a 17-drawing solo cartridge and refuses that same
+battle when a co-op reinforcement brings its drawing count above 16.
 
 ```sh
 TMPDIR=/path/with-space \

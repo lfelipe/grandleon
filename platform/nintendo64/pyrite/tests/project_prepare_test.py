@@ -161,27 +161,43 @@ def main() -> None:
             assert atlas.size == (64, 64)
             assert atlas.getcolors(maxcolors=16) is not None
 
-        # Match the Creator preflight: every factionless archetype produces
-        # two side colours. A legacy class match reuses a drawing and one
-        # explicitly coloured legacy unit exceeds the cache by a single row.
+        # The cartridge can carry an extra drawing. Only a battle that
+        # actually adds it to sixteen other drawings exceeds the cache.
         drawing_project = json.loads(demo_source.read_text())
         drawing_project["factions"] = [{"id": "green", "color": "green"}]
         drawing_project["classes"] = [{"id": "scout", "name": "Rogue"}]
-        drawing_project["unitTypes"] = [{"characterArchetypeId": name} for name in (
+        drawing_project["unitTypes"] = [{"id": name, "characterArchetypeId": name} for name in (
             "knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast",
         )]
-        drawing_project["unitTypes"].append({"classId": "scout", "name": "Mage scout"})
+        campaign = drawing_project["campaigns"][0]
+        battle = next(node for node in campaign["flow"]["nodes"] if node["kind"] == "encounter")
+        battle["placements"] = [
+            {"unitTypeId": unit["id"], "side": side}
+            for unit in drawing_project["unitTypes"] for side in ("first", "second")
+        ]
+        drawing_project["unitTypes"].append({"id": "scout", "classId": "scout", "name": "Mage scout"})
         drawing_source = base / "drawing-limit.json"
         drawing_source.write_text(json.dumps(drawing_project), encoding="utf-8")
         drawing_log, _ = run_project(drawing_source, base / "drawing-limit")
         assert "16 drawings" in drawing_log
-        drawing_project["unitTypes"].append({"factionId": "green", "name": "Mage scout"})
+        drawing_project["unitTypes"].append({"id": "reserve", "factionId": "green", "name": "Mage scout"})
+        battle["placements"].append({
+            "unitTypeId": "reserve", "side": "second", "minimumPlayers": 2, "arrival": {"round": 3},
+        })
+        campaign["playerMode"] = "one"
         drawing_source.write_text(json.dumps(drawing_project), encoding="utf-8")
-        drawing_log, _ = run_project(
-            drawing_source, base / "excessive-drawings", expected_status=2)
-        assert "needs 17 character drawings" in drawing_log
-        assert "supports at most 16" in drawing_log
-        assert "Reuse a style, figure, archetype and faction colour" in drawing_log
+        drawing_log, _ = run_project(drawing_source, base / "solo-drawings")
+        assert "17 drawings" in drawing_log
+        campaign["playerMode"] = "choice"
+        drawing_source.write_text(json.dumps(drawing_project), encoding="utf-8")
+        try:
+            prepare.prepare(drawing_source, base / "solo-drawings/console-art/manifest.json",
+                            base / "excessive-drawings")
+            raise AssertionError("co-op reinforcements must count against the battle cache")
+        except prepare.ProjectError as error:
+            assert "needs 17 character drawings" in str(error)
+            assert "supports at most 16 per battle" in str(error)
+        assert not (base / "excessive-drawings").exists()
         for staged in (demo, steel):
             for identity in ("00", "05"):
                 poses = [staged / f"assets/unit_{identity}_{pose}.png" for pose in (

@@ -115,12 +115,7 @@ static func nintendo64_limits(project: Dictionary, campaign_id: String) -> Dicti
 						"campaign_id": campaign_id, "node_id": id, "map_id": node.mapId,
 						"message": "%s uses %s with %d exterior cells at depth %d. Nintendo 64 supports %d. Reduce surroundings depth." %
 							[stage, map_name, exterior, depth, int(limits.exteriorCells)]}
-		var drawings := _console_character_drawing_count(project)
-		if drawings > int(limits.characterDrawings):
-			return {"ok": false, "code": "nintendo64_character_drawing_limit",
-				"message": "The project needs %d character drawings. Nintendo 64 supports %d. Reuse a style, figure, archetype and faction colour across more units." %
-					[drawings, int(limits.characterDrawings)]}
-		break
+		return _nintendo64_drawing_limits(project, campaign, reached, limits)
 	return {"ok": true}
 
 
@@ -129,7 +124,37 @@ static func _source_array(source: Dictionary, key: String) -> Array:
 	return value if value is Array else []
 
 
-static func _console_character_drawing_count(project: Dictionary) -> int:
+static func _nintendo64_drawing_limits(
+	project: Dictionary, campaign: Dictionary, reached: Dictionary, limits: Dictionary
+) -> Dictionary:
+	var art := _console_character_drawings(project)
+	var count: int = art.bank.size()
+	if count > int(limits.characterDrawings):
+		return {"ok": false, "code": "nintendo64_character_drawing_limit",
+			"message": "The project needs %d character drawings. Nintendo 64 cartridges support %d. Reuse a style, figure, archetype and faction colour across more units." %
+				[count, int(limits.characterDrawings)]}
+	if count <= int(limits.battleCharacterDrawings):
+		return {"ok": true}
+	var solo: bool = campaign.get("playerMode", "one") == "one"
+	for id: String in reached:
+		var node: Dictionary = reached[id]
+		if node.get("kind", "") != "encounter":
+			continue
+		var drawings := {}
+		for placement: Variant in _source_array(node, "placements"):
+			if not placement is Dictionary or (solo and placement.get("minimumPlayers", 1) == 2):
+				continue
+			var choices: Array = art.units.get(placement.get("unitTypeId"), [])
+			if not choices.is_empty():
+				drawings[choices.back() if placement.get("side") == "second" else choices.front()] = true
+		if drawings.size() > int(limits.battleCharacterDrawings):
+			return {"ok": false, "code": "nintendo64_battle_character_drawing_limit", "node_id": id,
+				"message": "%s needs %d character drawings. Nintendo 64 supports %d per battle. Reuse a style, figure, archetype and faction colour in this battle." %
+					[str(node.get("name", id)), drawings.size(), int(limits.battleCharacterDrawings)]}
+	return {"ok": true}
+
+
+static func _console_character_drawings(project: Dictionary) -> Dictionary:
 	# The console art bank covers every unit type in the project. Match its
 	# colour fallbacks and legacy archetype search (generate-character-art.py).
 	var factions := {}
@@ -147,6 +172,7 @@ static func _console_character_drawing_count(project: Dictionary) -> int:
 			classes[role.id] = label if not label.is_empty() else str(role.id)
 
 	var drawings := {}
+	var units := {}
 	for unit: Variant in _source_array(project, "unitTypes"):
 		if not unit is Dictionary:
 			continue
@@ -161,13 +187,18 @@ static func _console_character_drawing_count(project: Dictionary) -> int:
 			archetype = _legacy_console_archetype(
 				str(classes.get(unit.get("classId", ""), "")), str(unit.get("name", ""))
 			)
+		var choices: Array = []
 		for colour: String in [factions[unit.factionId]] if factions.has(unit.get("factionId")) else ["blue", "red"]:
-			drawings[[
+			var drawing := [
 				style if not style.is_empty() else "medieval",
 				figure if not figure.is_empty() else "first",
 				archetype, colour,
-			]] = true
-	return drawings.size()
+			]
+			drawings[drawing] = true
+			choices.append(drawing)
+		if unit.get("id") is String:
+			units[unit.id] = choices
+	return {"bank": drawings, "units": units}
 
 
 static func _legacy_console_archetype(role: String, unit: String) -> String:
