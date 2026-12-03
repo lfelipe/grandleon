@@ -2,33 +2,74 @@
 # SPDX-License-Identifier: MIT
 """Create, export and win a campaign using an installed Linux/Windows bundle."""
 import argparse
+import hashlib
 import json
+import ntpath
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import signal
+import stat
 import subprocess
+import tempfile
 import time
 import uuid
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
+IS_WINDOWS_RESERVED = getattr(ntpath, "isreserved", lambda part: PureWindowsPath(part).is_reserved())
+
+
+def install_windows_archive(archive, destination):
+    # Both the digest and the install must come from the same snapshot.
+    with tempfile.TemporaryFile(dir=destination.parent) as snapshot:
+        with archive.open("rb") as stream:
+            shutil.copyfileobj(stream, snapshot, length=1024 * 1024)
+        size = snapshot.tell()
+        snapshot.seek(0)
+        digest = hashlib.file_digest(snapshot, "sha256").hexdigest()
+        with zipfile.ZipFile(snapshot) as package:
+            paths = set()
+            launcher_roots = []
+            for entry in package.infolist():
+                components = tuple(entry.orig_filename.removesuffix("/").split("/"))
+                if any(part in ("", ".", "..") or part.endswith((" ", ".")) or
+                       any(ord(char) < 32 or char in '\\:<>"|?*' for char in part) or
+                       IS_WINDOWS_RESERVED(part) for part in components):
+                    raise ValueError(f"Unsafe archive path: {entry.orig_filename!r}")
+                folded = tuple(part.casefold() for part in components)
+                if folded in paths or stat.S_ISLNK(entry.external_attr >> 16):
+                    raise ValueError(f"Duplicate or linked archive path: {entry.orig_filename!r}")
+                paths.add(folded)
+                if not entry.is_dir() and components[-1] == "launch-pc.cmd" and len(components) <= 2:
+                    launcher_roots.append(components[:-1])
+            if len(launcher_roots) != 1:
+                raise ValueError("Expected one Windows launcher at the archive root or in one enclosing folder")
+            root, = launcher_roots
+            if root and any(not entry.filename.startswith(root[0] + "/") for entry in package.infolist()):
+                raise ValueError("The Windows archive must contain a single enclosing folder")
+            package.extractall(destination)
+    return destination.joinpath(*root), {"file": archive.name, "bytes": size, "sha256": digest}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle", type=Path, required=True)
+    installed = parser.add_mutually_exclusive_group(required=True)
+    installed.add_argument("--bundle", type=Path, help="Use an existing installation directory")
+    installed.add_argument("--archive", type=Path, help="Install and verify an exact Windows distribution ZIP")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wine", type=Path, help="Run a Windows bundle under Wine")
     args = parser.parse_args()
-    bundle, output = args.bundle.resolve(), args.output.resolve()
+    output = args.output.resolve()
     if output.exists():
         parser.error("Use a new output directory so old results cannot pass this run")
-    windows = (bundle / "launch-pc.cmd").is_file()
+    bundle = args.bundle.resolve() if args.bundle else None
+    windows = args.archive is not None or (bundle / "launch-pc.cmd").is_file()
     if args.wine and not windows:
         parser.error("--wine needs a Windows bundle")
     if windows and os.name != "nt" and not args.wine:
         parser.error("Windows bundles need Windows or --wine")
-    if output.is_relative_to(bundle) or bundle.is_relative_to(output):
+    if bundle and (output.is_relative_to(bundle) or bundle.is_relative_to(output)):
         parser.error("The output and installed bundle must be separate directories")
     output.mkdir(parents=True)
 
@@ -37,8 +78,16 @@ def main():
         return "Z:" + path.as_posix() if args.wine else str(path)
 
     prefix = [str(args.wine)] if args.wine else []
-    source = output / "source creator revisão"
-    shutil.copytree(bundle, source)
+    install = output / "source creator revisão"
+    tested_artifact = None
+    if args.archive:
+        try:
+            source, tested_artifact = install_windows_archive(args.archive.resolve(), install)
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            parser.exit(1, f"Windows archive refused: {error}\n")
+    else:
+        shutil.copytree(bundle, install)
+        source = install
     # Isolate the author's project library on Windows as well as Linux.
     # This is an ordinary project-settings override in our disposable copy.
     (source / "project/override.cfg").write_text(
@@ -81,7 +130,7 @@ def main():
     if (game / "project/creator.tscn").exists():
         raise RuntimeError("Standalone still includes the creator")
     # Prove the game no longer needs its source creator, not just its GPK.
-    shutil.rmtree(source)
+    shutil.rmtree(install)
     automation = output / "automation"
     environment.update(GRANDLEON_WINDOWED="1", GRANDLEON_AUTOMATION_DIR=native(automation))
     environment.pop("GRANDLEON_PLAYERS", None)
@@ -116,8 +165,19 @@ def main():
         temporary.write_text(json.dumps({"op": operation, **fields}), encoding="utf-8")
         temporary.replace(request)
         response = automation / "results" / request.name
-        wait_for(response.is_file, "automation reply")
-        result = json.loads(response.read_text(encoding="utf-8"))
+
+        def read_response():
+            try:
+                return response.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return None
+            except PermissionError:
+                # A newly published Windows reply may still be held open.
+                if os.name != "nt":
+                    raise
+                return None
+
+        result = json.loads(wait_for(read_response, "readable automation reply"))
         if not result.get("ok"):
             raise RuntimeError(result)
         return result
@@ -168,13 +228,16 @@ def main():
         control("quit")
         if process.wait(timeout=30) != 0:
             raise RuntimeError("Player returned a failure on exit")
-        (output / "result.json").write_text(json.dumps({
+        result = {
             "passed": True, "platform": "Windows" if windows else "Linux",
             "wine": bool(args.wine), "launcher_used": not bool(args.wine),
-            "creator_copy_removed": not source.exists(),
+            "creator_copy_removed": not install.exists(),
             "exported_game": str(game), "victory": victory[0],
-        }, indent=2) + "\n", encoding="utf-8")
-        print("PC create → export → independent launch → victory acceptance passed")
+        }
+        if tested_artifact is not None:
+            result["tested_artifact"] = tested_artifact
+        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print("PC create, export, independent launch and victory acceptance passed")
     finally:
         if process.poll() is None:
             if os.name == "nt":
