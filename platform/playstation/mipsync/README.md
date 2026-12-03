@@ -181,6 +181,12 @@ Each function's elapsed cycles include its calls to other functions, so
 parent and helper totals overlap. Inlined work appears in the timing of the
 enclosing sampled function.
 
+The pinned PCSX-Redux interpreter models instruction-cache contents but
+charges no extra cycles for its refill reads. Its cycle counter therefore
+measures renderer changes under that emulator's CPU timing. For code
+placement and scratchpad changes, measure cache behaviour separately and
+confirm timing on a console. [Pinned cache implementation](https://github.com/pcsx-redux/pcsx-redux/blob/a415a98e6c347b41ca5a1d3f23bbc4eb26059687/src/core/r3000a.h#L474-L509) · [Pinned memory read timing](https://github.com/pcsx-redux/pcsx-redux/blob/a415a98e6c347b41ca5a1d3f23bbc4eb26059687/src/core/psxmem.cc#L390-L392)
+
 Set `GRANDLEON_MEASURE_PS1_PACKET_TYPES=1` to record the linked ordering table
 at `DrawOTag` alongside the usual swaps and packet watermark. The
 `packet-types.csv` trace counts nonempty DMA packets by first GP0 opcode and
