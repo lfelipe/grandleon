@@ -1354,6 +1354,12 @@ add_test(
 # byte-level contract, including corruption refusal and exact missing-record
 # fallback, without requiring either cross compiler.
 find_program(GRANDLEON_PYTHON_EXECUTABLE NAMES python3 python REQUIRED)
+
+add_test(NAME grandleon.content_compiler_paths
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/content_compiler_path_test.py"
+        "$<TARGET_FILE:grandleon_content_compile>"
+        "${PROJECT_SOURCE_DIR}/games/demo/source/project.json")
 add_executable(grandleon_ps1_text_paging_tests
     "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/text_paging_test.cpp"
 )

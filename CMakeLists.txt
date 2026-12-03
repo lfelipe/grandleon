@@ -446,6 +446,9 @@ target_link_libraries(
 )
 target_compile_features(grandleon_content_compile PRIVATE cxx_std_17)
 target_compile_options(grandleon_content_compile PRIVATE ${GRANDLEON_WARNING_FLAGS})
+if(MINGW)
+    target_link_options(grandleon_content_compile PRIVATE -municode)
+endif()
 
 # Host side of the experimental Mipsync PlayStation path. It deliberately
 # emits a renderer-neutral scene manifest from a real package and a real

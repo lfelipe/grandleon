@@ -14,22 +14,26 @@ namespace gc = grandleon::game_content;
 namespace fs = std::filesystem;
 namespace storage = grandleon::storage;
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     if (argc != 3) {
         std::cerr
             << "usage: grandleon_content_compile <project.json> <output.gpk>\n";
         return 64;
     }
-    const auto source = fs::u8path(argv[1]);
-    const auto destination = fs::u8path(argv[2]);
+    const fs::path source(argv[1]);
+    const fs::path destination(argv[2]);
     std::ifstream input(source, std::ios::binary);
     if (!input) {
-        std::cerr << "cannot open source project: " << argv[1] << '\n';
+        std::cerr << "cannot open source project: " << source.u8string() << '\n';
         return 66;
     }
     std::error_code filesystem_error;
     if (fs::equivalent(source, destination, filesystem_error)) {
-        std::cerr << "output package refers to the source project: " << argv[2] << '\n';
+        std::cerr << "output package refers to the source project: " << destination.u8string() << '\n';
         return 73;
     }
     const std::string json{
@@ -58,14 +62,14 @@ int main(int argc, char** argv) {
     }
     const auto published = storage::write_file_atomically(destination, compiled.package);
     if (published == storage::AtomicWriteError::create_failed) {
-        std::cerr << "cannot open output package: " << argv[2] << '\n';
+        std::cerr << "cannot open output package: " << destination.u8string() << '\n';
         return 73;
     }
     if (published == storage::AtomicWriteError::publish_failed) {
-        std::cerr << "cannot write output package: " << argv[2] << '\n';
+        std::cerr << "cannot write output package: " << destination.u8string() << '\n';
         return 74;
     }
-    std::cout << "compiled " << argv[1] << " -> " << argv[2] << " ("
+    std::cout << "compiled " << source.u8string() << " -> " << destination.u8string() << " ("
               << compiled.package.size() << " bytes)\n";
     return 0;
 }
