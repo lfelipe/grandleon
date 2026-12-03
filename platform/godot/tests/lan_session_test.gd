@@ -494,8 +494,16 @@ func check_room_recovery(base: String, port: int) -> void:
 		check(host_game.load_checkpoint(1), "load the checkpoint of the explored room")
 		check(await until(func() -> bool: return not host_game.is_restoring() and _guest_room_is_open()),
 			"the replay restores exploration from the movement path")
-	guest_game.stop()
+	var room: String = guest_net.metadata.get("room", "")
 	host_game.stop()
+	check(host_net.host(compiled.package, "first_adventure", "Rooms", "different-room", port, port + 1),
+		"a different room starts on the previous address")
+	guest_net.rejoin()
+	check(await until(func() -> bool: return guest_net.status_key == "lan.different_room"),
+		"a running guest refuses a different room during reconnect")
+	check(not room.is_empty() and not host_net.has_reserved_seat() and not guest_net.connected and guest_net.metadata.get("room") == room,
+		"the different room gains no seat reservation and the guest keeps the original room")
+	guest_game.stop()
 	guest_game = null
 	host_game = null
 	guest_net.queue_free()

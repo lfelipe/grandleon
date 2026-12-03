@@ -2254,6 +2254,7 @@
     "lan.connected": "Connected. Each player commands their own army.",
     "lan.partner_left": "Your partner disconnected. Waiting for them to rejoin; you can save and leave from Menu.",
     "lan.disconnected": "Connection lost. Rejoin to return to the host’s latest state.",
+    "lan.different_room": "This address now has a different game. Return to the LAN lobby to join it.",
     "lan.timeout": "Could not connect. Check that both devices are on the same network.",
     "lan.address": "Host IP address (if discovery finds no games)",
     "lan.join_address": "Connect to this address",

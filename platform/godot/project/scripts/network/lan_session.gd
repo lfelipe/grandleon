@@ -180,7 +180,8 @@ func join(host_address: String, game_port := GAME_PORT) -> bool:
 	return true
 
 func rejoin() -> void:
-	if role == "client": join(address, port)
+	if role == "client" and not join(address, port):
+		_schedule_rejoin()
 
 func _peer_connected(id: int) -> void:
 	if role != "host": return
@@ -327,6 +328,10 @@ func _receive(value: Dictionary, sender := 0) -> void:
 			_status("lan.version_mismatch")
 			return
 		_challenged_room = str(value.get("room", ""))
+		if adapter != null and _challenged_room != str(metadata.get("room", "")):
+			_close_peer()
+			_status("lan.different_room")
+			return
 		var saved := _load_json("joined.json")
 		_send({"type": "hello", "version": PROTOCOL, "token": str(saved.get(_challenged_room, "")), "public_sight": true, "weapon_condition": true})
 		return

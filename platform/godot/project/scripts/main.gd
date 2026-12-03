@@ -5938,6 +5938,10 @@ func _mobile_set_backgrounded(value: bool) -> void:
 	else:
 		get_tree().paused = mobile_previously_paused
 		AudioServer.set_bus_mute(bus, mobile_previously_muted)
+		# The old connection can still look live after Android suspends polling.
+		# Reclaim the reserved seat before taking commands from the guest again.
+		if LANSession.role == "client" and LANSession.adapter != null:
+			LANSession.rejoin()
 		_layout_mobile_controls()
 		if _management_visible():
 			_open_management_session_menu()

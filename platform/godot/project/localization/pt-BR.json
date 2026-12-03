@@ -2254,6 +2254,7 @@
     "lan.connected": "Conectados. Cada jogador comanda seu próprio exército.",
     "lan.partner_left": "Seu parceiro se desconectou. Aguarde seu retorno ou salve e saia pelo Menu.",
     "lan.disconnected": "Conexão perdida. Entre novamente para voltar ao estado mais recente do anfitrião.",
+    "lan.different_room": "Há outra partida neste endereço. Volte à sala da rede local para entrar.",
     "lan.timeout": "Não foi possível conectar. Verifique se os dois dispositivos estão na mesma rede.",
     "lan.address": "IP do anfitrião (se nenhum jogo for encontrado)",
     "lan.join_address": "Conectar a este endereço",
