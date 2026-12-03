@@ -230,12 +230,41 @@ func translation_status(language: String, message_id: String) -> String:
 	var message := _message_by_id(message_id)
 	if message.is_empty():
 		return "missing"
-	var entry := _entry(language, message_id)
+	return _entry_status(message, _entry(language, message_id))
+
+
+static func _entry_status(message: Dictionary, entry: Dictionary) -> String:
 	if entry.is_empty() or str(entry.get("text", "")).is_empty():
 		return "missing"
 	if entry.get("fuzzy", false) or str(entry.get("source", "")) != str(message.source):
 		return "outdated"
 	return "translated"
+
+
+static func catalog_coverage(value: Dictionary) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var catalogs: Variant = value.get("translations", [])
+	if not catalogs is Array or catalogs.is_empty():
+		return rows
+	var messages := gather_player_strings(value)
+	for catalog: Variant in catalogs:
+		if not catalog is Dictionary or str(catalog.get("language", "")).is_empty():
+			continue
+		var entries := {}
+		var records: Variant = catalog.get("entries", [])
+		if records is Array:
+			for entry: Variant in records:
+				if entry is Dictionary:
+					var id := str(entry.get("id", ""))
+					if not entries.has(id):
+						entries[id] = entry
+		var row := {"language": str(catalog.language), "missing": 0, "outdated": 0}
+		for message: Dictionary in messages:
+			var status := _entry_status(message, entries.get(message.id, {}))
+			if status != "translated":
+				row[status] += 1
+		rows.append(row)
+	return rows
 
 
 func fallback_text(language: String, message_id: String) -> String:
@@ -266,6 +295,12 @@ func _load_project() -> void:
 		_t("translations.heading")
 	]
 	source_language_input.text = str(project.get("sourceLanguage", "en"))
+	var focus := CreatorContext.take_diagnostic_focus()
+	if focus.get("screen") == "translations" and not _catalog(str(focus.get("language", ""))).is_empty():
+		selected_language = str(focus.language)
+		if focus.get("filter") in FILTERS:
+			active_filter = str(focus.filter)
+			filter_select.select(FILTERS.find(active_filter))
 	_refresh_languages()
 	_refresh_preview_campaigns()
 	_refresh_messages()

@@ -125,6 +125,13 @@ func run() -> void:
 	send(host_game, "finish_collection")
 	check(await until(func(): return not host_state.get("collecting_loot", false) and host_state == guest_state and host_state.get("outcome") == "ongoing"), "host Continue alone advances both peers to next actual battle")
 	check(owned(2, tonic) == 1 and owned(2, blade) == 0, "network next-stage roster retains actual guest equipment")
+	var guest_unit := int(unit(2).id)
+	var forecast: Dictionary = host_game.forecast_item(guest_unit, tonic)
+	check(forecast.get("remaining") == 0 and guest_game.forecast_item(guest_unit, tonic) == forecast,
+		"guest receives exact current-stage tonic forecast without spending inventory")
+	guest_game._forecasts.erase(guest_game._query_key("item", guest_unit, tonic))
+	check(guest_game.forecast_item(guest_unit, tonic) == null,
+		"a forecast missing from an older host is distinguishable from an explicit refusal")
 	host_game.stop()
 	guest_game.stop()
 	host_net.queue_free()

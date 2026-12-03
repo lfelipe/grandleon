@@ -417,6 +417,10 @@ func _index_campaign_node(
 			_record(category, str(offer.get(field, "")), "Gear",
 				"The shop at %s sells this %s." % [owner_label, category],
 				base_path + ".shop.offers[%d].%s" % [offer_index, field], owner_kind, node_id)
+	var merchant := _dictionary(node.get("battleMerchant", {}))
+	_record("item", str(merchant.get("itemId", "")), "Gear",
+		"The on-map merchant at %s sells this item." % owner_label,
+		base_path + ".battleMerchant.itemId", owner_kind, node_id)
 	var placements := _array(node.get("placements", []))
 	for placement_index in placements.size():
 		_index_placement(placements[placement_index], placement_index, owner_label, campaign_name, base_path, node_id)

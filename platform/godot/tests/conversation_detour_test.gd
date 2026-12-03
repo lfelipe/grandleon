@@ -186,7 +186,10 @@ func play(reply: String, players: int, expected: Array, alternate := false) -> v
 					if unit.side == "first" and unit.x == 1 and unit.y == 1:
 						player.selected_units[0] = int(unit.id)
 						player.action_modes[0] = "talk"
-						player._move_cursor(0, Vector2i(2, 1) - player.seats[0].cursor)
+						player._cycle_unit_or_target(0, 1)
+						check(Vector2i(player.seats[0].cursor) == Vector2i(2, 1)
+							and player.selected_units[0] == int(unit.id) and player.action_modes[0] == "talk",
+							"cycling Talk selects the visible conversation target and retains the speaker")
 						player._accept_at(0)
 						requested_talk = true
 						break

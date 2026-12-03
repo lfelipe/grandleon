@@ -20,7 +20,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', type=Path, required=True)
     parser.add_argument('--extension', type=Path, required=True)
-    parser.add_argument('--package', type=Path, default=ROOT / 'out/windows06-steel-and-cedar.gpk')
+    parser.add_argument('--package', type=Path,
+                        help='Verify externally compiled bytes for the current source fixture')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--live', action='store_true', help='also verify the public HTTPS catalog/release using Godot HTTPRequest')
     args = parser.parse_args()
@@ -55,7 +56,44 @@ def main():
     # Godot 4.7.2 on exit even in a native-only control with no catalog scripts.
     (project / '.godot').mkdir()
     (project / '.godot/extension_list.cfg').write_text('res://bin/test.gdextension\n')
-    package = args.package.read_bytes()
+    package_path = args.package
+    if package_path is None:
+        package_path = work / 'fixture.gpk'
+        # Generate the exact fixture this run serves. A discarded release
+        # build can contain an older revision of the checked-in source.
+        (project / 'compile_fixture.gd').write_text('''extends SceneTree
+
+func _init() -> void:
+	if not ClassDB.class_exists("GrandleonProjectCompiler"):
+		push_error("The supplied native extension does not register GrandleonProjectCompiler")
+		quit(1)
+		return
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var source := FileAccess.get_file_as_string("res://fixtures/source.json")
+	var compiled: Dictionary = compiler.compile_source_json(source)
+	if not compiled.get("ok", false):
+		push_error(str(compiled.get("diagnostics", [])))
+		quit(1)
+		return
+	var output := FileAccess.open(OS.get_cmdline_user_args()[0], FileAccess.WRITE)
+	if output == null:
+		quit(1)
+		return
+	output.store_buffer(compiled.package)
+	output.flush()
+	var error := output.get_error()
+	output.close()
+	quit(0 if error == OK else 1)
+''')
+        compiled = subprocess.run([str(args.godot.resolve()), '--headless', '--path', str(project),
+                                   '--script', 'res://compile_fixture.gd', '--', str(package_path)],
+                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        (work / 'compile.log').write_text(compiled.stdout)
+        if compiled.returncode or not package_path.is_file():
+            raise SystemExit('Current catalog fixture did not compile\n' + compiled.stdout)
+    package = package_path.read_bytes()
+    if not package:
+        raise SystemExit(f'Empty catalog fixture: {package_path}')
     corrupt = bytes([package[0] ^ 255]) + package[1:]
     digest = hashlib.sha256(package).hexdigest()
     requests = []
@@ -69,6 +107,19 @@ def main():
             if mode == 'down':
                 self.send_error(503)
                 return
+            if mode in ['relative_redirect', 'unsafe_catalog_redirect']:
+                redirects = {
+                    '/a/catalog.json': 'nested/catalog.json' if mode == 'relative_redirect' else '//192.168.1.1/private',
+                    '/a/nested/catalog.json': '../final/catalog.json',
+                    '/a/packs/entry': 'index',
+                    '/a/packs/index': '../../package.gpk?hash=first:pass',
+                    '/package.gpk?hash=first:pass': '?hash=second:pass',
+                }
+                if self.path in redirects:
+                    self.send_response(302)
+                    self.send_header('Location', redirects[self.path])
+                    self.end_headers()
+                    return
             if self.path.endswith('/catalog.json'):
                 if mode == 'slow':
                     time.sleep(0.25)
@@ -81,7 +132,9 @@ def main():
                          'package': {'url': base + ('/redirect' if is_a else '/builtin.gpk'),
                                      'sizeBytes': len(package), 'sha256': digest}}
                 if is_a:
-                    if mode in ['one', 'two']:
+                    if mode == 'relative_redirect':
+                        entry['package']['url'] = base + '/a/packs/entry'
+                    elif mode in ['one', 'two']:
                         entry['id'] = 'con' if mode == 'one' else 'aux'
                         entry['playerMode'] = mode
                         entry['package'] = {'url': base + '/' + mode + '.gpk', 'sizeBytes': state['size'], 'sha256': state['sha']}
@@ -127,7 +180,7 @@ def main():
                 return
             elif self.path in ['/updated.gpk', '/one.gpk', '/two.gpk', '/multiple.gpk']:
                 body = (work / self.path[1:]).read_bytes()
-            elif self.path in ['/package.gpk', '/builtin.gpk']:
+            elif self.path in ['/package.gpk', '/builtin.gpk', '/package.gpk?hash=second:pass']:
                 body = corrupt if self.path == '/package.gpk' and mode in ['checksum', 'corrupt'] else package
                 if self.path == '/package.gpk' and mode == 'body_oversized':
                     body += b'X'
@@ -159,6 +212,8 @@ def main():
         if imported.returncode or tested.returncode or 'CAMPAIGN_CATALOG_HTTP_PASS ' not in tested.stdout:
             raise SystemExit('Godot exit import=%d test=%d\n' % (imported.returncode, tested.returncode) + imported.stdout + '\n' + tested.stdout)
         assert '/redirect' in requests and '/package.gpk' in requests and '/updated.gpk' in requests
+        assert '/a/final/catalog.json' in requests and '/a/packs/index' in requests
+        assert '/package.gpk?hash=second:pass' in requests
         print(tested.stdout.strip())
         print('Real HTTP requests:', len(requests), 'package sha256:', digest)
         if args.live:

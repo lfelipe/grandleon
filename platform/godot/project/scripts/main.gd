@@ -6,7 +6,9 @@ const BoardView = preload("res://scripts/board_view.gd")
 const BoardView3D = preload("res://scripts/board_view_3d.gd")
 const PlayerPack = preload("res://scripts/player_pack.gd")
 const GroundLootOverlay = preload("res://scripts/ground_loot_overlay.gd")
+const ObjectiveOverlay = preload("res://scripts/objective_overlay.gd")
 const HiddenItemGlints = preload("res://scripts/hidden_item_glints.gd")
+const BoardOutcomes = preload("res://scripts/board_outcomes.gd")
 const CampaignManager = preload("res://scripts/campaign_manager.gd")
 const CombatCinematic = preload("res://scripts/combat_cinematic.gd")
 const CombatPresentationPlan = preload("res://scripts/combat_presentation_plan.gd")
@@ -43,6 +45,7 @@ var mobile_popup_lists: Array[VBoxContainer] = []
 var mobile_popup_scrolls: Array[ScrollContainer] = []
 var mobile_seat := 0
 var mobile_backgrounded := false
+var mobile_host_resume_pending := false
 var mobile_previously_paused := false
 var mobile_previously_muted := false
 var mobile_top_panel: Control
@@ -55,6 +58,8 @@ var mobile_session_scroll: ScrollContainer
 var player_pack: Control
 var collection_button: Button
 var ground_loot_overlay: Node2D
+var objective_overlay: Node2D
+var battle_merchant := {}
 var session
 var board: Node
 var player_count := 2
@@ -138,9 +143,11 @@ var keyboard_seat := -1
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
 var attack_weapons: Array[int] = [0, 0]
+var attack_weapon_copies: Array[int] = [0, 0]
 var attack_weapon_actors: Array[int] = [0, 0]
 var selected_abilities: Array[int] = [0, 0]
 var hud_seat := 0
+var route_readouts: Array[Vector2i] = [Vector2i.ZERO, Vector2i.ZERO]
 var snapshot: Dictionary = {}
 var battle_terrain: Array = []
 var battle_terrain_features: Array = []
@@ -157,6 +164,7 @@ var pending_requests: Dictionary = {}
 var pending_combat_presentation: Dictionary = {}
 var combat_board_snapshots: Array[Dictionary] = []
 var hidden_item_glints: Control
+var board_outcomes: Control
 var pending_discoveries: Array[Dictionary] = []
 var next_request_id := 1
 var font_size_bindings: Array[Dictionary] = []
@@ -273,7 +281,7 @@ func _ready() -> void:
 	# A creator preview must neither resume nor replace the installed game's
 	# campaign checkpoints. It still enters battle through the native company
 	# command below, preserving portable roster and deployment validation.
-	campaign_save_root = "" if draft_preview else _resolve_campaign_save_root()
+	campaign_save_root = "" if draft_preview or staged.get("lan_guest", false) else _resolve_campaign_save_root()
 	controls = ControlProfile.new(controls_path)
 	graphics_profiles = GraphicsProfiles.new(graphics_pack_path)
 	presentation_settings = PresentationSettings.new()
@@ -606,6 +614,18 @@ func _input(event: InputEvent) -> void:
 		if campaign_manager.handle_input(event, controls, shop_player):
 			get_viewport().set_input_as_handled()
 		return
+	if event is InputEventMouseMotion and not OS.has_feature("android") and not _dialogue_visible():
+		var seat := keyboard_seat
+		if board != null and seat >= 0 and seat < seats.size() and selected_units[seat] != 0 and action_modes[seat] in ["move", "ability"] and not action_popups[seat].get("open", false):
+			var cell: Vector2i = board.cell_at(event.position)
+			if cell.x >= 0 and cell != Vector2i(seats[seat].cursor):
+				hud_seat = seat
+				seats[seat].cursor = cell
+				board.set_seats(seats)
+				if action_modes[seat] == "ability":
+					_refresh_selected_panel(seat)
+				else:
+					_update_move_route(seat)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _dialogue_visible():
 			_advance_dialogue()
@@ -618,7 +638,7 @@ func _input(event: InputEvent) -> void:
 				_close_action_popup(seat)
 				get_viewport().set_input_as_handled()
 				return
-			var cell: Vector2i = board.cell_at(event.position)
+			var cell := _pointer_cell(event.position, seat)
 			if seat >= 0 and cell.x >= 0:
 				var enemy := _visible_enemy(cell)
 				var inspect := not enemy.is_empty() and selected_units[seat] == 0 and Vector2i(seats[seat].cursor) != cell
@@ -1587,6 +1607,8 @@ func _configure_combat_cinematic() -> void:
 		board.set_ambient_motion_enabled(cinematic_motion != "reduced")
 	if conversation_backdrop != null:
 		conversation_backdrop.set_motion_enabled(cinematic_motion != "reduced")
+	if hidden_item_glints != null:
+		hidden_item_glints.set_motion_enabled(cinematic_motion != "reduced")
 	if combat_cinematic == null or graphics_profiles == null:
 		return
 	combat_cinematic.configure(
@@ -1606,22 +1628,26 @@ func _set_graphics_profile(requested: String) -> void:
 		_persist_presentation_settings()
 		return
 	var displayed_snapshot := snapshot
+	var previous_visibility: RefCounted
 	if board != null:
+		previous_visibility = board.visual_visibility_state()
 		if not combat_board_snapshots.is_empty():
 			displayed_snapshot = board.snapshot
 		remove_child(board)
 		board.queue_free()
 	graphics_profile = resolved
 	art.configure_profile(graphics_profiles.profile(graphics_profile))
-	_configure_combat_cinematic()
 	_create_board(graphics_profile)
+	_configure_combat_cinematic()
 	if not snapshot.is_empty() and not battle_terrain.is_empty():
 		board.configure(
 			displayed_snapshot, battle_terrain, battle_theme, battle_surroundings,
 			battle_terrain_features, battle_route_identity
 		)
-		board.set_visual_visibility(battle_visual_visibility)
+		board.set_visual_visibility(battle_visual_visibility, previous_visibility)
 	board.set_seats(seats)
+	if hidden_item_glints != null:
+		_update_hidden_glints()
 	for seat in min(2, seats.size()):
 		board.set_selected(seat, selected_units[seat], action_modes[seat])
 		_update_highlights(seat)
@@ -1817,10 +1843,7 @@ func _refresh_live_interface_language() -> void:
 	for seat in action_popups.size():
 		if bool(action_popups[seat].get("open", false)):
 			_close_action_popup(seat)
-	if dialogue_hint != null:
-		dialogue_hint.text = _ui("player.touch.tap_continue") if OS.has_feature("android") else _ui(
-			"player.dialogue.continue", {"confirm": controls.label("confirm")}
-		)
+	_update_dialogue_hint()
 	_configure_combat_cinematic()
 	_update_session_labels()
 	_update_status()
@@ -1960,8 +1983,13 @@ func _create_interface() -> void:
 	hidden_item_glints = HiddenItemGlints.new()
 	hidden_item_glints.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hidden_item_glints.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hidden_item_glints.set_motion_enabled(cinematic_motion != "reduced")
 	hidden_item_glints.set_cells([])
 	layer.add_child(hidden_item_glints)
+	board_outcomes = BoardOutcomes.new()
+	board_outcomes.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board_outcomes.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(board_outcomes)
 
 	var top := PanelContainer.new()
 	mobile_top_panel = top
@@ -2087,6 +2115,10 @@ func _create_interface() -> void:
 	_create_session_menu(layer)
 	_create_retry_panel(layer)
 	_create_campaign_manager(layer)
+	objective_overlay = ObjectiveOverlay.new()
+	objective_overlay.player = self
+	layer.add_child(objective_overlay)
+	layer.move_child(objective_overlay, 0)
 	ground_loot_overlay = GroundLootOverlay.new()
 	ground_loot_overlay.player = self
 	layer.add_child(ground_loot_overlay)
@@ -2183,6 +2215,8 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	panel.size = Vector2(1580, 300)
 	panel.add_theme_stylebox_override("panel", _panel(Color(0.018, 0.032, 0.052, 0.98), 22, Color(0.30, 0.76, 0.92, 0.55)))
 	dialogue_layer.add_child(panel)
+	conversation_backdrop.set_reading_frame(panel.get_rect())
+	panel.item_rect_changed.connect(func() -> void: conversation_backdrop.set_reading_frame(panel.get_rect()))
 	mobile_dialogue_panel = panel
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 28)
@@ -2200,6 +2234,9 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	words.add_child(dialogue_speaker)
 	dialogue_text = RichTextLabel.new()
 	dialogue_text.bbcode_enabled = true
+	var story_scroll := dialogue_text.get_v_scroll_bar()
+	story_scroll.changed.connect(_update_dialogue_hint)
+	story_scroll.value_changed.connect(func(_offset: float) -> void: _update_dialogue_hint())
 	dialogue_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_bind_font_size(dialogue_text, "normal_font_size", 25)
 	dialogue_text.add_theme_color_override("default_color", Color("e9f0f4"))
@@ -2208,7 +2245,7 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 		_ui("player.dialogue.continue", {"confirm": controls.label("confirm")}),
 		15, Color("89a8b8")
 	)
-	dialogue_hint.visible = not OS.has_feature("android")
+	dialogue_hint.visible = true
 	dialogue_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	words.add_child(dialogue_hint)
 	talk_panel = load("res://scripts/map_conversation_panel.gd").new()
@@ -2776,6 +2813,7 @@ func _close_session_menu() -> void:
 	_update_progress_reset_label()
 	if session_menu_layer != null:
 		session_menu_layer.visible = false
+	_resume_mobile_host()
 	get_viewport().gui_release_focus()
 	if management_menu_suspended and campaign_manager != null:
 		management_menu_suspended = false
@@ -2840,6 +2878,7 @@ func _clear_session_presentation() -> void:
 		conversation_backdrop.clear()
 	pending_requests.clear()
 	_clear_combat_presentation()
+	board_outcomes.clear()
 	pending_discoveries.clear()
 	hidden_item_glints.set_cells([])
 	pending_company.clear()
@@ -2849,8 +2888,11 @@ func _clear_session_presentation() -> void:
 	_reset_threat()
 	_update_initiative()
 	definitions = {"weapons": [], "abilities": [], "items": []}
+	objective_overlay.set_objectives([])
+	_set_battle_merchant({})
 	selected_units = [0, 0]
 	attack_weapons = [0, 0]
+	attack_weapon_copies = [0, 0]
 	attack_weapon_actors = [0, 0]
 	selected_abilities = [0, 0]
 	if board != null:
@@ -3124,6 +3166,7 @@ func _handle_event(event: Dictionary) -> void:
 			campaign_save_state = _ui("player.save.auto_rejected")
 			_show_toast(_ui("player.save.old_rejected"))
 		"management":
+			_set_battle_merchant({})
 			var company: Dictionary = event.get("company", {})
 			_remember_campaign_stage(company)
 			_handle_management(company)
@@ -3181,6 +3224,9 @@ func _handle_event(event: Dictionary) -> void:
 				dialogue_index = dialogue_lines.size() - event.get("lines", []).size()
 				_show_dialogue_line()
 		"battle_begins":
+			_set_battle_merchant({})
+			# Older LAN bootstrap streams send current definitions before the recovered board.
+			if not event.get("recovered", false): objective_overlay.set_objectives([])
 			_reset_retry_panel()
 			talk_panel.hide()
 			talk_conversations = event.get("talk_conversations", {})
@@ -3188,6 +3234,7 @@ func _handle_event(event: Dictionary) -> void:
 			lan_waiting_for_host = false
 			PCAudio.play_music("banners_afar")
 			_clear_combat_presentation()
+			board_outcomes.clear()
 			for seat in action_popups.size():
 				_close_action_popup(seat)
 			pending_company.clear()
@@ -3205,8 +3252,8 @@ func _handle_event(event: Dictionary) -> void:
 			scouting = false
 			_reset_threat()
 			snapshot = event.snapshot
-			battle_terrain = event.get("terrain", []).duplicate()
-			battle_terrain_features = event.get("terrain_features", []).duplicate()
+			battle_terrain = snapshot.get("sight_terrain", event.get("terrain", [])).duplicate()
+			battle_terrain_features = snapshot.get("sight_terrain_features", event.get("terrain_features", [])).duplicate()
 			battle_route_identity = {
 				"stage_id": String(event.get("stage_id", "")),
 				"map_id": String(event.get("map_id", "")),
@@ -3224,6 +3271,7 @@ func _handle_event(event: Dictionary) -> void:
 			selected_units = [0, 0]
 			action_modes = ["move", "move"]
 			attack_weapons = [0, 0]
+			attack_weapon_copies = [0, 0]
 			attack_weapon_actors = [0, 0]
 			selected_abilities = [0, 0]
 			for seat in 2:
@@ -3275,6 +3323,9 @@ func _handle_event(event: Dictionary) -> void:
 			_refresh_live_interface_language()
 		"definitions":
 			definitions = event
+			objective_overlay.set_objectives(event.get("objectives", []))
+		"battle_merchant":
+			_set_battle_merchant(event)
 		"deployment_begins":
 			snapshot = event.snapshot
 			board.update_snapshot(snapshot)
@@ -3289,13 +3340,19 @@ func _handle_event(event: Dictionary) -> void:
 					_show_toast(_ui("player.pack.gold_gained", {"amount": int(effect.amount)}))
 				elif effect.get("kind") == "hidden_item_found":
 					pending_discoveries.append(effect)
+				elif effect.get("kind") == "inventory_purchased":
+					_show_toast(_ui("player.battle_merchant.purchased"))
 			if coop_smoke:
 				_verify_coop_motion(presentation_events)
 			var content_id := int(event.get("action_content_id", 0))
+			var concealed_strike := snapshot.has("player_sight") and presentation_events.any(
+				func(effect: Dictionary) -> bool:
+					return effect.get("kind") == "unit_damaged" and int(effect.get("related_unit_id", 0)) == 0
+			)
 			if (
 				battle_closeups_enabled and combat_cinematic != null
 				and CombatPresentationPlan.has_combat(presentation_events)
-				and not snapshot.is_empty()
+				and not snapshot.is_empty() and not concealed_strike
 			):
 				pending_combat_presentation = {
 					"before_snapshot": snapshot.duplicate(true),
@@ -3307,6 +3364,9 @@ func _handle_event(event: Dictionary) -> void:
 				_present_board_events(presentation_events, presentation_action, content_id, snapshot)
 		"snapshot":
 			snapshot = event.snapshot
+			if snapshot.has("player_sight"):
+				battle_terrain = snapshot.sight_terrain
+				battle_terrain_features = snapshot.sight_terrain_features
 			if scouting and not snapshot.get("deploying", false):
 				scouting = false
 				_show_no_selection(hud_seat)
@@ -3322,6 +3382,11 @@ func _handle_event(event: Dictionary) -> void:
 			_refresh_pack()
 		"threat_result":
 			threat_query_unit = 0
+		"aim_result":
+			if action_modes[hud_seat] == "ability":
+				_refresh_selected_panel()
+			else:
+				_update_move_route(hud_seat)
 		"refused":
 			if coop_smoke and coop_smoke_requests.has(int(event.get("request_id", 0))):
 				coop_smoke_requests.erase(int(event.get("request_id", 0)))
@@ -3357,12 +3422,12 @@ func _handle_event(event: Dictionary) -> void:
 			if rewards.is_empty():
 				return
 			var first := dialogue_lines.size()
-			for offset in range(0, rewards.size(), 3):
-				dialogue_lines.append({"battle_rewards": rewards.slice(offset, offset + 3)})
+			dialogue_lines.append({"battle_rewards": rewards})
 			if not _dialogue_visible():
 				dialogue_index = first
 				_show_dialogue_line()
 		"campaign_ended":
+			_set_battle_merchant({})
 			campaign_statistics = event.get("statistics", {}).duplicate()
 			if not campaign_statistics.is_empty():
 				final_outcome = "second_side_won" if campaign_statistics.get("lost", false) else "first_side_won"
@@ -3377,7 +3442,9 @@ func _handle_event(event: Dictionary) -> void:
 			)
 			_maybe_show_campaign_result()
 		"session_failed":
-			_show_fatal(String(event.get("message", "session failed")))
+			if LANSession.public_room(): _clear_session_presentation()
+			var reason := String(event.get("message", "session failed"))
+			_show_fatal(_ui("player.save.old_rejected") if reason == "resume_refused" else reason)
 		"session_finished":
 			status_label.text = (
 				_ui("player.session.company_defeated")
@@ -3405,6 +3472,8 @@ func _present_board_events(events: Array, action: String, content_id: int, befor
 	PCAudio.present_events(events, action, content_id, definitions, before)
 	if board.has_method("present_events"):
 		board.present_events(events, action, content_id)
+	if board_outcomes != null:
+		board_outcomes.present(events, board, cinematic_motion == "reduced", text_scale, Callable(self, "_ui"))
 
 
 func _present_combat_on_board(pending: Dictionary) -> void:
@@ -3448,7 +3517,7 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 		pending.get("events", []), String(pending.get("action", "")),
 		int(pending.get("content_id", 0))
 	)
-	if plan.is_empty():
+	if plan.is_empty() or not _combat_plan_visible(plan):
 		_present_combat_on_board(pending)
 		return
 	for beat: Dictionary in plan.beats:
@@ -3491,6 +3560,17 @@ func _finalize_pending_combat_presentation(after_snapshot: Dictionary) -> void:
 			get_tree().quit()
 	else:
 		_present_combat_on_board(pending)
+
+
+func _combat_plan_visible(plan: Dictionary) -> bool:
+	if board == null:
+		return false
+	for beat: Dictionary in plan.beats:
+		var actor := Vector2i(int(beat.actor.x), int(beat.actor.y))
+		var target := Vector2i(int(beat.target.x), int(beat.target.y))
+		if not board.outcome_cell_is_visible(actor) or not board.outcome_cell_is_visible(target):
+			return false
+	return true
 
 
 func _combat_cinematic_focus_points(plan: Dictionary) -> Array[Vector2]:
@@ -3807,8 +3887,8 @@ func _handle_key(event: InputEventKey) -> void:
 			else:
 				_open_session_menu()
 		KEY_TAB: _cycle_mode(seat, 1)
-		KEY_Q: _cycle_unit(seat, -1)
-		KEY_E: _cycle_unit(seat, 1)
+		KEY_Q: _cycle_unit_or_target(seat, -1)
+		KEY_E: _cycle_unit_or_target(seat, 1)
 		KEY_F: _wait_selected(seat)
 		KEY_T: _toggle_threat(seat)
 		KEY_V: _toggle_scout(seat)
@@ -3862,9 +3942,9 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 	elif controls.matches("end_turn", event.button_index):
 		_wait_selected(seat)
 	elif controls.matches("previous_unit", event.button_index):
-		_cycle_unit(seat, -1)
+		_cycle_unit_or_target(seat, -1)
 	elif controls.matches("next_unit", event.button_index):
-		_cycle_unit(seat, 1)
+		_cycle_unit_or_target(seat, 1)
 	elif controls.matches("menu", event.button_index):
 		if snapshot.get("deploying", false):
 			_submit("begin")
@@ -3918,10 +3998,13 @@ func _move_cursor(seat: int, delta: Vector2i) -> void:
 	if scouting:
 		_scout_cell(seat)
 		return
-	if selected_units[seat] != 0 and action_modes[seat] != "move":
-		_update_highlights(seat)
+	if selected_units[seat] != 0:
+		if action_modes[seat] == "move":
+			_update_move_route(seat)
+		else:
+			_update_highlights(seat)
 	var hovered := _visible_unit_at(cursor)
-	if selected_units[seat] != 0 and action_modes[seat] == "attack":
+	if selected_units[seat] != 0 and action_modes[seat] in ["attack", "ability"]:
 		_refresh_selected_panel(seat)
 	elif not hovered.is_empty():
 		_show_unit(hovered, seat)
@@ -4004,8 +4087,9 @@ func _accept_target(seat: int, selected: int, cursor: Vector2i, occupant: Dictio
 	var mode := action_modes[seat]
 	var content := _action_content(selected, seat, mode)
 	if mode == "attack":
-		if not occupant.is_empty() and session.forecast_attack(selected, int(occupant.id), content).get("available", false):
-			_submit(mode, selected, int(occupant.id), cursor, content, seat)
+		var copy := _attack_weapon_copy(seat)
+		if not occupant.is_empty() and _forecast_attack(selected, int(occupant.id), content, copy).get("available", false):
+			_submit(mode, selected, int(occupant.id), cursor, content, seat, 0, "item", 0, copy)
 			return
 		_refresh_selected_panel(seat)
 	elif board.cell_is_visible(cursor):
@@ -4039,7 +4123,8 @@ func _submit_talk_answer(answer_id: int) -> void:
 
 func _submit(
 	kind: String, unit_id := 0, target_id := 0, cell := Vector2i.ZERO,
-	content_id := 0, command_seat := -1, ground_id := 0, carried_category := "item", carried_content_id := 0
+	content_id := 0, command_seat := -1, ground_id := 0, carried_category := "item",
+	carried_content_id := 0, weapon_copy_id := 0
 ) -> int:
 	if scouting and kind in ["deploy", "begin"]:
 		return 0
@@ -4062,7 +4147,10 @@ func _submit(
 	}
 	if board != null:
 		board.set_attack_forecast({})
-	session.submit_intent(kind, unit_id, target_id, cell.x, cell.y, content_id, request_id, ground_id, carried_category, carried_content_id)
+	if kind == "buy_battle_offer": session.submit_battle_purchase(unit_id, content_id, seat + 1, request_id)
+	elif weapon_copy_id != 0:
+		session.submit_intent(kind, unit_id, target_id, cell.x, cell.y, content_id, request_id, ground_id, carried_category, carried_content_id, weapon_copy_id)
+	else: session.submit_intent(kind, unit_id, target_id, cell.x, cell.y, content_id, request_id, ground_id, carried_category, carried_content_id)
 	for selected_seat in selected_units.size():
 		if selected_units[selected_seat] == unit_id:
 			hud_seat = selected_seat
@@ -4103,6 +4191,40 @@ func _unit_is_pending(unit_id: int) -> bool:
 	return false
 
 
+func _set_battle_merchant(value: Dictionary) -> void:
+	battle_merchant = value.duplicate()
+	if objective_overlay != null:
+		objective_overlay.set_merchant(Vector2i(int(value.get("x", -1)), int(value.get("y", -1))))
+	for seat in action_popups.size():
+		var popup: Dictionary = action_popups[seat]
+		if not popup.get("open", false): continue
+		var options: Array = popup.get("options", [])
+		for index in options.size():
+			if options[index].get("mode") != "buy_battle_offer": continue
+			var fresh := _merchant_action(_unit_by_id(int(popup.unit_id)))
+			if fresh.is_empty(): options[index].disabled = true
+			else: options[index] = fresh
+			_render_action_popup(seat)
+
+
+func _merchant_action(unit: Dictionary) -> Dictionary:
+	if battle_merchant.is_empty() or unit.is_empty() or _collecting_loot() or snapshot.get("active_side") != "first": return {}
+	var cell := Vector2i(int(battle_merchant.x), int(battle_merchant.y))
+	var difference := (Vector2i(int(unit.x), int(unit.y)) - cell).abs()
+	if difference.x + difference.y != 1 or not board.cell_is_visible(cell): return {}
+	var item_name := _ui("player.battle_merchant.item")
+	for item: Dictionary in definitions.get("items", []):
+		if int(item.id) == int(battle_merchant.item):
+			item_name = str(item.name)
+			break
+	var price := int(battle_merchant.price)
+	var stock := int(battle_merchant.remaining)
+	var gold := int(battle_merchant.gold)
+	var label := _ui("player.battle_merchant.sold_out", {"item": item_name}) if stock == 0 else _ui(
+		"player.battle_merchant.buy", {"item": item_name, "price": price, "stock": stock, "gold": gold})
+	return {"mode": "buy_battle_offer", "offer": int(battle_merchant.offer), "label": label, "disabled": stock == 0 or gold < price}
+
+
 func _open_action_popup(seat: int, unit_id: int) -> void:
 	if snapshot.get("deploying", false) or seat < 0 or seat >= player_count or seat >= action_popups.size():
 		return
@@ -4117,7 +4239,19 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 	var options: Array[Dictionary] = []
 	if not _collecting_loot():
 		var weapons: Array = unit.get("weapons", [])
-		if weapons.size() > 1:
+		if unit.has("pack_entries"):
+			for index in unit.pack_entries.size():
+				var entry: Dictionary = unit.pack_entries[index]
+				if entry.category != "weapon" or not entry.usable:
+					continue
+				var weapon := int(entry.id)
+				var copy := int(entry.get("weapon_copy_id", 0))
+				options.append({
+					"mode": "attack", "weapon": weapon, "weapon_copy": copy,
+					"label": _action_text("attack") + " · " + PlayerPack.weapon_label(entry, index + 1),
+					"disabled": _legal_attack_targets(unit_id, weapon, copy).is_empty(),
+				})
+		elif weapons.size() > 1:
 			for weapon: Variant in weapons:
 				options.append({"mode": "attack", "weapon": int(weapon), "label": _action_text("attack") + " · " + _weapon_name(int(weapon)), "disabled": _legal_attack_targets(unit_id, int(weapon)).is_empty()})
 		elif not _legal_attack_targets(unit_id).is_empty():
@@ -4126,6 +4260,8 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 		options.append_array(_ability_actions(unit))
 	if not _collecting_loot() and not _visible_target_tiles("talk", unit_id, 0).is_empty():
 		options.append({"mode": "talk", "label": _action_text("talk")})
+	var merchant := _merchant_action(unit)
+	if not merchant.is_empty(): options.append(merchant)
 	if snapshot.get("inventory_mode", "legacy") == "carried":
 		options.append({"mode": "pack", "label": _ui("player.pack.open")})
 	elif not _collecting_loot():
@@ -4133,7 +4269,10 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 			if int(held.get("count", 0)) <= 0: continue
 			for item: Dictionary in definitions.get("items", []):
 				if item.id == held.id and item.kind != "none":
-					options.append({"mode": "item", "item": int(item.id), "label": _ui("player.pack.use", {"name": item.name})})
+					var forecast: Variant = session.forecast_item(unit_id, int(item.id))
+					var label := PlayerPack.forecast_label(_ui("player.pack.use", {"name": item.name}), unit, forecast)
+					options.append({"mode": "item", "item": int(item.id), "label": label,
+						"disabled": forecast != null and forecast.is_empty()})
 					break
 	if _collecting_loot():
 		options.append({"mode": "move", "label": _action_text("move")})
@@ -4328,6 +4467,11 @@ func _important_board_points(seat: int) -> Array[Dictionary]:
 	var points: Array[Dictionary] = []
 	if board == null or not board.has_method("screen_position_for_cell"):
 		return points
+	if not battle_merchant.is_empty():
+		var cell := Vector2i(int(battle_merchant.x), int(battle_merchant.y))
+		if board.outcome_cell_is_visible(cell):
+			var point: Vector2 = board.screen_position_for_ground(cell)
+			if point.is_finite(): points.append({"point": point, "weight": 650.0, "padding": 16.0})
 	for unit: Dictionary in snapshot.get("units", []):
 		if not unit.get("on_board", false):
 			continue
@@ -4408,6 +4552,11 @@ func _activate_action_popup(seat: int) -> bool:
 	if mode == "item":
 		_submit("item", unit_id, 0, Vector2i.ZERO, int(chosen.item), seat)
 		return true
+	if mode == "buy_battle_offer":
+		var offer := _merchant_action(_unit_by_id(unit_id))
+		if not offer.is_empty() and not offer.disabled and not _unit_is_pending(unit_id):
+			_submit(mode, unit_id, 0, Vector2i.ZERO, int(offer.offer), seat)
+		return true
 	if mode == "wait":
 		_submit("wait", unit_id, 0, Vector2i.ZERO, 0, seat)
 		return true
@@ -4415,6 +4564,7 @@ func _activate_action_popup(seat: int) -> bool:
 	selected_units[seat] = unit_id
 	if mode == "attack":
 		attack_weapons[seat] = int(chosen.get("weapon", 0))
+		attack_weapon_copies[seat] = int(chosen.get("weapon_copy", 0))
 		attack_weapon_actors[seat] = unit_id
 	selected_abilities[seat] = int(chosen.get("ability", 0))
 	board.set_selected(seat, unit_id, mode)
@@ -4430,7 +4580,7 @@ func _activate_action_popup(seat: int) -> bool:
 func _focus_attack_target(seat: int) -> void:
 	if action_modes[seat] != "attack" or selected_units[seat] == 0:
 		return
-	var targets := _legal_attack_targets(selected_units[seat], _attack_weapon(seat))
+	var targets := _legal_attack_targets(selected_units[seat], _attack_weapon(seat), _attack_weapon_copy(seat))
 	if not targets.is_empty():
 		seats[seat].cursor = Vector2i(int(targets[0].x), int(targets[0].y))
 		board.set_seats(seats)
@@ -4438,14 +4588,20 @@ func _focus_attack_target(seat: int) -> void:
 
 # The native forecast includes every actor/target gate, so an Attack option
 # always has a command the engine can accept rather than merely a reach tile.
-func _legal_attack_targets(unit_id: int, weapon := 0) -> Array[Dictionary]:
+func _legal_attack_targets(unit_id: int, weapon := 0, copy := 0) -> Array[Dictionary]:
 	var targets: Array[Dictionary] = []
 	for unit: Dictionary in snapshot.get("units", []):
 		if not unit.get("on_board", false) or unit.get("side", "") != "second" or not board.cell_is_visible(Vector2i(unit.x, unit.y)):
 			continue
-		if bool(session.forecast_attack(unit_id, int(unit.id), weapon).get("available", false)):
+		if bool(_forecast_attack(unit_id, int(unit.id), weapon, copy).get("available", false)):
 			targets.append(unit)
 	return targets
+
+
+func _forecast_attack(unit_id: int, target_id: int, weapon: int, copy: int) -> Dictionary:
+	if copy != 0:
+		return session.forecast_attack(unit_id, target_id, weapon, copy)
+	return session.forecast_attack(unit_id, target_id, weapon)
 
 
 func _weapon_name(identity: int) -> String:
@@ -4455,9 +4611,14 @@ func _weapon_name(identity: int) -> String:
 
 
 func _attack_weapon(seat: int) -> int:
+	if attack_weapon_actors[seat] != selected_units[seat]: return 0
 	var actor := _unit_by_id(selected_units[seat])
-	if attack_weapon_actors[seat] != selected_units[seat] or attack_weapons[seat] not in actor.get("weapons", []): return 0
+	if _attack_weapon_copy(seat) == 0 and attack_weapons[seat] not in actor.get("weapons", []): return 0
 	return attack_weapons[seat]
+
+
+func _attack_weapon_copy(seat: int) -> int:
+	return attack_weapon_copies[seat] if attack_weapon_actors[seat] == selected_units[seat] else 0
 
 
 func _ability_actions(unit: Dictionary) -> Array[Dictionary]:
@@ -4480,6 +4641,13 @@ func _selected_action_text(seat: int) -> String:
 	if mode == "ability":
 		return _ability_name(selected_abilities[seat])
 	var weapon := _attack_weapon(seat) if mode == "attack" else 0
+	var copy := _attack_weapon_copy(seat) if mode == "attack" else 0
+	if copy != 0:
+		var entries: Array = _unit_by_id(selected_units[seat]).get("pack_entries", [])
+		for index in entries.size():
+			var entry: Dictionary = entries[index]
+			if int(entry.get("weapon_copy_id", 0)) == copy and int(entry.id) == weapon:
+				return _action_text(mode) + " · " + PlayerPack.weapon_label(entry, index + 1)
 	return _action_text(mode) + (" · " + _weapon_name(weapon) if weapon != 0 else "")
 
 
@@ -4512,8 +4680,10 @@ func _cancel(seat: int) -> void:
 
 func _clear_unit_selection(seat: int) -> void:
 	selected_units[seat] = 0
+	route_readouts[seat] = Vector2i.ZERO
 	action_modes[seat] = "move"
 	attack_weapons[seat] = 0
+	attack_weapon_copies[seat] = 0
 	attack_weapon_actors[seat] = 0
 	selected_abilities[seat] = 0
 	board.set_selected(seat, 0, "move")
@@ -4530,7 +4700,7 @@ func _cycle_mode(seat: int, direction: int) -> void:
 	var choices: Array[Dictionary] = [{"mode": "move"}]
 	var selected := selected_units[seat]
 	if selected != 0:
-		if not _legal_attack_targets(selected, _attack_weapon(seat)).is_empty():
+		if not _legal_attack_targets(selected, _attack_weapon(seat), _attack_weapon_copy(seat)).is_empty():
 			choices.append({"mode": "attack"})
 		choices.append_array(_ability_actions(_unit_by_id(selected)))
 		if not _visible_target_tiles("talk", selected, 0).is_empty():
@@ -4547,6 +4717,33 @@ func _cycle_mode(seat: int, direction: int) -> void:
 	_focus_attack_target(seat)
 	board.set_selected(seat, selected_units[seat], action_modes[seat])
 	_update_highlights(seat)
+	_refresh_selected_panel(seat)
+
+
+func _cycle_unit_or_target(seat: int, direction: int) -> void:
+	var mode := action_modes[seat]
+	var actor := selected_units[seat]
+	if actor == 0 or mode not in ["attack", "talk"]:
+		_cycle_unit(seat, direction)
+		return
+	var targets: Array = (
+		_legal_attack_targets(actor, _attack_weapon(seat), _attack_weapon_copy(seat)) if mode == "attack"
+		else _visible_target_tiles("talk", actor, 0)
+	)
+	if targets.is_empty():
+		return
+	var cursor := Vector2i(seats[seat].cursor)
+	var current := -1
+	for index in targets.size():
+		var unit: Dictionary = targets[index]
+		if Vector2i(unit.x, unit.y) == cursor:
+			current = index
+			break
+	if current < 0 and direction < 0:
+		current = 0
+	var target: Dictionary = targets[wrapi(current + direction, 0, targets.size())]
+	seats[seat].cursor = Vector2i(target.x, target.y)
+	board.set_seats(seats)
 	_refresh_selected_panel(seat)
 
 
@@ -4569,6 +4766,8 @@ func _cycle_unit(seat: int, direction: int) -> void:
 		if int(available[index].id) == selected_units[seat]:
 			current = index
 			break
+	if current < 0 and direction < 0:
+		current = 0
 	var chosen: Dictionary = available[wrapi(current + direction, 0, available.size())]
 	action_modes[seat] = "move"
 	selected_abilities[seat] = 0
@@ -4589,8 +4788,10 @@ func _action_content(unit: int, seat: int, mode: String) -> int:
 	return 0
 
 
-func _visible_target_tiles(mode: String, unit: int, content: int) -> Array:
-	return session.query_tiles(mode, unit, content).filter(
+func _visible_target_tiles(mode: String, unit: int, content: int, copy := 0) -> Array:
+	var tiles: Array = (session.query_tiles(mode, unit, content, copy) if copy != 0
+		else session.query_tiles(mode, unit, content))
+	return tiles.filter(
 		func(tile: Dictionary) -> bool: return board.cell_is_visible(Vector2i(tile.x, tile.y))
 	)
 
@@ -4610,8 +4811,37 @@ func _update_highlights(seat: int) -> void:
 				style = "restore"
 				break
 	var tiles: Array = (session.query_tiles(mode, unit, content_id) if mode in ["deploy", "move"]
-		else _visible_target_tiles(mode, unit, content_id))
+		else _visible_target_tiles(mode, unit, content_id, _attack_weapon_copy(seat) if mode == "attack" else 0))
 	board.set_highlights(seat, tiles, style)
+	_update_move_route(seat)
+
+
+func _update_move_route(seat: int) -> void:
+	if board == null or seat >= seats.size():
+		return
+	var route: Array[Vector2i] = []
+	var cost := 0
+	var id := selected_units[seat]
+	if id != 0 and action_modes[seat] == "move" and not snapshot.get("deploying", false) and not scouting:
+		var unit := _unit_by_id(id)
+		var aim := Vector2i(seats[seat].cursor)
+		if not unit.is_empty() and board.cell_is_visible(aim):
+			var start := Vector2i(unit.x, unit.y)
+			if start != aim and board.cell_is_visible(start):
+				route.append(start)
+				var plan: Dictionary = session.movement_plan(id, aim.x, aim.y)
+				cost = int(plan.get("cost", 0))
+				for step: Dictionary in plan.get("tiles", []):
+					var cell := Vector2i(step.x, step.y)
+					if not board.cell_is_visible(cell):
+						route.clear()
+						break
+					route.append(cell)
+	if route.size() < 2:
+		route.clear()
+	route_readouts[seat] = Vector2i(route.size() - 1, cost) if not route.is_empty() else Vector2i.ZERO
+	board.set_movement_route(seat, route)
+	_update_context_help()
 
 
 func _wait_selected(seat: int) -> void:
@@ -4817,10 +5047,11 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 		)
 	)
 	var health_after := {}
+	var ability_area: Array = []
 	if action_modes[seat] == "attack" and selected_units[seat] != 0:
 		var target := _visible_unit_at(Vector2i(seats[seat].cursor))
 		if not target.is_empty():
-			var forecast: Dictionary = session.forecast_attack(selected_units[seat], int(target.id), _attack_weapon(seat))
+			var forecast := _forecast_attack(selected_units[seat], int(target.id), _attack_weapon(seat), _attack_weapon_copy(seat))
 			if bool(forecast.get("available", false)):
 				health_after[int(target.id)] = int(forecast.target_health_after)
 				unit_name.text = String(target.get("name", _ui("player.unit.unnamed")))
@@ -4830,6 +5061,8 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 				]
 				if int(forecast.hit_chance) < 100:
 					unit_stats.text += "  " + _ui("player.hud.on_hit")
+				if forecast.has("weapon_uses"):
+					unit_stats.text += "  ·  " + _ui("player.pack.weapon_uses", {"uses": int(forecast.weapon_uses)})
 				var role_damage := int(forecast.get("role_damage", 0))
 				if role_damage != 0:
 					unit_stats.text += "  " + _ui("player.hud.role_damage", {"damage": "%+d" % role_damage})
@@ -4840,10 +5073,40 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 						_ui("player.hud.counter"), _ui("player.hud.hp"), int(actor.health),
 						int(forecast.attacker_health_after), int(forecast.counter_chance)
 					]
+					if forecast.has("counter_uses"):
+						unit_stats.text += "  ·  " + _ui("player.pack.weapon_uses", {"uses": int(forecast.counter_uses)})
 					var counter_role_damage := int(forecast.get("counter_role_damage", 0))
 					if counter_role_damage != 0:
 						unit_stats.text += "  " + _ui("player.hud.role_damage", {"damage": "%+d" % counter_role_damage})
+	elif action_modes[seat] == "ability" and selected_units[seat] != 0:
+		var aim := Vector2i(seats[seat].cursor)
+		var ability := _action_content(selected_units[seat], seat, "ability")
+		if ability != 0 and board.cell_is_visible(aim):
+			var plan: Dictionary = session.ability_plan(selected_units[seat], ability, aim.x, aim.y)
+			var footprint: Array = plan.get("area", [])
+			ability_area = footprint.filter(
+				func(tile: Dictionary) -> bool: return board.cell_is_visible(Vector2i(tile.x, tile.y))
+			)
+			var effects: Dictionary = plan.get("effects", {})
+			var focus := {}
+			for id in effects:
+				var target := _unit_by_id(int(id))
+				if target.is_empty() or not board.cell_is_visible(Vector2i(target.x, target.y)):
+					continue
+				health_after[int(id)] = int(effects[id].health_after)
+				if focus.is_empty() or Vector2i(target.x, target.y) == aim:
+					focus = target
+			if not focus.is_empty():
+				var hit := int(effects[int(focus.id)].hit_chance)
+				unit_name.text = String(focus.get("name", _ui("player.unit.unnamed")))
+				unit_stats.text = "%s %d → %d   %s %d%%" % [
+					_ui("player.hud.hp"), int(focus.health), health_after[int(focus.id)],
+					_ui("player.hud.hit"), hit,
+				]
+				if hit < 100:
+					unit_stats.text += "  " + _ui("player.hud.on_hit")
 	board.set_attack_forecast(health_after)
+	board.set_ability_area(seat, ability_area)
 	_position_unit_panel(unit, seat)
 	_update_context_help(seat)
 
@@ -4855,6 +5118,7 @@ func _show_no_selection(seat: int) -> void:
 	unit_stats.text = ""
 	if board != null:
 		board.set_attack_forecast({})
+		board.set_ability_area(seat, [])
 	_update_controller_label()
 	_update_context_help(seat)
 
@@ -4935,6 +5199,9 @@ func _context_help_text(seat: int) -> String:
 		_selected_action_text(seat)
 		if mode in MODES else _ui("player.hud.confirm")
 	)
+	var route_cost := _route_cost_text(seat)
+	if not route_cost.is_empty():
+		action += " · " + route_cost
 	return (
 		"[color=#69d9ff][b]%s[/b][/color]  %s     " % [confirm, action]
 		+ "[b]%s[/b]  %s     [b]%s[/b]  %s     [b]%s[/b]  %s" % [
@@ -4943,6 +5210,13 @@ func _context_help_text(seat: int) -> String:
 			finish, _ui("player.hud.finish"),
 		]
 	)
+
+
+func _route_cost_text(seat: int) -> String:
+	var route := route_readouts[seat]
+	if action_modes[seat] != "move" or route.y <= 0:
+		return ""
+	return _ui("player.hud.route_cost", {"steps": route.x, "cost": route.y})
 
 
 func _unit_by_id(id: int) -> Dictionary:
@@ -4957,7 +5231,8 @@ func _update_initiative() -> void:
 		return
 	var names := PackedStringArray()
 	if (
-		board != null and board.visible and not battle_visual_visibility.is_empty()
+		board != null and board.visible
+		and (snapshot.has("player_sight") or not battle_visual_visibility.is_empty())
 		and combat_board_snapshots.is_empty() and not _dialogue_visible()
 	):
 		for id: int in snapshot.get("upcoming_initiative", []):
@@ -5011,18 +5286,23 @@ func _show_dialogue_line() -> void:
 		help_panel.visible = false
 	dialogue_speaker.text = String(line.get("speaker", ""))
 	dialogue_text.text = String(line.get("text", ""))
-	var confirm_label: String = controls.label("confirm")
-	dialogue_hint.text = _ui("player.touch.tap_continue") if OS.has_feature("android") else _ui("player.dialogue.continue", {"confirm": confirm_label})
-	dialogue_portrait.visible = not line.has("battle_rewards")
+	dialogue_text.get_v_scroll_bar().value = 0
+	dialogue_portrait.hide()
+	dialogue_portrait.texture = null
+	_update_dialogue_hint()
 	if line.has("battle_rewards"):
 		dialogue_speaker.text = _ui("player.result.battle_rewards")
-		var rows := PackedStringArray()
+		dialogue_text.clear()
+		dialogue_text.push_table(3)
+		for column in 3:
+			dialogue_text.set_table_column_expand(column, true, [4, 2, 5][column])
 		for reward: Dictionary in line.battle_rewards:
-			rows.append(_ui("player.result.xp_reward", {
-				"name": str(reward.name).replace("[", "[lb]"), "xp": reward.xp,
-			}) + ("   " + _ui("player.result.level_reward", {"level": reward.level})
-				if reward.leveled_up else ""))
-		dialogue_text.text = "\n".join(rows)
+			_draw_reward_cell(str(reward.name), Color("e9f0f4"))
+			var xp := _ui("player.result.xp_reward", {"name": "", "xp": reward.xp}).strip_edges()
+			_draw_reward_cell(xp, Color("9ce5c5"))
+			var level := _ui("player.result.level_reward", {"level": reward.level}) if reward.leveled_up else ""
+			_draw_reward_cell(level, Color("ffd582"))
+		dialogue_text.pop()
 		conversation_backdrop.clear()
 		_set_dialogue_backdrop(0)
 		return
@@ -5043,9 +5323,18 @@ func _show_dialogue_line() -> void:
 		portrait.atlas = art.character_frame_texture(portrait_frame)
 		var portrait_size: Vector2i = portrait_frame.cell_size
 		portrait.region = Rect2(Vector2.ZERO, Vector2(portrait_size))
-		dialogue_portrait.texture = portrait
-	else:
-		dialogue_portrait.texture = null
+		if portrait.atlas != null:
+			dialogue_portrait.texture = portrait
+			dialogue_portrait.show()
+
+
+func _draw_reward_cell(value: String, tint: Color) -> void:
+	dialogue_text.push_cell()
+	dialogue_text.set_cell_padding(Rect2(0, 3, 12, 3))
+	dialogue_text.push_color(tint)
+	dialogue_text.add_text(value)
+	dialogue_text.pop()
+	dialogue_text.pop()
 
 
 func _set_dialogue_backdrop(index: int, layered := false) -> void:
@@ -5065,8 +5354,37 @@ func _set_dialogue_backdrop(index: int, layered := false) -> void:
 	)
 
 
+func _update_dialogue_hint() -> void:
+	if dialogue_hint == null or dialogue_text == null: return
+	var scroll := dialogue_text.get_v_scroll_bar()
+	var more := _dialogue_visible() and scroll.page > 0 and scroll.value + scroll.page < scroll.max_value - 1
+	var hint := _ui("player.touch.tap_continue") if OS.has_feature("android") else _ui("player.dialogue.continue", {"confirm": controls.label("confirm")})
+	dialogue_hint.text = hint + ("  ▼" if more else "")
+
+
+func _next_dialogue_page() -> bool:
+	var lines := dialogue_text.get_line_count()
+	var scroll := dialogue_text.get_v_scroll_bar()
+	var end := scroll.value + scroll.page
+	if scroll.page <= 0 or end >= scroll.max_value - 1: return false
+	# Start at the first partially visible line; a tall table or inline image
+	# may instead span several full pages by itself.
+	var next := end
+	if dialogue_lines[dialogue_index].has("battle_rewards"):
+		var row_height := dialogue_text.get_theme_font("normal_font").get_height(dialogue_text.get_theme_font_size("normal_font_size"))
+		next -= minf(row_height, scroll.page * 0.25)
+	for line in lines:
+		var top := dialogue_text.get_line_offset(line)
+		if top <= scroll.value + 1: continue
+		if top + dialogue_text.get_line_height(line) > end:
+			next = minf(top, end)
+			break
+	scroll.value = next
+	return true
+
+
 func _advance_dialogue() -> void:
-	if not _dialogue_visible():
+	if not _dialogue_visible() or _next_dialogue_page():
 		return
 	dialogue_index += 1
 	if dialogue_index >= dialogue_lines.size():
@@ -5261,7 +5579,8 @@ func _mobile_context_actions() -> Array:
 		return [] if LANSession.active() and LANSession.role == "client" else ["end_turn"]
 	if selected != 0:
 		if _unit_finished(_unit_by_id(selected)): return ["cancel"]
-		return ["cancel", "confirm"] if action_modes[mobile_seat] != "move" else ["cancel", "actions"]
+		if action_modes[mobile_seat] != "move": return ["cancel", "confirm"]
+		return ["cancel", "actions", "confirm"] if route_readouts[mobile_seat].x > 0 else ["cancel", "actions"]
 	for unit: Dictionary in snapshot.get("units", []):
 		if _unit_owned_by_seat(unit, mobile_seat) and unit.get("on_board", false) and not unit.get("has_acted", false):
 			return ["end_turn"]
@@ -5324,7 +5643,7 @@ func _layout_mobile_controls() -> void:
 		mobile_dialogue_panel.position = Vector2(safe.position.x + 16, safe.end.y - dialogue_height - 16)
 		dialogue_portrait.custom_minimum_size = Vector2(80, 96) * density
 		dialogue_hint.visible = true
-		dialogue_hint.text = _ui("player.touch.tap_continue")
+		_update_dialogue_hint()
 	if help_panel != null:
 		help_panel.visible = false
 	if mobile_session_panel != null:
@@ -5381,12 +5700,17 @@ func _update_mobile_controls() -> void:
 		button.disabled = false
 	if snapshot.get("deploying", false): mobile_buttons.end_turn.text = _ui("player.hud.begin")
 	elif _collecting_loot(): mobile_buttons.end_turn.text = _ui("player.pack.continue")
-	if "confirm" in actions: mobile_buttons.confirm.text = _action_text(action_modes[mobile_seat])
+	var confirm_text := ""
+	if "confirm" in actions:
+		confirm_text = _action_text(action_modes[mobile_seat])
+		var route_cost := _route_cost_text(mobile_seat)
+		if not route_cost.is_empty(): confirm_text += " · " + route_cost
+		mobile_buttons.confirm.text = confirm_text
 	mobile_bar.visible = available and not actions.is_empty()
 	mobile_menu_panel.visible = available
 	if mobile_top_panel != null: mobile_top_panel.visible = available and not conversation
 	if help_panel != null: help_panel.visible = false
-	var key := str([available, actions, conversation, player_count, mobile_seat, action_modes[mobile_seat], snapshot.get("round", 0), snapshot.get("active_side", ""), Localization.current_language(), text_scale])
+	var key := str([available, actions, conversation, player_count, mobile_seat, confirm_text, snapshot.get("round", 0), snapshot.get("active_side", ""), Localization.current_language(), text_scale])
 	if key != mobile_context_key or absf(MobileLayout.units_per_dp(get_viewport()) - mobile_density) > 0.01:
 		mobile_context_key = key
 		_layout_mobile_controls()
@@ -5478,6 +5802,22 @@ func _handle_mobile_screen(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _pointer_cell(position: Vector2, seat: int) -> Vector2i:
+	if board == null or seat < 0:
+		return Vector2i(-1, -1)
+	var cell: Vector2i = board.cell_at(position)
+	if not board.has_method("unit_cell_at") or (action_modes[seat] == "ability" and not scouting):
+		return cell
+	var figure: Vector2i = board.unit_cell_at(position)
+	var unit := _visible_unit_at(figure) if figure.x >= 0 else {}
+	if not unit.is_empty() and (
+		scouting or selected_units[seat] == 0 or action_modes[seat] in ["attack", "talk"]
+		or int(unit.id) == selected_units[seat]
+	):
+		return figure
+	return cell
+
+
 func _mobile_tap(position: Vector2) -> void:
 	if combat_cinematic != null and combat_cinematic.is_active():
 		combat_cinematic.skip_exchange()
@@ -5490,11 +5830,7 @@ func _mobile_tap(position: Vector2) -> void:
 	if action_popups[mobile_seat].get("open", false):
 		_close_action_popup(mobile_seat)
 		return # A tap outside a decision card never activates its focused row.
-	var cell: Vector2i = board.cell_at(position)
-	if board.has_method("unit_cell_at"):
-		var figure_cell: Vector2i = board.unit_cell_at(position)
-		if figure_cell.x >= 0:
-			cell = figure_cell
+	var cell := _pointer_cell(position, mobile_seat)
 	if cell.x < 0:
 		return
 	var unit := _visible_unit_at(cell)
@@ -5519,11 +5855,17 @@ func _mobile_tap(position: Vector2) -> void:
 	if selected != 0 and action_modes[mobile_seat] == "move" and int(unit.get("id", 0)) == selected and not _mobile_unit_busy(selected):
 		_open_action_popup(mobile_seat, selected)
 		return
-	if selected != 0 and action_modes[mobile_seat] == "attack" and unit.get("side", "") == "second":
+	var mode := action_modes[mobile_seat]
+	var peek_move: bool = mode == "move" and unit.is_empty() and not snapshot.get("deploying", false) and not _collecting_loot()
+	if selected != 0 and (peek_move or mode == "ability" or (mode == "attack" and unit.get("side", "") == "second")):
 		if Vector2i(seats[mobile_seat].cursor) != cell:
+			hud_seat = mobile_seat
 			seats[mobile_seat].cursor = cell
 			board.set_seats(seats)
-			_refresh_selected_panel(mobile_seat)
+			if peek_move:
+				_update_move_route(mobile_seat)
+			else:
+				_refresh_selected_panel(mobile_seat)
 			return
 	if not LANSession.active() and selected_units[mobile_seat] == 0 and unit.get("side", "") == "first":
 		mobile_seat = clampi(int(unit.get("player", 1)) - 1, 0, player_count - 1)
@@ -5584,7 +5926,9 @@ func _mobile_set_backgrounded(value: bool) -> void:
 	mobile_backgrounded = value
 	if session != null and session.has_method("set_backgrounded"):
 		session.set_backgrounded(value)
-	if LANSession.active(): LANSession.set_host_paused(value)
+	if value and LANSession.role == "host":
+		mobile_host_resume_pending = true
+		LANSession.set_host_paused(true)
 	var bus := AudioServer.get_bus_index("Master")
 	if value:
 		mobile_previously_paused = get_tree().paused
@@ -5599,6 +5943,15 @@ func _mobile_set_backgrounded(value: bool) -> void:
 			_open_management_session_menu()
 		else:
 			_open_session_menu(true)
+		if not _session_menu_visible():
+			_resume_mobile_host()
+
+
+func _resume_mobile_host() -> void:
+	if mobile_backgrounded or not mobile_host_resume_pending:
+		return
+	mobile_host_resume_pending = false
+	LANSession.set_host_paused(false)
 
 
 func _create_lan_status() -> void:
@@ -5649,14 +6002,15 @@ func _open_pack(seat: int, unit_id: int) -> void:
 	if unit.is_empty() or not _unit_owned_by_seat(unit, seat) or _unit_finished(unit) or _unit_is_pending(unit_id): return
 	if snapshot.get("active_side") != "first" and not _collecting_loot(): return
 	if snapshot.get("inventory_mode", "legacy") != "carried" or snapshot.get("deploying", false): return
+	player_pack.item_forecast = session.forecast_item
 	player_pack.present(unit, snapshot.get("ground_items", []), seat, _collecting_loot())
 
-func _pack_command(kind: String, ground: int, category: String, content: int) -> void:
+func _pack_command(kind: String, ground: int, category: String, content: int, weapon_copy_id: int) -> void:
 	var unit := _unit_by_id(player_pack.unit_id)
 	if not _unit_owned_by_seat(unit, player_pack.seat) or _unit_is_pending(player_pack.unit_id):
 		_refresh_pack()
 		return
-	_submit(kind, player_pack.unit_id, 0, Vector2i.ZERO, content if kind == "item" else 0, player_pack.seat, ground, category, content)
+	_submit(kind, player_pack.unit_id, 0, Vector2i.ZERO, content if kind == "item" else 0, player_pack.seat, ground, category, content, weapon_copy_id)
 
 func _refresh_pack() -> void:
 	if player_pack != null and player_pack.visible:

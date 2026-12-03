@@ -24,8 +24,7 @@ func export_campaign_package(project_id: String, campaign_id: String, destinatio
 	if not ready.ok: return ready
 	# Portable campaigns currently use the same built-in artwork on every player.
 	# Keep custom files in the editable archive until asset packs are supported.
-	var assets: String = library.root_path.path_join(project_id).path_join("assets")
-	if _has_asset_files(assets): return _failure("unsupported_assets")
+	if library.has_unsupported_player_assets(project_id): return _failure("unsupported_assets")
 	var compiled: Dictionary = compiler.compile_source_json(str(loaded.source))
 	if not compiled.get("ok", false): return _failure("project_not_playable")
 	var bytes: PackedByteArray = compiled.package
@@ -51,13 +50,84 @@ func export_campaign_package(project_id: String, campaign_id: String, destinatio
 	if destination.is_empty():
 		var root: String = library.root_path.get_base_dir().path_join("exports/campaigns")
 		if DirAccess.make_dir_recursive_absolute(root) != OK: return _failure("storage_error")
-		destination = root.path_join(name)
-	var written := write_bytes(bytes, destination)
-	if not written.ok: return written
-	var bundle_path := destination.trim_suffix(".gpk") + ".grandleon.game.zip"
-	var bundled: Dictionary = LocalCampaigns.new().write_bundle(bundle_path, bytes, metadata)
-	if not bundled.ok: return _failure("storage_error")
-	return {"ok": true, "path": destination, "name": name, "package": bytes, "metadata": metadata, "bundle_path": bundle_path, "bundle_name": bundle_path.get_file()}
+		var published := _publish_generation(root, name, bytes, metadata)
+		if published.is_empty(): return _failure("storage_error")
+		destination = published.path_join(name)
+	else:
+		if destination.begins_with("content://"): return _failure("storage_error")
+		destination = ProjectSettings.globalize_path(destination).simplify_path()
+		if not _publish_at_path(destination, bytes, metadata): return _failure("storage_error")
+	var bundle := _bundle_path(destination)
+	return {"ok": true, "path": destination, "name": name, "package": bytes,
+		"metadata": metadata, "bundle_path": bundle, "bundle_name": bundle.get_file()}
+
+func _publish_generation(root: String, name: String, bytes: PackedByteArray, metadata: Dictionary) -> String:
+	var staging := root.path_join(".campaign-" + Crypto.new().generate_random_bytes(16).hex_encode())
+	if DirAccess.make_dir_absolute(staging) != OK:
+		return ""
+	if _stage_pair(staging.path_join(name), bytes, metadata):
+		var stem := name.trim_suffix(".gpk")
+		for number in range(1, 10000):
+			var target := root.path_join(stem if number == 1 else "%s-%d" % [stem, number])
+			if DirAccess.dir_exists_absolute(target) or FileAccess.file_exists(target):
+				continue
+			if DirAccess.rename_absolute(staging, target) == OK:
+				return target
+			if not DirAccess.dir_exists_absolute(target) and not FileAccess.file_exists(target):
+				break
+	library._remove_tree(staging)
+	return ""
+
+func _publish_at_path(path: String, bytes: PackedByteArray, metadata: Dictionary) -> bool:
+	var bundle := _bundle_path(path)
+	var parent := path.get_base_dir()
+	var directory := DirAccess.open(parent)
+	if directory == null or directory.is_link(path.get_file()) or directory.is_link(bundle.get_file()):
+		return false
+	if DirAccess.dir_exists_absolute(path) or DirAccess.dir_exists_absolute(bundle):
+		return false
+	var staging := parent.path_join(".campaign-write-" + bundle.get_file().to_lower().sha256_text())
+	if DirAccess.make_dir_absolute(staging) != OK:
+		return false
+	var outputs := staging.path_join("outputs")
+	if DirAccess.make_dir_absolute(outputs) != OK:
+		library._remove_tree(staging)
+		return false
+	var staged := outputs.path_join(path.get_file())
+	var backup := staging.path_join(".previous")
+	var had_package := FileAccess.file_exists(path)
+	var ready := _stage_pair(staged, bytes, metadata)
+	if ready and had_package:
+		ready = DirAccess.copy_absolute(path, backup) == OK
+	if not ready or DirAccess.rename_absolute(staged, path) != OK:
+		library._remove_tree(staging)
+		return false
+	if _publish_bundle(_bundle_path(staged), bundle) == OK:
+		library._remove_tree(staging)
+		return true
+	var rollback := DirAccess.rename_absolute(backup, path) if had_package else DirAccess.remove_absolute(path)
+	if rollback == OK:
+		library._remove_tree(staging)
+	return false
+
+func _publish_bundle(staged: String, destination: String) -> Error:
+	return DirAccess.rename_absolute(staged, destination)
+
+func _stage_pair(path: String, bytes: PackedByteArray, metadata: Dictionary) -> bool:
+	var bundle := _bundle_path(path)
+	var local := LocalCampaigns.new()
+	if not write_bytes(bytes, path).ok or not local.write_bundle(bundle, bytes, metadata).ok:
+		return false
+	var verified: Dictionary = local.archive.read_data_archive(bundle, {
+		LocalCampaigns.DESCRIPTOR: 64 * 1024, LocalCampaigns.PACKAGE: MAXIMUM_BYTES,
+	})
+	return (
+		verified.ok and verified.contents[LocalCampaigns.PACKAGE] == bytes
+		and FileAccess.get_file_as_bytes(path) == bytes
+	)
+
+static func _bundle_path(path: String) -> String:
+	return path.trim_suffix(".gpk") + ".grandleon.game.zip"
 
 static func write_bytes(bytes: PackedByteArray, destination: String) -> Dictionary:
 	# SAF destinations are content:// URIs. Use FileAccess directly; filesystem
@@ -69,13 +139,6 @@ static func write_bytes(bytes: PackedByteArray, destination: String) -> Dictiona
 	var error := file.get_error()
 	file.close()
 	return {"ok": error == OK, "code": "storage_error" if error != OK else ""}
-
-func _has_asset_files(path: String) -> bool:
-	if not DirAccess.dir_exists_absolute(path): return false
-	if not DirAccess.get_files_at(path).is_empty(): return true
-	for directory: String in DirAccess.get_directories_at(path):
-		if _has_asset_files(path.path_join(directory)): return true
-	return false
 
 func _failure(code: String) -> Dictionary:
 	return {"ok": false, "code": code}

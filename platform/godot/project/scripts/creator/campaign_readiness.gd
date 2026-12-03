@@ -50,6 +50,134 @@ static func allows_mode(mode: String, players: int) -> bool:
 	return (players == 1 and mode != "two") or (players == 2 and mode != "one")
 
 
+static func route_graph(campaign: Dictionary) -> Dictionary:
+	var nodes := {}
+	var reached := {}
+	var flow: Variant = campaign.get("flow")
+	if not flow is Dictionary:
+		return {"nodes": nodes, "reached": reached}
+	for value: Variant in _source_array(flow, "nodes"):
+		if value is Dictionary and value.get("id") is String:
+			nodes[value.id] = value
+	var pending: Array = [flow.get("entryNodeId", "")]
+	while not pending.is_empty():
+		var id: Variant = pending.pop_back()
+		if not id is String or reached.has(id) or not nodes.has(id):
+			continue
+		reached[id] = nodes[id]
+		for edge: Variant in _source_array(nodes[id], "transitions"):
+			if edge is Dictionary:
+				pending.append(edge.get("targetNodeId", ""))
+	return {"nodes": nodes, "reached": reached}
+
+
+static func nintendo64_limits(project: Dictionary, campaign_id: String) -> Dictionary:
+	var limits: Variant = JSON.parse_string(FileAccess.get_file_as_string(
+		"res://content/nintendo64_limits.json"
+	))
+	if not limits is Dictionary:
+		return {"ok": true}
+	var maps := {}
+	for value: Variant in _source_array(project, "maps"):
+		if value is Dictionary and value.get("id") is String:
+			maps[value.id] = value
+	for campaign: Variant in _source_array(project, "campaigns"):
+		if not campaign is Dictionary or campaign.get("id", "") != campaign_id:
+			continue
+		if not campaign.get("flow") is Dictionary:
+			break
+		var reached: Dictionary = route_graph(campaign).reached
+		for id: String in reached:
+			var node: Dictionary = reached[id]
+			if node.get("kind", "") != "encounter" or not maps.has(node.get("mapId", "")):
+				continue
+			var map: Dictionary = maps[node.mapId]
+			if typeof(map.get("width")) not in [TYPE_INT, TYPE_FLOAT] or typeof(map.get("height")) not in [TYPE_INT, TYPE_FLOAT]:
+				continue
+			var width := int(map.get("width", 0))
+			var height := int(map.get("height", 0))
+			var cells := width * height
+			var stage := str(node.get("name", node.get("id", "")))
+			var map_name := str(map.get("name", node.mapId))
+			if cells > int(limits.mapCells):
+				return {"ok": false, "code": "nintendo64_map_cell_limit",
+					"campaign_id": campaign_id, "node_id": id, "map_id": node.mapId,
+					"message": "%s uses %s (%d × %d, %d cells). Nintendo 64 supports %d cells. Reduce the map size." %
+						[stage, map_name, width, height, cells, int(limits.mapCells)]}
+			var surroundings: Variant = map.get("surroundings")
+			if surroundings is Dictionary and surroundings.get("mode") in ["continue", "automatic", "manual", "fill", "blend"]:
+				if typeof(surroundings.get("depth")) not in [TYPE_INT, TYPE_FLOAT]:
+					continue
+				var depth := int(surroundings.get("depth", 0))
+				var exterior := (width + 2 * depth) * (height + 2 * depth) - cells
+				if exterior > int(limits.exteriorCells):
+					return {"ok": false, "code": "nintendo64_exterior_cell_limit",
+						"campaign_id": campaign_id, "node_id": id, "map_id": node.mapId,
+						"message": "%s uses %s with %d exterior cells at depth %d. Nintendo 64 supports %d. Reduce surroundings depth." %
+							[stage, map_name, exterior, depth, int(limits.exteriorCells)]}
+		var drawings := _console_character_drawing_count(project)
+		if drawings > int(limits.characterDrawings):
+			return {"ok": false, "code": "nintendo64_character_drawing_limit",
+				"message": "The project needs %d character drawings. Nintendo 64 supports %d. Reuse a style, figure, archetype and faction colour across more units." %
+					[drawings, int(limits.characterDrawings)]}
+		break
+	return {"ok": true}
+
+
+static func _source_array(source: Dictionary, key: String) -> Array:
+	var value: Variant = source.get(key)
+	return value if value is Array else []
+
+
+static func _console_character_drawing_count(project: Dictionary) -> int:
+	# The console art bank covers every unit type in the project. Match its
+	# colour fallbacks and legacy archetype search (generate-character-art.py).
+	var factions := {}
+	var palette := GrandleonArtLibrary.COLOUR_NAMES
+	var authored_factions := _source_array(project, "factions")
+	for index in authored_factions.size():
+		var faction: Variant = authored_factions[index]
+		if faction is Dictionary and faction.get("id") is String and not faction.id.is_empty():
+			var colour := str(faction.get("color", ""))
+			factions[faction.id] = colour if not colour.is_empty() else palette[index % palette.size()]
+	var classes := {}
+	for role: Variant in _source_array(project, "classes"):
+		if role is Dictionary and role.get("id") is String and not role.id.is_empty():
+			var label := str(role.get("name", ""))
+			classes[role.id] = label if not label.is_empty() else str(role.id)
+
+	var drawings := {}
+	for unit: Variant in _source_array(project, "unitTypes"):
+		if not unit is Dictionary:
+			continue
+		var style := str(unit.get("characterStyleId", ""))
+		if style.is_empty():
+			style = str(project.get("characterStyleId", ""))
+		var figure := str(unit.get("characterFigureId", ""))
+		if figure.is_empty():
+			figure = str(project.get("characterFigureId", ""))
+		var archetype := str(unit.get("characterArchetypeId", ""))
+		if not unit.has("characterArchetypeId"):
+			archetype = _legacy_console_archetype(
+				str(classes.get(unit.get("classId", ""), "")), str(unit.get("name", ""))
+			)
+		for colour: String in [factions[unit.factionId]] if factions.has(unit.get("factionId")) else ["blue", "red"]:
+			drawings[[
+				style if not style.is_empty() else "medieval",
+				figure if not figure.is_empty() else "first",
+				archetype, colour,
+			]] = true
+	return drawings.size()
+
+
+static func _legacy_console_archetype(role: String, unit: String) -> String:
+	for label: String in [role.to_lower(), unit.to_lower()]:
+		for archetype: String in GrandleonArtLibrary.ARCHETYPE_NAMES:
+			if label.contains(archetype):
+				return archetype
+	return "knight"
+
+
 static func opening_sides(battle: Dictionary, players: int) -> Dictionary:
 	var counts := {"player_one": 0, "player_two": 0, "opponents": 0}
 	var gated := {}

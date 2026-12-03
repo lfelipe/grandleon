@@ -56,6 +56,22 @@ func _init() -> void:
 	_expect_true("ally restoration plans", bool(restored.get("valid", false)))
 	_expect_true("restoration beat is explicit", bool(restored.beats[0].restored))
 	_expect("restoration amount is authoritative", restored.beats[0].amount, 4)
+	_expect("restoration fills the fighter meter", [restored.beats[0].hp_before, restored.beats[0].hp_after], [3, 7])
+	var repeated := CombatPresentationPlan.build(_snapshot(9, 7), _snapshot(9, 1), [
+		{"kind": "unit_damaged", "unit_id": 20, "related_unit_id": 10, "amount": 3},
+		{"kind": "unit_damaged", "unit_id": 20, "related_unit_id": 10, "amount": 99, "hp_lost": 3},
+		{"kind": "unit_endured", "unit_id": 20, "related_unit_id": 10},
+	], "attack")
+	_expect("repeated hits settle each beat separately and respect endurance",
+		[repeated.beats[0].hp_after, repeated.beats[1].hp_before, repeated.beats[1].hp_after], [4, 4, 1])
+	_expect("the second beat keeps both the strike and its actual HP loss",
+		[repeated.beats[1].amount, repeated.beats[1].hp_lost], [99, 3])
+	var mixed := CombatPresentationPlan.build(_snapshot(9, 7), _snapshot(9, 2), [
+		{"kind": "unit_damaged", "unit_id": 20, "related_unit_id": 10, "amount": 6, "hp_lost": 3},
+		{"kind": "unit_damaged", "unit_id": 20, "related_unit_id": 10, "amount": 2},
+	], "attack")
+	_expect("the native HP debit drives the intermediate meter before a legacy hit",
+		[mixed.beats[0].hp_after, mixed.beats[1].hp_before, mixed.beats[1].hp_lost], [4, 4, 2])
 	_expect_true("restoration is not labelled a counter", not restored.beats[0].counter)
 	_expect(
 		"self restoration stays on the board",

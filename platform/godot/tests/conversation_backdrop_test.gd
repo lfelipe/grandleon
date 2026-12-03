@@ -13,6 +13,14 @@ func _init() -> void:
 
 func _run() -> void:
 	var resolver = BackdropPackResolver.new()
+	var authored_names := [
+		"", "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
+		"open_sea", "star_field", "crypt",
+	]
+	for index: int in authored_names.size():
+		_expect("built-in backdrop index %d" % index,
+			resolver.authored_backdrop_id(index), authored_names[index])
+	_expect("invalid backdrop index falls back", resolver.authored_backdrop_id(authored_names.size()), "")
 	var snapshot := {
 		"width": 6,
 		"height": 4,
@@ -60,11 +68,28 @@ func _run() -> void:
 	_expect("portable backdrop index keeps its identity", authored.authored_backdrop, "deep_wood")
 	_expect("authored composition uses every pool layer", authored.layer_paths.size(), 4)
 	_expect("authored Deep Wood keeps the reviewed source floor", float(authored.floor_strip_top), 1.0)
-	var unsupported: Dictionary = resolver.resolve_for_conversation(
+	var camp: Dictionary = resolver.resolve_for_conversation("watch_camp", 2, false)
+	_expect("night camp has an illustrated authored pack", camp.mode, "layers")
+	_expect("night camp uses a separate light treatment on the shared art", camp.lighting.has("warm"), true)
+	var camp_over_board: Dictionary = resolver.resolve_for_conversation(
+		"watch_camp", 2, true, snapshot, terrain, [101]
+	)
+	_expect("an explicitly lit camp keeps its art over a daytime battle", camp_over_board, camp)
+	_expect("daytime forest remains ungraded", authored.lighting.is_empty(), true)
+	var sea: Dictionary = resolver.resolve_for_conversation("distant_horizon", 5, false)
+	_expect("off-board open sea selects its authored plate", sea.mode, "plate")
+	_expect("the sea uses one painted layer", sea.layer_paths.size(), 1)
+	var sea_over_board: Dictionary = resolver.resolve_for_conversation(
+		"distant_horizon", 5, true, snapshot, terrain, [101]
+	)
+	_expect("explicit sea art also takes precedence over local terrain", sea_over_board, sea)
+	var stars: Dictionary = resolver.resolve_for_conversation(
 		"stars", 6, false
 	)
+	_expect("the authored star field selects its sky", stars.mode, "stars")
+	var unsupported: Dictionary = resolver.resolve_for_conversation("crypt", 7, false)
 	_expect("unsupported authored art fails cleanly", unsupported.mode, "fallback")
-	_expect("fallback preserves the authored identity", unsupported.authored_backdrop, "star_field")
+	_expect("fallback preserves the authored identity", unsupported.authored_backdrop, "crypt")
 
 	var exchange: Dictionary = resolver.resolve_for_exchange(
 		"attack_10_20", snapshot, terrain,
@@ -91,6 +116,30 @@ func _run() -> void:
 		Rect2(state.safe_rect).encloses(Rect2(170, 680, 1580, 300)), true
 	)
 	_expect("repeating a line keeps the live composition", view.present(repeated), true)
+	var touch_frame := Rect2(16, 346, 768, 184)
+	view.set_reading_frame(touch_frame)
+	_expect("a resized dialogue panel moves its text-safe scrim", view._safe_scrim.get_rect(), touch_frame)
+	_expect("reusing cached art preserves the resized scrim", view.present(repeated), true)
+	_expect("the scrim stays under the touch panel", view._safe_scrim.get_rect(), touch_frame)
+	# Use identical layer identities to exercise the fast path across a tone change.
+	var graded := repeated.duplicate(true)
+	graded.lighting = camp.lighting
+	_expect("a lighting-only change rebuilds the live layers", view.present(graded), true)
+	_expect("night lighting is applied to the texture rather than the safe scrim",
+		view._layer_nodes[0].material is ShaderMaterial, true)
+	view.present(repeated)
+	_expect("leaving the night treatment restores daylight", view._layer_nodes[0].material == null, true)
+	_expect("the sea plate can be presented", view.present(sea), true)
+	var sea_texture: TextureRect = view._layer_nodes.front()
+	view.set_motion_enabled(true)
+	_expect("painted seas stay still in full motion", view.presentation_state().ambient_motion, false)
+	_expect("the sea plate keeps the reading scrim", view._safe_scrim.get_rect(), touch_frame)
+	_expect("another line can present the same sea plate", view.present(sea), true)
+	_expect("another line retains the sea texture node", view._layer_nodes.front(), sea_texture)
+	_expect("the authored sky replaces layered art", view.present(stars), true)
+	_expect("the sky keeps the reading scrim", view.presentation_state().has_text_safe_scrim, true)
+	_expect("the authored stars display without requiring motion", view.presentation_state().has_starfield, true)
+	_expect("the star field reuses its original layer on the next line", view.present(stars), true)
 	_expect("fallback removes stale art", view.present(unsupported), false)
 	_expect("fallback leaves no old layers visible", view.presentation_state().visible, false)
 	view.queue_free()

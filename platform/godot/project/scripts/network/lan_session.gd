@@ -31,6 +31,7 @@ var _discovery_port := DISCOVERY_PORT
 var _next_discover := 0
 var _started := 0
 var _authenticated := false
+var _challenged_room := ""
 var _room: Dictionary = {}
 var _queued_messages: Array = []
 var _parts := PackedByteArray()
@@ -46,6 +47,9 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
 func active() -> bool: return role != ""
+func public_room() -> bool: return metadata.get("public_sight", false) == true or weapon_condition_room()
+func public_guest() -> bool: return role == "client" and public_room()
+func weapon_condition_room() -> bool: return metadata.get("weapon_condition", false) == true
 func is_connecting() -> bool: return peer != null and not connected and _started > 0
 func local_seat() -> int: return 1 if role == "client" else 0
 func _status(key: String) -> void:
@@ -83,6 +87,7 @@ func host(bytes: PackedByteArray, campaign: String, title: String, scope := "", 
 	if not info.get("ok", false):
 		_status("lan.invalid_campaign")
 		return false
+	var public_sight: bool = info.get("required_allied_sight", false)
 	peer = ENetMultiplayerPeer.new()
 	# Keep one extra handshake slot so the returning army can replace a stale
 	# connection after Android kills its process without an ENet goodbye.
@@ -104,8 +109,20 @@ func host(bytes: PackedByteArray, campaign: String, title: String, scope := "", 
 		return false
 	var languages: Dictionary = inspector.package_languages(bytes)
 	var language := str(languages.get("source", "en"))
-	if Localization.current_language() in languages.get("languages", []): language = Localization.current_language()
-	metadata = {"campaign": campaign, "title": str(info.get("title", title)).left(120), "scope": scope + ":lan", "language": language, "room": str(_room.id), "sha256": _hash(bytes)}
+	var interface_language: String = get_node("/root/Localization").current_language()
+	if interface_language in languages.get("languages", []): language = interface_language
+	metadata = {"campaign": campaign, "title": str(info.get("title", title)).left(120), "scope": scope + ":lan", "language": language, "room": str(_room.id)}
+	if public_sight: metadata.public_sight = true
+	if info.get("required_weapon_condition", false): metadata.weapon_condition = true
+	if public_room():
+		var presentation: Dictionary = inspector.package_presentation(bytes)
+		metadata.merge({
+			"source_language": languages.get("source", "en"),
+			"languages": languages.get("languages", [language]),
+			"battle_closeups": presentation.get("battle_closeups", true),
+		})
+	else:
+		metadata.sha256 = _hash(bytes)
 	peer.peer_connected.connect(_peer_connected)
 	peer.peer_disconnected.connect(_peer_disconnected)
 	discovery = PacketPeerUDP.new()
@@ -309,13 +326,21 @@ func _receive(value: Dictionary, sender := 0) -> void:
 			_close_peer()
 			_status("lan.version_mismatch")
 			return
+		_challenged_room = str(value.get("room", ""))
 		var saved := _load_json("joined.json")
-		_send({"type": "hello", "version": PROTOCOL, "token": str(saved.get(str(value.get("room", "")), ""))})
+		_send({"type": "hello", "version": PROTOCOL, "token": str(saved.get(_challenged_room, "")), "public_sight": true, "weapon_condition": true})
 		return
 	if role == "host" and kind == "hello":
 		if not _candidates.has(sender): return
-		if value.get("version") != PROTOCOL or (not str(_room.seat_token).is_empty() and str(value.get("token", "")) != str(_room.seat_token)):
-			_send({"type": "error", "key": "lan.version_mismatch" if value.get("version") != PROTOCOL else "lan.seat_reserved"}, sender)
+		var error := ""
+		if (value.get("version") != PROTOCOL
+			or (metadata.get("public_sight", false) == true and value.get("public_sight") != true)
+			or (weapon_condition_room() and value.get("weapon_condition") != true)):
+			error = "lan.version_mismatch"
+		elif not str(_room.seat_token).is_empty() and str(value.get("token", "")) != str(_room.seat_token):
+			error = "lan.seat_reserved"
+		if not error.is_empty():
+			_send({"type": "error", "key": error}, sender)
 			# Let the reason arrive before closing. Keep the candidate deadline
 			# until ENet finishes, so an unresponsive device cannot hold a slot.
 			peer.get_peer(sender).peer_disconnect_later()
@@ -335,30 +360,36 @@ func _receive(value: Dictionary, sender := 0) -> void:
 		_authenticated = true
 		if old_peer != 0 and old_peer != sender: peer.disconnect_peer(old_peer, true)
 		_status("lan.connecting")
-		_send({"type": "launch", "metadata": metadata, "package": package_bytes, "token": str(_room.seat_token)})
+		if public_room():
+			var public_metadata := metadata.duplicate()
+			public_metadata.erase("scope")
+			_send({"type": "launch_public", "metadata": public_metadata, "token": str(_room.seat_token)})
+		else:
+			_send({"type": "launch", "metadata": metadata, "package": package_bytes, "token": str(_room.seat_token)})
+		return
+	if role == "client" and kind == "launch_public":
+		var public_metadata := _check_public_launch(value)
+		if public_metadata.is_empty():
+			_status("lan.invalid_campaign")
+			return
+		_accept_launch(public_metadata, PackedByteArray(), value.token)
 		return
 	if role == "client" and kind == "launch":
 		var meta: Variant = value.get("metadata")
 		var bytes: Variant = value.get("package")
 		if not meta is Dictionary or not bytes is PackedByteArray or bytes.size() > 16 * 1024 * 1024 or _hash(bytes) != meta.get("sha256", ""): return
 		var inspector = ClassDB.instantiate("GrandleonSession")
-		if not inspector.inspect_campaign(bytes, str(meta.get("campaign", ""))).get("ok", false):
+		var info: Dictionary = inspector.inspect_campaign(bytes, str(meta.get("campaign", "")))
+		if not info.get("ok", false):
 			_status("lan.invalid_campaign")
 			return
-		var saved := _load_json("joined.json")
-		saved[str(meta.get("room", ""))] = str(value.get("token", ""))
-		if not _save_json("joined.json", saved):
-			_status("lan.storage_error")
+		if info.get("required_allied_sight", false) or public_guest() or meta.get("public_sight") == true:
+			_status("lan.allied_sight_unavailable")
 			return
-		metadata = meta
-		package_bytes = bytes
-		connected = true
-		_retry_at = 0
-		_retry_delay = 1000
-		_status("lan.connected")
-		_send({"type": "ready"})
-		if adapter != null: adapter.resynchronize()
-		else: game_ready.emit()
+		if info.get("required_weapon_condition", false) or meta.get("weapon_condition", false) == true:
+			_status("lan.version_mismatch")
+			return
+		_accept_launch(meta, bytes, str(value.get("token", "")))
 		return
 	if role == "host" and kind == "ready" and _authenticated and not connected:
 		connected = true
@@ -380,19 +411,72 @@ func _receive(value: Dictionary, sender := 0) -> void:
 		if adapter != null: message_received.emit(value)
 		elif _queued_messages.size() < 32: _queued_messages.append(value)
 
+func _check_public_launch(value: Dictionary) -> Dictionary:
+	var meta: Variant = value.get("metadata")
+	var token: Variant = value.get("token")
+	if connected or not meta is Dictionary or value.has("package"):
+		return {}
+	var sight: Variant = meta.get("public_sight", false)
+	var condition: Variant = meta.get("weapon_condition", false)
+	if not sight is bool or not condition is bool or (not sight and not condition):
+		return {}
+	if not token is String or token.length() != 48 or not token.is_valid_hex_number(false):
+		return {}
+	if _challenged_room.length() != 48 or meta.get("room") != _challenged_room:
+		return {}
+	if adapter != null and (not public_guest() or metadata.get("room") != _challenged_room):
+		return {}
+	var campaign: Variant = meta.get("campaign")
+	var title: Variant = meta.get("title")
+	if not campaign is String or campaign.is_empty() or campaign.length() > 128 or not title is String or title.length() > 120:
+		return {}
+	var languages: Variant = meta.get("languages")
+	if not languages is Array or languages.is_empty() or not meta.get("battle_closeups") is bool:
+		return {}
+	for code: Variant in languages:
+		if not code is String or code.is_empty() or code.length() > 32:
+			return {}
+	if meta.get("source_language") not in languages or meta.get("language") not in languages:
+		return {}
+	var checked := {
+		"room": _challenged_room, "campaign": campaign, "title": title,
+		"language": meta.language, "source_language": meta.source_language,
+		"languages": languages, "battle_closeups": meta.battle_closeups,
+	}
+	if sight: checked.public_sight = true
+	if condition: checked.weapon_condition = true
+	return checked
+
+func _accept_launch(meta: Dictionary, bytes: PackedByteArray, token: String) -> void:
+	var saved := _load_json("joined.json")
+	saved[str(meta.get("room", ""))] = token
+	if not _save_json("joined.json", saved):
+		_status("lan.storage_error")
+		return
+	metadata = meta
+	package_bytes = bytes
+	connected = true
+	_retry_at = 0
+	_retry_delay = 1000
+	_status("lan.connected")
+	_send({"type": "ready"})
+	if adapter != null: adapter.resynchronize()
+	else: game_ready.emit()
+
 func attach(value: RefCounted) -> void:
 	adapter = value
 	if connected and role == "client":
-		if _queued_messages.is_empty(): _send({"type": "state_request"})
-		else:
-			for message: Dictionary in _queued_messages: message_received.emit(message)
-			_queued_messages.clear()
+		var request_state := _queued_messages.is_empty() or public_guest()
+		for message: Dictionary in _queued_messages: message_received.emit(message)
+		_queued_messages.clear()
+		if request_state: _send({"type": "state_request"})
 
 func _close_peer() -> void:
 	if peer != null: peer.close()
 	peer = null
 	connected = false
 	_authenticated = false
+	_challenged_room = ""
 	remote_peer = 0
 	_started = 0
 	_parts.clear()
@@ -418,6 +502,9 @@ func set_host_paused(value: bool) -> void:
 	if role != "host": return
 	game_paused = value
 	send_message({"type": "pause", "paused": value})
+	# Android can suspend the frame loop before the next ENet poll.
+	if connected and peer != null:
+		peer.get_host().flush()
 
 func has_reserved_seat() -> bool:
 	return role == "host" and not str(_room.get("seat_token", "")).is_empty()

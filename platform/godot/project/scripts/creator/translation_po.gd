@@ -86,7 +86,7 @@ static func import_catalog(
 		if str(record.get("context", "")).is_empty() and str(record.get("id", "")).is_empty():
 			language = _header_value(str(record.get("text", "")), "Language")
 			break
-	if not language.is_empty() and language != expected_language:
+	if not language.is_empty() and _locale_key(language) != _locale_key(expected_language):
 		return {
 			"ok": false,
 			"error": "language_mismatch",
@@ -161,6 +161,12 @@ static func import_catalog(
 		"cleared": cleared,
 		"ignored": ignored,
 	}
+
+
+static func _locale_key(language: String) -> String:
+	# Gettext locale names use underscores where project language tags use a
+	# hyphen. Retain every subtag when checking that the two names agree.
+	return language.replace("_", "-").to_lower()
 
 
 static func _parse(po_text: String) -> Dictionary:

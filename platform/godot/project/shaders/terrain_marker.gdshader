@@ -25,6 +25,8 @@ void fragment() {
 		float tail = abs(UV.x - (0.48 - (UV.y - 0.61) * 0.66));
 		mark = max(1.0 - smoothstep(0.10, 0.23, rim),
 			(1.0 - smoothstep(0.030, 0.053, tail)) * step(0.60, UV.y) * (1.0 - step(0.76, UV.y)));
+	} else if (glyph == 4) {
+		mark = 1.0 - smoothstep(0.025, 0.052, abs(p.x + p.y - 0.22));
 	}
 	ALBEDO = tint.rgb;
 	ALPHA = mix(tint.a, 0.9, max(border, mark));

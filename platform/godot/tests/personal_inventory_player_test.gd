@@ -109,6 +109,10 @@ func run() -> void:
 	check(player.snapshot.ground_items.size() == 2, "authored weapon and item are physical drops")
 	if DisplayServer.get_name() != "headless":
 		check(await until(func(): return Vector2i(2, 1) in player.ground_loot_overlay.drawn_cells), "actual renderer marks the defeated enemy's loot tile")
+		check(player.ground_loot_overlay.drawn_categories.get(Vector2i(2, 1)) == 3,
+			"the weapon and consumable on the same tile keep both silhouettes")
+		check(player.board.screen_position_for_ground(Vector2i(2, 1)).y > player.board.screen_position_for_cell(Vector2i(2, 1)).y,
+			"the equipment is projected below the figure marker at ground height")
 		for argument: String in OS.get_cmdline_user_args():
 			if argument.begins_with("--pack-screenshot="):
 				for frame in 8: await process_frame
@@ -198,6 +202,8 @@ func run() -> void:
 	manager.queue_free()
 	await process_frame
 	await open_pack()
+	var forecast: Dictionary = player.session.forecast_item(hero_id, tonic)
+	check(forecast.get("remaining") == 0 and player.player_pack.buttons.any(func(button): return button.text.contains("→ %d" % int(forecast.health_after))), "carried pack displays self-use forecast before spending")
 	check(click("item", tonic), "normal pack offers a carried consumable")
 	check(await until(func(): return count(tonic) == 0 and player.pending_requests.is_empty()), "normal Use consumes native item and journals it")
 	check(player.session.checkpoints.read(0).commands.any(func(command): return command.kind == "item"), "item use remains recoverable too")

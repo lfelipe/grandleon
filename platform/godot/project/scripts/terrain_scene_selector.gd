@@ -11,6 +11,44 @@ const FAMILY_BY_KIND := [
 ]
 
 
+static func keep_bounds(terrain_features: Array, width: int, height: int) -> Rect2i:
+	if width <= 0 or height <= 0: return Rect2i()
+	var minimum := Vector2i(width, height)
+	var maximum := Vector2i(-1, -1)
+	for index in mini(width * height, terrain_features.size()):
+		if not str(terrain_features[index]).begins_with("castle_"):
+			continue
+		var cell := Vector2i(index % width, index / width)
+		minimum.x = mini(minimum.x, cell.x)
+		minimum.y = mini(minimum.y, cell.y)
+		maximum.x = maxi(maximum.x, cell.x)
+		maximum.y = maxi(maximum.y, cell.y)
+	if maximum.x < minimum.x or maximum.y < minimum.y:
+		return Rect2i()
+	var candidate := Rect2i(minimum, maximum - minimum + Vector2i.ONE)
+
+	# The current art is authored for Steel and Cedar's exact connected keep:
+	# a 6x6 shell, two west-facing doors, a 4x4 chamber and a two-cell dais.
+	# A partial or differently shaped feature remains ordinary terrain instead
+	# of receiving a misleading structure that could hide playable cells.
+	if candidate.size != Vector2i(6, 6):
+		return Rect2i()
+	for local_y in 6:
+		for local_x in 6:
+			var expected := "castle_floor"
+			if local_y in [0, 5] or local_x == 5 or (local_x == 0 and local_y in [1, 4]):
+				expected = "castle_wall"
+			elif local_x == 0:
+				expected = "castle_door"
+			elif local_x == 4 and local_y in [2, 3]:
+				expected = "castle_dais"
+			var cell := candidate.position + Vector2i(local_x, local_y)
+			var index := cell.y * width + cell.x
+			if index < 0 or index >= terrain_features.size() or str(terrain_features[index]) != expected:
+				return Rect2i()
+	return candidate
+
+
 static func select(
 	binding: Variant, x: int, y: int, terrain_kind: int,
 	cluster_context := {}

@@ -46,6 +46,9 @@ func run() -> void:
 	var safe_pixels := DisplayServer.get_display_safe_area()
 	report["safe_pixels"] = [safe_pixels.position.x, safe_pixels.position.y, safe_pixels.size.x, safe_pixels.size.y]
 	Localization.select_language(str(config.get("language", "pt-BR")), false)
+	if report.profile == "campaign_review":
+		await run_campaign_review()
+		return
 	var library = load("res://scripts/creator/project_library.gd").new()
 	var made: Dictionary = library.create_project("São João — Android review", FileAccess.get_file_as_string("res://content/templates/starter_campaign.json"))
 	check(made.get("ok", false), "native starter project creation")
@@ -235,6 +238,103 @@ func run() -> void:
 		var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 		check(compiler.compile_source_json(str(loaded.source)).get("ok", false), "imported Android campaign compiles")
 	write_status("passed" if report.failures.is_empty() else "failed")
+
+func run_campaign_review() -> void:
+	# The regular Creator opens projects from its normal library. Add a fixture
+	# there in this isolated QA package so the real destination can reopen it.
+	var library := ProjectLibrary.new()
+	var project: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/templates/starter_campaign.json"))
+	for index in 12:
+		project.campaigns[0].flow.nodes.append({
+			"id": "review_unattached_%d" % index,
+			"name": "Cena de revisão %d" % (index + 1),
+			"kind": "terminal",
+			"transitions": [],
+		})
+	project.translations = [{"language": "es", "entries": []}, {"language": "pt-BR", "entries": []}]
+	var made := library.create_project("Revisão de São João", JSON.stringify(library._integer_numbers(project)))
+	check(made.get("ok", false), "the campaign review fixture opens in the Android library")
+	if not made.get("ok", false):
+		write_status("failed")
+		return
+	var saved: String = library.load_source(made.id).source
+	CreatorContext.open_project(made.id)
+	var editor = load("res://campaign_editor.tscn").instantiate()
+	get_tree().root.add_child(editor)
+	get_tree().current_scene = editor
+	await settle()
+	editor.project.title = "Revisão de São João editada"
+	editor.source = JSON.stringify(library._integer_numbers(editor.project))
+	editor.dirty = true
+	var draft: String = editor.source
+	for dismiss: String in ["close", "back", "catalog"]:
+		write_status("review_open_" + dismiss, {"tap": _review_point(editor.review_button)})
+		if not await _review_wait(func(): return editor.review_dialog.visible, "the normal Review Campaign button opens"):
+			return
+		await settle()
+		check(library.load_source(made.id).source == saved and editor.source == draft, "opening the report preserves the saved and unsaved draft")
+		if dismiss == "catalog":
+			break
+		var close: Button = editor.review_dialog.get_ok_button()
+		write_status("review_" + dismiss, {"tap": _review_point(close), "close_pixels": _review_rect(close).size.y})
+		if not await _review_wait(func(): return not is_instance_valid(editor) or not editor.review_dialog.visible, "closing the report finishes"):
+			return
+		check(is_instance_valid(editor) and get_tree().current_scene == editor,
+			"Close and Android Back keep Campaign Outline open")
+		if not is_instance_valid(editor) or get_tree().current_scene != editor:
+			write_status("failed")
+			return
+		check(editor.dirty and editor.source == draft and library.load_source(made.id).source == saved,
+			"closing the report leaves the unsaved edit in memory")
+	var window: AcceptDialog = editor.review_dialog
+	var window_rect: Rect2 = window.get_screen_transform() * Rect2(Vector2.ZERO, window.size)
+	var safe := Rect2(DisplayServer.get_display_safe_area())
+	check(safe.grow(2).encloses(window_rect), "the review popup stays inside the physical safe area")
+	var scroll: ScrollContainer = editor.review_rows.get_parent()
+	var catalog: Button = editor.review_rows.get_child(-1).get_child(1)
+	var rect := _review_rect(scroll)
+	var touch_pixels := 48.0 * DisplayServer.screen_get_dpi() / 160.0
+	check(_review_rect(editor.review_button).size.y + 1.0 >= touch_pixels, "Review Campaign meets the 48dp touch target")
+	check(_review_rect(window.get_ok_button()).size.y + 1.0 >= touch_pixels, "the report Close meets the 48dp touch target")
+	check(not rect.encloses(_review_rect(catalog)), "the final catalog is below the initial report viewport")
+	var begin := rect.position + rect.size * Vector2(0.5, 0.83)
+	var end := rect.position + rect.size * Vector2(0.5, 0.17)
+	write_status("review_scroll", {"swipe": [begin.x, begin.y, end.x, end.y], "touch_min_pixels": touch_pixels})
+	if not await _review_wait(func(): return rect.grow(2).encloses(_review_rect(catalog)), "a touch swipe reveals the final report action"):
+		return
+	check(scroll.scroll_vertical > 0 and window.visible, "the actual report scroll moved under touch")
+	check(_review_rect(catalog).size.y + 1.0 >= touch_pixels, "the catalog action meets the 48dp touch target")
+	write_status("review_catalog", {"tap": _review_point(catalog), "scroll_offset": scroll.scroll_vertical,
+		"catalog_pixels": _review_rect(catalog).size.y})
+	var translation_open := func() -> bool:
+		var scene := get_tree().current_scene
+		return scene != null and scene.scene_file_path == "res://translations_editor.tscn"
+	if not await _review_wait(translation_open, "the touched catalog opens Translations"):
+		return
+	await settle()
+	var translations := get_tree().current_scene
+	check(translations.get("selected_language") == "pt-BR" and translations.get("active_filter") == "missing",
+		"the report opens the second catalog and its missing-message filter")
+	check(library.load_source(made.id).project.title == "Revisão de São João editada",
+		"leaving via a report action saves the pending author edit")
+	write_status("passed" if report.failures.is_empty() else "failed")
+
+func _review_rect(control: Control) -> Rect2:
+	return control.get_viewport().get_screen_transform() * control.get_global_rect()
+
+func _review_point(control: Control) -> Array[float]:
+	var point := _review_rect(control).get_center()
+	return [point.x, point.y]
+
+func _review_wait(predicate: Callable, description: String) -> bool:
+	var deadline := Time.get_ticks_msec() + 25000
+	while not predicate.call() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	var ready: bool = predicate.call()
+	check(ready, description)
+	if not ready:
+		write_status("failed")
+	return ready
 
 func _input(event: InputEvent) -> void:
 	if report.phase == "ready_ime" and (event is InputEventScreenTouch or event is InputEventMouseButton):

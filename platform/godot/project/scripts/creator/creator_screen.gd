@@ -27,6 +27,7 @@ var migration_confirm_button: Button
 var migration_cancel_button: Button
 var migration_project_id := ""
 var migration_continue := Callable()
+var pending_import: Dictionary = {}
 var new_campaign_layer: Control
 var new_campaign_title: LineEdit
 var new_campaign_create_button: Button
@@ -104,6 +105,10 @@ func _process(_delta: float) -> void:
 		screenshot_frames = -1
 		get_viewport().get_texture().get_image().save_png(screenshot_path)
 		get_tree().quit()
+
+
+func _exit_tree() -> void:
+	DocumentTransfer.discard_staged(pending_import)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -332,6 +337,8 @@ func _request_migration(project_id: String, migration: Dictionary, continuation:
 
 func _close_migration(restore_focus := true) -> void:
 	var project_id := migration_project_id
+	DocumentTransfer.discard_staged(pending_import)
+	pending_import = {}
 	migration_layer.visible = false
 	migration_project_id = ""
 	migration_continue = Callable()
@@ -345,7 +352,12 @@ func _close_migration(restore_focus := true) -> void:
 func _confirm_migration() -> void:
 	var project_id := migration_project_id
 	var continuation := migration_continue
+	var staged := pending_import
+	pending_import = {}
 	_close_migration(false)
+	if not staged.is_empty():
+		_import_staged_project(staged)
+		return
 	if project_id.is_empty():
 		if continuation.is_valid(): continuation.call()
 		return
@@ -541,14 +553,14 @@ func _build_export_layer() -> void:
 	export_linux_button.pressed.connect(_export_linux_from_center)
 	column.add_child(export_linux_button)
 	export_nintendo_64_button = _button(
-		"NINTENDO 64 ROM  /  BUILDER NOT INSTALLED\nUse the release tools outside the game for now"
+		_t("creator.export.console_missing", {"target": "NINTENDO 64 ROM"})
 	)
 	export_nintendo_64_button.custom_minimum_size.y = 92
 	export_nintendo_64_button.disabled = true
 	export_nintendo_64_button.pressed.connect(_start_console_export.bind("nintendo64"))
 	column.add_child(export_nintendo_64_button)
 	export_playstation_button = _button(
-		"PLAYSTATION DISC  /  BUILDER NOT INSTALLED\nUse the release tools outside the game for now"
+		_t("creator.export.console_missing", {"target": "PLAYSTATION BIN / CUE"})
 	)
 	export_playstation_button.custom_minimum_size.y = 92
 	export_playstation_button.disabled = true
@@ -860,20 +872,30 @@ func _refresh_console_export_availability() -> void:
 			button.disabled = true
 			button.text = _t("creator.export.console_pc_only", {"platform": "Nintendo 64" if target == "nintendo64" else "PlayStation"})
 			continue
-		var available: Dictionary = console_builder.availability(target)
+		var available: Dictionary = console_builder.probe(target)
 		button.disabled = (
 			not bool(available.ok)
 			or console_builder.busy()
 			or export_campaign_id.is_empty()
 		)
-		button.tooltip_text = str(available.get("message", "Installed builder payload is ready."))
+		button.tooltip_text = str(available.get("message", ""))
+		if target == "nintendo64" and available.ok and not export_campaign_id.is_empty():
+			var loaded: Dictionary = library.load_source(export_project_id)
+			if loaded.ok:
+				var preflight := CampaignReadiness.nintendo64_limits(loaded.project, export_campaign_id)
+				if not preflight.ok:
+					button.tooltip_text = str(preflight.message)
 		var title := "NINTENDO 64 ROM" if target == "nintendo64" else "PLAYSTATION BIN / CUE"
 		if available.ok:
-			button.text = "%s  /  READY\nBuilder %s · portable source only" % [
-				title, str(available.version)
-			]
+			button.text = _t("creator.export.console_installed", {"target": title, "version": available.version})
 		else:
-			button.text = "%s  /  BUILDER NOT INSTALLED\nOptional builder payload required" % title
+			match available.get("code", ""):
+				"builder_not_installed":
+					button.text = _t("creator.export.console_missing", {"target": title})
+				"builder_incompatible":
+					button.text = _t("creator.export.console_incompatible", {"target": title})
+				_:
+					button.text = _t("creator.export.console_invalid", {"target": title})
 
 
 func _start_console_export(target: String) -> void:
@@ -891,7 +913,7 @@ func _start_console_export(target: String) -> void:
 	export_first_button.disabled = true
 	export_linux_button.disabled = true
 	_refresh_console_export_availability()
-	_set_export_status(str(started.message), false)
+	_set_export_status(_t("creator.export.console_working", {"target": started.message}), false)
 
 
 func _finish_console_export(result: Dictionary) -> void:
@@ -1034,9 +1056,8 @@ func _build_import_layer() -> void:
 	import_refresh_button.custom_minimum_size = Vector2(250, 76)
 	import_refresh_button.pressed.connect(_refresh_import_inbox)
 	actions.add_child(import_refresh_button)
-	var browse := _button("DESKTOP BROWSE")
+	var browse := _button("BROWSE FILES")
 	browse.custom_minimum_size = Vector2(330, 76)
-	browse.tooltip_text = "Optional mouse and keyboard file browser."
 	browse.pressed.connect(_open_import_dialog)
 	actions.add_child(browse)
 	var cancel := _button("BACK")
@@ -1117,6 +1138,14 @@ func _refresh_projects() -> void:
 			project_notice_labels[str(project.id)] = notice
 		if edit.disabled:
 			edit.tooltip_text = str(project.get("reason", "This project cannot be opened."))
+			if project.recovery.get("backup_available", false):
+				var recover := _button(_t("creator.recovery.copy"))
+				recover.tooltip_text = _t("creator.recovery.help")
+				recover.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				recover.set_meta("recover_project", str(project.id))
+				recover.pressed.connect(_recover_project.bind(str(project.id)))
+				entry.add_child(recover)
+			continue
 		var actions := HBoxContainer.new()
 		actions.add_theme_constant_override("separation", 10)
 		entry.add_child(actions)
@@ -1136,8 +1165,7 @@ func _refresh_projects() -> void:
 			campaign_select.disabled = edit.disabled
 			actions.add_child(campaign_select)
 			project_campaign_selects[str(project.id)] = campaign_select
-		var play := _button("TEST SELECTED" if campaign_select != null else "TEST CAMPAIGN")
-		play.disabled = edit.disabled
+		var play := _button(_t("creator.projects.test_selected" if campaign_select != null else "creator.projects.test"))
 		play.custom_minimum_size = Vector2(0 if OS.has_feature("android") else (280 if campaign_select != null else 310), 58)
 		play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if campaign_select != null:
@@ -1145,15 +1173,14 @@ func _refresh_projects() -> void:
 		else:
 			play.pressed.connect(_play_project.bind(str(project.id)))
 		actions.add_child(play)
-		var more := _button("MORE")
-		more.disabled = edit.disabled
+		var more := _button(_t("creator.projects.more"))
 		more.custom_minimum_size = Vector2(0 if OS.has_feature("android") else (270 if campaign_select != null else 470), 58)
 		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		more.pressed.connect(_open_project_actions.bind(str(project.id), title))
 		actions.add_child(more)
 	if matches == 0:
 		var empty_match := _label(
-			"No projects match ‘%s’." % project_filter.text.strip_edges(),
+			_t("creator.projects.no_match", {"query": project_filter.text.strip_edges()}),
 			20, Color("718896")
 		)
 		empty_match.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1220,6 +1247,18 @@ func _duplicate_project(project_id: String) -> void:
 	_focus_project(str(created.id))
 
 
+func _recover_project(project_id: String) -> void:
+	var recovered: Dictionary = library.recover_project_copy(project_id)
+	if not recovered.ok:
+		_set_status(_t("creator.recovery.failed"), true)
+		return
+	if project_filter != null:
+		project_filter.text = ""
+	_refresh_projects()
+	_set_status(_t("creator.recovery.saved"), false)
+	_focus_project(str(recovered.id))
+
+
 func _export_project(project_id: String) -> void:
 	var exported: Dictionary = library.export_project(project_id)
 	if not exported.ok:
@@ -1248,7 +1287,7 @@ func _refresh_import_inbox() -> void:
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		empty.custom_minimum_size.y = 80
 		import_list.add_child(empty)
-		_set_import_status("COPY AN ARCHIVE INTO THE INBOX, THEN REFRESH", false)
+		_set_import_status("BROWSE FOR AN ARCHIVE OR ADD IT TO THE INBOX", false)
 	else:
 		for archive_entry: Dictionary in archives:
 			var archive_name := str(archive_entry.name)
@@ -1273,21 +1312,25 @@ func _open_import_dialog() -> void:
 	import_dialog.popup_centered_ratio(0.78)
 
 
-func _import_project(path: String, migration_confirmed := false) -> void:
-	var staged := DocumentTransfer.stage_import(path)
+func _import_project(path: String) -> void:
+	var staged := DocumentTransfer.stage_import(path, true)
 	if not staged.ok:
 		_set_import_status(_t("creator.export.error.storage_error"), true)
 		return
-	if not migration_confirmed:
-		var opened: Dictionary = library.archive.read_archive(str(staged.path))
-		if opened.ok:
-			var upgrade: Dictionary = library._upgrade_legacy_source(str(opened.source))
-			if upgrade.ok and str(upgrade.get("migration", {}).get("status", "")) == "pending":
-				if staged.get("temporary", false): DirAccess.remove_absolute(str(staged.path))
-				_request_migration("", upgrade.migration, _import_project.bind(path, true))
-				return
+	var opened: Dictionary = library.archive.read_archive(str(staged.path))
+	if opened.ok:
+		var upgrade: Dictionary = library._upgrade_legacy_source(str(opened.source))
+		if upgrade.ok and str(upgrade.get("migration", {}).get("status", "")) == "pending":
+			DocumentTransfer.discard_staged(pending_import)
+			pending_import = staged
+			_request_migration("", upgrade.migration, Callable())
+			return
+	_import_staged_project(staged)
+
+
+func _import_staged_project(staged: Dictionary) -> void:
 	var imported: Dictionary = library.import_project(str(staged.path))
-	if staged.get("temporary", false): DirAccess.remove_absolute(str(staged.path))
+	DocumentTransfer.discard_staged(staged)
 	if not imported.ok:
 		_set_status("IMPORT FAILED  /  %s" % imported.message, true)
 		_set_import_status("IMPORT FAILED  /  %s" % imported.message, true)
@@ -1511,6 +1554,8 @@ func _select_language(index: int) -> void:
 
 
 func _rebuild_localized_interface() -> void:
+	DocumentTransfer.discard_staged(pending_import)
+	pending_import = {}
 	for child: Node in get_children():
 		if child == document_transfer: continue
 		remove_child(child)

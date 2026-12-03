@@ -124,6 +124,17 @@ func _run() -> void:
 	})
 	_expect("diagnostic recovery resolves the exact map", str(map_target.map_id), "first_crossing")
 	_expect("diagnostic recovery resolves the exact battle", str(map_target.node_id), "first_battle")
+	var other_campaign: Dictionary = editor.campaign.duplicate(true)
+	other_campaign.id = "alternate_review"
+	editor.project.campaigns.append(other_campaign)
+	var other_target: Dictionary = editor._map_target_for_diagnostic({
+		"category": "encounters",
+		"owner_id": editor.compiler.stable_source_id("alternate_review/first_battle"),
+	})
+	_expect("diagnostic recovery resolves the exact campaign when maps and battle IDs are shared",
+		str(other_target.campaign_id), "alternate_review")
+	_expect("diagnostic recovery keeps the shared battle ID", str(other_target.node_id), "first_battle")
+	editor.project.campaigns.pop_back()
 	_expect(
 		"diagnostic summary names a map object and cell",
 		editor._diagnostic_summary({
@@ -200,6 +211,19 @@ func _run() -> void:
 	var independently_edited: Dictionary = _parse(editor.source)
 	_expect("first campaign is not silently edited", str(independently_edited.campaigns[0].playerMode), "choice")
 	_expect("selected campaign receives its player policy", str(independently_edited.campaigns[1].playerMode), "one")
+	var before_review: String = library.load_source(created.id).source
+	var review_undo: Array[String] = editor.undo_stack.duplicate()
+	editor.review_button.pressed.emit()
+	await process_frame
+	_expect("campaign review opens from the outline", editor.review_dialog.visible, true)
+	_expect("review uses the selected editor language", editor.review_dialog.title, "Revisão da campanha")
+	_expect("review preserves the selected campaign", str(editor.campaign.id), "campaign_2")
+	editor.review_dialog.get_ok_button().pressed.emit()
+	await process_frame
+	_expect("review has a close action", editor.review_dialog.visible, false)
+	_expect("review preserves the unsaved changes", editor.dirty, true)
+	_expect("review preserves undo history", editor.undo_stack, review_undo)
+	_expect("opening review preserves the on-disk project", library.load_source(created.id).source, before_review)
 	_exercise_unused_battle_delete(editor)
 	var first_campaign_before_delete: Dictionary = _parse(editor.source).campaigns[0].duplicate(true)
 	var campaign_delete_undo_size: int = editor.undo_stack.size()

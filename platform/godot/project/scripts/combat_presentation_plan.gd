@@ -117,9 +117,16 @@ static func build(
 		"right_unit_id": int(beats[0].target_id),
 	}
 	var primary_actor_id := int(beats[0].actor_id)
+	var health := {}
+	var last_strike := {}
+	for index in beats.size():
+		last_strike[int(beats[index].target_id)] = index
+	for id: int in before_units:
+		health[id] = int(before_units[id].get("health", 0))
 	var stage_left_id := int(stage.left_unit_id)
 	var stage_right_id := int(stage.right_unit_id)
-	for beat: Dictionary in beats:
+	for index in beats.size():
+		var beat := beats[index]
 		var actor_id := int(beat.actor_id)
 		var target_id := int(beat.target_id)
 		if not (
@@ -143,6 +150,20 @@ static func build(
 		beat["target_slot"] = _stage_slot(target_id, beat_stage)
 		beat["stage_left"] = Dictionary(before_units[stage_left_id]).duplicate(true)
 		beat["stage_right"] = Dictionary(before_units[stage_right_id]).duplicate(true)
+		beat.stage_left.health = health[stage_left_id]
+		beat.stage_right.health = health[stage_right_id]
+		var before_hp := int(health[target_id])
+		var after_hp := before_hp
+		if beat.landed:
+			var delta := int(beat.amount) if beat.restored else -int(beat.event.get("hp_lost", beat.amount))
+			after_hp = clampi(before_hp + delta, 1 if beat.endured else 0,
+				maxi(before_hp, int(beat.target.get("maximum_health", before_hp))))
+			if index == int(last_strike[target_id]) and after_units.has(target_id):
+				after_hp = int(after_units[target_id].get("health", after_hp))
+		beat["hp_before"] = before_hp
+		beat["hp_after"] = after_hp
+		beat["hp_lost"] = int(beat.event.get("hp_lost", maxi(0, before_hp - after_hp)))
+		health[target_id] = after_hp
 	return {
 		"valid": true,
 		"action": action,

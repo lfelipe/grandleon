@@ -106,12 +106,20 @@ func _process_next_command() -> void:
 			_move_processed(filename)
 			continue
 		var source_path := inbox_dir.path_join(filename)
-		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(source_path))
-		_move_processed(filename)
-		if not parsed is Dictionary:
+		# Windows can list a new command while its publisher still holds the file.
+		var file := FileAccess.open(source_path, FileAccess.READ)
+		if file == null:
+			continue
+		var length := file.get_length()
+		var bytes := file.get_buffer(length)
+		file.close()
+		if bytes.size() != length or not _move_processed(filename):
+			continue
+		var parser := JSON.new()
+		if parser.parse(bytes.get_string_from_utf8()) != OK or not parser.data is Dictionary:
 			_write_result(command_id, "unknown", false, {"error": "invalid command"})
 			return
-		_execute(command_id, parsed)
+		_execute(command_id, parser.data)
 		return
 
 
@@ -308,11 +316,11 @@ func _control_text(control: Control) -> String:
 	return ""
 
 
-func _move_processed(filename: String) -> void:
+func _move_processed(filename: String) -> bool:
 	var destination := processed_dir.path_join(filename)
 	if FileAccess.file_exists(destination):
 		DirAccess.remove_absolute(destination)
-	DirAccess.rename_absolute(inbox_dir.path_join(filename), destination)
+	return DirAccess.rename_absolute(inbox_dir.path_join(filename), destination) == OK
 
 
 func _write_result(command_id: String, operation: String, ok: bool, details: Dictionary) -> void:

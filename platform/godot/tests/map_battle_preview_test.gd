@@ -584,6 +584,13 @@ func play_exported_campaign(package: PackedByteArray, players: int) -> void:
 			var current: Dictionary = player.dialogue_lines[player.dialogue_index]
 			if current.has("battle_rewards") and not shop_checked:
 				check(player.dialogue_speaker.text == "Battle rewards", "the player shows battle rewards before continuing")
+				check(not player.dialogue_portrait.visible and player.dialogue_text.get_parsed_text().contains("XP"),
+					"the full-width reward view includes the XP column")
+				for argument: String in OS.get_cmdline_user_args():
+					if argument.begins_with("--reward-capture=") and DisplayServer.get_name() != "headless":
+						await RenderingServer.frame_post_draw
+						check(root.get_texture().get_image().save_png(argument.trim_prefix("--reward-capture=")) == OK,
+							"the real battle reward view captures")
 				for reward: Dictionary in current.battle_rewards:
 					displayed_opening_xp += int(reward.xp)
 					displayed_level_up = displayed_level_up or bool(reward.leveled_up)

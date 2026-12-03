@@ -64,6 +64,11 @@ func _run() -> void:
 		],
 		"attack"
 	)
+	_expect("opening and counter meter carry the accepted HP loss",
+		[plan.beats[0].hp_before, plan.beats[0].hp_after, plan.beats[1].stage_right.health], [7, 3, 3])
+	_expect("miss leaves counter target meter untouched", plan.beats[1].hp_after, 9)
+	_expect("windup keeps starting HP", cinematic._display_health(plan.beats[0].stage_right, plan.beats[0], true, 0.47), 7)
+	_expect("reduced motion settles HP at the first contact", cinematic._display_health(plan.beats[0].stage_right, plan.beats[0], true, 0.48), 3)
 	var terrain := [9, 9, 2, 2, 1, 0, 2, 3, 9, 9, 8, 8]
 	var focus_points: Array[Vector2] = [Vector2(420, 510), Vector2(1460, 430)]
 	_expect_true(
@@ -189,10 +194,31 @@ func _run() -> void:
 	_test_multi_target(cinematic, terrain, focus_points)
 	_test_runtime_backdrop(cinematic, plan, focus_points)
 	await _test_real_board_camera(before, terrain)
+	for argument: String in OS.get_cmdline_user_args():
+		if argument.begins_with("--impact-captures="):
+			await _capture_impacts(cinematic, plan, terrain, argument.trim_prefix("--impact-captures="))
 
 	if failures == 0:
 		print("combat cinematic controller smoke passed")
 	quit(1 if failures > 0 else 0)
+
+
+func _capture_impacts(cinematic, plan: Dictionary, terrain: Array, directory: String) -> void:
+	DirAccess.make_dir_recursive_absolute(directory)
+	cinematic.configure(GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full")
+	cinematic.set_board_camera_host(null)
+	for cue: String in ["blade", "bow", "arcane", "heavy"]:
+		var sample := plan.duplicate(true)
+		sample.beats[0].presentation_cue = cue
+		cinematic.enqueue(sample, terrain, 0, [])
+		cinematic._process(cinematic._entrance_duration() + 0.01)
+		cinematic._process(cinematic._beat_duration() * 0.58)
+		cinematic.set_playback_paused(true)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_expect("close-up %s capture" % cue, root.get_texture().get_image().save_png(directory.path_join(cue + ".png")), OK)
+		cinematic.clear()
+		cinematic.set_playback_paused(false)
 
 
 func _test_grounded_exchange(

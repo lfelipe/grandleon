@@ -48,10 +48,22 @@ func checkpoint_slots() -> Array: return native.checkpoint_slots()
 func checkpoint_save_ready() -> bool: return not _replaying and not shop.busy() and native.checkpoint_save_ready()
 func save_checkpoint(slot: int) -> bool: return checkpoint_save_ready() and native.save_checkpoint(slot)
 func is_restoring() -> bool: return _replaying
-func query_tiles(kind: String, id: int, content := 0) -> Array:
-	return [] if _replaying else native.query_tiles(kind, id, content)
-func forecast_attack(id: int, target: int, weapon := 0) -> Dictionary:
-	return {} if _replaying else native.forecast_attack(id, target, weapon)
+func query_tiles(kind: String, id: int, content := 0, copy := 0) -> Array:
+	return [] if _replaying else native.query_tiles(kind, id, content, copy)
+func forecast_attack(id: int, target: int, weapon := 0, copy := 0) -> Dictionary:
+	return {} if _replaying else native.forecast_attack(id, target, weapon, copy)
+
+func forecast_item(id: int, item: int) -> Dictionary:
+	return {} if _replaying else native.forecast_item(id, item)
+func forecast_ability(id: int, ability: int, x: int, y: int) -> Dictionary:
+	return ability_plan(id, ability, x, y).get("effects", {})
+
+func ability_plan(id: int, ability: int, x: int, y: int) -> Dictionary:
+	return {} if _replaying else native.ability_plan(id, ability, x, y)
+func movement_route(id: int, x: int, y: int) -> Array:
+	return movement_plan(id, x, y).get("tiles", [])
+func movement_plan(id: int, x: int, y: int) -> Dictionary:
+	return {} if _replaying else native.movement_plan(id, x, y)
 func set_language(value: String) -> bool: return native.set_language(value)
 func submit_player_name(id: int, value: String) -> bool:
 	return not _replaying and native.submit_player_name(id, value)
@@ -84,6 +96,7 @@ func start_package(bytes: PackedByteArray, campaign: String, players := 1, save_
 		_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
 	if not native.start_package(bytes, campaign, players, save_root, chosen_language): return false
 	if saved.is_empty(): return true
+	if native.started_from_battle_checkpoint() and int(saved.get("native_slot", 0)) == 0: return true
 	var slot := _journal_slot(saved)
 	if slot < 0 or (slot > 0 and not native.load_checkpoint(slot)):
 		if not checkpoints.keep_rejected_auto():
@@ -92,17 +105,14 @@ func start_package(bytes: PackedByteArray, campaign: String, players := 1, save_
 		_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
 		return true
 	_native_slot = slot
-	_fallback = native.campaign_checkpoint_bytes()
-	if _fallback.is_empty(): _fallback = saved.base
-	if not native.restore_campaign_checkpoint(saved.base):
+	if native.started_from_battle_checkpoint(): return true
+	if not native.restore_campaign_checkpoint(saved.base, false):
 		if not checkpoints.keep_rejected_auto():
-			_error = Localization.text("player.recovery.unavailable")
-			return false
-		if not native.restore_campaign_checkpoint(_fallback):
 			_error = Localization.text("player.recovery.unavailable")
 			return false
 		_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
 		return true
+	_fallback = saved.base
 	_saved = saved
 	_base = saved.base
 	_commands = saved.commands.duplicate(true)
@@ -123,7 +133,7 @@ func _journal_slot(saved: Dictionary) -> int:
 		matched = entry.index
 	return 0 if matched == -1 and automatic.is_empty() else matched
 
-func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content := 0, request := 0, ground := 0, category := "item", carried := 0) -> void:
+func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content := 0, request := 0, ground := 0, category := "item", carried := 0, copy := 0) -> void:
 	if _replaying or _pending.has(request):
 		_events.append({"type": "refused", "request_id": request, "message": Localization.text("player.recovery.restoring")})
 		return
@@ -132,7 +142,14 @@ func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content
 		native.submit_intent(kind)
 		return
 	_pending[request] = {"kind": kind, "unit": unit, "target": target, "x": x, "y": y, "content": content, "ground": ground, "category": category, "carried": carried}
-	native.submit_intent(kind, unit, target, x, y, content, request, ground, category, carried)
+	if copy != 0: _pending[request].weapon_copy_id = copy
+	native.submit_intent(kind, unit, target, x, y, content, request, ground, category, carried, copy)
+
+func submit_battle_purchase(unit: int, offer: int, player: int, request: int) -> void:
+	if _replaying or not _snapshot.get("native_battle_journal", false):
+		_events.append({"type": "refused", "request_id": request, "message": Localization.text("player.recovery.restoring")})
+		return
+	native.submit_battle_purchase(unit, offer, player, request)
 
 func _remember(event: Dictionary) -> void:
 	var kind := str(event.get("type", ""))
@@ -144,7 +161,10 @@ func _remember(event: Dictionary) -> void:
 	if kind in ["battle_begins", "management"]:
 		_visited.clear()
 		if not _replaying:
-			if kind == "battle_begins" and _retry_in_flight:
+			if kind == "battle_begins" and event.snapshot.get("native_battle_journal", false):
+				_commands.clear()
+				_base.clear()
+			elif kind == "battle_begins" and _retry_in_flight:
 				Checkpoint.keep_deployment(_commands)
 			else:
 				_commands.clear()
@@ -180,7 +200,8 @@ func poll() -> Array:
 		if not _replaying: shop.observe(event)
 		var request := int(event.get("request_id", 0))
 		if _pending.has(request) and event.get("type") in ["snapshot", "refused"]:
-			if event.get("type") == "snapshot": _commands.append(_pending[request])
+			if event.get("type") == "snapshot" and not event.snapshot.get("native_battle_journal", false):
+				_commands.append(_pending[request])
 			_pending.erase(request)
 		if _replaying and request == _replay_request and event.get("type") in ["snapshot", "refused"]:
 			if event.get("type") == "refused":
@@ -208,7 +229,7 @@ func _drain() -> Array:
 	return events
 
 func _persist() -> void:
-	if checkpoints == null or _base.is_empty() or not _pending.is_empty(): return
+	if checkpoints == null or _snapshot.get("native_battle_journal", false) or _base.is_empty() or not _pending.is_empty(): return
 	var ok: bool = checkpoints.write(0, _base, _commands, _snapshot, _native_slot)
 	if not ok and not _write_failed:
 		_events.append({"type": "recovery_notice", "key": "player.recovery.save_failed"})
@@ -229,7 +250,7 @@ func _replay_step(events: Array) -> void:
 		var command: Dictionary = _saved.commands[_replay_next]
 		_replay_request = REPLAY_REQUEST_BASE + _replay_next
 		_replay_next += 1
-		native.submit_intent(str(command.kind), int(command.get("unit", 0)), int(command.get("target", 0)), int(command.get("x", 0)), int(command.get("y", 0)), int(command.get("content", 0)), _replay_request, int(command.get("ground", 0)), str(command.get("category", "item")), int(command.get("carried", 0)))
+		native.submit_intent(str(command.kind), int(command.get("unit", 0)), int(command.get("target", 0)), int(command.get("x", 0)), int(command.get("y", 0)), int(command.get("content", 0)), _replay_request, int(command.get("ground", 0)), str(command.get("category", "item")), int(command.get("carried", 0)), int(command.get("weapon_copy_id", 0)))
 	elif _replay_matched or Checkpoint.same_state(_snapshot, _saved.snapshot):
 		_finish_restore()
 	elif _snapshot.get("active_side", "first") != "second":

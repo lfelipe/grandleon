@@ -246,12 +246,21 @@ func _verify_portable_visibility_model() -> void:
 	_expect("an ally outside the mask cannot reveal it", visibility.presentation_state().explored_count, 0)
 	visibility.reveal_from_positions([{"x": 1, "y": 1, "side": "first"}])
 	_expect("an ally inside reveals only nearby covered cells", visibility.presentation_state().explored_count, 3)
+	visibility.advance(0.04)
+	_expect("the threshold opens ahead of the adjacent room cells", visibility.visibility_at(5) > 0 and visibility.visibility_at(6) == 0, true)
+	visibility.reveal_from_positions([{"x": 2, "y": 1, "side": "first"}])
+	visibility.advance(0.008)
+	_expect("a second ally brings its own threshold forward", visibility.visibility_at(6) > 0, true)
 	visibility.advance(1.0)
 	var remembered := visibility.visibility_at(5)
 	visibility.reveal_from_positions([])
 	visibility.advance(1.0)
 	_expect("an explored cell remains visible for the battle", visibility.visibility_at(5), remembered)
 	_expect("visual visibility explicitly has no gameplay effect", visibility.presentation_state().gameplay_effect, false)
+	visibility.configure({"hidden_cells": [0, 8, 9], "reveal_radius": 8,
+		"recovered_positions": [{"x": 0, "y": 0}]}, [], 10, 1)
+	_expect("recovery settles even the furthest reached cell without replaying its wave", visibility.visibility_at(8), 1.0)
+	_expect("recovery keeps the next unopened cell concealed", visibility.visibility_at(9), 0.0)
 
 
 func _load_real_twin_gate(source_path: String) -> Dictionary:

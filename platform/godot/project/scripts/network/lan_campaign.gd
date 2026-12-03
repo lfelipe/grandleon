@@ -8,8 +8,8 @@ const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const BOOTSTRAP := [
 	"campaign_begun", "definitions", "battle_begins", "battle_surroundings",
-	"battle_visual_visibility", "deployment_begins", "snapshot", "management",
-	"campaign_ended", "battle_retry",
+	"battle_visual_visibility", "battle_merchant", "deployment_begins", "snapshot", "management",
+	"campaign_ended", "battle_retry", "session_failed",
 ]
 var net: Node
 var native
@@ -30,6 +30,8 @@ var _retry_in_flight := false
 var _threat_revision := 0
 var _threat_cache: Dictionary = {}
 var _threat_pending: Dictionary = {}
+var _aim_cache: Dictionary = {}
+var _aim_pending: Dictionary = {}
 var _error := ""
 var _last_remote_request := 0
 var _next_state_request := 0
@@ -40,6 +42,7 @@ var _journal: Array = []
 var _pending_journal: Dictionary = {}
 var _journal_base := PackedByteArray()
 var _replaying := false
+var _restoring_native := false
 var _replay_data: Dictionary = {}
 var _replay_next := 0
 var _replay_request := 0
@@ -53,8 +56,14 @@ func _init(transport: Node) -> void:
 	net.message_received.connect(_message)
 	net.status_changed.connect(_shop_connection_changed)
 
-func package_presentation(bytes: PackedByteArray) -> Dictionary: return native.package_presentation(bytes)
-func package_languages(bytes: PackedByteArray) -> Dictionary: return native.package_languages(bytes)
+func package_presentation(bytes: PackedByteArray) -> Dictionary:
+	if net.public_guest(): return {"ok": true, "battle_closeups": net.metadata.battle_closeups}
+	return native.package_presentation(bytes)
+func package_languages(bytes: PackedByteArray) -> Dictionary:
+	if net.public_guest():
+		return {"ok": true, "source": net.metadata.source_language, "languages": net.metadata.languages,
+			"title": net.metadata.title}
+	return native.package_languages(bytes)
 func player_version() -> String: return native.player_version()
 func inspect_campaign(bytes: PackedByteArray, key: String) -> Dictionary: return native.inspect_campaign(bytes, key)
 func last_error() -> String: return _error if not _error.is_empty() else native.last_error()
@@ -68,19 +77,23 @@ func checkpoint_slots() -> Array:
 	var slots: Array = []
 	for index in range(1, 4): slots.append({"index": index, "exists": checkpoints.exists(index), "active": false})
 	return slots
-func is_restoring() -> bool: return _replaying
+func is_restoring() -> bool: return _replaying or _restoring_native
 func checkpoint_save_ready() -> bool:
-	return net.role == "host" and checkpoints != null and not _replaying and not _retry_in_flight and not shop.busy() and _pending_journal.is_empty() and not _journal_base.is_empty()
+	return net.role == "host" and checkpoints != null and not is_restoring() and not _retry_in_flight and not shop.busy() and _pending_journal.is_empty() and not _bootstrap.has("campaign_ended") and (_snapshot.get("native_battle_journal", false) or not _journal_base.is_empty())
 func save_checkpoint(slot: int) -> bool:
 	if net.role != "host":
 		_error = Localization.text("lan.host_saves")
 		return false
 	if slot < 1 or slot > 3 or not checkpoint_save_ready(): return false
-	var saved: bool = checkpoints.write(slot, _journal_base, _journal, _snapshot)
+	var base := _journal_base
+	if _snapshot.get("native_battle_journal", false):
+		base = native.campaign_checkpoint_bytes()
+		if not native.is_battle_checkpoint(base): return false
+	var saved: bool = checkpoints.write(slot, base, _journal, _snapshot)
 	if not saved: _error = Localization.text(checkpoints.error)
 	return saved
 func load_checkpoint(slot: int) -> bool:
-	if net.role != "host" or shop.busy() or checkpoints == null or slot < 1 or slot > 3: return false
+	if net.role != "host" or is_restoring() or shop.busy() or checkpoints == null or slot < 1 or slot > 3: return false
 	var saved: Dictionary = checkpoints.read(slot)
 	if saved.is_empty():
 		_error = Localization.text(checkpoints.error if not checkpoints.error.is_empty() else "lan.invalid_save")
@@ -108,13 +121,40 @@ func set_language(value: String) -> bool:
 
 func _send_language_state() -> void:
 	var state: Dictionary = native.localized_state()
+	if net.public_room():
+		if not _bootstrap.has("definitions"):
+			state.erase("definitions")
+		if _snapshot.is_empty() or not _bootstrap.has("battle_begins"):
+			state.erase("definitions")
+			state.erase("snapshot")
+			state.erase("talk_conversations")
+		elif state.has("snapshot"):
+			state.snapshot.erase("canonical_hash")
+		if not _bootstrap.has("management"):
+			state.erase("management")
 	net.send_message({"type": "language", "language": state.get("language", language()), "state": state})
 
 func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save_root := "", chosen_language := "") -> bool:
+	if net.public_guest():
+		if not net.connected or not bytes.is_empty() or campaign != net.metadata.campaign:
+			_error = Localization.text("lan.invalid_campaign")
+			return false
+		net.attach(self)
+		return true
+	var info := inspect_campaign(bytes, campaign)
+	if info.get("required_allied_sight", false) and (
+		net.role != "host" or not net.public_room() or bytes != net.package_bytes or campaign != net.metadata.campaign
+	):
+		_error = Localization.text("lan.allied_sight_unavailable")
+		return false
+	if info.get("required_weapon_condition", false) and (
+		net.role != "host" or not net.weapon_condition_room() or bytes != net.package_bytes or campaign != net.metadata.campaign
+	):
+		_error = Localization.text("lan.version_mismatch")
+		return false
 	net.attach(self)
 	if net.role == "host":
 		if save_root.is_empty(): return native.start_package(bytes, campaign, 2, save_root, chosen_language)
-		var info := inspect_campaign(bytes, campaign)
 		if not info.get("ok", false):
 			_error = str(info.get("detail", info.get("error", "")))
 			return false
@@ -133,7 +173,10 @@ func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save
 				return false
 			_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
 		if not native.start_package(bytes, campaign, 2, save_root, chosen_language): return false
-		if not saved.is_empty() and not _restore(saved):
+		if native.started_from_battle_checkpoint():
+			_restoring_native = true
+			return true
+		if not saved.is_empty() and not _restore(saved, false):
 			if not checkpoints.keep_rejected_auto(): return false
 			_error = ""
 			_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
@@ -160,9 +203,11 @@ func _clear_state() -> void:
 	_shop_state.clear()
 	_shop_waiting_request = 0
 	_bootstrap.clear()
+	_cache.clear()
 	_snapshot.clear()
 	_visited.clear()
 	_retry_in_flight = false
+	_restoring_native = false
 	_queries.clear()
 	_forecasts.clear()
 	_invalidate_threats(_threat_revision + 1)
@@ -172,20 +217,48 @@ func resynchronize() -> void:
 	_events.clear()
 	_events.append({"type": "network_resync"})
 	_last_remote_request = 0
+	if net.public_guest(): _reset_guest_view()
 	net.send_message({"type": "state_request"})
+
+func _reset_guest_view() -> void:
+	_cache.clear()
+	_bootstrap.clear()
+	_snapshot.clear()
+	_queries.clear()
+	_forecasts.clear()
+	_invalidate_threats(_threat_revision)
 
 func _remember(event: Dictionary) -> void:
 	var kind := str(event.get("type", ""))
+	if net.public_guest() and kind == "network_resync":
+		# The envelope already supplied this generation's query cache.
+		_cache.clear()
+		_bootstrap.clear()
+		_snapshot.clear()
+	if net.public_guest() and kind in ["definitions", "battle_begins", "deployment_begins", "snapshot"]:
+		_cache.erase("localized")
+	if kind in ["battle_begins", "management", "campaign_ended", "session_failed"]:
+		_restoring_native = false
+		_bootstrap.erase("battle_merchant")
 	if kind == "battle_retry" and net.role == "host" and not event.has("token"):
 		_retry_sequence += 1
 		event.token = _retry_sequence
 		event.votes = [false, false]
-	if kind in BOOTSTRAP:
+	if kind in ["campaign_begun", "battle_begins", "management"]:
+		_bootstrap.erase("session_failed")
+	if kind in BOOTSTRAP and (kind != "session_failed" or net.public_room()):
 		_bootstrap[kind] = event.duplicate(true)
 	if kind == "battle_begins":
 		_visited.clear()
+		if event.snapshot.has("player_sight"):
+			_bootstrap.erase("definitions")
+			_bootstrap.erase("snapshot")
 		if not _replaying and net.role == "host":
-			if _retry_in_flight:
+			if event.snapshot.get("native_battle_journal", false):
+				_journal.clear()
+				_journal_base.clear()
+				if checkpoints != null: checkpoints.erase_auto()
+			elif _retry_in_flight:
 				Checkpoint.keep_deployment(_journal)
 			else:
 				_journal.clear()
@@ -202,6 +275,18 @@ func _remember(event: Dictionary) -> void:
 		_journal_base.clear()
 		_pending_journal.clear()
 		if checkpoints != null: checkpoints.erase_auto()
+	if kind in ["management", "campaign_ended", "session_failed"] and net.public_room():
+		for state_key: String in ["definitions", "battle_begins", "snapshot", "battle_surroundings",
+			"battle_visual_visibility", "deployment_begins", "battle_retry"]:
+			_bootstrap.erase(state_key)
+		_snapshot.clear()
+		_cache.clear()
+	if kind == "session_failed" and net.public_room():
+		_bootstrap.erase("management")
+		_bootstrap.erase("campaign_ended")
+		_pending_journal.clear()
+		_journal_base.clear()
+		shop.reset()
 	if kind == "management":
 		_snapshot.clear()
 		_visited.clear()
@@ -213,9 +298,9 @@ func _remember(event: Dictionary) -> void:
 	if kind in ["snapshot", "battle_begins", "deployment_begins"]:
 		_snapshot = event.get("snapshot", {}).duplicate(true)
 		if not _snapshot.get("deploying", false): _bootstrap.erase("deployment_begins")
-	if net.role == "host" and kind in ["snapshot", "battle_begins", "deployment_begins", "management", "campaign_ended"]:
+	if net.role == "host" and kind in ["snapshot", "battle_begins", "deployment_begins", "management", "campaign_ended", "session_failed"]:
 		_invalidate_threats(_threat_revision + 1)
-	if net.role == "host":
+	if net.role == "host" and not _snapshot.has("player_sight"):
 		VisualVisibility.remember_exploration(_visited, event, _snapshot)
 
 func _refresh_queries() -> void:
@@ -224,6 +309,9 @@ func _refresh_queries() -> void:
 	for unit: Dictionary in _snapshot.get("units", []):
 		if unit.get("side", "") != "first" or int(unit.get("player", 1)) != 2 or not unit.get("on_board", false): continue
 		var id := int(unit.id)
+		for stack: Dictionary in unit.get("carried_inventory" if _snapshot.get("inventory_mode") == "carried" else "items", []):
+			if stack.get("category", "item") == "item":
+				_forecasts[_query_key("item", id, int(stack.id))] = native.forecast_item(id, int(stack.id))
 		if _snapshot.get("deploying", false): _queries[_query_key("deploy", id, 0)] = native.query_tiles("deploy", id, 0)
 		for kind: String in ["move", "attack", "talk"]:
 			_queries[_query_key(kind, id, 0)] = native.query_tiles(kind, id, 0)
@@ -231,25 +319,84 @@ func _refresh_queries() -> void:
 			_queries[_query_key("ability", id, int(ability))] = native.query_tiles("ability", id, int(ability))
 		for weapon: Variant in unit.get("weapons", []):
 			_queries[_query_key("attack", id, int(weapon))] = native.query_tiles("attack", id, int(weapon))
+		var copies: Array[Dictionary] = []
+		for entry: Dictionary in unit.get("pack_entries", []):
+			var copy := int(entry.get("weapon_copy_id", 0))
+			if entry.category != "weapon" or not entry.usable or copy == 0 or int(entry.get("uses", 1)) == 0:
+				continue
+			var weapon := int(entry.id)
+			var tiles: Array = native.query_tiles("attack", id, weapon, copy)
+			if not tiles.is_empty():
+				_queries[_query_key("attack", id, weapon, copy)] = tiles
+				copies.append(entry)
 		for target: Dictionary in _snapshot.get("units", []):
 			if target.get("side", "") != "second" or not target.get("on_board", false): continue
 			_forecasts[str(id) + ":" + str(target.id)] = native.forecast_attack(id, int(target.id))
 			for weapon: Variant in unit.get("weapons", []):
 				_forecasts[_forecast_key(id, int(target.id), int(weapon))] = native.forecast_attack(id, int(target.id), int(weapon))
+			for entry: Dictionary in copies:
+				var forecast: Dictionary = native.forecast_attack(id, int(target.id), int(entry.id), int(entry.weapon_copy_id))
+				if forecast.get("available", false):
+					_forecasts[_forecast_key(id, int(target.id), int(entry.id), int(entry.weapon_copy_id))] = forecast
 
-func _query_key(kind: String, id: int, content: int) -> String: return kind + ":" + str(id) + ":" + str(content)
-func _forecast_key(id: int, target: int, weapon: int) -> String:
-	return str(id) + ":" + str(target) + (":" + str(weapon) if weapon != 0 else "")
-func query_tiles(kind: String, id: int, content := 0) -> Array:
+func _query_key(kind: String, id: int, content: int, copy := 0) -> String:
+	return kind + ":" + str(id) + ":" + str(content) + (":" + str(copy) if copy != 0 else "")
+func _forecast_key(id: int, target: int, weapon: int, copy := 0) -> String:
+	return str(id) + ":" + str(target) + (":" + str(weapon) if weapon != 0 or copy != 0 else "") + (":" + str(copy) if copy != 0 else "")
+func query_tiles(kind: String, id: int, content := 0, copy := 0) -> Array:
 	if kind == "threat": return _query_threat(id)
-	return native.query_tiles(kind, id, content) if net.role == "host" else _queries.get(_query_key(kind, id, content), [])
-func forecast_attack(id: int, target: int, weapon := 0) -> Dictionary:
-	return native.forecast_attack(id, target, weapon) if net.role == "host" else _forecasts.get(_forecast_key(id, target, weapon), {})
+	return native.query_tiles(kind, id, content, copy) if net.role == "host" else _queries.get(_query_key(kind, id, content, copy), [])
+func forecast_attack(id: int, target: int, weapon := 0, copy := 0) -> Dictionary:
+	return native.forecast_attack(id, target, weapon, copy) if net.role == "host" else _forecasts.get(_forecast_key(id, target, weapon, copy), {})
+
+func forecast_item(id: int, item: int) -> Variant:
+	if _replaying: return {}
+	if net.role == "host":
+		return native.forecast_item(id, item)
+	# An empty forecast is an authoritative refusal. Older hosts omit the
+	# forecast entirely, leaving the intended use available.
+	var forecast: Variant = _forecasts.get(_query_key("item", id, item))
+	return forecast if forecast is Dictionary else null
+
+func forecast_ability(id: int, ability: int, x: int, y: int) -> Dictionary:
+	return ability_plan(id, ability, x, y).get("effects", {})
+
+func ability_plan(id: int, ability: int, x: int, y: int) -> Dictionary:
+	if net.role == "host":
+		return {} if _replaying else native.ability_plan(id, ability, x, y)
+	return _query_aim("ability", id, ability, x, y, {})
+
+func movement_route(id: int, x: int, y: int) -> Array:
+	return movement_plan(id, x, y).get("tiles", [])
+
+func movement_plan(id: int, x: int, y: int) -> Dictionary:
+	if net.role == "host":
+		return {} if _replaying else native.movement_plan(id, x, y)
+	return _query_aim("move", id, 0, x, y, {})
+
+func _aim_key(kind: String, id: int, content: int, x: int, y: int) -> String:
+	return "%s:%s" % [kind, _aim_coordinates(id, content, x, y)]
+
+func _aim_coordinates(id: int, content: int, x: int, y: int) -> String:
+	return "%d:%d:%d:%d" % [id, content, x, y]
+
+func _query_aim(kind: String, id: int, content: int, x: int, y: int, fallback: Variant) -> Variant:
+	var key := _aim_key(kind, id, content, x, y)
+	if _aim_cache.has(key):
+		return _aim_cache[key]
+	if not _aim_pending.has(kind) and net.connected and not net.game_paused and _can_command(id, 1):
+		_aim_pending[kind] = key
+		var message := "route_query" if kind == "move" else "ability_query"
+		net.send_message({"type": message, "unit": id, "ability": content,
+			"x": x, "y": y, "revision": _threat_revision, "generation": _state_generation})
+	return fallback
 
 func _invalidate_threats(revision: int) -> void:
 	_threat_revision = revision
 	_threat_cache.clear()
 	_threat_pending.clear()
+	_aim_cache.clear()
+	_aim_pending.clear()
 
 func _query_threat(id: int) -> Array:
 	# Ask only about the unit the guest inspects. Each board revision clears
@@ -279,21 +426,42 @@ func _can_command(id: int, seat: int) -> bool:
 func _refuse(request: int, message: String) -> void:
 	_events.append({"type": "refused", "request_id": request, "message": message})
 
-func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content := 0, request := 0, ground := 0, category := "item", carried := 0) -> void:
-	if not net.connected or net.game_paused or _replaying:
+func submit_intent(kind: String, unit := 0, target := 0, x := 0, y := 0, content := 0, request := 0, ground := 0, category := "item", carried := 0, copy := 0) -> void:
+	if not net.connected or net.game_paused or is_restoring():
 		_refuse(request, Localization.text("lan.waiting"))
 		return
-	if kind not in ["move", "attack", "ability", "item", "talk", "wait", "deploy", "begin", "pick_up", "drop_carried", "exchange_carried", "finish_collection"]:
+	if kind not in ["move", "attack", "ability", "item", "talk", "wait", "deploy", "begin", "pick_up", "drop_carried", "exchange_carried", "finish_collection", "buy_battle_offer"] or (kind == "buy_battle_offer" and not _snapshot.get("native_battle_journal", false)):
 		_refuse(request, Localization.text("lan.invalid_command"))
 		return
 	if not _can_command(unit, net.local_seat()) and not (kind in ["begin", "finish_collection"] and net.role == "host"):
 		_refuse(request, Localization.text("lan.other_army"))
 		return
+	var command := {"kind": kind, "unit": unit, "target": target, "x": x, "y": y, "content": content, "ground": ground, "category": category, "carried": carried}
+	if copy != 0:
+		command.weapon_copy_id = copy
+		if not net.weapon_condition_room() or not Checkpoint.valid_command(command):
+			_refuse(request, Localization.text("lan.invalid_command"))
+			return
 	if net.role == "host":
-		_pending_journal[request] = {"kind": kind, "unit": unit, "target": target, "x": x, "y": y, "content": content, "ground": ground, "category": category, "carried": carried}
-		native.submit_intent(kind, unit, target, x, y, content, request, ground, category, carried)
+		_pending_journal[request] = command
+		if kind == "buy_battle_offer": native.submit_battle_purchase(unit, content, 1, request)
+		else: _submit_native_command(command, request)
 	else:
-		net.send_message({"type": "intent", "kind": kind, "unit": unit, "target": target, "x": x, "y": y, "content": content, "ground": ground, "category": category, "carried": carried, "request": request, "generation": _state_generation})
+		command.merge({"type": "intent", "request": request, "generation": _state_generation})
+		net.send_message(command)
+
+func _submit_native_command(command: Dictionary, request: int) -> void:
+	native.submit_intent(str(command.kind), int(command.get("unit", 0)),
+		int(command.get("target", 0)), int(command.get("x", 0)), int(command.get("y", 0)),
+		int(command.get("content", 0)), request, int(command.get("ground", 0)),
+		str(command.get("category", "item")), int(command.get("carried", 0)),
+		int(command.get("weapon_copy_id", 0)))
+
+func submit_battle_purchase(unit: int, offer: int, player: int, request: int) -> void:
+	if player != net.local_seat() + 1:
+		_refuse(request, Localization.text("lan.other_army"))
+		return
+	submit_intent("buy_battle_offer", unit, 0, 0, 0, offer, request)
 
 func vote_retry(retry: bool) -> void:
 	var prompt: Dictionary = _bootstrap.get("battle_retry", {})
@@ -363,7 +531,8 @@ func poll() -> Array:
 			for event: Dictionary in events:
 				var request := int(event.get("request_id", 0))
 				if _pending_journal.has(request) and event.get("type") in ["snapshot", "refused"]:
-					if event.get("type") == "snapshot": _journal.append(_pending_journal[request])
+					if event.get("type") == "snapshot" and not event.snapshot.get("native_battle_journal", false):
+						_journal.append(_pending_journal[request])
 					_pending_journal.erase(request)
 				if _replaying and request == _replay_request and event.get("type") in ["snapshot", "refused"]:
 					if event.get("type") == "refused":
@@ -373,7 +542,9 @@ func poll() -> Array:
 				_remember(event)
 				if _replaying and not _replay_matched and _replay_next == _replay_data.commands.size() and _replay_request == 0 and Checkpoint.same_state(_snapshot, _replay_data.snapshot):
 					_replay_matched = true
-				if event.get("type") in ["snapshot", "battle_begins", "deployment_begins"]: changed = true
+				if (event.get("type") in ["snapshot", "battle_begins", "deployment_begins"]
+					or (net.public_room() and event.get("type") in ["management", "campaign_ended", "session_failed"])):
+					changed = true
 			if _replaying:
 				_replay_progress_at = Time.get_ticks_msec()
 				_replay_step(events)
@@ -402,6 +573,7 @@ func _translate_requests(events: Array, guest: bool) -> Array:
 	for event: Dictionary in output:
 		var request := int(event.get("request_id", 0))
 		event.request_id = (request - REMOTE_REQUEST_BASE if request >= REMOTE_REQUEST_BASE else 0) if guest else (request if request < REMOTE_REQUEST_BASE else 0)
+		if guest and net.public_room(): event.erase("canonical_hash")
 	return output
 
 func peer_rejoined() -> void:
@@ -412,7 +584,9 @@ func peer_rejoined() -> void:
 
 func _shop_connection_changed() -> void:
 	if net.connected:
-		if net.game_paused: _threat_pending.clear()
+		if net.game_paused:
+			_threat_pending.clear()
+			_aim_pending.clear()
 		return
 	_invalidate_threats(_threat_revision)
 	_shop_waiting_request = 0
@@ -427,23 +601,30 @@ func _bootstrap_events() -> Array:
 		if _bootstrap.has(kind):
 			var event: Dictionary = _bootstrap[kind].duplicate(true)
 			if kind == "battle_visual_visibility":
-				event.recovered_positions = _visited.values()
+				if not _snapshot.has("player_sight"): event.recovered_positions = _visited.values()
 			if kind == "battle_begins" and not _snapshot.is_empty():
 				event.snapshot = _snapshot.duplicate(true)
 				event.recovered = true
+				if _snapshot.has("player_sight"):
+					event.terrain = _snapshot.sight_terrain.duplicate()
+					event.terrain_features = _snapshot.sight_terrain_features.duplicate()
 			event.request_id = 0
 			events.append(event)
 	return events
 
 func send_bootstrap() -> void:
-	if _replaying: return
+	if is_restoring(): return
 	var events := _bootstrap_events()
 	if shop.active(): events.append(shop.state())
+	var failed := _bootstrap.has("session_failed")
+	# Apply language before displaying a terminal error. Refreshing the
+	# ordinary selection panel afterwards would cover the error detail.
+	if failed: _send_language_state()
 	net.send_message({
 		"type": "events", "events": events, "queries": _queries, "forecasts": _forecasts,
 		"generation": _state_generation, "threat_revision": _threat_revision,
 	})
-	_send_language_state()
+	if not failed: _send_language_state()
 
 func _shop_response(request: int, token: String, successful: bool) -> void:
 	var event := {"type":"shop_result", "player":2, "request":request, "token":token, "successful":successful}
@@ -495,17 +676,48 @@ func _message(value: Dictionary) -> void:
 				"type": "threat_result", "unit": id, "tiles": _query_threat(id),
 				"revision": _threat_revision, "generation": _state_generation,
 			})
+		elif kind in ["route_query", "ability_query"]:
+			if _replaying or net.game_paused or value.get("generation") != _state_generation or value.get("revision") != _threat_revision:
+				return
+			for name: String in ["unit", "ability", "x", "y"]:
+				if not value.get(name) is int: return
+			if not _can_command(value.unit, 1): return
+			var reply := {"key": _aim_coordinates(value.unit, value.ability, value.x, value.y),
+				"revision": _threat_revision, "generation": _state_generation}
+			if kind == "route_query":
+				var plan: Dictionary = native.movement_plan(value.unit, value.x, value.y)
+				reply.type = "route_result"
+				reply.route = plan.get("tiles", [])
+				reply.cost = plan.get("cost", 0)
+			else:
+				var plan: Dictionary = native.ability_plan(value.unit, value.ability, value.x, value.y)
+				reply.type = "ability_result"
+				reply.effects = plan.get("effects", {})
+				reply.area = plan.get("area", [])
+			net.send_message(reply)
 		elif kind == "intent":
 			var request := int(value.get("request", 0))
 			if request <= _last_remote_request or request >= REMOTE_REQUEST_BASE: return
 			_last_remote_request = request
 			var action := str(value.get("kind", ""))
-			var typed := Checkpoint.valid_command(value)
-			if not typed or _replaying or net.game_paused or int(value.get("generation", -1)) != _state_generation or action not in ["move", "attack", "ability", "item", "talk", "wait", "deploy", "pick_up", "drop_carried", "exchange_carried"] or not _can_command(int(value.get("unit", 0)), 1):
+			var buying := action == "buy_battle_offer"
+			var typed: bool = (value.get("unit") is int and value.get("content") is int and _snapshot.get("native_battle_journal", false)) if buying else Checkpoint.valid_command(value)
+			if value.get("weapon_copy_id", 0) != 0 and (buying or not net.weapon_condition_room()):
+				typed = false
+			if not typed or is_restoring() or net.game_paused or int(value.get("generation", -1)) != _state_generation or action not in ["move", "attack", "ability", "item", "talk", "wait", "deploy", "pick_up", "drop_carried", "exchange_carried", "buy_battle_offer"] or not _can_command(int(value.get("unit", 0)), 1):
 				net.send_message({"type": "events", "events": [{"type": "refused", "request_id": request, "message": Localization.text("lan.invalid_command")}], "queries": _queries, "forecasts": _forecasts, "generation": _state_generation})
 				return
-			_pending_journal[REMOTE_REQUEST_BASE + request] = {"kind": action, "unit": int(value.unit), "target": int(value.get("target", 0)), "x": int(value.get("x", 0)), "y": int(value.get("y", 0)), "content": int(value.get("content", 0)), "ground": int(value.get("ground", 0)), "category": str(value.get("category", "item")), "carried": int(value.get("carried", 0))}
-			native.submit_intent(action, int(value.unit), int(value.get("target", 0)), int(value.get("x", 0)), int(value.get("y", 0)), int(value.get("content", 0)), REMOTE_REQUEST_BASE + request, int(value.get("ground", 0)), str(value.get("category", "item")), int(value.get("carried", 0)))
+			if buying:
+				_pending_journal[REMOTE_REQUEST_BASE + request] = {"kind": action}
+				native.submit_battle_purchase(value.unit, value.content, 2, REMOTE_REQUEST_BASE + request)
+				return
+			var command := {"kind": action, "unit": value.unit, "target": value.get("target", 0),
+				"x": value.get("x", 0), "y": value.get("y", 0), "content": value.get("content", 0),
+				"ground": value.get("ground", 0), "category": value.get("category", "item"), "carried": value.get("carried", 0)}
+			if value.has("weapon_copy_id"): command.weapon_copy_id = value.weapon_copy_id
+			var native_request := REMOTE_REQUEST_BASE + request
+			_pending_journal[native_request] = command
+			_submit_native_command(command, native_request)
 	elif kind == "events" and value.get("events") is Array and value.get("queries") is Dictionary and value.get("forecasts") is Dictionary:
 		_queries = value.queries
 		_forecasts = value.forecasts
@@ -535,8 +747,27 @@ func _message(value: Dictionary) -> void:
 		_threat_pending.erase(value.unit)
 		_threat_cache[value.unit] = value.tiles
 		_events.append({"type": "threat_result"})
+	elif kind in ["route_result", "ability_result"] and (
+		value.get("key") is String and value.get("revision") == _threat_revision
+		and value.get("generation") == _state_generation
+	):
+		var query := "move" if kind == "route_result" else "ability"
+		var key := "%s:%s" % [query, value.key]
+		var result: Variant = value.get("route") if query == "move" else value.get("effects")
+		if _aim_pending.get(query) != key or not (result is Array if query == "move" else result is Dictionary):
+			return
+		if _aim_cache.size() >= 24:
+			_aim_cache.erase(_aim_cache.keys()[0])
+		if query == "move":
+			_aim_cache[key] = {"tiles": result, "cost": int(value.get("cost", 0))}
+		else:
+			var area: Variant = value.get("area", [])
+			_aim_cache[key] = {"effects": result, "area": area if area is Array else []}
+		_aim_pending.erase(query)
+		_events.append({"type": "aim_result"})
 	elif kind == "reset_presentation":
 		_events.clear()
+		if net.public_guest(): _reset_guest_view()
 		_events.append({"type": "network_resync"})
 	elif kind == "language":
 		net.metadata.language = str(value.get("language", "en"))
@@ -552,12 +783,21 @@ func stop() -> void:
 	if net.adapter == self: net.leave()
 
 
-func _restore(saved: Dictionary) -> bool:
-	if not native.restore_campaign_checkpoint(saved.base):
+func _restore(saved: Dictionary, replace_existing := true) -> bool:
+	if saved.snapshot.get("native_battle_journal", false) and not native.is_battle_checkpoint(saved.base):
+		_error = Localization.text("lan.invalid_save")
+		return false
+	if not native.restore_campaign_checkpoint(saved.base, replace_existing):
 		_error = native.last_error()
 		return false
 	_clear_state()
 	_pending_journal.clear()
+	if native.started_from_battle_checkpoint():
+		_restoring_native = true
+		_journal.clear()
+		_journal_base.clear()
+		net.send_message({"type": "reset_presentation"})
+		return true
 	_journal = saved.commands.duplicate(true)
 	_journal_base = saved.base
 	_replay_data = saved
@@ -584,7 +824,7 @@ func _replay_step(events: Array) -> void:
 		var command: Dictionary = _replay_data.commands[_replay_next]
 		_replay_request = REPLAY_REQUEST_BASE + _replay_next
 		_replay_next += 1
-		native.submit_intent(str(command.kind), int(command.get("unit", 0)), int(command.get("target", 0)), int(command.get("x", 0)), int(command.get("y", 0)), int(command.get("content", 0)), _replay_request, int(command.get("ground", 0)), str(command.get("category", "item")), int(command.get("carried", 0)))
+		_submit_native_command(command, _replay_request)
 	elif _replay_matched or Checkpoint.same_state(_snapshot, _replay_data.snapshot):
 		_finish_restore()
 	elif _snapshot.get("active_side", "first") != "second":

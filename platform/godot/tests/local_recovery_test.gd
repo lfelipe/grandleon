@@ -172,5 +172,72 @@ func run() -> void:
 	game.stop()
 	game = null
 	await process_frame
+	await verify_numbered_revision(root_path.path_join("revision"))
 	print("LOCAL_RECOVERY_", "PASS" if failures == 0 else "FAIL", " checks=", checks)
 	quit(1 if failures else 0)
+
+
+func verify_numbered_revision(root_path: String) -> void:
+	var source := FileAccess.get_file_as_string("res://content/templates/starter_campaign.json")
+	source = source.replace('"id": "aren", "name": "Aren", "unitTypeId": "first_hero"',
+		'"id": "aren", "name": "Aren", "unitTypeId": "first_hero", "playerNameable": true')
+	var next_source := source.replace('"contentRevision": "0.1.0"', '"contentRevision": "0.2.0"')
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var original: Dictionary = compiler.compile_source_json(source)
+	var revised: Dictionary = compiler.compile_source_json(next_source)
+	if not original.ok or not revised.ok or next_source == source:
+		check(false, "compile a real campaign at two content revisions")
+		return
+	var native = ClassDB.instantiate("GrandleonSession")
+	var campaign := "first_adventure"
+	if not native.start_package(original.package, campaign, 1, root_path, "en"):
+		check(false, "start the original revision")
+		return
+	var original_company := await wait_for_native_checkpoint(native, "Luzia")
+	if original_company.is_empty():
+		check(false, "original revision reaches a checkpoint")
+		native.stop()
+		return
+	check(native.save_checkpoint(1), "save the original revision into a numbered slot")
+	var original_bytes: PackedByteArray = native.campaign_checkpoint_bytes(1)
+	check(not original_bytes.is_empty() and native.load_checkpoint(1),
+		"same revision resumes from the numbered slot")
+	var resumed_company := await wait_for_native_checkpoint(native)
+	check(not resumed_company.is_empty() and resumed_company.roster == original_company.roster,
+		"numbered checkpoint restores exact names, roster and carried equipment")
+	check(native.campaign_checkpoint_bytes(1) == original_bytes, "same revision preserves numbered bytes")
+	native.stop()
+
+	# Keep the numbered file and clear the fixture's automatic slot. This lets
+	# the new revision start a live session before testing the manual refusal.
+	for directory: String in DirAccess.get_directories_at(root_path):
+		var path := root_path.path_join(directory)
+		for filename: String in DirAccess.get_files_at(path):
+			if filename.begins_with("campaign-") and filename.ends_with(".gls"):
+				check(DirAccess.remove_absolute(path.path_join(filename)) == OK, "clear the fixture auto slot")
+	check(native.start_package(revised.package, campaign, 1, root_path, "en"), "start the revised package")
+	check(not (await wait_for_native_checkpoint(native, "Sofia")).is_empty(), "revised package reaches a checkpoint")
+	var live: Dictionary = native.localized_state()
+	check(not native.load_checkpoint(1) and native.last_error().contains("incompatible"),
+		"numbered checkpoint refuses an unsupported content revision")
+	check(native.running() and native.localized_state() == live and native.campaign_checkpoint_bytes(1) == original_bytes,
+		"revision refusal preserves the live session and numbered bytes")
+	native.stop()
+
+
+func wait_for_native_checkpoint(native, new_name := "") -> Dictionary:
+	var deadline := Time.get_ticks_msec() + 10000
+	var submitted := new_name.is_empty()
+	while Time.get_ticks_msec() < deadline:
+		for event: Dictionary in native.poll():
+			if event.get("type") != "management":
+				continue
+			var roster: Array = event.company.roster
+			if submitted:
+				if native.checkpoint_save_ready() and (new_name.is_empty() or
+						roster.any(func(member): return member.name == new_name)):
+					return event.company
+			elif not roster.is_empty():
+				submitted = native.submit_player_name(int(roster[0].member_id), new_name)
+		await process_frame
+	return {}

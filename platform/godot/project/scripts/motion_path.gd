@@ -169,7 +169,7 @@ static func _valid_route(
 	destination: Vector2,
 	duration_msec: int
 ) -> bool:
-	if not route is Array or route.is_empty() or route.size() > 254:
+	if not route is Array or route.is_empty() or route.size() > 255:
 		return false
 	var maximum_duration := mini(MAX_DURATION_MSEC, route.size() * 1000)
 	if duration_msec < route.size() * 50 or duration_msec > maximum_duration:

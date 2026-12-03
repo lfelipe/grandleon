@@ -2,8 +2,18 @@
 # SPDX-License-Identifier: MIT
 set -eu
 
-launcher=$1
-request_root=$2
+if [ "${1:-}" = --windows-paths ]; then
+    shift
+    if ! launcher=$(wslpath -a -u "$1" 2>/dev/null) ||
+       ! request_root=$(wslpath -a -u "$2" 2>/dev/null) ||
+       [ ! -f "$launcher" ] || [ ! -d "$request_root" ]; then
+        echo "WSL could not open the builder or the export directory." >&2
+        exit 69
+    fi
+else
+    launcher=$1
+    request_root=$2
+fi
 shift 2
 
 # Keep the builder root filesystem on the Linux side. Its Unix permissions,

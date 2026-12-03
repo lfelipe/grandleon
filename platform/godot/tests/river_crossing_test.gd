@@ -78,12 +78,47 @@ func run() -> void:
 	board._camera.size = 10
 	board._focus_tactical_camera(Vector2i(12, 4))
 	board._update_tactical_camera(10)
+	var route: Array[Vector2i] = [Vector2i(11, 4), Vector2i(12, 4), Vector2i(13, 4), Vector2i(13, 5)]
+	board.set_movement_route(0, route)
+	var route_mesh: Mesh = board._route_renderers[0].mesh
+	check(route_mesh != null and route_mesh.get_aabb().end.y > board._surface_height(12, 4),
+		"the movement ribbon follows the bridge deck")
+	var baseline: int = route_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
+	board.set_threat_tiles([{"x": 12, "y": 4}, {"x": 13, "y": 5}])
+	var marked: Mesh = board._route_renderers[0].mesh
+	check(marked.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == baseline + 48,
+		"threat on bridge and final cell adds two outlined crossbars per entered cell")
+	board.set_threat_tiles([{"x": 11, "y": 4}])
+	check(board._route_renderers[0].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == baseline,
+		"standing in threat alone does not mark the safe route out")
+	board.set_threat_tiles([{"x": 12, "y": 4}])
+	board.set_seats([{"active": true, "cursor": Vector2i(12, 4)}, {"active": true, "cursor": Vector2i(12, 4)}])
+	check(board._cursor_root.get_child_count() == 5, "overlapping seats show two cursor outlines and three ownership posts")
+	check(board._cursor_root.get_child(0).mesh.size.x > board._cursor_root.get_child(2).mesh.size.x,
+		"coincident bridge cursors keep both outlines visible")
 	var capture := arg("--capture=")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await process_frame
 		await process_frame
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(capture) == OK, "actual Godot river capture saves")
+	board.hide()
+	var pixel = load("res://scripts/board_view.gd").new()
+	root.add_child(pixel)
+	pixel.set_profile("pixel", Profiles.new().profile("pixel"))
+	pixel.configure(battle.snapshot, battle.terrain, int(battle.theme), surroundings, battle.terrain_features)
+	pixel.set_seats(board.seats)
+	pixel.set_movement_route(0, route)
+	pixel.set_threat_tiles([{"x": 12, "y": 4}])
+	check(pixel._threat_cells.has(Vector2i(12, 4)), "pixel route uses the same threatened crossing")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(capture.get_basename() + "-pixel.png") == OK,
+			"pixel crossing and owner marks capture saves")
+	pixel.set_threat_tiles([])
+	check(pixel._threat_cells.is_empty(), "removing threat clears pixel route marks")
+	pixel.queue_free()
 	board.queue_free()
 	game.stop()
 	await process_frame

@@ -5,6 +5,7 @@ const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const StageEvents = preload("res://scripts/creator/stage_events.gd")
+const Translations = preload("res://scripts/creator/translations_editor.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
@@ -29,6 +30,9 @@ var route_filter: LineEdit
 var target_budget_label: Label
 var status_label: Label
 var fix_button: Button
+var review_button: Button
+var review_dialog: AcceptDialog
+var review_rows: VBoxContainer
 var campaign_select: OptionButton
 var player_mode_select: OptionButton
 var player_mode_help: Label
@@ -143,7 +147,9 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
-		if dependency_layer != null and dependency_layer.visible:
+		if review_dialog != null and review_dialog.visible:
+			_review_close()
+		elif dependency_layer != null and dependency_layer.visible:
 			_close_dependency_review()
 		elif compound_layer != null and compound_layer.visible:
 			_close_compound()
@@ -1546,12 +1552,13 @@ func _stable_source_matches(source_key: String, stable_id: String) -> bool:
 func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 	var owner_id := str(diagnostic.get("owner_id", ""))
 	var category := str(diagnostic.get("category", ""))
+	var selected_id := str(campaign.get("id", ""))
 	if category == "maps":
 		for map_value: Variant in project.get("maps", []):
 			if map_value is Dictionary and _stable_source_matches(
 				str(map_value.get("id", "")), owner_id
 			):
-				return {"map_id": str(map_value.id), "node_id": ""}
+				return {"map_id": str(map_value.id), "node_id": "", "campaign_id": selected_id}
 	if category == "objectives":
 		var objective_id := ""
 		for objective_value: Variant in project.get("objectives", []):
@@ -1561,6 +1568,7 @@ func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 				objective_id = str(objective_value.id)
 				break
 		if not objective_id.is_empty():
+			var candidate := {}
 			for campaign_value: Variant in project.get("campaigns", []):
 				if not campaign_value is Dictionary:
 					continue
@@ -1569,7 +1577,13 @@ func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 					continue
 				for node_value: Variant in flow.get("nodes", []):
 					if node_value is Dictionary and node_value.get("objectiveIds", []).has(objective_id):
-						return {"map_id": str(node_value.get("mapId", "")), "node_id": str(node_value.get("id", ""))}
+						var target := _diagnostic_encounter_target(campaign_value, node_value)
+						if target.campaign_id == selected_id:
+							return target
+						if candidate.is_empty():
+							candidate = target
+			if not candidate.is_empty():
+				return candidate
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
 			continue
@@ -1581,11 +1595,15 @@ func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 				continue
 			var composite := "%s/%s" % [campaign_value.get("id", ""), node_value.get("id", "")]
 			if _stable_source_matches(composite, owner_id):
-				return {"map_id": str(node_value.get("mapId", "")), "node_id": str(node_value.get("id", ""))}
-	var fallback := _last_route_encounter()
+				return _diagnostic_encounter_target(campaign_value, node_value)
+	return _diagnostic_encounter_target(campaign, _last_route_encounter())
+
+
+func _diagnostic_encounter_target(owner: Dictionary, node: Dictionary) -> Dictionary:
 	return {
-		"map_id": str(fallback.get("mapId", "")),
-		"node_id": str(fallback.get("id", "")),
+		"map_id": str(node.get("mapId", "")),
+		"node_id": str(node.get("id", "")),
+		"campaign_id": str(owner.get("id", "")),
 	}
 
 
@@ -1601,9 +1619,13 @@ func _fix_diagnostic() -> void:
 	if pending_diagnostic.is_empty():
 		return
 	var diagnostic := pending_diagnostic.duplicate(true)
-	match str(diagnostic.get("screen", "project")):
+	var screen := str(diagnostic.get("screen", "project"))
+	if screen != "campaign" and dirty and not _save():
+		return
+	match screen:
 		"map":
 			var target := _map_target_for_diagnostic(diagnostic)
+			CreatorContext.choose_campaign(str(target.campaign_id))
 			CreatorContext.choose_map(str(target.map_id), str(target.node_id))
 			CreatorContext.set_diagnostic_focus(diagnostic)
 			get_tree().change_scene_to_file("res://map_editor.tscn")
@@ -1624,6 +1646,109 @@ func _fix_diagnostic() -> void:
 				first_button.grab_focus()
 		"project", _:
 			_open_projects()
+
+
+func _review_campaign() -> void:
+	if campaign.is_empty() or compiler == null:
+		return
+	for row: Node in review_rows.get_children():
+		review_rows.remove_child(row)
+		row.queue_free()
+	var checked: Dictionary = compiler.compile_source_json(source)
+	_review_row(_t("campaign.review.source_ok" if checked.ok else "campaign.review.source_issues"))
+	for diagnostic: Variant in checked.get("diagnostics", []):
+		if diagnostic is Dictionary:
+			var detail := _diagnostic_summary({"diagnostics": [diagnostic]})
+			if diagnostic.get("screen") == "campaign":
+				_review_row(detail)
+			else:
+				_review_row(detail, _diagnostic_fix_label(diagnostic), _review_diagnostic.bind(diagnostic))
+	var graph := CampaignReadiness.route_graph(campaign)
+	_review_row(_t("campaign.review.route", {"reached": graph.reached.size(), "total": graph.nodes.size()}))
+	for id: String in graph.nodes:
+		if graph.reached.has(id):
+			continue
+		var node: Dictionary = graph.nodes[id]
+		var message := _t("campaign.review.unattached", {"name": str(node.get("name", id))})
+		if not route.is_empty() and node.get("kind") in ["story", "encounter", "terminal"]:
+			_review_row(message, _t("campaign.review.show_node"), _review_show_node.bind(id))
+		else:
+			_review_row(message)
+	var budget := CampaignReadiness.nintendo64_limits(project, str(campaign.get("id", "")))
+	if budget.ok:
+		_review_row(_t("campaign.review.nintendo64_ok"))
+	elif budget.has("map_id"):
+		_review_row(str(budget.message), _t("campaign.review.open_map"), _review_open_map.bind(budget))
+	else:
+		_review_row(str(budget.message))
+	var catalogs := Translations.catalog_coverage(project)
+	if catalogs.is_empty():
+		_review_row(_t("campaign.review.no_catalogs"))
+	for catalog: Dictionary in catalogs:
+		var filter := "outdated" if catalog.outdated > 0 else "all"
+		if catalog.missing > 0:
+			filter = "missing"
+		_review_row(_t("campaign.review.catalog", catalog), _t("campaign.review.open_catalog"),
+			_review_open_catalog.bind(catalog.language, filter))
+	review_dialog.popup_centered_ratio(0.82)
+	_size_review_actions()
+	review_dialog.get_ok_button().grab_focus()
+
+
+func _review_row(message: String, action_label := "", action := Callable()) -> void:
+	var row := VBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	review_rows.add_child(row)
+	var detail := _label(message, 20, Color("dcebf0"))
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.add_child(detail)
+	if action.is_valid():
+		var button := _button(action_label, 320, 48)
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.pressed.connect(action)
+		row.add_child(button)
+
+
+func _review_return_focus() -> void:
+	review_button.grab_focus()
+
+
+func _review_close() -> void:
+	review_dialog.hide()
+	_review_return_focus()
+
+
+func _review_diagnostic(diagnostic: Dictionary) -> void:
+	_review_close()
+	pending_diagnostic = diagnostic
+	_fix_diagnostic()
+
+
+func _review_show_node(node_id: String) -> void:
+	_review_close()
+	route_filter.clear()
+	_refresh_route()
+	var node_button: Button = node_buttons.get(node_id)
+	if node_button != null and not node_button.disabled:
+		node_button.call_deferred("grab_focus")
+
+
+func _review_open_map(budget: Dictionary) -> void:
+	_review_close()
+	if dirty and not _save():
+		return
+	CreatorContext.choose_campaign(str(budget.campaign_id))
+	CreatorContext.choose_map(str(budget.map_id), str(budget.node_id))
+	get_tree().change_scene_to_file("res://map_editor.tscn")
+
+
+func _review_open_catalog(language: String, filter: String) -> void:
+	_review_close()
+	if dirty and not _save():
+		return
+	CreatorContext.set_diagnostic_focus({"screen": "translations", "language": language, "filter": filter})
+	get_tree().change_scene_to_file("res://translations_editor.tscn")
 
 
 func _open_projects() -> void:
@@ -1727,6 +1852,7 @@ func _update_actions() -> void:
 	save_button.disabled = not dirty
 	undo_button.disabled = undo_stack.is_empty()
 	redo_button.disabled = redo_stack.is_empty()
+	review_button.disabled = campaign.is_empty() or compiler == null
 
 
 func _open_outcomes(node_id: String, preferred_route := "") -> void:
@@ -3274,7 +3400,16 @@ func _build_interface() -> void:
 	route_filter.add_theme_font_size_override("font_size", 17)
 	route_filter.tooltip_text = _t("campaign.route.search_tooltip")
 	route_filter.text_changed.connect(_filter_route)
-	column.add_child(route_filter)
+	var route_actions := HBoxContainer.new()
+	route_actions.add_theme_constant_override("separation", 14)
+	column.add_child(route_actions)
+	route_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	route_actions.add_child(route_filter)
+	review_button = _button(_t("campaign.review.open"), 260, 54)
+	review_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	review_button.disabled = true
+	review_button.pressed.connect(_review_campaign)
+	route_actions.add_child(review_button)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -3302,6 +3437,49 @@ func _build_interface() -> void:
 	_build_chapter_order_layer()
 	_build_new_campaign_layer()
 	_build_dependency_layer()
+	_build_review_dialog()
+
+
+func _build_review_dialog() -> void:
+	review_dialog = AcceptDialog.new()
+	review_dialog.title = _t("campaign.review.title")
+	review_dialog.exclusive = true
+	review_dialog.ok_button_text = _t("campaign.review.close")
+	review_dialog.confirmed.connect(_review_return_focus)
+	review_dialog.canceled.connect(_review_return_focus)
+	add_child(review_dialog)
+	var review_theme := Theme.new()
+	review_theme.set_stylebox("panel", "AcceptDialog", _panel(Color("0a1823"), 12, Color("315c6c")))
+	review_theme.set_constant("buttons_min_width", "AcceptDialog", 160)
+	review_theme.set_constant("buttons_min_height", "AcceptDialog", 54)
+	review_theme.set_stylebox("normal", "Button", _panel(Color("102633"), 12, Color("315c6c")))
+	review_theme.set_font_size("font_size", "Button", 20)
+	for key: String in ["embedded_border", "embedded_unfocused_border"]:
+		var border := review_dialog.get_theme_stylebox(key, "Window").duplicate() as StyleBoxFlat
+		border.bg_color = Color("0d2330")
+		review_theme.set_stylebox(key, "Window", border)
+	review_theme.set_color("title_color", "Window", Color("e4f2fb"))
+	review_theme.set_font_size("title_font_size", "Window", 22)
+	review_dialog.theme = review_theme
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	review_dialog.add_child(scroll)
+	review_rows = VBoxContainer.new()
+	review_rows.add_theme_constant_override("separation", 16)
+	review_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(review_rows)
+
+
+func _size_review_actions() -> void:
+	if not OS.has_feature("android") or review_dialog == null or not review_dialog.visible:
+		return
+	# The embedded window has its own transform, and AcceptDialog sizes the
+	# internal Close button from its theme when the dialog is laid out.
+	var pixels_per_unit := review_dialog.get_screen_transform().y.length()
+	var touch_pixels := 48.0 * DisplayServer.screen_get_dpi() / 160.0
+	var height := maxi(54, ceili(touch_pixels / maxf(0.1, pixels_per_unit)))
+	review_dialog.theme.set_constant("buttons_min_height", "AcceptDialog", height)
 
 
 func _build_new_campaign_layer() -> void:
@@ -4027,6 +4205,7 @@ func _fit_mobile_canvas() -> void:
 	load("res://scripts/mobile_layout.gd").fit_canvas(self)
 	if OS.has_feature("android"):
 		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+		_size_review_actions.call_deferred()
 
 
 func _notification(what: int) -> void:

@@ -173,6 +173,20 @@ func reconnect_during_formation(host: Node, transport: Script, base: String, por
 	guest.join("127.0.0.1", port)
 	check(await wait_until(func(): return host.connected and guest.connected and not player.snapshot.is_empty()),
 		"fixed formation starts after the guest returns")
+	player._open_session_menu(true)
+	check(not host.game_paused and not guest.game_paused, "an ordinary host menu leaves the guest active")
+	player._close_session_menu()
+	player._mobile_set_backgrounded(true)
+	check(await wait_until(func(): return guest.game_paused, 3.0), "the guest receives the Android host pause")
+	player._mobile_set_backgrounded(false)
+	check(player._session_menu_visible() and host.game_paused, "the foreground host waits at the Resume menu")
+	player._show_session_menu_page("settings")
+	player._session_menu_back()
+	await create_timer(0.15).timeout
+	check(player.session_menu_page == "root" and player._session_menu_visible() and guest.game_paused,
+		"leaving host settings keeps the guest paused at the root menu")
+	player._session_menu_back()
+	check(await wait_until(func(): return not guest.game_paused, 3.0), "resuming the host releases the guest")
 	player.queue_free()
 	player = null
 	guest.queue_free()

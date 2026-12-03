@@ -4,12 +4,27 @@
 extends Node
 
 signal changed()
+signal entries_ready(entries: Array)
 signal progress(downloaded: int, total: int)
 
 const OFFICIAL_URL := "https://raw.githubusercontent.com/lfelipe/grandleon-campaigns/main/catalog.json"
 const CATALOG_LIMIT := 1024 * 1024
 const PACKAGE_LIMIT := 16 * 1024 * 1024
 const ENTRY_LIMIT := 128
+const SOURCE_LIMIT := 16
+const ENTRY_SCAN_BUDGET_US := 12000
+
+class EntryScan extends RefCounted:
+	var result: Array = []
+	var source_index := 0
+	var catalog_title := ""
+	var current: Array = []
+	var ids: Dictionary = {}
+	var installations: Dictionary = {}
+	var installed_dir := ""
+	var installed_files := PackedStringArray()
+	var file_index := 0
+	var entry_index := 0
 
 # Tests and developer tools can select an isolated root before first use.
 var storage_root := "user://campaign-library"
@@ -22,8 +37,14 @@ var _request: HTTPRequest
 var _progress_clock := 0.0
 var _session: Object
 var _pending_update: Dictionary = {}
+var _entry_scan: EntryScan
+var _entry_snapshot: Array = []
+var _entries_requested := false
 # Launch verifies the checksum. Remember failures without hashing every game in the menu.
 var _damaged_packages: Dictionary = {}
+# Patterns are fixed by the validator. Reuse their compiled programs while
+# reading and validating fresh catalog and installation data.
+var _compiled_patterns: Dictionary[String, RegEx] = {}
 
 func _init(root := "", default_source := OFFICIAL_URL) -> void:
 	if not root.is_empty():
@@ -36,9 +57,16 @@ func _exit_tree() -> void:
 		_request.cancel_request()
 	_request = null
 	_session = null
+	_entry_scan = null
+	_entries_requested = false
 
 
 func _process(delta: float) -> void:
+	if _entry_scan != null and _advance_entry_scan(_entry_scan, Time.get_ticks_usec() + ENTRY_SCAN_BUDGET_US):
+		_entry_snapshot = _entry_scan.result
+		_entry_snapshot.make_read_only()
+		_entry_scan = null
+		entries_ready.emit(_entry_snapshot)
 	if _request == null:
 		return
 	_progress_clock += delta
@@ -49,16 +77,21 @@ func _process(delta: float) -> void:
 func _error(code: String, detail := "") -> Dictionary:
 	return {"ok": false, "error": code, "reason": detail if not detail.is_empty() else code}
 
+func _expression(pattern: String) -> RegEx:
+	var expression: RegEx = _compiled_patterns.get(pattern)
+	if expression == null:
+		expression = RegEx.new()
+		expression.compile(pattern)
+		_compiled_patterns[pattern] = expression
+	return expression
+
 func _matches(pattern: String, value: String) -> bool:
-	var expression := RegEx.new()
-	expression.compile(pattern)
-	return expression.search(value) != null
+	return _expression(pattern).search(value) != null
 
 func _url_ok(url: String) -> bool:
 	if url.to_utf8_buffer().size() > 2048 or _matches("[\\x00-\\x20\\x7f]", url) or url.contains("\\"):
 		return false
-	var expression := RegEx.new()
-	expression.compile("^(https?)://([A-Za-z0-9.-]+|\\[::1\\])(?::([0-9]{1,5}))?(/[^# ]*)?$")
+	var expression := _expression("^(https?)://([A-Za-z0-9.-]+|\\[::1\\])(?::([0-9]{1,5}))?(/[^# ]*)?$")
 	var match_url := expression.search(url)
 	if match_url == null:
 		return false
@@ -93,9 +126,16 @@ func _parse_json(text: String) -> Variant:
 
 
 func _read_json(path: String) -> Variant:
-	if not FileAccess.file_exists(path) or FileAccess.get_file_as_bytes(path).size() > CATALOG_LIMIT:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
 		return null
-	return _parse_json(FileAccess.get_file_as_string(path))
+	var length := file.get_length()
+	if length > CATALOG_LIMIT:
+		return null
+	var bytes := file.get_buffer(length)
+	if bytes.size() != length or file.get_length() != length:
+		return null
+	return _parse_json(bytes.get_string_from_utf8())
 
 func _write_atomic(path: String, bytes: PackedByteArray) -> bool:
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir())) != OK:
@@ -124,15 +164,18 @@ func _ensure_loaded() -> void:
 	var urls: Array = [_default_source] if not _default_source.is_empty() and _url_ok(_default_source) else []
 	if saved is Array:
 		for url in saved:
-			if url is String and _url_ok(url) and not urls.has(url) and urls.size() < 16:
+			if url is String and _url_ok(url) and not urls.has(url) and urls.size() < SOURCE_LIMIT:
 				urls.append(url)
 	for url: String in urls:
 		var key := url.sha256_text()
 		_sources.append({"url": url, "key": key, "status": "offline", "reason": ""})
-		var cached: Variant = _read_json(_source_dir(key).path_join("catalog.json"))
-		var checked := _validate_catalog(cached, url)
-		if checked.ok:
-			_catalogs[key] = checked.catalog
+
+func _cached_catalog(source: Dictionary) -> Dictionary:
+	if not _catalogs.has(source.key):
+		var cached: Variant = _read_json(_source_dir(source.key).path_join("catalog.json"))
+		var checked := _validate_catalog(cached, source.url)
+		_catalogs[source.key] = checked.get("catalog", {})
+	return _catalogs[source.key]
 
 func sources() -> Array:
 	_ensure_loaded()
@@ -148,8 +191,8 @@ func add_source(url: String) -> Dictionary:
 	for source: Dictionary in _sources:
 		if source.url == url:
 			return {"ok": true, "source": source.duplicate(true)}
-	if _sources.size() >= 16:
-		return _error("invalid_catalog", "source_limit")
+	if _sources.size() >= SOURCE_LIMIT:
+		return _error("source_limit")
 	var urls: Array = []
 	for source: Dictionary in _sources:
 		urls.append(source.url)
@@ -158,7 +201,7 @@ func add_source(url: String) -> Dictionary:
 		return _error("storage_error")
 	var source := {"url": url, "key": url.sha256_text(), "status": "offline", "reason": ""}
 	_sources.append(source)
-	changed.emit()
+	_entries_changed()
 	return {"ok": true, "source": source.duplicate(true)}
 
 func _version_ok(version: Variant) -> bool:
@@ -177,7 +220,7 @@ func _native() -> Object:
 		_session = ClassDB.instantiate("GrandleonSession")
 	return _session
 
-func _player_version() -> String:
+func player_version() -> String:
 	var session := _native()
 	return str(session.player_version()) if session != null and session.has_method("player_version") else "0.0.0"
 
@@ -223,7 +266,7 @@ func _validate_entry(value: Variant, url: String) -> Dictionary:
 	entry.reason = ""
 	if assets.get("kind") != "builtin" or assets.get("pack") != "grandleon-core" or assets.get("version") != 1:
 		entry.reason = "unsupported_assets"
-	elif _older(_player_version(), entry.minimumPlayerVersion):
+	elif _older(player_version(), entry.minimumPlayerVersion):
 		entry.reason = "incompatible_player"
 	entry.available = entry.reason.is_empty()
 	return {"ok": true, "entry": entry}
@@ -260,11 +303,11 @@ func _installation(entry: Dictionary) -> Dictionary:
 		return {}
 	var saved: Variant = _read_json(_installed_pointer(checked.entry))
 	var installed := _validate_entry(saved, checked.entry.source_url)
-	if not installed.ok:
+	if not installed.ok or installed.entry.id != checked.entry.id:
 		return {}
-	var result: Dictionary = installed.entry
-	if result.id != checked.entry.id:
-		return {}
+	return _installation_metadata(installed.entry, saved)
+
+func _installation_metadata(result: Dictionary, saved: Dictionary) -> Dictionary:
 	result.path = _source_dir(result.source_key).path_join("packages").path_join(result.package.sha256 + ".gpk")
 	var saved_identity: Variant = saved.get("_save_identity", "")
 	result._save_identity = saved_identity if saved_identity is String and _matches("^[a-f0-9]{64}$", saved_identity) else ""
@@ -298,34 +341,105 @@ func _same_artifact(a: Dictionary, b: Dictionary) -> bool:
 	return a.package.sha256 == b.package.sha256 and a.campaign == b.campaign and a.playerMode == b.playerMode
 
 func entries() -> Array:
+	var scan := EntryScan.new()
+	_advance_entry_scan(scan, 0)
+	return scan.result
+
+# Views share the last completed list. A change replaces any unfinished scan.
+func request_entries() -> void:
+	if not _entries_requested:
+		_entries_requested = true
+		_entry_scan = EntryScan.new()
+
+func entries_snapshot() -> Array:
+	return _entry_snapshot
+
+func wait_for_entries() -> void:
+	while _entry_scan != null:
+		await entries_ready
+
+func _entries_changed() -> void:
+	if _entries_requested:
+		_entry_scan = EntryScan.new()
+	changed.emit()
+
+func _advance_entry_scan(scan: EntryScan, deadline: int) -> bool:
 	_ensure_loaded()
-	var result: Array = []
-	for source: Dictionary in _sources:
-		var current: Array = _catalogs.get(source.key, {}).get("campaigns", []).duplicate(true)
-		var ids: Dictionary = {}
-		for entry: Dictionary in current:
-			ids[entry.id] = true
-		# A removed listing must not hide a campaign already installed offline.
-		var installed_dir := _source_dir(source.key).path_join("installed")
-		var installed_files := DirAccess.get_files_at(installed_dir) if DirAccess.dir_exists_absolute(installed_dir) else PackedStringArray()
-		for filename: String in installed_files:
+	while scan.source_index < _sources.size():
+		if deadline != 0 and Time.get_ticks_usec() >= deadline:
+			return false
+		var source: Dictionary = _sources[scan.source_index]
+		if scan.installed_dir.is_empty():
+			var cached := _cached_catalog(source)
+			scan.catalog_title = cached.get("title", "")
+			scan.current = cached.get("campaigns", []).duplicate(true)
+			for entry: Dictionary in scan.current:
+				scan.ids[entry.id] = true
+			scan.installed_dir = _source_dir(source.key).path_join("installed")
+			scan.installed_files = DirAccess.get_files_at(scan.installed_dir) if DirAccess.dir_exists_absolute(scan.installed_dir) else PackedStringArray()
+		while scan.file_index < scan.installed_files.size():
+			if deadline != 0 and Time.get_ticks_usec() >= deadline:
+				return false
+			var filename := scan.installed_files[scan.file_index]
+			scan.file_index += 1
 			if not filename.ends_with(".json"):
 				continue
-			var saved: Variant = _read_json(_source_dir(source.key).path_join("installed").path_join(filename))
+			var saved: Variant = _read_json(scan.installed_dir.path_join(filename))
 			var checked := _validate_entry(saved, source.url)
-			if checked.ok and not ids.has(checked.entry.id):
-				current.append(checked.entry)
-		for entry: Dictionary in current:
-			entry.source_title = _catalogs.get(source.key, {}).get("title", entry.source_title)
-			var installed := _installation(entry)
+			if not checked.ok or _installed_pointer(checked.entry).get_file() != filename:
+				continue
+			scan.installations[checked.entry.id] = _installation_metadata(checked.entry.duplicate(true), saved)
+			# A removed listing must not hide a campaign already installed offline.
+			if not scan.ids.has(checked.entry.id):
+				scan.current.append(checked.entry)
+		while scan.entry_index < scan.current.size():
+			if deadline != 0 and Time.get_ticks_usec() >= deadline:
+				return false
+			var entry: Dictionary = scan.current[scan.entry_index]
+			scan.entry_index += 1
+			if not scan.catalog_title.is_empty():
+				entry.source_title = scan.catalog_title
+			var installed: Dictionary = scan.installations.get(entry.id, {})
 			entry.installed = _package_present(installed)
 			entry.installed_version = installed.get("version", "")
 			if not entry.installed and not installed.is_empty():
 				var current_matches: bool = entry.available and _same_artifact(entry, installed) and not _older(entry.version, installed.version)
 				entry.repair_entry = entry.duplicate() if current_matches else installed
 			entry.update_available = not installed.is_empty() and _older(installed.version, entry.version)
-			result.append(entry)
-	return result
+			scan.result.append(entry)
+		scan.source_index += 1
+		scan.installed_dir = ""
+		scan.ids.clear()
+		scan.installations.clear()
+		scan.file_index = 0
+		scan.entry_index = 0
+	return true
+
+func _redirect_url(url: String, location: String) -> String:
+	if location.is_empty() or location.begins_with("//") or location.get_slice("?", 0).get_slice("/", 0).contains(":"):
+		return location
+	var path_start := url.find("/", url.find("://") + 3)
+	var origin := url if path_start < 0 else url.substr(0, path_start)
+	var base_path := "/" if path_start < 0 else url.substr(path_start).get_slice("?", 0)
+	if location.begins_with("?"):
+		return origin + base_path + location
+	var query_start := location.find("?")
+	var relative_path := location if query_start < 0 else location.substr(0, query_start)
+	var query := "" if query_start < 0 else location.substr(query_start)
+	var path := relative_path if relative_path.begins_with("/") else base_path.substr(0, base_path.rfind("/") + 1) + relative_path
+	# Retain repeated and trailing slashes in the HTTP path. Resolve only
+	# literal dot segments so an escaped name reaches the server unchanged.
+	var segments: PackedStringArray = []
+	for segment in path.substr(1).split("/"):
+		if segment == "..":
+			if not segments.is_empty():
+				segments.remove_at(segments.size() - 1)
+		elif segment != ".":
+			segments.append(segment)
+	if path.ends_with("/.") or path.ends_with("/.."):
+		segments.append("")
+	return origin + "/" + "/".join(segments) + query
+
 
 func _fetch(url: String, limit: int) -> Dictionary:
 	for redirect in 5:
@@ -356,9 +470,7 @@ func _fetch(url: String, limit: int) -> Dictionary:
 			for header: String in response[2]:
 				if header.to_lower().begins_with("location:"):
 					next_url = header.substr(9).strip_edges()
-			if next_url.begins_with("/") and not next_url.begins_with("//"):
-				var slash := url.find("/", url.find("://") + 3)
-				next_url = (url.substr(0, slash) if slash >= 0 else url) + next_url
+			next_url = _redirect_url(url, next_url)
 			if not _url_ok(next_url) or (url.begins_with("https:") and not next_url.begins_with("https:")):
 				return _error("invalid_url", "unsafe_redirect")
 			url = next_url
@@ -374,21 +486,25 @@ func refresh() -> Dictionary:
 		return _error("busy")
 	_busy = true
 	var results: Array = []
+	var updated: Dictionary = {}
 	for source: Dictionary in _sources:
 		var fetched := await _fetch(source.url, CATALOG_LIMIT)
 		var checked: Dictionary = fetched
 		if fetched.ok:
 			checked = _validate_catalog(_parse_json(fetched.body.get_string_from_utf8()), source.url)
 			if checked.ok:
+				# An offline scan can read this source while other requests finish.
+				_cached_catalog(source)
 				if _write_atomic(_source_dir(source.key).path_join("catalog.json"), fetched.body):
-					_catalogs[source.key] = checked.catalog
+					updated[source.key] = checked.catalog
 				else:
 					checked = _error("storage_error")
 		source.status = "ready" if checked.ok else "offline"
 		source.reason = "" if checked.ok else checked.error
 		results.append({"url": source.url, "ok": checked.ok, "error": checked.get("error", "")})
+	_catalogs.merge(updated, true)
 	_busy = false
-	changed.emit()
+	_entries_changed()
 	var any_ready := false
 	for source_result: Dictionary in results:
 		any_ready = any_ready or source_result.ok
@@ -484,7 +600,7 @@ func install(entry: Dictionary, accept_fresh_start := false) -> Dictionary:
 				else:
 					result = _error("storage_error")
 	_busy = false
-	changed.emit()
+	_entries_changed()
 	return {"ok": true, "entry": installed_entry(entry), "save_compatible": result.get("save_compatible", true)} if result.ok else result
 
 func cancel_update() -> void:
@@ -493,6 +609,7 @@ func cancel_update() -> void:
 func read_launch(entry: Dictionary) -> Dictionary:
 	var installed := installed_entry(entry)
 	if installed.is_empty():
+		_entries_changed()
 		return _error("not_installed")
 	if not installed.available:
 		return _error(installed.reason)
@@ -500,7 +617,9 @@ func read_launch(entry: Dictionary) -> Dictionary:
 	var checked := _inspect(bytes, installed)
 	if not checked.ok:
 		if checked.error in ["size_mismatch", "checksum_mismatch"]:
-			_damaged_packages[installed.path] = true
+			if not _damaged_packages.has(installed.path):
+				_damaged_packages[installed.path] = true
+				_entries_changed()
 		return checked
 	var identity := _save_identity(checked.compatibility, installed)
 	var generation: String = installed.get("_save_scopes", {}).get(identity, "legacy")

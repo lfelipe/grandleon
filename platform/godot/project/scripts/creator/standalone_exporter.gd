@@ -173,6 +173,9 @@ func export_player(project_id: String, campaign_id := "") -> Dictionary:
 	var ready := CampaignReadiness.playable_export(project, campaign_id)
 	if not ready.ok:
 		return ready
+	if library.has_unsupported_player_assets(project_id):
+		return _failure("unsupported_assets",
+			"PC game export uses built-in artwork and sound. Export the editable project to keep custom files.")
 	var compiled: Dictionary = compiler.compile_source_json(str(loaded.source))
 	if not compiled.ok:
 		return {
@@ -339,10 +342,11 @@ func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_buffer(bytes)
+	var stored := file.store_buffer(bytes)
 	file.flush()
+	var complete := stored and file.get_error() == OK and file.get_length() == bytes.size()
 	file.close()
-	return true
+	return complete
 
 
 func _write_text(path: String, value: String) -> bool:

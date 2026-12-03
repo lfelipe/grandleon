@@ -164,7 +164,8 @@ func cues_for_events(events: Array, action: String, content_id := 0,
 			"unit_moved":
 				cues["move"] = true
 			"unit_damaged":
-				cues[_combat_cue(event, action, content_id, definitions, snapshot, initial_actor)] = true
+				if not snapshot.has("player_sight") or int(event.get("related_unit_id", 0)) != 0:
+					cues[_combat_cue(event, action, content_id, definitions, snapshot, initial_actor)] = true
 				cues["impact"] = true
 			"attack_missed":
 				cues[_combat_cue(event, action, content_id, definitions, snapshot, initial_actor)] = true

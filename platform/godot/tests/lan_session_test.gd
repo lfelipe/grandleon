@@ -4,6 +4,54 @@ extends SceneTree
 const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
+
+class DelayedRelay extends Node:
+	const ONE_WAY_MS := 40
+	const DUPLICATE_INTERVAL := 7
+	var listener := UDPServer.new()
+	var flows: Array[Array] = []
+	var pending: Array[Array] = []
+	var host_port := 0
+	var drop_until := 0
+	var forwarded := 0
+	var duplicated := 0
+	var dropped := 0
+	var forwarded_bytes := 0
+
+	func _process(_delta: float) -> void:
+		listener.poll()
+		while listener.is_connection_available():
+			var downstream := listener.take_connection()
+			var upstream := PacketPeerUDP.new()
+			if upstream.bind(0, "127.0.0.1", 1024 * 1024) == OK and upstream.connect_to_host("127.0.0.1", host_port) == OK:
+				flows.append([downstream, upstream])
+		var now := Time.get_ticks_msec()
+		for flow: Array in flows:
+			_queue(flow[0], flow[1], now)
+			_queue(flow[1], flow[0], now)
+		var waiting: Array[Array] = []
+		for packet: Array in pending:
+			if now < drop_until:
+				dropped += 1
+			elif int(packet[0]) <= now:
+				packet[1].put_packet(packet[2])
+				forwarded_bytes += packet[2].size()
+			else:
+				waiting.append(packet)
+		pending = waiting
+
+	func _queue(source: PacketPeerUDP, destination: PacketPeerUDP, now: int) -> void:
+		while source.get_available_packet_count() > 0:
+			var payload := source.get_packet()
+			if now < drop_until:
+				dropped += 1
+				continue
+			pending.append([now + ONE_WAY_MS, destination, payload])
+			forwarded += 1
+			if forwarded % DUPLICATE_INTERVAL == 0:
+				pending.append([now + ONE_WAY_MS + 4, destination, payload])
+				duplicated += 1
+
 var Transport
 var Campaign
 var failures := 0
@@ -51,6 +99,17 @@ func run() -> void:
 	check(not bytes.is_empty(), "real compiled campaign available")
 	var base := "user://lan-test-" + str(Time.get_ticks_usec())
 	var game_port := 47000 + OS.get_process_id() % 1000 * 2
+	var join_port := game_port
+	var relay: DelayedRelay
+	if OS.get_environment("GRANDLEON_LAN_TEST_RELAY") == "1":
+		relay = DelayedRelay.new()
+		relay.host_port = game_port
+		join_port = game_port + 1000
+		if relay.listener.listen(join_port, "127.0.0.1") != OK:
+			push_error("LAN: could not bind the test relay")
+			quit(1)
+			return
+		root.add_child(relay)
 	host_net = Transport.new()
 	guest_net = Transport.new()
 	host_net.storage_root = base + "/host"
@@ -62,9 +121,13 @@ func run() -> void:
 	check(await until(func(): return not guest_net.rooms.is_empty()), "find host via discovery packets")
 	var room: Dictionary = guest_net.rooms.values()[0]
 	check(int(room.port) == game_port and room.title == "Steel and Cedar", "discovery advertises campaign and game port")
-	check(guest_net.join("127.0.0.1", game_port), "connect guest")
+	var handshake_started := Time.get_ticks_msec()
+	check(guest_net.join("127.0.0.1", join_port), "connect guest")
 	check(await until(func(): return host_net.connected and guest_net.connected), "version/package/seat handshake")
+	var handshake_ms := Time.get_ticks_msec() - handshake_started
 	check(guest_net.package_bytes == bytes, "verified campaign transfer preserves exact bytes")
+	if relay != null:
+		await check_relay_protocol(join_port)
 	host_game = Campaign.new(host_net)
 	guest_game = Campaign.new(guest_net)
 	var save_root := ProjectSettings.globalize_path(base + "/saves")
@@ -83,10 +146,29 @@ func run() -> void:
 			destination = tile
 			break
 	check(not destination.is_empty(), "native P2 move exists")
-	guest_game.submit_intent("move", int(p2.id), 0, int(destination.x), int(destination.y), 0, requests)
+	var move_started := Time.get_ticks_msec()
+	var move_request := requests
+	guest_game.submit_intent("move", int(p2.id), 0, int(destination.x), int(destination.y), 0, move_request)
 	requests += 1
 	check(await until(func(): return int(unit(guest_snapshot, 2).get("x", -1)) == int(destination.x) and int(unit(guest_snapshot, 2).get("y", -1)) == int(destination.y)), "guest command moves its native army")
+	var move_ms := Time.get_ticks_msec() - move_started
 	check(host_snapshot == guest_snapshot, "both peers see resulting move")
+	if relay != null:
+		var after_move := host_snapshot.duplicate(true)
+		var barrier_request := requests
+		check(not unit(after_move, 2).get("has_acted", true), "a follow-up guest wait would be legal")
+		guest_net.send_message({"type": "intent", "kind": "wait", "unit": p2.id,
+			"request": move_request, "generation": guest_game._state_generation})
+		guest_net.send_message({"type": "intent", "kind": "invalid_test_action", "unit": p2.id,
+			"request": barrier_request, "generation": guest_game._state_generation})
+		requests += 1
+		check(await until(func(): return guest_events.any(func(event):
+			return event.get("type") == "refused" and event.get("request_id") == barrier_request
+		)), "host processes the request ordered after a stale request")
+		await create_timer(0.15).timeout
+		pump()
+		check(host_snapshot == after_move and guest_snapshot == after_move,
+			"reusing a request ID cannot commit another legal action")
 	# Resolve real combat before saving, including the native counterattack/RNG.
 	host_game.submit_intent("move", int(p1.id), 0, 4, 1, 0, 100)
 	check(await until(func(): return int(unit(host_snapshot, 1).get("x", -1)) == 4 and int(unit(host_snapshot, 1).get("y", -1)) == 1), "host army moves independently")
@@ -123,6 +205,11 @@ func run() -> void:
 	check(host_snapshot == original, "forged command leaves the actual campaign unchanged")
 	check(await until(func(): return host_game.checkpoint_save_ready()), "native shared checkpoint can be saved")
 	check(host_game.save_checkpoint(1), "save both armies on host")
+	if relay != null:
+		var checkpoint: Dictionary = host_game.checkpoints.read(1)
+		var guest_moves: Array = checkpoint.get("commands", []).filter(
+			func(command: Dictionary) -> bool: return command.kind == "move" and command.unit == p2.id)
+		check(guest_moves.size() == 1, "duplicate guest request appears once in the saved journal")
 	check(not guest_game.save_checkpoint(1), "guest cannot overwrite host saves")
 	var saved_p2 := unit(host_snapshot, 2).duplicate(true)
 	var saved_snapshot := host_snapshot.duplicate(true)
@@ -141,7 +228,7 @@ func run() -> void:
 	var intruder: Node = Transport.new()
 	intruder.storage_root = base + "/unrelated-device"
 	root.add_child(intruder)
-	intruder.join("127.0.0.1", game_port)
+	intruder.join("127.0.0.1", join_port)
 	check(await until(func(): return intruder.status_key == "lan.seat_reserved"), "unrelated device cannot replace an occupied army")
 	check(host_net.connected and guest_net.connected and host_net.remote_peer == old_peer, "refused candidate leaves the original connection intact")
 	intruder.leave()
@@ -152,7 +239,7 @@ func run() -> void:
 	root.add_child(replacement)
 	replacement.browse(game_port + 1)
 	check(await until(func(): return replacement.rooms.values().any(func(r): return r.occupied and r.rejoin)), "returning army can discover and rejoin its occupied room")
-	replacement.join("127.0.0.1", game_port)
+	replacement.join("127.0.0.1", join_port)
 	check(await until(func(): return replacement.connected and host_net.connected and host_net.remote_peer != old_peer), "saved army identity replaces stale connection immediately")
 	check(host_snapshot == saved_snapshot, "connection replacement preserves the actual battle")
 	guest_game.stop()
@@ -164,10 +251,19 @@ func run() -> void:
 	guest_game.start_package(bytes, "steel_and_cedar", 2, "", "en")
 	check(await until(func(): return guest_snapshot == saved_snapshot), "replacement guest receives current combat and action flags")
 	var interrupted_peer: int = host_net.remote_peer
+	var reconnect_started := Time.get_ticks_msec()
+	if relay != null:
+		relay.drop_until = reconnect_started + 300
+		guest_net.send_message({"type": "state_request"})
+		await create_timer(0.06).timeout
 	guest_net.peer.close()
 	check(await until(func(): return not guest_net.connected), "running guest observes network interruption")
+	guest_snapshot = {}
+	guest_events.clear()
 	check(await until(func(): return guest_net.connected and host_net.connected and host_net.remote_peer != interrupted_peer), "running guest reconnects automatically without a menu action")
-	check(await until(func(): return guest_snapshot == saved_snapshot), "automatic reconnect preserves the unfinished battle")
+	check(await until(func(): return guest_snapshot == saved_snapshot and host_snapshot == saved_snapshot),
+		"automatic reconnect sends a fresh copy of the unfinished battle")
+	var reconnect_ms := Time.get_ticks_msec() - reconnect_started
 	guest_net.peer.close()
 	check(await until(func(): return not host_net.connected), "host detects disconnect")
 	guest_game.resynchronize()
@@ -194,33 +290,42 @@ func run() -> void:
 		check(not record.is_empty() and legacy.write(slot, record.base, record.commands, record.snapshot), "store actual legacy checkpoint")
 		DirAccess.remove_absolute(host_game.checkpoints.root.path_join("auto.lan" if slot == 0 else "slot-1.lan"))
 	DirAccess.remove_absolute(host_game.checkpoints.root.path_join(".legacy-checked"))
-	# Restart the host session against the same disk saves and room identity.
-	guest_game.stop()
+	# Restart only the host. Keep the guest adapter, retry state and saved
+	# army token alive, as when Android stays open through a host restart.
+	var original_guest: RefCounted = guest_game
+	host_net.peer.disconnect_peer(host_net.remote_peer)
+	check(await until(func(): return not guest_net.connected), "the running guest sees the host disconnect")
 	host_game.stop()
-	guest_game = null
 	host_game = null
 	host_snapshot = {}
 	guest_snapshot = {}
+	guest_events.clear()
 	check(host_net.host(bytes, "steel_and_cedar", "Steel and Cedar", "", game_port, game_port + 1), "rehost same saved campaign")
-	check(guest_net.join("127.0.0.1", game_port), "join restarted host")
-	check(await until(func(): return host_net.connected and guest_net.connected), "seat identity survives host restart")
+	check(await until(func(): return host_net.connected and guest_net.connected), "running guest automatically rejoins its seat after host restart")
 	host_game = Campaign.new(host_net)
-	guest_game = Campaign.new(guest_net)
 	check(host_game.start_package(bytes, "steel_and_cedar", 2, save_root, "en"), "resume native campaign from host storage")
 	check(legacy.exists(0) and legacy.exists(1) and host_game.checkpoints.exists(1), "legacy auto and manual saves migrate without removing the original files")
-	guest_game.start_package(bytes, "steel_and_cedar", 2, "", "en")
 	check(await until(func(): return not host_game.is_restoring() and host_snapshot == saved_snapshot and guest_snapshot == saved_snapshot), "save/resume restores complete combat state on both peers")
+	check(guest_game == original_guest and guest_events.any(func(e): return e.get("type") == "network_resync"),
+		"the existing guest adapter receives the restarted host's bootstrap")
+	var restored_moves: Array = host_game._journal.filter(
+		func(command: Dictionary): return command.kind == "move" and command.unit == p2.id)
+	check(restored_moves.size() == 1, "the returning guest's accepted move appears once in the restored journal")
 	check(unit(guest_snapshot, 2).x == saved_p2.x and unit(guest_snapshot, 2).y == saved_p2.y, "restart restores saved P2 coordinates")
 	# Journal replay must also reconstruct the automatic enemy turn, not just
 	# isolated player moves. Finish the ready armies through native commands.
 	var round_before := int(host_snapshot.round)
 	var finish_request := 500
+	var returning_guest_acted := false
 	for ready: Dictionary in host_snapshot.units.duplicate(true):
 		if ready.get("side") != "first" or ready.get("has_acted", false) or not ready.get("on_board", false): continue
 		var owner: RefCounted = host_game if int(ready.player) == 1 else guest_game
 		owner.submit_intent("wait", int(ready.id), 0, 0, 0, 0, finish_request)
-		check(await until(func(): return int(host_snapshot.round) > round_before or host_snapshot.units.any(func(u): return u.id == ready.id and u.has_acted)), "army finishes a ready unit through its session")
+		var accepted := await until(func(): return int(host_snapshot.round) > round_before or host_snapshot.units.any(func(u): return u.id == ready.id and u.has_acted))
+		check(accepted, "army finishes a ready unit through its session")
+		returning_guest_acted = returning_guest_acted or (owner == original_guest and accepted)
 		finish_request += 1
+	check(returning_guest_acted, "the same guest can submit a fresh command after the host restart")
 	check(await until(func(): return int(host_snapshot.get("round", 0)) > round_before and host_snapshot == guest_snapshot), "automatic enemy turn advances shared campaign")
 	var after_enemy: Dictionary = host_snapshot.duplicate(true)
 	check(await until(func(): return host_game.checkpoint_save_ready()) and host_game.save_checkpoint(3), "save after full enemy turn")
@@ -248,6 +353,14 @@ func run() -> void:
 	guest_game = null
 	host_game = null
 	check_other_project(save_root, base, real_record, game_port)
+	if relay != null:
+		check(relay.duplicated > 0, "relay actually duplicated UDP datagrams")
+		check(relay.dropped > 0, "relay actually dropped packets during the interrupted session")
+		print("LAN_RELAY one_way_ms=%d handshake_ms=%d move_ms=%d reconnect_ms=%d queued=%d duplicated=%d dropped=%d forwarded_bytes=%d" % [
+			DelayedRelay.ONE_WAY_MS, handshake_ms, move_ms, reconnect_ms, relay.forwarded,
+			relay.duplicated, relay.dropped, relay.forwarded_bytes,
+		])
+		relay.queue_free()
 	guest_net.queue_free()
 	host_net.queue_free()
 	await process_frame
@@ -256,9 +369,36 @@ func run() -> void:
 	print("LAN_SESSION_", "PASS" if failures == 0 else "FAIL", " checks=", checks, " real_discovery=true real_enet=true native_campaign=true save_resume=true")
 	quit(1 if failures else 0)
 
+func check_relay_protocol(port: int) -> void:
+	var peer := ENetMultiplayerPeer.new()
+	var refused := [false]
+	check(peer.create_client("127.0.0.1", port) == OK, "connect a peer with a different protocol")
+	check(await until(func() -> bool:
+		peer.poll()
+		while peer.get_available_packet_count() > 0:
+			var message: Variant = bytes_to_var(peer.get_packet())
+			if not message is Dictionary:
+				continue
+			if message.get("type") == "challenge":
+				peer.set_target_peer(1)
+				peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
+				peer.put_packet(var_to_bytes({"type": "hello", "version": int(message.version) + 1}))
+			elif message.get("key") == "lan.version_mismatch":
+				refused[0] = true
+		return refused[0]
+	), "incompatible protocol is refused through the relay")
+	check(host_net.connected and guest_net.connected, "incompatible peer leaves the live seat alone")
+	peer.close()
+
 func check_room_recovery(base: String, port: int) -> void:
 	var source: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/templates/starter_campaign.json"))
-	source.maps[0].visualVisibility = {"revealRadius": 0, "hiddenCells": [{"x": 2, "y": 4}]}
+	# The four-step direct route costs seven. The lower six-step route costs six.
+	source.classes[1].baseStats.movement = 7
+	source.abilities = [{"id": "room_spark", "name": "Room Spark", "kind": "damage",
+		"damageType": "magical", "areaShape": "single", "power": 2, "minimumRange": 1, "maximumRange": 5}]
+	source.unitTypes[1].abilityIds = ["room_spark"]
+	for x in range(2, 5): source.maps[0].terrain[4 * 8 + x] = "forest"
+	source.maps[0].visualVisibility = {"revealRadius": 0, "hiddenCells": [{"x": 2, "y": 5}]}
 	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	var compiled: Dictionary = compiler.compile_source_json(JSON.stringify(ProjectLibrary.new()._integer_numbers(source)))
 	check(compiled.ok, "a campaign with a room along a movement route compiles")
@@ -284,9 +424,48 @@ func check_room_recovery(base: String, port: int) -> void:
 		"the guest enters the room test battle")
 	var mira := unit(guest_snapshot, 2)
 	if not mira.is_empty():
-		guest_game.submit_intent("move", int(mira.id), 0, 3, 4, 0, 1)
-		check(await until(func() -> bool: return unit(guest_snapshot, 2).get("x") == 3),
+		var ability := int(mira.abilities[0])
+		var expected: Dictionary = host_game.forecast_ability(int(mira.id), ability, 6, 4)
+		check(not expected.is_empty(), "the host calculates a real damage forecast")
+		check(guest_game.forecast_ability(int(mira.id), ability, 6, 4).is_empty(),
+			"the guest requests the forecast on first aim")
+		check(await until(func() -> bool: return guest_game.forecast_ability(int(mira.id), ability, 6, 4) == expected),
+			"the guest receives the exact host forecast with unit IDs intact")
+		var before_pause := host_snapshot.duplicate(true)
+		guest_game.movement_plan(int(mira.id), 2, 4)
+		check(guest_game._aim_pending.has("move"), "a guest route request is outstanding when the host pauses")
+		host_net.set_host_paused(true)
+		check(await until(func() -> bool: return guest_net.game_paused and guest_game._aim_pending.is_empty()),
+			"pause retires the guest request even when the host has no result")
+		host_net.set_host_paused(false)
+		check(await until(func() -> bool: return not guest_net.game_paused), "route test resumes the host")
+		var resumed_route: Dictionary = host_game.movement_plan(int(mira.id), 3, 4)
+		check(not resumed_route.get("tiles", []).is_empty() and await until(func() -> bool:
+			return guest_game.movement_plan(int(mira.id), 3, 4) == resumed_route),
+			"aiming at a different tile after resume returns the current host route")
+		check(host_snapshot == before_pause, "pause and aim queries leave the actual battle unchanged")
+		var preview: Dictionary = host_game.movement_plan(int(mira.id), 5, 4)
+		check(preview.get("cost", 0) == 6 and guest_game.movement_plan(int(mira.id), 5, 4).is_empty(),
+			"the guest requests the weighted route for the aimed tile")
+		check(await until(func() -> bool: return guest_game.movement_plan(int(mira.id), 5, 4) == preview),
+			"the guest receives the host's exact route and terrain cost")
+		guest_events.clear()
+		guest_game.submit_intent("move", int(mira.id), 0, 5, 4, 0, 1)
+		check(await until(func() -> bool: return unit(guest_snapshot, 2).get("x") == 5),
 			"the guest moves through the covered cell and stops outside it")
+		check(guest_game.forecast_ability(int(mira.id), ability, 6, 4).is_empty(),
+			"moving invalidates the cached ability forecast")
+		var route: Array = []
+		for event: Dictionary in guest_events:
+			if event.get("type") != "presentation": continue
+			for motion: Dictionary in event.get("events", []):
+				if motion.get("kind") == "unit_moved" and motion.get("unit_id") == mira.id:
+					route = motion.get("route", [])
+		check(route == [{"x": 1, "y": 5}, {"x": 2, "y": 5}, {"x": 3, "y": 5},
+			{"x": 4, "y": 5}, {"x": 5, "y": 5}, {"x": 5, "y": 4}],
+			"LAN replays the longer path that spends fewer movement points")
+		check(route == preview.get("tiles", []) and guest_game.movement_route(int(mira.id), 5, 4).is_empty(),
+			"the accepted move follows the preview and invalidates it")
 		check(host_game.save_checkpoint(1), "save shared exploration after the unit leaves the room")
 		guest_events.clear()
 		var previous_peer: int = host_net.remote_peer
@@ -311,7 +490,7 @@ func _guest_room_is_open() -> bool:
 		if event.get("type") != "battle_visual_visibility": continue
 		var visibility := VisualVisibility.new()
 		visibility.configure(event, [], 8, 6)
-		if visibility.visibility_at(34) == 1.0 and visibility.is_covered(34): return true
+		if visibility.visibility_at(42) == 1.0 and visibility.is_covered(42): return true
 	return false
 
 func check_other_project(save_root: String, base: String, record: Dictionary, game_port: int) -> void:

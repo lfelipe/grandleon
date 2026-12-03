@@ -113,6 +113,7 @@ func set_text_scale(value: float) -> void:
 func set_capture_hud_mode(value: bool) -> void:
 	capture_hud_mode = value
 	_apply_capture_hud_visibility()
+	queue_redraw()
 
 
 func capture_hud_state() -> Dictionary:
@@ -646,12 +647,13 @@ func _update_labels() -> void:
 		})
 		_result.add_theme_color_override("font_color", Color("7ff0a6"))
 	elif bool(beat.get("landed", false)):
-		_result.text = _text("player.cinematic.damage", {
-			"amount": int(beat.get("damage", 0)),
-		})
+		var hp_lost := int(beat.get("hp_lost", beat.get("damage", 0)))
+		var held_on := bool(beat.get("endured", false))
+		_result.text = _text("player.cinematic.held_on") if hp_lost == 0 and held_on else \
+			_text("player.cinematic.damage", {"amount": hp_lost})
 		if bool(beat.get("defeated", false)) and progress >= 0.78:
 			_result.text += "  " + _text("player.cinematic.defeated")
-		elif bool(beat.get("endured", false)) and progress >= 0.78:
+		elif held_on and hp_lost > 0 and progress >= 0.78:
 			_result.text += "  " + _text("player.cinematic.held_on")
 		if not beat.get("special_results", []).is_empty() and progress >= 0.88:
 			_result.text += "  ·  " + _text("player.cinematic.item_found")
@@ -742,6 +744,39 @@ func _draw() -> void:
 		impact_ground.y -= viewport_size.y * 0.095
 	_draw_impact(viewport_size, beat, progress, impact_ground)
 	_draw_cinematic_frame(viewport_size)
+	if not capture_hud_mode:
+		_draw_fighter_health(_actor_name, _stage_left_unit, beat, target_slot == "left", progress)
+		_draw_fighter_health(_target_name, _stage_right_unit, beat, target_slot == "right", progress)
+
+
+func _display_health(unit: Dictionary, beat: Dictionary, is_target: bool, progress: float) -> int:
+	var hp := int(unit.get("health", 0))
+	if not is_target or progress < 0.48: return hp
+	var after := int(beat.get("hp_after", hp))
+	if motion_mode == "reduced": return after
+	return roundi(lerpf(hp, after, smoothstep(0.48, 0.68, progress)))
+
+
+func _draw_fighter_health(caption: Label, unit: Dictionary, beat: Dictionary, is_target: bool, progress: float) -> void:
+	var maximum := int(unit.get("maximum_health", 0))
+	if maximum <= 0: return
+	var hp := clampi(_display_health(unit, beat, is_target, progress), 0, maximum)
+	var width := minf(caption.size.x * 0.76, 240 * text_scale)
+	var height := clampf(width * 0.055, 7, 15)
+	var at := caption.position + Vector2((caption.size.x - width) * 0.5, -height - 4)
+	var bg := Color("111c25")
+	var tint := Color("ef8c81") if unit.get("side", "") != "first" else (
+		Color("efc86d") if int(unit.get("player", 1)) == 2 else Color("79d2e4"))
+	draw_rect(Rect2(at - Vector2.ONE * 2, Vector2(width + 4, height + 4)), bg)
+	draw_rect(Rect2(at, Vector2(width, height)), Color("36434c"))
+	if hp > 0:
+		draw_rect(Rect2(at, Vector2(maxf(1, width * hp / maximum), height)), tint)
+	var font := ThemeDB.fallback_font
+	var font_size := roundi(clampf(width * 0.10, 13, 24))
+	var text := "%d / %d" % [hp, maximum]
+	var baseline := at + Vector2(0, -4)
+	draw_string_outline(font, baseline, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, 4, bg)
+	draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, Color.WHITE)
 
 
 func _draw_cinematic_frame(viewport_size: Vector2) -> void:
@@ -885,7 +920,9 @@ func _draw_actor(
 		float(frame / columns) * cell_size.y,
 		cell_size.x, cell_size.y
 	)
-	var scale := 560.0 / maxf(1.0, maxf(cell_size.x, cell_size.y))
+	var viewport_size := get_viewport_rect().size
+	var span := minf(560.0, minf(viewport_size.y * 0.52, absf(viewport_size.x * 0.5 - ground.x) * 1.9))
+	var scale := span / maxf(1.0, maxf(cell_size.x, cell_size.y))
 	var dimensions := cell_size * scale
 	var pivot := Vector2(info.pivot)
 	var native_right := bool(info.get("faces_right", true))
@@ -897,14 +934,14 @@ func _draw_actor(
 	if struck and motion_mode == "full":
 		var recoil := smoothstep(0.49, 0.55, progress) * (1.0 - smoothstep(0.55, 0.74, progress))
 		lean = deg_to_rad(5.0) * recoil * (-1.0 if faces_right else 1.0)
-	_draw_oval(
-		ground + Vector2(0, 4), Vector2(dimensions.x * 0.30, 22),
-		Color(0.01, 0.02, 0.025, 0.48)
-	)
-	draw_set_transform(ground, lean, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
 	var alpha := 1.0
 	if defeated and progress >= 0.76:
 		alpha = 1.0 - clampf((progress - 0.76) / 0.24, 0.0, 0.82)
+	_draw_oval(
+		ground + Vector2(0, span * 0.007), Vector2(dimensions.x * 0.30, span * 0.04),
+		Color(0.01, 0.02, 0.025, 0.48 * alpha)
+	)
+	draw_set_transform(ground, lean, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
 	var destination := Rect2(-pivot * dimensions, dimensions)
 	draw_texture_rect_region(texture, destination, source, Color(1, 1, 1, alpha))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -949,12 +986,23 @@ func _draw_impact(
 	var phase := clampf((progress - 0.48) / 0.28, 0.0, 1.0)
 	var at := target_ground + Vector2(0.0, -size.y * 0.14)
 	var restored := bool(beat.get("restored", false))
+	var landed := bool(beat.get("landed", false))
 	var colour := (
 		Color("7ff0a6") if restored
-		else Color("fff0b0") if bool(beat.get("landed", false))
+		else Color("fff0b0") if landed
 		else Color("d8edf2")
 	)
 	colour.a = 1.0 - phase
+	if motion_mode == "reduced":
+		var radius := clampf(size.y * 0.025, 8.0, 22.0)
+		if restored:
+			draw_line(at - Vector2(radius, 0), at + Vector2(radius, 0), colour, 4.0)
+			draw_line(at - Vector2(0, radius), at + Vector2(0, radius), colour, 4.0)
+		else:
+			draw_arc(at, radius, 0.0, TAU, 20, colour, 3.0, true)
+			if landed:
+				draw_circle(at, radius * 0.36, colour)
+		return
 	var radius := lerpf(28.0, 135.0, phase)
 	if restored:
 		draw_arc(at, radius * 0.72, 0.0, TAU, 30, colour, 9.0)
@@ -965,11 +1013,33 @@ func _draw_impact(
 				at + direction * radius * 0.72,
 				colour, 7.0
 			)
-	elif bool(beat.get("landed", false)):
-		draw_arc(at, radius, -1.5, 1.2, 28, colour, 14.0)
-		draw_line(at + Vector2(-radius * 0.6, radius * 0.5), at + Vector2(radius * 0.65, -radius * 0.55), colour, 10.0)
+	elif landed:
+		var direction := 1.0 if String(beat.get("target_slot", "right")) == "right" else -1.0
+		match String(beat.get("presentation_cue", "")):
+			"bow":
+				for angle: float in [-0.58, 0.0, 0.58]:
+					var ray := Vector2(cos(angle) * direction, sin(angle))
+					draw_line(at + ray * radius * 0.16, at + ray * radius * 0.70, colour, 5.0, true)
+			"arcane":
+				var crystal := PackedVector2Array()
+				for i in 5:
+					crystal.append(at + Vector2.from_angle(i * PI * 0.5) * radius * 0.76)
+				draw_polyline(crystal, Color(Color("b9c9ff"), colour.a), 6.0, true)
+			"heavy":
+				for ring in [0.48, 0.88]:
+					_draw_oval_outline(at, Vector2(radius, radius * 0.45) * float(ring), colour)
+			_:
+				draw_arc(at, radius, PI - 1.2 if direction < 0 else -1.5, PI + 1.5 if direction < 0 else 1.2, 28, colour, 10.0)
+				draw_line(at + Vector2(-direction * radius * 0.6, radius * 0.5), at + Vector2(direction * radius * 0.65, -radius * 0.55), colour, 8.0)
 	else:
 		draw_arc(at, radius * 0.72, 0.0, TAU, 30, colour, 8.0)
+
+
+func _draw_oval_outline(at: Vector2, extent: Vector2, colour: Color) -> void:
+	var points := PackedVector2Array()
+	for i in 33:
+		points.append(at + Vector2.from_angle(TAU * i / 32.0) * extent)
+	draw_polyline(points, colour, 6.0, true)
 
 
 func _terrain_kind(x: int, y: int, fallback := 9) -> int:

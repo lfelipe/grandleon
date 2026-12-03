@@ -117,8 +117,12 @@ func _run() -> void:
 		for point: Array in part.vertices: point[1] = snappedf(float(point[1]) - cover_floor, 0.00001)
 	var nature_hash := FileAccess.get_file_as_string("res://scripts/natural_scenery.gd").replace("\r\n", "\n").sha256_text()
 	var board_hash := FileAccess.get_file_as_string(BOARD_SOURCE).replace("\r\n", "\n").sha256_text()
+	var geometry_sources := {}
+	for dependency: String in ["scripts/stone_keep.gd", "scripts/scenery_style.gd",
+			"scripts/terrain_scene_selector.gd", "content/scenery_style.json"]:
+		geometry_sources[dependency] = FileAccess.get_file_as_string("res://" + dependency).replace("\r\n", "\n").sha256_text()
 	board.queue_free()
-	var data := {"schema": "grandleon.settlement.v1", "source_sha256": FileAccess.get_file_as_string(source).replace("\r\n", "\n").sha256_text(), "board_sha256": board_hash, "nature_sha256": nature_hash, "models": models}
+	var data := {"schema": "grandleon.settlement.v1", "source_sha256": FileAccess.get_file_as_string(source).replace("\r\n", "\n").sha256_text(), "board_sha256": board_hash, "nature_sha256": nature_hash, "geometry_sources": geometry_sources, "models": models}
 	var file := FileAccess.open(output, FileAccess.WRITE)
 	file.store_string(JSON.stringify(data) + "\n")
 	world.queue_free()

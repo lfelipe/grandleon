@@ -18,7 +18,7 @@ func settle() -> void:
 func run() -> void:
 	for language: String in ["en", "es", "pt-BR"]:
 		root.get_node("Localization").select_language(language, false)
-		for scenario: Array in [["1.5.0", false], ["1.5.0", true], ["1.6.0", false], ["1.6.0", true]]:
+		for scenario: Array in [["1.4.0", false], ["1.4.0", true], ["1.5.0", true]]:
 			var physical: bool = scenario[1]
 			var screen = load("res://creator.tscn").instantiate()
 			root.add_child(screen)
@@ -36,7 +36,7 @@ func run() -> void:
 			if physical: project.unitTypes[0].dropGold = 25
 			if physical: project.unitTypes[0].dropWeaponId = str(project.weapons[0].id)
 			if physical: project.unitTypes[0].dropWeaponChance = 80
-			if physical and scenario[0] == "1.6.0":
+			if physical:
 				for node: Dictionary in project.campaigns[0].flow.nodes:
 					if node.get("kind") == "encounter":
 						node["shop"] = {"offers":[{"id":"retained", "weaponId":str(project.weapons[0].id), "price":3, "stock":2}]}
@@ -51,6 +51,15 @@ func run() -> void:
 			file.store_string(original)
 			file.close()
 			screen._refresh_projects()
+			if project.schemaVersion == "1.5.0":
+				screen._open_project_actions(str(created.id), "Older heroes")
+				await settle()
+				check(screen.project_actions_layer.visible and not screen.migration_layer.visible, "current source opens without a migration prompt")
+				check(FileAccess.get_file_as_string(path) == original, "opening current source keeps exact bytes")
+				check(not DirAccess.dir_exists_absolute(directory.path_join("recovered")), "opening current source creates no migration backup")
+				screen.queue_free()
+				await settle()
+				continue
 			for density: float in [2.625, 3.6, 1.0]:
 				screen._open_project_actions(str(created.id), "Older heroes")
 				Layout.apply_tree(screen, Layout.metrics(density))
@@ -83,7 +92,8 @@ func run() -> void:
 			check(screen.project_actions_first_button.has_focus(), "resumed action retains focus after deferred layout")
 			var opened: Dictionary = screen.library.inspect_source(str(created.id))
 			var expected: Dictionary = JSON.parse_string(original)
-			expected.schemaVersion = "1.7.0"
+			expected.schemaVersion = "1.5.0"
+			check(opened.migration.steps.size() == 1, "release source has one migration step")
 			check(opened.project == expected, "only schema version changes, retaining physical opt-in or legacy omission")
 			check(FileAccess.get_file_as_string(directory.path_join(str(opened.migration.backup.file))) == original, "backup preserves exact old bytes")
 			screen.queue_free()

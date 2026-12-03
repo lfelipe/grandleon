@@ -64,6 +64,11 @@ static func valid_command(command: Variant) -> bool:
 	for field: String in ["unit", "target", "x", "y", "content", "ground", "carried"]:
 		if typeof(command.get(field, 0)) != TYPE_INT: return false
 	if command.get("category", "item") not in ["item", "weapon"]: return false
+	var copy: Variant = command.get("weapon_copy_id", 0)
+	if not copy is int: return false
+	if copy != 0 and command.kind != "attack":
+		if command.kind not in ["drop_carried", "exchange_carried"] or command.get("category") != "weapon":
+			return false
 	if command.kind in ["pick_up", "exchange_carried"] and int(command.get("ground", 0)) == 0: return false
 	if command.kind in ["drop_carried", "exchange_carried"] and int(command.get("carried", 0)) == 0: return false
 	if command.kind == "finish_collection" and int(command.get("unit", 0)) != 0: return false

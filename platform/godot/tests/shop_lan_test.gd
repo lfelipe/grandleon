@@ -25,6 +25,7 @@ func run() -> void:
 	var Transport = load("res://scripts/network/lan_session.gd")
 	var Campaign = load("res://scripts/network/lan_campaign.gd")
 	var base := "user://shop-lan-%d" % Time.get_ticks_usec()
+	var save_root := ProjectSettings.globalize_path(base + "/saves")
 	var port := 49000 + OS.get_process_id() % 500 * 2
 	host_net = Transport.new(); guest_net = Transport.new()
 	host_net.storage_root = base + "/host"; guest_net.storage_root = base + "/guest"
@@ -33,7 +34,7 @@ func run() -> void:
 	check(guest_net.join("127.0.0.1", port), "guest connects")
 	check(await until(func(): return host_net.connected and guest_net.connected), "peers authenticate")
 	host_game = Campaign.new(host_net); guest_game = Campaign.new(guest_net)
-	check(host_game.start_package(compiled.package, "first_adventure", 2, ProjectSettings.globalize_path(base + "/saves"), "en"), "native host starts normal campaign")
+	check(host_game.start_package(compiled.package, "first_adventure", 2, save_root, "en"), "native host starts normal campaign")
 	check(guest_game.start_package(compiled.package, "first_adventure", 2, "", "en"), "guest attaches real presentation")
 	check(await until(func(): return not host_state.is_empty() and host_state == guest_state), "both peers enter same first battle")
 	var actor := 0
@@ -66,8 +67,49 @@ func run() -> void:
 	check(not host_game.save_checkpoint(1), "manual save cannot overtake an unsettled purchase")
 	check(await until(func(): return int(host_company.get("gold", 0)) == 7 and host_company == guest_company and not host_game.shop.busy() and guest_game._shop_waiting_request == 0), "host serializes simultaneous purchases against shared gold and two-copy stock")
 	check(host_company.shop_offers.all(func(row): return row.name != "Field Tonic" or int(row.remaining) == 0), "both purchased copies exhaust finite stock exactly")
+	var previous: PackedByteArray = host_game.native.campaign_checkpoint_bytes()
+	var prior_visit: String = host_game.shop.token
+	check(host_game.save_checkpoint(2), "keep an explicit numbered checkpoint before the next purchase")
 	check(guest_game.buy_shop_offer(members[1], focus, 2), "guest can also purchase unlimited stock for its own hero")
-	check(await until(func(): return int(host_company.get("gold", 0)) == 4 and host_company == guest_company and not host_game.shop.busy() and guest_game._shop_waiting_request == 0), "guest weapon purchase commits once with authoritative pack and wallet")
+	# Deliver the request without polling the host campaign. The native worker
+	# can commit before the host's next poll publishes its new LAN journal.
+	var deadline := Time.get_ticks_msec() + 10000
+	while host_game.shop.queue.is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(not host_game.shop.queue.is_empty(), "guest request reaches the authoritative shop")
+	host_game.shop.pump()
+	deadline = Time.get_ticks_msec() + 10000
+	while host_game.native.campaign_checkpoint_bytes() == previous and Time.get_ticks_msec() < deadline:
+		await process_frame
+	var committed: PackedByteArray = host_game.native.campaign_checkpoint_bytes()
+	check(not committed.is_empty() and committed != previous and host_game.checkpoints.read(0).get("base") == previous,
+		"native purchase is durable while the automatic LAN journal still describes the previous wallet and pack")
+	host_net.peer.disconnect_peer(host_net.remote_peer)
+	host_game.stop()
+	host_game = null
+	host_company = {}
+	guest_company = {}
+	check(await until(func(): return not guest_net.connected), "guest stays open when the host stops during publication")
+	check(host_net.host(compiled.package, "first_adventure", "Shop", "", port, port + 1), "restart the listener on the same saved campaign")
+	check(await until(func(): return host_net.connected and guest_net.connected), "guest automatically reclaims its seat")
+	host_game = Campaign.new(host_net)
+	check(host_game.start_package(compiled.package, "first_adventure", 2, save_root, "en"), "restart native campaign at the interrupted purchase")
+	check(await until(func():
+		return (not host_company.get("shop_offers", []).is_empty() and host_company == guest_company
+			and not host_game.shop.token.is_empty() and guest_game._shop_state.get("token", "") == host_game.shop.token)),
+		"host and guest receive the restored company and the new shop visit")
+	check(int(host_company.get("gold", 0)) == 4 and host_game.native.campaign_checkpoint_bytes() == committed,
+		"restored wallet and packs retain the committed weapon purchase exactly once")
+	check(Array(DirAccess.get_files_at(host_game.checkpoints.root)).any(func(name): return name.begins_with("auto.lan.rejected-")),
+		"automatic recovery retains the superseded journal for inspection")
+	check(host_game.shop.token != prior_visit and guest_game._shop_waiting_request == 0,
+		"restart retires the interrupted request and previous visit token")
+	if failures > 0:
+		host_game.stop(); guest_game.stop()
+		host_net.queue_free(); guest_net.queue_free()
+		await process_frame
+		root.get_node("PCAudio").request_quit(1)
+		return
 	var purchased := host_company.duplicate(true)
 	guest_events.clear()
 	check(guest_game.buy_shop_offer(members[1], focus, 2), "a stale full-pack request still reaches authoritative native validation")
@@ -80,6 +122,14 @@ func run() -> void:
 	check(host_game._journal_base == host_game.native.campaign_checkpoint_bytes() and host_game._journal.is_empty(), "both players' purchases refresh authoritative recovery base")
 	check(host_game.save_checkpoint(1), "host saves both players' committed shopping")
 	check(not guest_game.save_checkpoint(1), "guest cannot overwrite shared checkpoint")
+	check(host_game.load_checkpoint(2), "host can explicitly load the older numbered checkpoint")
+	check(await until(func():
+		return not host_game.is_restoring() and int(host_company.get("gold", 0)) == 7 and host_company == guest_company),
+		"numbered load deliberately replaces the newer native boundary")
+	check(host_game.load_checkpoint(1), "host returns to the newer purchase checkpoint")
+	check(await until(func():
+		return not host_game.is_restoring() and host_company == purchased and guest_company == purchased),
+		"numbered load restores the exact newer packs and wallet")
 	check(host_game.set_shop_ready(1, true), "host can independently finish shopping")
 	for frame in 6: pump(); await process_frame
 	check(not shop_finished and not host_game.submit_management("proceed"), "host readiness cannot skip guest shopping")

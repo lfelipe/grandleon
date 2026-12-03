@@ -6,6 +6,7 @@ const PresentationSettings = preload("res://scripts/presentation_settings.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const GRAPHICS_PROFILES := ["voxel-sprites"]
 const INCLUDED_GAMES_PATH := "res://content/included_games.json"
+const INSTALLED_PAGE_SIZE := 12
 
 var launch_in_progress := false
 
@@ -23,7 +24,6 @@ var screenshot_frames := -1
 var home_smoke := false
 var home_stick_expected := ""
 var stick_mode := "deliberate"
-var game_button_count := 0
 var included_games: Array[Dictionary] = []
 var default_package_path := "res://game.gpk"
 var default_campaign := "emberbound"
@@ -35,8 +35,13 @@ var pending_package := PackedByteArray()
 var pending_campaign := ""
 var pending_preview := false
 var player_choice_return_focus: Control
+var player_choice_game_focus: Array = []
 var pending_save_scope := ""
 var catalog: Node
+var _catalog_rows: VBoxContainer
+var _catalog_games: Array[Dictionary] = []
+var _catalog_page := 0
+var _catalog_games_dirty := false
 var browser: Control
 var browse_button: Button
 var home_frame: Control
@@ -82,13 +87,12 @@ func _ready() -> void:
 		if catalog == null:
 			catalog = load("res://scripts/campaign_catalog.gd").new()
 		add_child(catalog)
-		catalog.changed.connect(_refresh_games)
+		catalog.entries_ready.connect(_receive_catalog_entries)
 	_build_interface()
 	_build_player_choice()
 	_build_browser()
 	_refresh_games()
-	if first_button != null:
-		first_button.grab_focus()
+	_restore_game_focus([])
 	if home_smoke:
 		_run_smoke()
 	elif catalog != null:
@@ -361,68 +365,57 @@ func _build_player_choice() -> void:
 	column.add_child(cancel)
 
 
-func _refresh_games() -> void:
+func _refresh_games(focus_key: Array = []) -> void:
 	var focused := get_viewport().gui_get_focus_owner()
-	var restore_focus := focused != null and games_list.is_ancestor_of(focused)
-	if restore_focus:
-		call_deferred("_restore_game_focus")
+	if focus_key.is_empty() and focused != null and games_list.is_ancestor_of(focused):
+		focus_key = focused.get_meta("game_focus", [])
+	if not focus_key.is_empty():
+		_restore_game_focus.call_deferred(focus_key)
 	for child: Node in games_list.get_children():
+		games_list.remove_child(child)
 		child.queue_free()
-	game_button_count = 0
-	first_button = null
 	var join_button := _button(_t("lan.join"))
 	join_button.pressed.connect(_browse_lan)
+	join_button.set_meta("game_focus", ["lan"])
 	games_list.add_child(join_button)
 	included_games = _available_included_games()
 	for game: Dictionary in included_games:
+		var caption := str(game.get("label", ""))
+		if caption.is_empty():
+			caption = _t("home.included.label." + str(game.playerMode))
 		var included := _button("%s\n%s" % [
-			str(game.title).to_upper(), str(game.label).to_upper()
+			str(game.title).to_upper(), caption.to_upper()
 		])
 		included.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		included.pressed.connect(_play_included.bind(game))
-		games_list.add_child(included)
-		if first_button == null:
-			first_button = included
-		game_button_count += 1
+		_add_game_button(included, ["included", game.path, game.campaign])
 	if included_games.is_empty() and FileAccess.file_exists(default_package_path):
 		var included := _button(_t("home.included.default_title"))
 		included.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		included.pressed.connect(_play_default_included)
-		games_list.add_child(included)
-		first_button = included
-		game_button_count += 1
+		_add_game_button(included, ["default"])
+	if OS.has_feature("android"):
+		# Keep the included campaign in view above the LAN action on compact screens.
+		games_list.move_child(join_button, games_list.get_child_count() - 1)
 	if local_campaigns != null:
 		for entry: Dictionary in local_campaigns.entries():
 			var local := _button(str(entry.title) + "\n" + _t("home.import_game.installed"))
 			local.pressed.connect(_play_local.bind(entry))
-			games_list.add_child(local)
-			game_button_count += 1
-	if catalog != null:
-		for entry: Dictionary in catalog.entries():
-			if not entry.get("installed", false): continue
-			var installed := _button(str(entry.get("title", "")) + "\n" + _t("catalog.installed_label"))
-			installed.pressed.connect(_play_catalog.bind(entry))
-			games_list.add_child(installed)
-			game_button_count += 1
-	if not creator_enabled or library == null:
-		return
-	for project: Dictionary in library.list_projects():
+			_add_game_button(local, ["local", entry.id])
+	_catalog_rows = VBoxContainer.new()
+	_catalog_rows.add_theme_constant_override("separation", games_list.get_theme_constant("separation"))
+	games_list.add_child(_catalog_rows)
+	_add_catalog_games()
+	var projects: Array = library.list_projects() if creator_enabled and library != null else []
+	for project: Dictionary in projects:
 		var title := String(project.get("title", "Untitled Game"))
 		var project_id := String(project.get("id", ""))
-		var loaded: Dictionary = library.load_source(project_id)
-		var campaigns: Array = (
-			loaded.project.get("campaigns", [])
-			if bool(loaded.get("ok", false))
-			else []
-		)
-		if campaigns.is_empty():
+		var campaigns: Variant = project.project.get("campaigns", [])
+		if not campaigns is Array or campaigns.is_empty():
 			var empty := _button(title)
 			empty.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			empty.disabled = true
-			games_list.add_child(empty)
-			if first_button == null:
-				first_button = empty
-			game_button_count += 1
+			_add_game_button(empty, ["project", project_id, ""])
 			continue
 		for campaign_value: Variant in campaigns:
 			if not campaign_value is Dictionary:
@@ -436,10 +429,108 @@ func _refresh_games() -> void:
 			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			button.disabled = not bool(project.get("readable", false)) or campaign_id.is_empty()
 			button.pressed.connect(_play_project.bind(project_id, campaign_id))
-			games_list.add_child(button)
-			if first_button == null:
-				first_button = button
-			game_button_count += 1
+			_add_game_button(button, ["project", project_id, campaign_id])
+	_find_first_game_button()
+
+
+func _receive_catalog_entries(entries: Array) -> void:
+	var installed: Array[Dictionary] = []
+	for entry: Dictionary in entries:
+		if entry.get("installed", false):
+			installed.append(entry)
+	if installed == _catalog_games:
+		return
+	_catalog_games = installed
+	_catalog_games_dirty = true
+	if home_frame.is_visible_in_tree():
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused != null and games_list.is_ancestor_of(focused):
+			var key: Array = focused.get_meta("game_focus", [])
+			if key.size() == 2 and key[0] == "catalog":
+				var index := installed.find_custom(func(entry: Dictionary): return entry.key == key[1])
+				if index >= 0:
+					_catalog_page = index / INSTALLED_PAGE_SIZE
+		_refresh_catalog_games()
+
+
+func _catalog_page_count() -> int:
+	return maxi(1, ceili(float(_catalog_games.size()) / INSTALLED_PAGE_SIZE))
+
+
+func _add_catalog_games() -> void:
+	_catalog_games_dirty = false
+	_catalog_rows.visible = not _catalog_games.is_empty()
+	var pages := _catalog_page_count()
+	_catalog_page = clampi(_catalog_page, 0, pages - 1)
+	var start := _catalog_page * INSTALLED_PAGE_SIZE
+	for index in range(start, mini(start + INSTALLED_PAGE_SIZE, _catalog_games.size())):
+		var entry := _catalog_games[index]
+		var installed := _button(str(entry.get("title", "")) + "\n" + _t("catalog.installed_label"))
+		installed.pressed.connect(_play_catalog.bind(entry))
+		_add_game_button(installed, ["catalog", entry.key], _catalog_rows)
+	if pages == 1:
+		return
+	var navigation := HBoxContainer.new()
+	var previous := _button(_t("catalog.previous"))
+	previous.disabled = _catalog_page == 0
+	previous.set_meta("game_focus", ["catalog_page", -1])
+	previous.pressed.connect(_move_catalog_page.bind(-1))
+	navigation.add_child(previous)
+	var page_label := _label(_t("catalog.page", {"current": _catalog_page + 1, "total": pages}),
+		26 if OS.has_feature("android") else 17, Color("f2f7f9"))
+	page_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	navigation.add_child(page_label)
+	var next := _button(_t("catalog.next"))
+	next.disabled = _catalog_page + 1 == pages
+	next.set_meta("game_focus", ["catalog_page", 1])
+	next.pressed.connect(_move_catalog_page.bind(1))
+	navigation.add_child(next)
+	_catalog_rows.add_child(navigation)
+
+
+func _refresh_catalog_games(focus_key: Array = []) -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focus_key.is_empty() and focused != null and _catalog_rows.is_ancestor_of(focused):
+		focus_key = focused.get_meta("game_focus", [])
+	var first_precedes_downloads := (
+		first_button != null
+		and first_button.get_parent() == games_list
+		and first_button.get_index() < _catalog_rows.get_index()
+	)
+	for child: Node in _catalog_rows.get_children():
+		_catalog_rows.remove_child(child)
+		child.queue_free()
+	_add_catalog_games()
+	if not first_precedes_downloads:
+		_find_first_game_button()
+	if not focus_key.is_empty():
+		_restore_game_focus.call_deferred(focus_key)
+
+
+func _move_catalog_page(direction: int) -> void:
+	var last := _catalog_page_count() - 1
+	_catalog_page = clampi(_catalog_page + direction, 0, last)
+	if _catalog_page == 0:
+		direction = 1
+	elif _catalog_page == last:
+		direction = -1
+	_refresh_catalog_games(["catalog_page", direction])
+
+
+func _add_game_button(button: Button, focus_key: Array, list: VBoxContainer = null) -> void:
+	button.set_meta("game_focus", focus_key)
+	(list if list != null else games_list).add_child(button)
+
+
+func _find_first_game_button() -> void:
+	first_button = null
+	for button: Button in games_list.find_children("*", "Button", true, false):
+		var key: Array = button.get_meta("game_focus", [])
+		if not key.is_empty() and key[0] not in ["lan", "catalog_page"] and not button.disabled:
+			first_button = button
+			return
 
 
 func _available_included_games() -> Array[Dictionary]:
@@ -543,6 +634,8 @@ func _launch_package_for_mode(
 		pending_preview = preview
 		pending_save_scope = save_scope
 		player_choice_return_focus = get_viewport().gui_get_focus_owner()
+		if player_choice_return_focus != null:
+			player_choice_game_focus = player_choice_return_focus.get_meta("game_focus", [])
 		player_choice_overlay.visible = true
 		var first_choice := player_one_button if mode == "choice" else player_two_button
 		first_choice.grab_focus()
@@ -568,7 +661,11 @@ func _stage_package(
 	if launch_in_progress:
 		return
 	launch_in_progress = true
-	LaunchContext.stage_package(bytes, campaign, preview, players, "", "", str(LANSession.metadata.get("language", "")) if LANSession.active() else "", scope)
+	var language := str(LANSession.metadata.get("language", "")) if LANSession.active() else ""
+	if LANSession.public_guest():
+		LaunchContext.stage_lan_guest(campaign, language)
+	else:
+		LaunchContext.stage_package(bytes, campaign, preview, players, "", "", language, scope)
 	if OS.has_feature("android"):
 		# Dismiss the lobby address editor before replacing its scene.
 		get_viewport().gui_release_focus()
@@ -592,8 +689,11 @@ func _stage_package(
 
 func _cancel_player_choice() -> void:
 	var return_focus := player_choice_return_focus
+	var game_focus := player_choice_game_focus
 	_clear_player_choice()
-	if return_focus != null and is_instance_valid(return_focus):
+	if not game_focus.is_empty():
+		_restore_game_focus(game_focus)
+	elif is_instance_valid(return_focus):
 		return_focus.grab_focus()
 
 
@@ -604,6 +704,7 @@ func _clear_player_choice() -> void:
 	pending_preview = false
 	pending_save_scope = ""
 	player_choice_return_focus = null
+	player_choice_game_focus = []
 
 
 func _open_editor() -> void:
@@ -637,12 +738,12 @@ func _rebuild_localized_interface() -> void:
 	pending_preview = false
 	pending_save_scope = ""
 	player_choice_return_focus = null
+	player_choice_game_focus = []
 	_build_interface()
 	_build_player_choice()
 	_build_browser()
 	_refresh_games()
-	if first_button != null:
-		first_button.grab_focus()
+	_restore_game_focus([])
 
 
 func _t(message_id: String, values: Dictionary = {}) -> String:
@@ -664,8 +765,7 @@ func _set_status(message: String, failure: bool) -> void:
 
 func _run_smoke() -> void:
 	var valid := (
-		game_button_count >= 1
-		and included_games.size() == 1
+		included_games.size() == 1
 		and first_button != null
 		and first_button.text.contains("STEEL AND CEDAR")
 		and str(included_games[0].playerMode) == "choice"
@@ -775,12 +875,14 @@ func _build_browser() -> void:
 	if catalog == null: return
 	browser = load("res://scripts/campaign_browser.gd").new()
 	browser.configure(catalog)
-	add_child(browser)
 	browser.hide()
+	add_child(browser)
 	move_child(player_choice_overlay, get_child_count() - 1)
 	browser.launch_requested.connect(_launch_catalog)
 	browser.closed.connect(func():
 		home_frame.show()
+		if _catalog_games_dirty:
+			_refresh_catalog_games()
 		browse_button.grab_focus()
 	)
 
@@ -799,9 +901,17 @@ func _launch_catalog(launch: Dictionary) -> void:
 	_launch_package_for_mode(launch.package, str(launch.campaign), str(launch.playerMode), false, str(launch.save_scope))
 
 
-func _restore_game_focus() -> void:
-	if first_button != null and (browser == null or not browser.visible):
-		first_button.grab_focus()
+func _restore_game_focus(focus_key: Array) -> void:
+	if games_list == null or (browser != null and browser.visible) or (
+		player_choice_overlay != null and player_choice_overlay.visible
+	):
+		return
+	for button: Button in games_list.find_children("*", "Button", true, false):
+		if not button.disabled and button.get_meta("game_focus", []) == focus_key:
+			button.grab_focus()
+			return
+	var fallback: Button = first_button if first_button != null else games_list.get_child(0)
+	fallback.grab_focus()
 
 
 func _fit_mobile_canvas() -> void:
@@ -836,8 +946,11 @@ func _import_campaign_file(path: String) -> Dictionary:
 
 func _play_local(entry: Dictionary) -> void:
 	var launch: Dictionary = local_campaigns.read_launch(entry)
-	if launch.get("ok", false): _launch_catalog(launch)
-	else: _set_status(browser._error(launch), true)
+	if launch.get("ok", false):
+		_launch_catalog(launch)
+	else:
+		_refresh_games()
+		_set_status(browser._error(launch), true)
 
 
 func _notification(what: int) -> void:
@@ -1017,4 +1130,4 @@ func _close_lan_lobby() -> void:
 
 func _lan_game_ready() -> void:
 	if launch_in_progress or not LANSession.active(): return
-	_stage_package(LANSession.package_bytes, str(LANSession.metadata.campaign), false, 2, str(LANSession.metadata.scope))
+	_stage_package(LANSession.package_bytes, str(LANSession.metadata.campaign), false, 2, str(LANSession.metadata.get("scope", "")))

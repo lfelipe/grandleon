@@ -7,6 +7,10 @@ var failures := 0
 
 
 func _init() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
 	var source := FileAccess.get_file_as_string("res://content/included_games.json")
 	var parsed := JSON.new()
 	_expect("included-game manifest parses", parsed.parse(source), OK)
@@ -16,6 +20,8 @@ func _init() -> void:
 		_expect("demo is Steel and Cedar", games[0].campaign, "steel_and_cedar")
 		_expect("demo lets players choose", str(games[0].playerMode), "choice")
 		_expect("compiled demo exists", FileAccess.file_exists(str(games[0].path)), true)
+		_check_home_caption()
+		await process_frame
 
 	var context = LaunchContextScript.new()
 	context.stage_package(
@@ -40,6 +46,32 @@ func _init() -> void:
 	if failures == 0:
 		print("included campaign manifest smoke passed")
 	quit(1 if failures > 0 else 0)
+
+
+func _check_home_caption() -> void:
+	var localization := root.get_node("Localization")
+	var previous: String = localization.current_language()
+	var home = load("res://home.tscn").instantiate()
+	home.creator_enabled = false
+	root.add_child(home)
+	var captions := {
+		"en": "ONE OR TWO-PLAYER INCLUDED CAMPAIGN",
+		"es": "CAMPAÑA INCLUIDA PARA UNO O DOS JUGADORES",
+		"pt-BR": "CAMPANHA INCLUÍDA PARA UM OU DOIS JOGADORES",
+	}
+	for locale: String in captions:
+		localization.select_language(locale, false)
+		home._rebuild_localized_interface()
+		var text := ""
+		for button: Node in home.games_list.get_children():
+			if button is Button and button.get_meta("game_focus", []) == [
+				"included", "res://content/included/steel_and_cedar.gpk", "steel_and_cedar"
+			]:
+				text = button.text
+				break
+		_expect("included campaign caption in " + locale, text, "STEEL AND CEDAR\n" + captions[locale])
+	home.free()
+	localization.select_language(previous, false)
 
 
 func _expect(label: String, actual: Variant, expected: Variant) -> void:

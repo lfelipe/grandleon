@@ -12,6 +12,10 @@ class InterruptedWriteLibrary extends ProjectLibrary:
 			file.close()
 		return false
 
+class InterruptedRotationLibrary extends ProjectLibrary:
+	func _replace_source_file(_source: String, _destination: String) -> bool:
+		return false
+
 var failures := 0
 
 
@@ -66,7 +70,18 @@ func _init() -> void:
 		_expect("short write is reported before replacing the live source", write_result.code, "write_failed")
 		_expect("short write preserves the current bytes", FileAccess.get_file_as_bytes(target), current_bytes)
 		_expect("short write preserves the previous bytes", FileAccess.get_file_as_bytes(previous), previous_bytes)
+		var interrupted_rotation := InterruptedRotationLibrary.new(unique_root)
+		var refused_rotation := interrupted_rotation.save_source(created.id, JSON.stringify(another_edit))
+		_expect("rotation failure is reported", refused_rotation.code, "replace_failed")
+		_expect("rotation failure preserves the current bytes", FileAccess.get_file_as_bytes(target), current_bytes)
+		_expect("rotation failure preserves the previous bytes", FileAccess.get_file_as_bytes(previous), previous_bytes)
 		_expect("crash simulation removes current file", DirAccess.remove_absolute(target), OK)
+		_expect("obstruction blocks install into a missing primary", DirAccess.make_dir_absolute(target), OK)
+		var refused_install := library.save_source(created.id, JSON.stringify(another_edit))
+		_expect("install failure is reported", refused_install.code, "replace_failed")
+		_expect("install failure names the preserved copy", refused_install.recovery.preserved_file, "project.previous.json")
+		_expect("install failure keeps the only good source", FileAccess.get_file_as_bytes(previous), previous_bytes)
+		_expect("remove install obstruction", DirAccess.remove_absolute(target), OK)
 		var refused_recovery := interrupted.load_source(created.id)
 		_expect("interrupted recovery reports failure", refused_recovery.code, "recovery_failed")
 		_expect("interrupted recovery never publishes a partial source", FileAccess.file_exists(target), false)
@@ -111,6 +126,22 @@ func _init() -> void:
 		_expect("renamed project and copies are listed", library.list_projects().size(), 3)
 
 		var project_directory: String = library.root_path.path_join(str(created.id))
+		var asset_root := project_directory.path_join("assets")
+		var archive := ProjectArchive.new()
+		_expect("absent asset directory is optional", archive.collect_assets(asset_root).ok, true)
+		_expect("asset root file fixture written", _write_file(asset_root, "do not omit"), true)
+		_expect("editable export refuses an asset root file", library.export_project(created.id).get("code", ""), "asset_path_invalid")
+		_expect("players refuse an asset root file", library.has_unsupported_player_assets(created.id), true)
+		DirAccess.remove_absolute(asset_root)
+		if OS.get_name() == "Linux":
+			var parent := DirAccess.open(project_directory)
+			var linked := project_directory.path_join("other_assets")
+			DirAccess.make_dir_absolute(linked)
+			_expect("asset root link fixture created", parent.create_link(linked, asset_root), OK)
+			_expect("editable export refuses an asset root link", archive.collect_assets(asset_root).get("code", ""), "asset_path_invalid")
+			_expect("players refuse an asset root link", library.has_unsupported_player_assets(created.id), true)
+			DirAccess.remove_absolute(asset_root)
+			DirAccess.remove_absolute(linked)
 		var asset_path: String = project_directory.path_join("assets/portraits/rook.txt")
 		_expect(
 			"asset directory created",
@@ -231,7 +262,7 @@ func _init() -> void:
 			_expect("legacy archive preserves identity", legacy_import.id, created.id)
 			_expect("legacy archive migration is reported", legacy_import.migration.status, "completed")
 			_expect("legacy archive migration source", legacy_import.migration.from_schema, "1.3.0")
-			_expect("legacy archive migration target", legacy_import.migration.to_schema, "1.7.0")
+			_expect("legacy archive migration target", legacy_import.migration.to_schema, "1.5.0")
 			var imported_backup := str(legacy_import.migration.backup.file)
 			_expect("legacy archive backup is relative", imported_backup.begins_with("recovered/"), true)
 			_expect("legacy archive backup uses portable separators", imported_backup.contains("\\"), false)
@@ -343,7 +374,7 @@ func _init() -> void:
 			_expect("legacy card reports pending migration", migration_projects[0].migration.status, "pending")
 			_expect(
 				"legacy card explains update",
-				str(migration_projects[0].notice).contains("1.3 → 1.7"),
+				str(migration_projects[0].notice).contains("1.3 → 1.5"),
 				true
 			)
 			_expect(
@@ -366,8 +397,8 @@ func _init() -> void:
 		if migrated.ok:
 			_expect("stored migration is explicit", migrated.migration.status, "completed")
 			_expect("stored migration reports old schema", migrated.migration.from_schema, "1.3.0")
-			_expect("stored migration reports new schema", migrated.migration.to_schema, "1.7.0")
-			_expect("stored migration reaches new schema", str(migrated.project.schemaVersion), "1.7.0")
+			_expect("stored migration reports new schema", migrated.migration.to_schema, "1.5.0")
+			_expect("stored migration reaches new schema", str(migrated.project.schemaVersion), "1.5.0")
 			var backup_file := str(migrated.migration.backup.file)
 			_expect("stored migration backup is portable", backup_file.begins_with("recovered/"), true)
 			_expect("stored migration backup is not absolute", backup_file.begins_with("/"), false)
@@ -437,6 +468,25 @@ func _init() -> void:
 			FileAccess.get_file_as_string(unreadable_target),
 			unreadable_source
 		)
+		_expect("missing backup cannot recover", unreadable_library.recover_project_copy(str(unreadable_created.id)).code, "recovery_unavailable")
+		var folder := unreadable_target.get_base_dir()
+		var previous := folder.path_join(ProjectLibrary.PREVIOUS_FILE)
+		var asset := folder.path_join("assets/portraits/hero.dat")
+		DirAccess.make_dir_recursive_absolute(asset.get_base_dir())
+		_expect("recovery asset fixture written", _write_file(asset, "portrait bytes"), true)
+		var backup := str(unreadable_created.source)
+		_expect("recovery backup fixture written", _write_file(previous, backup), true)
+		var recovered: Dictionary = unreadable_library.recover_project_copy(str(unreadable_created.id))
+		_expect("readable prior snapshot recovers as a copy", recovered.ok, true)
+		if recovered.ok:
+			var copy := _parse(str(recovered.source))
+			_expect("recovered copy receives a new project identity", recovered.id != unreadable_created.id, true)
+			_expect("recovered copy receives a new game identity", copy.gameId != _parse(backup).gameId, true)
+			_expect("recovered copy is listed by name", copy.title, "Recovered copy of Broken Keep")
+			var saved_asset: String = unreadable_library.root_path.path_join(str(recovered.id)).path_join("assets/portraits/hero.dat")
+			_expect("recovered copy retains its asset bytes", FileAccess.get_file_as_string(saved_asset), "portrait bytes")
+		_expect("recovery leaves damaged primary intact", FileAccess.get_file_as_string(unreadable_target), unreadable_source)
+		_expect("recovery leaves previous source intact", FileAccess.get_file_as_string(previous), backup)
 
 	var prior_library = ProjectLibrary.new(
 		"user://project-library-prior-test/%s" % _new_test_id()
@@ -496,9 +546,9 @@ func _exercise_personal_schema_migration() -> void:
 		_expect("1.4 fixture writes", _write_file(file, original), true)
 		var inspected: Dictionary = library.inspect_source(str(created.id))
 		_expect("1.4 inspection offers migration", inspected.migration.status, "pending")
-		_expect("1.4 inspection offers personal choices, loot and shop steps", inspected.migration.steps.size(), 3)
+		_expect("1.4 inspection offers one release step", inspected.migration.steps.size(), 1)
 		_expect("1.4 step starts at actual version", inspected.migration.steps[0].from, "1.4.0")
-		_expect("personal choices step retains its historical boundary", inspected.migration.steps[0].to, "1.5.0")
+		_expect("release step targets the current schema", inspected.migration.steps[0].to, "1.5.0")
 		_expect("1.4 inspection leaves original bytes", FileAccess.get_file_as_string(file), original)
 		_expect("1.4 inspection creates no backup", DirAccess.dir_exists_absolute(directory.path_join("recovered")), false)
 		var migrated: Dictionary = library.load_source(str(created.id))

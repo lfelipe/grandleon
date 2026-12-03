@@ -3,6 +3,9 @@
   "source_resolution": [1280, 720],
   "colour_space": "srgb",
   "layer_roles": ["panorama", "transition", "midground", "props"],
+  "story_plates": {
+    "open_sea": "res://art/story/open_sea.png"
+  },
   "selector": {
     "neighborhood_fingerprint_fields": [
       "scenario_or_map_id",
@@ -51,7 +54,15 @@
       "floor_strip_top": 1.0,
       "root": "res://art/combat_backdrops/medieval_forest_gate",
       "conversation": {
-        "authored_backdrops": ["deep_wood"]
+        "authored_backdrops": ["deep_wood", "night_camp"],
+        "lighting": {
+          "night_camp": {
+            "ambient": [0.40, 0.54, 0.76],
+            "warm": [1.16, 0.78, 0.40],
+            "focus": [0.50, 0.65],
+            "radius": [0.29, 0.39]
+          }
+        }
       },
       "filename_patterns": {
         "panorama": "panorama_{variant}.png",

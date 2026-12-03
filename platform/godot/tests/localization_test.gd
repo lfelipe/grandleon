@@ -28,6 +28,8 @@ func _run() -> void:
 	service.select_language("es", false)
 	_expect("selected language changes", service.current_language(), "es")
 	_expect("Spanish shell message resolves", service.text("home.create_edit"), "CREAR / EDITAR JUEGOS")
+	_expect("Spanish project cards offer a translated Play button",
+		service.text("creator.projects.test"), "PROBAR CAMPAÑA")
 	_expect(
 		"Spanish fallback guidance is translated",
 		service.text("localization.fallback_notice"),
@@ -36,6 +38,8 @@ func _run() -> void:
 	_expect("unknown message is visible and deterministic", service.text("missing.message"), "[missing.message]")
 	service.select_language("pt-BR", false)
 	_expect("Portuguese shell message resolves", service.text("home.create_edit"), "CRIAR / EDITAR JOGOS")
+	_expect("Portuguese project search preserves the query",
+		service.text("creator.projects.no_match", {"query": "Canção"}), "Nenhum projeto corresponde a “Canção”.")
 	_expect(
 		"Portuguese deployment prompt resolves",
 		service.text("player.deployment.start"),

@@ -32,6 +32,83 @@ func _idle(browser: Control) -> void:
 		await process_frame
 	check(not browser.busy, "Catalogue request exceeded bounded test wait")
 
+func _home_catalog_keys(home: Control) -> Array:
+	var keys: Array = []
+	for button: Button in home.games_list.find_children("*", "Button", true, false):
+		var key: Array = button.get_meta("game_focus", [])
+		if key.size() == 2 and key[0] == "catalog":
+			keys.append(key[1])
+	return keys
+
+func _home_pager(home: Control, direction: int) -> Button:
+	for button: Button in home.games_list.find_children("*", "Button", true, false):
+		if button.get_meta("game_focus", []) == ["catalog_page", direction]:
+			return button
+	return null
+
+func _exercise_home_pages(home: Control) -> void:
+	var catalog: Node = home.catalog
+	var bundled: Button = home.first_button
+	check(bundled != null, "Home starts with a bundled game button")
+	var installed: Array = catalog.entries_snapshot().filter(func(entry): return entry.installed)
+	check(installed.size() == 2, "Both downloaded campaigns reach the shared Home snapshot")
+	if installed.size() != 2:
+		return
+	for index in 24:
+		var entry: Dictionary = installed[0].duplicate(true)
+		entry.id = "home-fixture-%02d" % index
+		entry.title = "Home fixture %02d" % index
+		if not catalog._write_atomic(catalog._installed_pointer(entry), JSON.stringify(entry).to_utf8_buffer()):
+			check(false, "Home pagination fixture writes an installation pointer")
+			return
+	await home.browser.refresh_catalog()
+	check(home._catalog_games_dirty and not home.home_frame.visible, "Hidden Home defers rebuilding its game list")
+	home.browser.close()
+	check(home.first_button == bundled, "Applying downloads preserves the existing bundled button")
+	var expected: Array = catalog.entries_snapshot().filter(func(entry): return entry.installed).map(func(entry): return entry.key)
+	check(_home_catalog_keys(home) == expected.slice(0, 12), "Home initially renders the first page of downloads")
+	var next := _home_pager(home, 1)
+	check(next != null and not next.disabled, "Home offers the next downloaded page")
+	if next == null:
+		return
+	next.grab_focus()
+	next.pressed.emit()
+	await process_frame
+	check(_home_catalog_keys(home) == expected.slice(12, 24), "Home reaches the second page in order")
+	check(home.first_button == bundled, "Paging replaces only downloaded buttons")
+	check(root.gui_get_focus_owner() == _home_pager(home, 1), "Focus stays on Next between full pages")
+	_home_pager(home, 1).pressed.emit()
+	await process_frame
+	check(_home_catalog_keys(home) == expected.slice(24), "The partial final Home page includes remaining downloads")
+	check(root.gui_get_focus_owner() == _home_pager(home, -1), "Focus moves to Previous at the last page")
+	_home_pager(home, -1).pressed.emit()
+	await process_frame
+	check(_home_catalog_keys(home) == expected.slice(12, 24), "Previous restores the adjacent downloads")
+	var source := FileAccess.get_file_as_string("res://content/templates/starter_campaign.json")
+	var project: Dictionary = home.library.create_project("Catalog focus fixture", source)
+	check(project.ok, "A local authored project is available alongside downloads")
+	if not project.ok:
+		return
+	home._refresh_games()
+	await process_frame
+	var project_button := _find_button(home.games_list, "Catalog focus fixture")
+	check(project_button != null, "Home exposes the authored project")
+	if project_button == null:
+		return
+	project_button.grab_focus()
+	check(root.gui_get_focus_owner() == project_button, "The authored project starts focused")
+	var extra: Dictionary = installed[0].duplicate(true)
+	extra.id = "home-focus-fixture"
+	extra.title = "Catalog focus download"
+	if not catalog._write_atomic(catalog._installed_pointer(extra), JSON.stringify(extra).to_utf8_buffer()):
+		check(false, "Home can publish new metadata while an authored project has focus")
+		return
+	catalog._entries_changed()
+	await catalog.wait_for_entries()
+	await process_frame
+	check(is_instance_valid(project_button) and root.gui_get_focus_owner() == project_button,
+		"Refreshing Home downloads preserves focus on the existing authored project")
+
 func _run() -> void:
 	localization = root.get_node("Localization")
 	var url := ""
@@ -105,6 +182,7 @@ func _run() -> void:
 	check(home.player_choice_overlay.visible and not home.player_one_button.visible and home.player_two_button.visible, "Fixed two-player campaign offers co-op controls without a 1p option")
 	home.player_two_button.pressed.emit()
 	check(not home.player_choice_overlay.visible and home.observed_launch.players == 2, "Local co-op starts the fixed two-player campaign with two players")
+	await _exercise_home_pages(home)
 	var context = root.get_node("LaunchContext")
 	context.stage_package(PackedByteArray([1]), "test", false, 1, "", "", "es", scope)
 	var staged: Dictionary = context.take_package()

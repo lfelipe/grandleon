@@ -2,7 +2,6 @@
   "games": [
     {
       "title": "Steel and Cedar",
-      "label": "One or two-player included campaign",
       "path": "res://content/included/steel_and_cedar.gpk",
       "campaign": "steel_and_cedar",
       "playerMode": "choice"

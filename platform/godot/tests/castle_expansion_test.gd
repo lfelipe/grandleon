@@ -13,7 +13,7 @@ func argument(prefix: String) -> String:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with(prefix): return arg.trim_prefix(prefix)
 	return ""
-func capture(board: Control, name: String) -> void:
+func capture(board: CanvasItem, name: String) -> void:
 	if output.is_empty() or DisplayServer.get_name() == "headless": return
 	await process_frame
 	await process_frame
@@ -59,6 +59,29 @@ func run() -> void:
 		check(allies.size() == (2 if players == 1 else 4), "authored one/two-player forces differ")
 		if players == 2:
 			check(allies.any(func(u): return u.player == 2 and u.y >= 16), "second army has a separate southern approach")
+		var pixel = load("res://scripts/board_view.gd").new()
+		pixel.set_profile("pixel", Profiles.new().profile("pixel"))
+		root.add_child(pixel)
+		pixel.configure(snapshot, battle.terrain, int(battle.theme), surroundings, battle.terrain_features)
+		pixel.set_visual_visibility(visibility)
+		check(not pixel._keep_bounds.has_area(), "separate pixel buildings leave the courtyard ground visible")
+		await capture(pixel, "pixel-closed-%dp" % players)
+		var entering := [{"x": 10, "y": 5, "side": "first"}]
+		var origin_cell := 5 * 32 + 10
+		pixel._visibility.reveal_from_positions(entering)
+		pixel.set_process(false)
+		pixel._visibility.advance(0.14)
+		pixel.queue_redraw()
+		check(pixel._visibility.visibility_at(origin_cell) > pixel._visibility.visibility_at(origin_cell + 1),
+			"the entry tile begins opening before the next tile")
+		await capture(pixel, "pixel-threshold-%dp" % players)
+		pixel.set_ambient_motion_enabled(false)
+		pixel._process(0.001)
+		check(pixel._visibility.visibility_at(origin_cell) == 1.0 and pixel._visibility.visibility_at(origin_cell + 1) == 1.0,
+			"reduced motion settles the pixel reveal on the next frame")
+		await capture(pixel, "pixel-guardhouse-%dp" % players)
+		pixel.hide()
+		pixel.queue_free()
 		var board = load("res://scripts/board_view_3d.gd").new()
 		board.set_profile("voxel-sprites", Profiles.new().profile("voxel-sprites"))
 		root.add_child(board)
@@ -99,6 +122,12 @@ func run() -> void:
 			board._focus_tactical_camera(Vector2i(13, 6))
 			board._update_tactical_camera(10)
 			await capture(board, "guardhouse-%dp" % players)
+		board.set_visual_visibility(visibility)
+		board._visibility.reveal_from_positions(entering)
+		board.set_ambient_motion_enabled(false)
+		board._update_castle_reveal(0.001)
+		check(board._visibility.visibility_at(origin_cell + 1) == 1.0 and board._visibility.visibility_at(3 * 32 + 21) == 0,
+			"reduced motion opens the entered 3D room immediately and retains the distant roof")
 		# The same real board can pan across the whole expanded map, with its
 		# playable bounds still limiting both axes.
 		board.pan_view(Vector2(100000, 100000))

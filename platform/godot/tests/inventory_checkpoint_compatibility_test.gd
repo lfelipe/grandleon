@@ -36,22 +36,28 @@ func entry(bytes: PackedByteArray, version: String) -> Dictionary:
 		"assets": {"kind": "builtin", "pack": "grandleon-core", "version": 1}, "source_url": base + "/catalog.json",
 		"package": {"url": base + "/" + path, "sizeBytes": bytes.size(), "sha256": hash.finish().hex_encode()}}
 
-func battle(session: Object) -> bool:
+func battle(session: Object, player_name := "") -> bool:
 	var deadline := Time.get_ticks_msec() + 12000
 	while Time.get_ticks_msec() < deadline:
 		await process_frame
 		for event: Dictionary in session.poll():
-			if event.type == "management": session.submit_management("proceed")
+			if event.type == "management":
+				if not player_name.is_empty():
+					check(session.submit_player_name(int(event.company.roster[0].member_id), player_name),
+						"nameable campaign accepts a name before battle")
+					player_name = ""
+				else:
+					session.submit_management("proceed")
 			elif event.type == "deployment_begins": session.submit_intent("begin")
 			elif event.type in ["battle_begins", "snapshot"]: return true
 			elif event.type == "session_failed": return false
 	return false
 
-func start(bytes: PackedByteArray, scope: String) -> Object:
+func start(bytes: PackedByteArray, scope: String, player_name := "") -> Object:
 	var session = ClassDB.instantiate("GrandleonSession")
 	sessions.append(session)
 	check(session.start_package(bytes, "first_adventure", 1, work.path_join("saves").path_join(scope), "en"), "native campaign starts: " + scope)
-	check(await battle(session), "normal company Proceed reaches actual battle: " + scope)
+	check(await battle(session, player_name), "normal company Proceed reaches actual battle: " + scope)
 	check(not session.campaign_checkpoint_bytes().is_empty(), "native pre-battle checkpoint exists: " + scope)
 	return session
 
@@ -160,6 +166,12 @@ func run() -> void:
 	var original: Dictionary = library.read_launch(first)
 	var legacy_session = await start(legacy, original.save_scope)
 	var legacy_save: PackedByteArray = legacy_session.campaign_checkpoint_bytes()
+	var naming_project := project.duplicate(true)
+	naming_project.campaigns[0].roster[0].playerNameable = true
+	var nameable_session = await start(compiled(naming_project), "nameable-native", "Luzia")
+	var named_save: PackedByteArray = nameable_session.campaign_checkpoint_bytes()
+	check(not section(named_save, 7).is_empty(), "native checkpoint contains the chosen name")
+	reject_without_write(legacy_session, named_save, "checkpoint naming a fixed character")
 	var carried_session = await start(carried, "carried-native")
 	var carried_save: PackedByteArray = carried_session.campaign_checkpoint_bytes()
 	check(section(legacy_save, 9).is_empty() and section(carried_save, 9) == PackedByteArray([1]), "actual native saves distinguish inventory mode even with zero gold")

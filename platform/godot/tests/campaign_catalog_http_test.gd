@@ -1,6 +1,37 @@
 # SPDX-License-Identifier: MIT
 extends "native_campaign_play.gd"
 const Catalog = preload("res://scripts/campaign_catalog.gd")
+
+class CountingCatalog extends Catalog:
+	var installation_reads := 0
+	var delay_reads := false
+
+	func _read_json(path: String) -> Variant:
+		if path.get_base_dir().get_file() == "installed":
+			installation_reads += 1
+			if delay_reads:
+				OS.delay_usec(1000)
+		return super._read_json(path)
+
+class OfflineCatalog extends Node:
+	signal entries_ready(entries: Array)
+	signal progress(downloaded: int, total: int)
+	var listings: Array = []
+	var reads := 0
+
+	func entries_snapshot() -> Array:
+		reads += 1
+		return listings
+
+	func request_entries() -> void:
+		pass
+
+	func player_version() -> String:
+		return "0.6.0"
+
+	func read_launch(entry: Dictionary) -> Dictionary:
+		return {"ok": true, "key": entry.key}
+
 var library: Node
 var base := ""
 var work := ""
@@ -46,14 +77,113 @@ func _wait_for_browser(browser: Control) -> void:
 		await process_frame
 	expect(not browser.busy, "browser finished its real HTTP request")
 
+func _exercise_large_offline_browser() -> void:
+	var model := OfflineCatalog.new()
+	root.add_child(model)
+	for index in 131:
+		var shared := index < 2
+		var origin := "North Road" if index % 2 == 0 else "South Road"
+		model.listings.append({
+			"id": "shared" if shared else "campaign-%d" % index,
+			"key": "%s:%d" % [origin, index],
+			"source_title": origin, "source_url": "https://example.org/catalog.json",
+			"title": "Shared Debut" if shared else "Campaign %d" % index,
+			"author": "Avery", "playerMode": "one", "languages": ["en"],
+			"available": index != 2, "installed": shared,
+			"reason": "incompatible_player" if index == 2 else "",
+			"minimumPlayerVersion": "1.2.3", "package": {"sizeBytes": 2048},
+		})
+	var browser = load("res://scripts/campaign_browser.gd").new()
+	browser.configure(model)
+	root.add_child(browser)
+	expect(browser.rows.get_child_count() == 12 and model.reads == 1, "large cached catalogue renders one page")
+	var labels: Array[Node] = browser.rows.find_children("*", "Label", true, false)
+	expect(labels.any(func(label): return label.text.contains("2.00 KiB")), "validated download size is visible before installation")
+	expect(labels.any(func(label): return label.text.contains("1.2.3") and label.text.contains("0.6.0")),
+		"an incompatible entry shows the required and installed player versions")
+	browser._show_page(10)
+	expect(browser.rows.get_child_count() == 11 and model.reads == 1, "last page reads the cached snapshot")
+	browser.search_input.text = "Shared Debut"
+	browser.search_input.text_changed.emit(browser.search_input.text)
+	expect(browser.page == 0 and browser.rows.get_child_count() == 2, "search resets pages and matches both sources")
+	var launched: Array = []
+	browser.launch_requested.connect(func(info): launched.append(info.key))
+	var choices: Array[Node] = browser.rows.find_children("*", "Button", true, false)
+	for button: Button in choices: button.pressed.emit()
+	expect(launched == ["North Road:0", "South Road:1"], "same campaign ID launches the selected source")
+	browser.search_input.text = "unknown author"
+	browser.search_input.text_changed.emit(browser.search_input.text)
+	expect(browser.rows.get_child(0).text == root.get_node("Localization").text("catalog.no_matches"), "no matches has a distinct message")
+	browser.search_input.text = ""
+	browser.installed_only.button_pressed = true
+	expect(browser.rows.get_child_count() == 2 and model.reads == 1, "installed filter works offline without rereading files")
+	browser.queue_free()
+	model.queue_free()
+
+func _exercise_shared_scan(entry: Dictionary) -> void:
+	var model := CountingCatalog.new(work.path_join("shared-scan"), entry.source_url)
+	root.add_child(model)
+	var folder := model._source_dir(entry.source_key).path_join("installed")
+	var original: Dictionary = library.installed_entry(entry)
+	var blob := model._source_dir(entry.source_key).path_join("packages").path_join(entry.package.sha256 + ".gpk")
+	expect(model._write_atomic(blob, FileAccess.get_file_as_bytes(original.path)), "shared scan package written")
+	for index in 40:
+		var record := entry.duplicate(true)
+		record.id = "fixture-%02d" % index
+		if not model._write_atomic(model._installed_pointer(record), JSON.stringify(record).to_utf8_buffer()):
+			expect(false, "shared scan fixture pointer written")
+			return
+	var published: Array = []
+	model.entries_ready.connect(func(entries: Array): published.append(entries))
+	var browser = load("res://scripts/campaign_browser.gd").new()
+	browser.configure(model)
+	root.add_child(browser)
+	await model.wait_for_entries()
+	expect(model.installation_reads == 40 and published.size() == 1, "two listeners share one read per installation")
+	expect(published[0] == browser.catalog_entries and published[0].is_read_only(), "listeners receive the same complete list")
+	model.installation_reads = 0
+	model.delay_reads = true
+	model._entries_changed()
+	while model.installation_reads == 0:
+		await process_frame
+	expect(model.installation_reads < 40 and published.size() == 1 and browser.catalog_entries.size() == 40,
+		"a partial scan keeps the previous complete list visible")
+	var removed := DirAccess.get_files_at(folder)[0]
+	expect(DirAccess.remove_absolute(folder.path_join(removed)) == OK, "test edits an already scanned pointer")
+	var stale_entry: Dictionary = published[0].filter(func(row): return model._installed_pointer(row).get_file() == removed)[0]
+	expect(stale_entry.installed and model.read_launch(stale_entry).error == "not_installed", "launch rereads a stale listing and requests a fresh scan")
+	model.delay_reads = false
+	await model.wait_for_entries()
+	expect(published.size() == 2 and published[1].size() == 39, "superseded partial results never publish")
+	expect(browser.catalog_entries == model.entries(), "replacement results match the fresh synchronous listing")
+	model._entries_changed()
+	root.remove_child(browser)
+	browser.queue_free()
+	root.remove_child(model)
+	model.queue_free()
+	await process_frame
+	expect(published.size() == 2, "leaving the tree cancels pending results")
+
 func _run() -> void:
 	root.get_node("Localization").select_language("en", false)
 	base = OS.get_environment("GRANDLEON_CATALOG_TEST_URL")
 	work = OS.get_environment("GRANDLEON_CATALOG_TEST_WORK")
 	expect(not base.is_empty() and not work.is_empty(), "real HTTP fixture configured")
+	_exercise_large_offline_browser()
+	var capped := Catalog.new(work.path_join("source-limit"), "")
+	for index in Catalog.SOURCE_LIMIT:
+		expect(capped.add_source(base + "/limit/%d/catalog.json" % index).ok, "source admitted below the cap")
+	expect(capped.add_source(base + "/limit/0/catalog.json").ok, "already registered URL remains accepted at cap")
+	expect(capped.add_source(base + "/limit/overflow/catalog.json").error == "source_limit", "source cap has a distinct error")
+	capped.free()
 	control("valid")
-	library = Catalog.new(work.path_join("cache"), base + "/a/catalog.json")
+	library = CountingCatalog.new(work.path_join("cache"), base + "/a/catalog.json")
 	root.add_child(library)
+	var oversized_path := work.path_join("oversized-cache.json")
+	var oversized := FileAccess.open(oversized_path, FileAccess.WRITE)
+	oversized.store_string("{}".rpad(Catalog.CATALOG_LIMIT + 1))
+	oversized.close()
+	expect(library._read_json(oversized_path) == null, "oversized local catalog cache is refused")
 	for url in ["file:///tmp/catalog.json", "http://example.com/catalog.json", "https://user:pass@example.com/catalog.json", "https://127.0.0.1/catalog.json", "https://10.1.2.3/catalog.json", "https://example.com\\evil"]:
 		expect(not library.add_source(url).ok, "unsafe URL refused: " + url)
 	expect(library.add_source(base + "/b/catalog.json").ok, "second actual HTTP source added")
@@ -68,10 +198,25 @@ func _run() -> void:
 	expect(one.available and not one.installed, "compatible builtin listing offered")
 	expect(one.source_title == "HTTP fixture", "validated catalog title decorates entries")
 	expect((await library.install(one)).ok, "real redirected package download installs")
+	library.installation_reads = 0
+	var installed_once: Array = library.entries()
+	expect(installed_once.any(func(entry): return entry.id == one.id and entry.installed),
+		"the installed entry still appears in the listing")
+	expect(library.installation_reads == 1, "a refresh reads each saved installation pointer once")
+	await _exercise_shared_scan(one)
 	var launch: Dictionary = library.read_launch(one)
 	expect(progress_events > 0, "real request emits progress")
 	expect(launch.ok and launch.campaign == "steel_and_cedar" and launch.package.size() == int(one.package.sizeBytes), "native inspected actual Steel and Cedar package launches")
 	var initial_hash: String = launch.package.hex_encode().sha256_text()
+	control("relative_redirect")
+	var redirected := Catalog.new(work.path_join("redirected-cache"), base + "/a/catalog.json")
+	root.add_child(redirected)
+	expect((await redirected.refresh()).ok, "sibling and parent redirects resolve for a real catalog")
+	var redirected_entry: Dictionary = redirected.entries().front()
+	expect((await redirected.install(redirected_entry)).ok, "sibling, parent and query redirects resolve for a real package")
+	expect(redirected.read_launch(redirected_entry).package == launch.package, "relative redirects preserve the verified package bytes")
+	redirected.queue_free()
+	control("valid")
 	var save_scope: String = launch.save_scope
 	var original_session = ClassDB.instantiate("GrandleonSession")
 	expect(original_session.start_package(launch.package, launch.campaign, 1, work.path_join("saves").path_join(save_scope), "en"), "original campaign starts in its actual save namespace")
@@ -123,6 +268,17 @@ func _run() -> void:
 	expect((await library.refresh()).ok, "updated catalog refreshed")
 	one = first()
 	expect(one.update_available and one.installed_version == "0.5.0", "available update keeps installed version pinned")
+	var version_browser = load("res://scripts/campaign_browser.gd").new()
+	version_browser.configure(library)
+	root.add_child(version_browser)
+	await library.wait_for_entries()
+	var localization := root.get_node("Localization")
+	var installed_label: String = localization.text("catalog.installed_version", {"version": one.installed_version})
+	var offered_label: String = localization.text("catalog.credit", {"author": one.author, "version": one.version})
+	var labels: Array[Node] = version_browser.find_children("*", "Label", true, false)
+	expect(labels.any(func(label): return label.text == installed_label) and
+		labels.any(func(label): return label.text == offered_label), "update cards display both installed and offered versions")
+	version_browser.queue_free()
 	expect(library.read_launch(one).package.hex_encode().sha256_text() == initial_hash, "refresh never replaces installed artifact")
 	for mode in ["checksum", "size", "corrupt", "missing_campaign", "missing_language", "body_oversized", "unsafe_redirect", "redirect_loop"]:
 		control(mode)
@@ -142,7 +298,7 @@ func _run() -> void:
 		expect(library.read_launch(unavailable).ok, "installed compatible version stays playable")
 	control("valid")
 	await library.refresh()
-	for mode in ["traversal", "duplicate", "oversized", "invalid_json", "catalog_too_large", "malformed_assets", "invalid_version", "boolean_format_version", "down"]:
+	for mode in ["traversal", "duplicate", "oversized", "invalid_json", "catalog_too_large", "malformed_assets", "invalid_version", "boolean_format_version", "unsafe_catalog_redirect", "down"]:
 		control(mode)
 		var refreshed: Dictionary = await library.refresh()
 		expect(not refreshed.sources[0].ok, "invalid response rejected: " + mode)
@@ -182,7 +338,7 @@ func _run() -> void:
 	var browser = load("res://scripts/campaign_browser.gd").new()
 	browser.configure(library)
 	root.add_child(browser)
-	await process_frame
+	await library.wait_for_entries()
 	var update_button_found := false
 	for button in browser.find_children("*", "Button", true, false):
 		if button.text == "Update" and button.get_meta("campaign_id", "") == one.id:
@@ -207,8 +363,7 @@ func _run() -> void:
 	expect(dialog.dialog_text.contains("não pode usar"), "Brazilian Portuguese update guidance includes accents")
 	expect(dialog.size.x <= root.size.x, "update choice fits a portrait phone viewport")
 	dialog.get_ok_button().pressed.emit()
-	await process_frame
-	await process_frame
+	await _wait_for_browser(browser)
 	expect(library.read_launch(one).package == breaking.package, "real confirmation button installs the verified incompatible update")
 	browser.queue_free()
 	await process_frame
@@ -234,6 +389,7 @@ func _run() -> void:
 	browser = load("res://scripts/campaign_browser.gd").new()
 	browser.configure(library)
 	root.add_child(browser)
+	await library.wait_for_entries()
 	var offline_launches: Array[Dictionary] = []
 	browser.launch_requested.connect(func(ready: Dictionary): offline_launches.append(ready))
 	control("slow")
@@ -247,6 +403,7 @@ func _run() -> void:
 	await _wait_for_browser(browser)
 	control("update", breaking_update)
 	await library.refresh()
+	await library.wait_for_entries()
 	one = first()
 	var broken_path: String = library.installed_entry(one).path
 	var corrupt: PackedByteArray = update.duplicate()
@@ -258,6 +415,7 @@ func _run() -> void:
 	play = _campaign_button(browser, one.id, "Play")
 	play.pressed.emit()
 	expect(offline_launches.size() == 1, "same-length damaged bytes cannot launch")
+	await library.wait_for_entries()
 	var repair := _campaign_button(browser, one.id, "Download again")
 	expect(repair != null and not repair.disabled, "checksum failure exposes a repair action for the installed version")
 	repair.pressed.emit()
@@ -309,6 +467,7 @@ func _verify_shared_package_updates(compiler: Object) -> void:
 	var browser = load("res://scripts/campaign_browser.gd").new()
 	browser.configure(library)
 	root.add_child(browser)
+	await library.wait_for_entries()
 	expect(_campaign_button(browser, "shared-package", "Update") != null, "the browser offers the new version")
 	expect(DirAccess.remove_absolute(library.installed_entry(first("shared-package")).path) == OK, "remove the shared package while keeping its catalogue entry")
 	await browser.refresh_catalog()

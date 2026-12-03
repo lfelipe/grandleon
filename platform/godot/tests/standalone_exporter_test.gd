@@ -5,6 +5,15 @@ const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const StandaloneExporter = preload("res://scripts/creator/standalone_exporter.gd")
 
+class InterruptedExport extends StandaloneExporter:
+	var fail_file := ""
+
+	func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
+		if path.get_file() != fail_file:
+			return super._write_bytes(path, bytes)
+		super._write_bytes(path, bytes.slice(0, 8))
+		return false
+
 var failures := 0
 
 
@@ -102,6 +111,15 @@ func _run() -> void:
 	_expect("player-only host-native game is exported", built.ok, true)
 	if built.ok:
 		var output := str(built.path)
+		var published := FileAccess.get_file_as_bytes(output.path_join("project/game.gpk"))
+		var interrupted := InterruptedExport.new(library, shell, exports)
+		for path: String in ["game.gpk", "PLAYER-ONLY", "DEFAULT-CAMPAIGN", "BUILD-INFO.txt"]:
+			interrupted.fail_file = path
+			_expect("partial %s refuses the standalone export" % path,
+				interrupted.export_player(str(created.id)).code, "write_failed")
+		_expect("failed replacements keep the previous package",
+			FileAccess.get_file_as_bytes(output.path_join("project/game.gpk")), published)
+		_expect("failed builds publish no new export", DirAccess.get_directories_at(exports).size(), 1)
 		_expect("export has a player-only marker", FileAccess.file_exists(output.path_join("PLAYER-ONLY")), true)
 		_expect("export preserves the tested launcher", FileAccess.file_exists(output.path_join(_launcher_name())), true)
 		_expect("export preserves runtime licenses", FileAccess.file_exists(output.path_join("licenses/NOTICE.txt")), true)
@@ -144,6 +162,7 @@ func _run() -> void:
 	var alternate_campaign: Dictionary = multi_project.campaigns[0].duplicate(true)
 	alternate_campaign.id = "alternate_adventure"
 	alternate_campaign.name = "Alternate Adventure"
+	alternate_campaign.playerMode = "one"
 	multi_project.campaigns.append(alternate_campaign)
 	var multi_source := JSON.stringify(_integer_numbers(multi_project), "  ", true) + "\n"
 	_expect(
@@ -162,8 +181,25 @@ func _run() -> void:
 			FileAccess.get_file_as_string(str(selected.path).path_join("DEFAULT-CAMPAIGN")).strip_edges(),
 			"alternate_adventure"
 		)
+		var bytes := FileAccess.get_file_as_bytes(str(selected.path).path_join("project/game.gpk"))
+		var session = ClassDB.instantiate("GrandleonSession")
+		_expect("exported campaign refuses two players",
+			session.start_package(bytes, "alternate_adventure", 2, "", "en"), false)
+		_expect("exported campaign starts in its fixed one-player mode",
+			session.start_package(bytes, "alternate_adventure", 1, "", "en"), true)
 	var missing: Dictionary = exporter.export_player(str(created.id), "removed_campaign")
 	_expect("stale campaign selection is refused", str(missing.code), "campaign_not_found")
+	var assets: String = library.root_path.path_join(str(created.id)).path_join("assets/music")
+	DirAccess.make_dir_recursive_absolute(assets)
+	var custom := assets.path_join("música.ogg")
+	var music := FileAccess.get_file_as_bytes("res://audio/music/first_light.ogg")
+	var asset_file := FileAccess.open(custom, FileAccess.WRITE)
+	asset_file.store_buffer(music)
+	asset_file.close()
+	var unsupported: Dictionary = exporter.export_player(str(created.id), "alternate_adventure")
+	_expect("standalone export reports unsupported assets", str(unsupported.code), "unsupported_assets")
+	_expect("standalone refusal preserves the source audio", not music.is_empty() and FileAccess.get_file_as_bytes(custom) == music, true)
+	DirAccess.remove_absolute(custom)
 	_expect("single-campaign source restores after selection checks", library.save_source(str(created.id), str(created.source)).ok, true)
 
 	_write(shell.path_join("BUILD-INFO.txt"), "sourceTree=dirty\n")

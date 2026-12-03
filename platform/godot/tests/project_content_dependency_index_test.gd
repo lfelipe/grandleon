@@ -81,7 +81,7 @@ func _init() -> void:
 	map_uses[0].label = "changed by caller"
 	_expect("returned uses cannot mutate the index", str(index.where_used("map", "cedar_field")[0].label).contains("Bridge Stand"), true)
 
-	index.rebuild({"schemaVersion": "1.7.0", "maps": [{"id": "new_map", "name": "New Map"}]})
+	index.rebuild({"schemaVersion": "1.5.0", "maps": [{"id": "new_map", "name": "New Map"}]})
 	_expect("rebuild clears old references", index.where_used("map", "cedar_field").size(), 0)
 	_expect("rebuild registers new unused content", index.can_delete("map", "new_map"), true)
 
@@ -117,6 +117,11 @@ func _init() -> void:
 	_expect("shop weapon dependency identifies the offer", _paths_contain(index.where_used("weapon", "shop_blade"), ".shop.offers[1].weaponId"), true)
 	_expect("a weapon available only as loot cannot be deleted", index.can_delete("weapon", "unused_sword"), false)
 	_expect("weapon drop dependency names the enemy", _labels_contain(index.where_used("weapon", "unused_sword"), "March Captain"), true)
+	stocked.campaigns[0].flow.nodes[1].erase("shop")
+	stocked.campaigns[0].flow.nodes[1]["battleMerchant"] = {"itemId": "spare_token"}
+	index.rebuild(stocked)
+	_expect("an item sold only by the battle merchant cannot be deleted", index.can_delete("item", "spare_token"), false)
+	_expect("the merchant's item dependency identifies the offer", _paths_contain(index.where_used("item", "spare_token"), ".battleMerchant.itemId"), true)
 
 	if failures == 0:
 		print("project content dependency index smoke passed")
@@ -125,7 +130,7 @@ func _init() -> void:
 
 func _fixture() -> Dictionary:
 	return {
-		"schemaVersion": "1.7.0",
+		"schemaVersion": "1.5.0",
 		"gameId": "dependency_fixture",
 		"title": "Dependency Fixture",
 		"themeId": "autumn",

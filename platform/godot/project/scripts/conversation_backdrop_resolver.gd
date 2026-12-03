@@ -47,9 +47,27 @@ func resolve_for_conversation(
 		"transition_mask": 0,
 		"layer_paths": [],
 	}
+	var story_plates: Dictionary = _manifest.get("story_plates", {})
+	var story_plate := String(story_plates.get(backdrop_id, ""))
+	if not story_plate.is_empty():
+		fallback.mode = "plate"
+		fallback.source = "authored"
+		fallback.layer_paths = [story_plate]
+		return fallback
 	var packs_value: Variant = _manifest.get("packs", [])
+	var authored_pack: Dictionary = {}
+	if packs_value is Array and not backdrop_id.is_empty():
+		authored_pack = _authored_pack(packs_value, backdrop_id)
+	if not over_board and backdrop_id == "star_field" and authored_pack.is_empty():
+		fallback.mode = "stars"
+		fallback.source = "authored"
+		return fallback
 	if not packs_value is Array or packs_value.is_empty():
 		return fallback
+	# A named light treatment is part of the scene direction. Keep it even
+	# when the dialogue is triggered on a board with its own daytime artwork.
+	if not _authored_lighting(authored_pack, backdrop_id).is_empty():
+		return _selection(scene_id, "authored", backdrop_id, authored_pack, Vector2i(-1, -1), {})
 
 	if over_board and _valid_board(snapshot, terrain):
 		var anchor := _speaker_anchor(snapshot, cast_unit_types, int(subject_unit_id))
@@ -65,7 +83,6 @@ func resolve_for_conversation(
 	# An authored backdrop is authoritative between maps. It is also a useful
 	# fallback for an in-battle scene whose local terrain has no art pack yet.
 	if not backdrop_id.is_empty():
-		var authored_pack := _authored_pack(packs_value, backdrop_id)
 		if not authored_pack.is_empty():
 			return _selection(
 				scene_id, "authored", backdrop_id, authored_pack,
@@ -188,6 +205,7 @@ func _selection(
 			"transition_mask": int(context.get("transition_mask", 0)),
 			"layer_paths": [],
 		}
+	var lighting := _authored_lighting(pack, backdrop_id) if source == "authored" else {}
 	return {
 		"mode": "layers",
 		"source": source,
@@ -206,6 +224,7 @@ func _selection(
 		"focus_features": context.get("focus_features", []).duplicate(),
 		"nearby_features": context.get("nearby_features", {}).duplicate(true),
 		"layer_paths": paths,
+		"lighting": lighting.duplicate(true),
 	}
 
 
@@ -267,6 +286,11 @@ func _authored_pack(packs: Array, backdrop_id: String) -> Dictionary:
 		if authored_value is Array and backdrop_id in authored_value:
 			return pack
 	return {}
+
+func _authored_lighting(pack: Dictionary, backdrop_id: String) -> Dictionary:
+	var conversation: Dictionary = pack.get("conversation", {})
+	var treatments: Dictionary = conversation.get("lighting", {})
+	return treatments.get(backdrop_id, {})
 
 
 func _include_role(

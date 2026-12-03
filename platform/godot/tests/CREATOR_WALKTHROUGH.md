@@ -226,6 +226,30 @@ earned XP and HP growth, gold and purchases (using a blade), co-op shop
 readiness, the Last Ferry’s 20-round Pump House defense with leveled waves, the castle reveal and
 the victory scene. Track the remaining author review in the [0.6 checklist](../../../TODO.md#first-battle-and-named-characters).
 
+### Session record
+
+For the first-time author trial, open an empty library and read the quoted
+brief for each task. Keep the control names in **Where to look** available as
+hints. Record the first action before giving a hint so the same task can be
+retested after a change. Start timing when the author receives the first
+brief. Record separate elapsed times for reaching a playable battle, making
+a deliberate move in that battle, and opening the playable export in a fresh
+library.
+
+For the experienced-author trial, use Cedar Watch as the chapter. Ask the
+author to recreate and play its survival goal, named-unit defeat condition
+and player-count-specific reinforcement. Use the Steel and Cedar reference
+build and the route guide. Record the same events and any step that required
+editing source directly.
+
+Record the build SHA-256, platform, input, viewport, language and the author's
+prior editor experience once per session. Use one row per attempt and retain
+the initial attempt when a hint changes the outcome.
+
+| Task | First control tried | Validation or workaround | Hint given | Elapsed time | Result seen in play or after reopen |
+| --- | --- | --- | --- | --- | --- | --- |
+| | | | | | |
+
 ## Lessons from the references
 
 - **Fire Emblem** shows how preparation, threat and terrain shape the opening

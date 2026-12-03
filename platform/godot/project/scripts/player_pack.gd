@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # This view offers choices; only accepted native commands change ownership.
 extends Control
-signal command_requested(kind: String, ground_id: int, category: String, content_id: int)
+signal command_requested(kind: String, ground_id: int, category: String, content_id: int, weapon_copy_id: int)
 const Layout = preload("res://scripts/mobile_layout.gd")
 var seat := 0
 var unit_id := 0
@@ -15,6 +15,7 @@ var buttons: Array[Button] = []
 var actor: Dictionary = {}
 var piles: Array = []
 var collecting := false
+var item_forecast: Callable
 var pending := false
 var layout_queued := false
 
@@ -93,6 +94,21 @@ func refresh(unit: Dictionary, ground: Array, collection: bool) -> void:
 	pending = false
 	_rebuild()
 
+static func forecast_label(label: String, unit: Dictionary, forecast: Variant) -> String:
+	if forecast == null or forecast.is_empty(): return label
+	return label + " · " + Localization.text("player.pack.item_forecast", {
+		"before": int(unit.health), "after": int(forecast.health_after), "remaining": int(forecast.remaining)
+	})
+
+static func weapon_label(entry: Dictionary, number := 0) -> String:
+	var label := str(entry.name)
+	if entry.has("uses"):
+		var uses := Localization.text("player.pack.weapon_uses", {"uses": int(entry.uses)})
+		return "%s #%d · %s" % [label, number, uses] if number > 0 else label + " · " + uses
+	if int(entry.get("weapon_copy_id", 0)) == -1:
+		return label + " · " + Localization.text("player.pack.ordinary_weapon")
+	return label
+
 func _text(key: String, values: Dictionary = {}) -> String:
 	return Localization.text("player.pack." + key, values)
 
@@ -123,40 +139,57 @@ func _rebuild() -> void:
 	buttons.clear()
 	_layout()
 	_label(_text("heading", {"name": actor.get("name", "")}), true)
-	var held: Array = actor.get("carried_inventory", [])
+	var held: Array = actor.get("pack_entries", actor.get("carried_inventory", []))
 	var count := 0
 	for stack: Dictionary in held: count += int(stack.get("count", 0))
 	_label(_text("slots", {"used": count, "capacity": int(actor.get("carry_capacity", 0))}) if actor.get("states_carry_capacity", false) else _text("unlimited", {"used": count}))
 	var incoming: Dictionary = {}
-	for pile: Dictionary in piles:
-		if int(pile.ground_item_id) == incoming_id: incoming = pile
+	var incoming_number := 0
+	for index in piles.size():
+		if int(piles[index].ground_item_id) == incoming_id:
+			incoming = piles[index]
+			incoming_number = index + 1
+			break
 	if incoming.is_empty(): incoming_id = 0
 	if not incoming.is_empty():
-		_label(_text("found", {"name": incoming.name}), true)
+		_label(_text("found", {"name": weapon_label(incoming, incoming_number)}), true)
 		_label(_text("exchange_help"))
-		for stack: Dictionary in held:
-			_button(_text("exchange", {"name": stack.name}), _send.bind("exchange_carried", incoming_id, str(stack.category), int(stack.id)), {"kind": "exchange_carried", "id": stack.id})
+		for index in held.size():
+			var stack: Dictionary = held[index]
+			var copy := int(stack.get("weapon_copy_id", 0))
+			_button(_text("exchange", {"name": weapon_label(stack, index + 1)}),
+				_send.bind("exchange_carried", incoming_id, str(stack.category), int(stack.id), copy),
+				{"kind": "exchange_carried", "id": stack.id, "weapon_copy_id": copy})
 	else:
 		if not piles.is_empty():
 			_label(_text("ground"), true)
-			for pile: Dictionary in piles:
+			for index in piles.size():
+				var pile: Dictionary = piles[index]
 				var full: bool = actor.get("states_carry_capacity", false) and count >= int(actor.get("carry_capacity", 0))
-				_button(_text("choose_exchange" if full else "pickup", {"name": pile.name, "count": int(pile.count)}), _choose_ground.bind(int(pile.ground_item_id), full), {"kind": "ground", "ground": pile.ground_item_id})
+				_button(_text("choose_exchange" if full else "pickup", {"name": weapon_label(pile, index + 1), "count": int(pile.count)}), _choose_ground.bind(int(pile.ground_item_id), full), {"kind": "ground", "ground": pile.ground_item_id})
 		_label(_text("carrying"), true)
 		if held.is_empty(): _label(_text("empty"))
-		for stack: Dictionary in held:
-			var detail := _text("stack", {"name": stack.name, "count": int(stack.count)})
+		for index in held.size():
+			var stack: Dictionary = held[index]
+			var copy := int(stack.get("weapon_copy_id", 0))
+			var name := weapon_label(stack, index + 1)
+			var detail := _text("stack", {"name": name, "count": int(stack.count)})
 			if stack.get("equipped", false): detail += " · " + _text("equipped")
 			elif not stack.get("usable", true): detail += " · " + _text("cannot_use")
 			_label(detail)
 			if str(stack.category) == "item" and not collecting:
-				_button(_text("use", {"name": stack.name}), _send.bind("item", 0, "item", int(stack.id)), {"kind": "item", "id": stack.id})
-			_button(_text("drop", {"name": stack.name}), _send.bind("drop_carried", 0, str(stack.category), int(stack.id)), {"kind": "drop_carried", "id": stack.id})
+				var forecast: Variant = item_forecast.call(unit_id, int(stack.id)) if item_forecast.is_valid() else null
+				var label := forecast_label(_text("use", {"name": stack.name}), actor, forecast)
+				_button(label, _send.bind("item", 0, "item", int(stack.id)), {"kind": "item", "id": stack.id}).disabled = forecast != null and forecast.is_empty()
+			_button(_text("drop", {"name": name}),
+				_send.bind("drop_carried", 0, str(stack.category), int(stack.id), copy),
+				{"kind": "drop_carried", "id": stack.id, "weapon_copy_id": copy})
 	leave.text = _text("leave" if incoming_id != 0 else "back")
 	leave.disabled = false
 	buttons.append(leave)
 	# Leave is the safe initial choice for an exchange; no item is preselected.
-	call_deferred("_focus", leave if incoming_id != 0 else buttons[0])
+	var available := buttons.filter(func(button: Button): return not button.disabled)
+	call_deferred("_focus", leave if incoming_id != 0 else available[0])
 
 func _focus(button: Button) -> void:
 	if visible and is_instance_valid(button) and button.is_inside_tree(): button.grab_focus()
@@ -167,11 +200,11 @@ func _choose_ground(identity: int, full: bool) -> void:
 		_rebuild()
 	else: _send("pick_up", identity, "item", 0)
 
-func _send(kind: String, ground: int, category: String, content: int) -> void:
+func _send(kind: String, ground: int, category: String, content: int, weapon_copy_id := 0) -> void:
 	if pending: return
 	pending = true
 	for button: Button in buttons: button.disabled = true
-	command_requested.emit(kind, ground, category, content)
+	command_requested.emit(kind, ground, category, content, weapon_copy_id)
 
 func _leave() -> void:
 	if incoming_id != 0:
@@ -194,8 +227,10 @@ func handle_input(event: InputEvent, controls) -> bool:
 		cancel = controls.matches("cancel", event.button_index)
 	if cancel: _leave()
 	elif direction != 0:
-		var focused := buttons.find(get_viewport().gui_get_focus_owner())
-		buttons[wrapi(focused + direction, 0, buttons.size())].grab_focus()
+		var available := buttons.filter(func(button: Button): return not button.disabled)
+		if not available.is_empty():
+			var focused := available.find(get_viewport().gui_get_focus_owner())
+			available[wrapi(focused + direction, 0, available.size())].grab_focus()
 	elif accept:
 		var focused := get_viewport().gui_get_focus_owner()
 		if focused is Button and focused in buttons and not focused.disabled: focused.pressed.emit()

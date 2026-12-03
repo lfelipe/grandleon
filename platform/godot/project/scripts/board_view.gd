@@ -8,6 +8,7 @@ const MotionPath = preload("res://scripts/motion_path.gd")
 const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const PresentationFacing = preload("res://scripts/presentation_facing.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
+const TerrainSceneSelector = preload("res://scripts/terrain_scene_selector.gd")
 const TILE_SOURCE := 32
 const BLOB_COLUMNS := 8
 const CURSOR_COLOURS := [Color("69d9ff"), Color("ffca63")]
@@ -17,6 +18,7 @@ var art = ArtLibrary.new()
 var snapshot: Dictionary = {}
 var terrain: Array = []
 var terrain_features: Array = []
+var _keep_bounds := Rect2i()
 var surroundings: Dictionary = {}
 var visual_visibility: Dictionary = {}
 var theme := 0
@@ -30,10 +32,15 @@ var origin := Vector2(54, 112)
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
 var highlight_styles: Array[String] = ["move", "move"]
+var _health_trails := preload("res://scripts/board_health_trails.gd").new()
 var _attack_forecast: Dictionary = {}
+var _movement_routes := [[], []]
+var _ability_areas := [[], []]
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
+var _threat_cells := {}
 var camera_impulse_enabled := true
+var _ambient_motion_enabled := true
 var _authoritative_positions: Dictionary = {}
 var _motion_states: Dictionary = {}
 var _pending_motion_records: Dictionary = {}
@@ -62,6 +69,11 @@ func set_profile(_name: String, value: Dictionary) -> void:
 	_unit_headings.clear()
 
 
+func set_ambient_motion_enabled(value: bool) -> void:
+	_ambient_motion_enabled = value
+	_health_trails.enabled = value
+	if not value: _health_trails.active.clear()
+
 func set_camera_impulse_enabled(value: bool) -> void:
 	camera_impulse_enabled = value
 
@@ -71,8 +83,12 @@ func configure(
 	new_surroundings: Dictionary = {}, new_terrain_features: Array = [],
 	_new_route_identity: Dictionary = {}
 ) -> void:
+	_health_trails.clear()
+	_movement_routes = [[], []]
+	_ability_areas = [[], []]
 	terrain = new_terrain
 	terrain_features = new_terrain_features.duplicate()
+	_keep_bounds = TerrainSceneSelector.keep_bounds(terrain_features, int(new_snapshot.get("width", 0)), int(new_snapshot.get("height", 0)))
 	theme = new_theme
 	surroundings = new_surroundings.duplicate(true)
 	update_snapshot(new_snapshot)
@@ -84,15 +100,26 @@ func set_surroundings(value: Dictionary) -> void:
 	queue_redraw()
 
 
-func set_visual_visibility(value: Dictionary) -> void:
+func set_visual_visibility(value: Dictionary, previous: VisualVisibility = null) -> void:
 	visual_visibility = value.duplicate(true)
 	_configure_visual_visibility()
+	_visibility.carry_exploration_from(previous)
 	queue_redraw()
+
+
+func visual_visibility_state() -> VisualVisibility:
+	return _visibility
 
 
 func update_snapshot(value: Dictionary) -> void:
 	var now_msec := Time.get_ticks_msec()
 	snapshot = value
+	if value.has("player_sight"):
+		terrain = value.sight_terrain
+		terrain_features = value.sight_terrain_features
+		_keep_bounds = TerrainSceneSelector.keep_bounds(terrain_features, int(value.width), int(value.height))
+		_configure_visual_visibility()
+	_health_trails.observe(value.get("units", []), now_msec)
 	_last_units.clear()
 	var present: Dictionary = {}
 	for unit: Dictionary in snapshot.get("units", []):
@@ -145,6 +172,10 @@ func set_seats(value: Array) -> void:
 
 
 func set_selected(seat: int, unit_id: int, mode: String) -> void:
+	if selected_units[seat] != unit_id or mode != "move":
+		_movement_routes[seat] = []
+	if selected_units[seat] != unit_id or mode != "ability":
+		_ability_areas[seat] = []
 	selected_units[seat] = unit_id
 	action_modes[seat] = mode
 	queue_redraw()
@@ -160,10 +191,23 @@ func set_attack_forecast(health_after: Dictionary) -> void:
 	_attack_forecast = health_after
 	queue_redraw()
 
+func set_ability_area(seat: int, tiles: Array) -> void:
+	if _ability_areas[seat] != tiles:
+		_ability_areas[seat] = tiles
+		queue_redraw()
+
+func set_movement_route(seat: int, cells: Array[Vector2i]) -> void:
+	if _movement_routes[seat] != cells:
+		_movement_routes[seat] = cells
+		queue_redraw()
+
 func set_threat_tiles(value: Array) -> void:
 	if threat_tiles == value:
 		return
 	threat_tiles = value
+	_threat_cells.clear()
+	for tile: Dictionary in threat_tiles:
+		_threat_cells[Vector2i(tile.x, tile.y)] = true
 	queue_redraw()
 
 
@@ -173,6 +217,9 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 		var kind := String(event.get("kind", ""))
 		var unit_id := int(event.get("unit_id", 0))
 		var related_id := int(event.get("related_unit_id", 0))
+		if event.has("x") and kind in ["unit_damaged", "attack_missed", "unit_restored", "unit_endured", "unit_defeated", "unit_talked"]:
+			if not outcome_cell_is_visible(Vector2i(event.x, event.y)):
+				continue
 		if kind == "unit_moved":
 			_pending_motion_records[unit_id] = {
 				"route": event.get("route", []).duplicate(true),
@@ -205,6 +252,7 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 			_set_unit_animation(unit_id, "item", 420)
 		elif kind == "unit_talked":
 			_face_unit_toward(related_id, unit_id)
+			_face_unit_toward(unit_id, related_id)
 			_set_unit_animation(related_id, "talk", 480)
 		elif kind == "unit_defeated":
 			_set_unit_animation(unit_id, "defeat", 900)
@@ -258,15 +306,33 @@ func cell_at(screen_position: Vector2) -> Vector2i:
 
 
 func cell_is_visible(cell: Vector2i) -> bool:
-	return _visibility.visibility_at(cell.y * int(snapshot.get("width", 0)) + cell.x) > 0.01
+	return _visibility.cell_is_visible(cell)
+
+
+func outcome_cell_is_visible(cell: Vector2i) -> bool:
+	return (
+		Rect2i(0, 0, int(snapshot.get("width", 0)), int(snapshot.get("height", 0))).has_point(cell)
+		and _visibility.visibility_at(cell.y * int(snapshot.width) + cell.x) >= 0.5
+	)
 
 
 func screen_position_for_cell(cell: Vector2i) -> Vector2:
 	return to_global(origin + (Vector2(cell) + Vector2(0.5, 0.35)) * tile_size)
 
 
+func screen_position_for_ground(cell: Vector2i) -> Vector2:
+	return to_global(origin + (Vector2(cell) + Vector2(0.5, 0.5)) * tile_size)
+
+func screen_position_for_objective_unit(id: int) -> Vector2:
+	var visual := _animated_position(id, Time.get_ticks_msec())
+	if not outcome_cell_is_visible(Vector2i(visual.round())): return Vector2.INF
+	return to_global(origin + (visual + Vector2(0.78, 0.30)) * tile_size)
+
 func screen_position_for_glint(cell: Vector2i) -> Vector2:
 	return to_global(origin + (Vector2(cell) + Vector2(0.62, 0.60)) * tile_size)
+
+func screen_position_for_outcome(cell: Vector2i) -> Vector2:
+	return to_global(origin + (Vector2(cell) + Vector2(0.5, -0.16)) * tile_size)
 
 
 func unit_at(cell: Vector2i) -> Dictionary:
@@ -290,7 +356,7 @@ func _process(delta: float) -> void:
 		unit["y"] = visual.y
 		positions.append(unit)
 	_visibility.reveal_from_positions(positions)
-	_visibility.advance(delta)
+	_visibility.advance(delta, _ambient_motion_enabled)
 	queue_redraw()
 
 
@@ -306,6 +372,8 @@ func _draw() -> void:
 	_draw_castle_landmark()
 	_draw_visual_visibility()
 	_draw_selected_tiles()
+	_draw_ability_areas()
+	_draw_movement_routes()
 	_draw_units()
 	_draw_combat_effects()
 	_draw_cursors()
@@ -320,6 +388,8 @@ func _queue_combat_effect(
 	var target: Dictionary = _last_units[target_id]
 	var from := Vector2(float(actor.x), float(actor.y))
 	var to := Vector2(float(target.x), float(target.y))
+	if not outcome_cell_is_visible(Vector2i(from)) or not outcome_cell_is_visible(Vector2i(to)):
+		return
 	var distance := from.distance_to(to)
 	var kind := "slash"
 	var duration := 420
@@ -332,6 +402,8 @@ func _queue_combat_effect(
 	elif distance > 1.1:
 		kind = "projectile"
 		duration = 260 + int(distance * 70.0)
+	if not landed and kind in ["projectile", "magic"]:
+		to += (to - from).orthogonal().normalized() * 0.42
 	var start := Time.get_ticks_msec()
 	_combat_effects.append({
 		"kind": kind,
@@ -380,7 +452,8 @@ func _draw_slash_effect(from: Vector2, to: Vector2, progress: float, landed: boo
 
 
 func _draw_projectile_effect(from: Vector2, to: Vector2, progress: float, landed: bool) -> void:
-	var direction := (to - from).normalized()
+	var tangent := to - from - Vector2(0, cos(progress * PI) * PI * tile_size * 0.55)
+	var direction := tangent.normalized()
 	var at := from.lerp(to, progress)
 	at.y -= sin(progress * PI) * tile_size * 0.55
 	var colour := _effect_colour("projectile", Color("ffca63")) if landed else Color("b7cbd3")
@@ -499,6 +572,8 @@ func _draw_terrain() -> void:
 	for y in height:
 		for x in width:
 			var at := y * width + x
+			if _visibility.is_unseen(at):
+				continue
 			var kind := int(terrain[at]) if at < terrain.size() else 9
 			if kind == 255:
 				kind = 9
@@ -514,16 +589,28 @@ func _draw_visual_visibility() -> void:
 			continue
 		var x := index % width
 		var y := index / width
-		draw_rect(
-			Rect2(origin + Vector2(x, y) * tile_size, Vector2.ONE * tile_size),
-			Color(0.025, 0.045, 0.065, alpha), true
-		)
+		var tile := Rect2(origin + Vector2(x, y) * tile_size, Vector2.ONE * tile_size)
+		if _visibility.uses_native_sight():
+			var opacity := 1.0 - _visibility.visibility_at(index)
+			draw_rect(tile, Color(Color("182130"), opacity))
+			continue
+		if not _keep_bounds.has_area() and index < terrain_features.size() and terrain_features[index] in ["castle_floor", "castle_dais"]:
+			var opacity := 1.0 - _visibility.visibility_at(index)
+			draw_rect(tile, Color(Color("525663"), opacity))
+			for course in 3:
+				var top := tile.position + Vector2(0, course * tile_size / 3.0)
+				var seam := top + Vector2(tile_size * (0.25 if (course + y) % 2 == 0 else 0.75), 0)
+				draw_line(top, top + Vector2(tile_size, 0), Color(Color("a19e94"), opacity), maxf(1, tile_size * 0.035))
+				draw_line(seam, seam + Vector2(0, tile_size / 3.0), Color(Color("333a47"), opacity), maxf(1, tile_size * 0.025))
+		else:
+			draw_rect(tile, Color(0.025, 0.045, 0.065, alpha), true)
 
 
 func _configure_visual_visibility() -> void:
 	_visibility.configure(
 		visual_visibility, terrain_features,
-		int(snapshot.get("width", 0)), int(snapshot.get("height", 0)), false
+		int(snapshot.get("width", 0)), int(snapshot.get("height", 0)), _keep_bounds.has_area(),
+		snapshot.get("player_sight", [])
 	)
 
 
@@ -586,24 +673,10 @@ func _draw_cluster_landmarks() -> void:
 
 
 func _draw_castle_landmark() -> void:
-	var width := int(snapshot.width)
-	var height := int(snapshot.height)
-	var minimum := Vector2i(width, height)
-	var maximum := Vector2i(-1, -1)
-	for index in mini(terrain.size(), terrain_features.size()):
-		if not str(terrain_features[index]).begins_with("castle_"):
-			continue
-		var cell := Vector2i(index % width, index / width)
-		minimum.x = mini(minimum.x, cell.x)
-		minimum.y = mini(minimum.y, cell.y)
-		maximum.x = maxi(maximum.x, cell.x)
-		maximum.y = maxi(maximum.y, cell.y)
-	if maximum.x < minimum.x:
+	if not _keep_bounds.has_area():
 		return
-	var bounds := Rect2(
-		origin + Vector2(minimum) * tile_size,
-		Vector2(maximum - minimum + Vector2i.ONE) * tile_size
-	).grow(-tile_size * 0.06)
+	var bounds := Rect2(origin + Vector2(_keep_bounds.position) * tile_size,
+		Vector2(_keep_bounds.size) * tile_size).grow(-tile_size * 0.06)
 	# The 2D fallback keeps the same authored footprint visibly connected. The
 	# 3D player supplies the full exterior-to-interior cutaway transition.
 	draw_rect(bounds, Color("61584c"), true)
@@ -634,6 +707,24 @@ func _draw_terrain_cell(x: int, y: int, kind: int, mask: int) -> void:
 		Vector2(tile_size, tile_size)
 	)
 	draw_texture_rect_region(art.terrain_texture(kind, theme), destination, source)
+	var index := y * int(snapshot.width) + x
+	if not _keep_bounds.has_area() and x >= 0 and y >= 0 and x < int(snapshot.width) and y < int(snapshot.height) and index < terrain_features.size():
+		match terrain_features[index]:
+			"castle_wall":
+				draw_rect(destination, Color("544d48"))
+				draw_rect(destination.grow(-tile_size * 0.10), Color("968775"))
+				draw_line(destination.position, Vector2(destination.end.x, destination.position.y),
+					Color("c6b7a3"), maxf(1, tile_size * 0.06))
+			"castle_door":
+				draw_rect(destination.grow(-tile_size * 0.08), Color("655342"))
+				for plank in [0.25, 0.5, 0.75]:
+					var top := destination.position + Vector2(float(plank) * tile_size, tile_size * 0.08)
+					draw_line(top, top + Vector2(0, tile_size * 0.84), Color("403730"), 1)
+			"castle_floor", "castle_dais":
+				draw_rect(destination, Color("746d67"))
+				draw_rect(destination.grow(-tile_size * 0.035), Color("9c9385"))
+				if terrain_features[index] == "castle_dais":
+					draw_rect(destination.grow(-tile_size * 0.13), Color("805044"))
 	# A restrained bevel gives the 32px source art depth at PC display size.
 	draw_line(
 		destination.position,
@@ -683,19 +774,24 @@ func _neighbour_mask(x: int, y: int, kind: int, width: int, height: int) -> int:
 		var ny := y + sample.y
 		if nx < 0 or ny < 0 or nx >= width or ny >= height:
 			continue
-		if int(terrain[ny * width + nx]) == kind:
+		var index := ny * width + nx
+		var neighbour := int(terrain[index])
+		if _visibility.uses_native_sight() and neighbour == 255:
+			neighbour = kind if _visibility.is_unseen(index) else 9
+		if neighbour == kind:
 			mask |= sample.z
 	return mask
 
 
 func _draw_selected_tiles() -> void:
-	for tile: Dictionary in threat_tiles:
-		var area := Rect2(origin + Vector2(tile.x, tile.y) * tile_size, Vector2.ONE * tile_size)
-		draw_rect(area.grow(-2), Color(0.96, 0.36, 0.33, 0.28), true)
+	for cell: Vector2i in _threat_cells:
+		var area := Rect2(origin + Vector2(cell) * tile_size, Vector2.ONE * tile_size)
+		draw_rect(area, Color(0.96, 0.36, 0.33, 0.21), true)
+		_draw_tile_border(area, cell, _threat_cells, Color("f97763"), 2.0)
 	for seat in min(2, selected_units.size()):
 		var style := highlight_styles[seat]
 		var glyph := style in ["attack", "ability", "restore", "talk"]
-		var tint: Color = {"attack": ATTACK_TINT, "ability": ATTACK_TINT,
+		var tint: Color = {"attack": ATTACK_TINT, "ability": Color(0.75, 0.53, 1.0, 0.34),
 			"restore": Color(0.46, 0.94, 0.63, 0.30), "talk": Color(0.87, 0.76, 0.42, 0.30)}.get(
 			style, Color(CURSOR_COLOURS[seat], 0.20))
 		var covered := {}
@@ -709,12 +805,7 @@ func _draw_selected_tiles() -> void:
 			if glyph:
 				_draw_target_glyph(highlighted.get_center(), style, ink)
 				continue
-			var corners := [highlighted.position, Vector2(highlighted.end.x, highlighted.position.y),
-				highlighted.end, Vector2(highlighted.position.x, highlighted.end.y)]
-			var neighbours := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
-			for index in neighbours.size():
-				if not covered.has(cell + neighbours[index]):
-					draw_line(corners[index], corners[(index + 1) % 4], ink, 2.5)
+			_draw_tile_border(highlighted, cell, covered, ink, 2.5)
 		var id := selected_units[seat]
 		if id == 0 or not _last_units.has(id):
 			continue
@@ -727,11 +818,62 @@ func _draw_selected_tiles() -> void:
 		draw_rect(rect.grow(-3), CURSOR_COLOURS[seat], false, 3.0)
 
 
+func _draw_tile_border(area: Rect2, cell: Vector2i, covered: Dictionary, colour: Color, width: float) -> void:
+	var corners := [area.position, Vector2(area.end.x, area.position.y),
+		area.end, Vector2(area.position.x, area.end.y)]
+	var neighbours := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+	for index in neighbours.size():
+		if not covered.has(cell + neighbours[index]):
+			draw_line(corners[index], corners[(index + 1) % 4], colour, width)
+
+
+func _draw_ability_areas() -> void:
+	for seat in _ability_areas.size():
+		var covered := {}
+		for tile: Dictionary in _ability_areas[seat]:
+			covered[Vector2i(tile.x, tile.y)] = true
+		for cell: Vector2i in covered:
+			var rect := Rect2(origin + Vector2(cell) * tile_size, Vector2.ONE * tile_size)
+			draw_rect(rect, Color("#cd9bff30"))
+			_draw_tile_border(rect, cell, covered, Color("#dfbdff"), 2.0)
+
+
+func _draw_movement_routes() -> void:
+	for seat in _movement_routes.size():
+		var cells: Array = _movement_routes[seat]
+		if cells.size() < 2:
+			continue
+		var points := PackedVector2Array()
+		for cell: Vector2i in cells:
+			points.append(origin + (Vector2(cell) + Vector2(0.5, 0.5)) * tile_size)
+		var tip := points[points.size() - 1]
+		var heading := (tip - points[points.size() - 2]).normalized()
+		var base := tip - heading * tile_size * 0.22
+		var wing := heading.orthogonal() * tile_size * 0.12
+		points[points.size() - 1] = base
+		draw_polyline(points, Color("121f29"), maxf(4.0, tile_size * 0.12), true)
+		draw_polyline(points, CURSOR_COLOURS[seat], maxf(2.0, tile_size * 0.06), true)
+		draw_colored_polygon(PackedVector2Array([tip, base + wing, base - wing]), CURSOR_COLOURS[seat])
+		for index in range(1, cells.size()):
+			if not _threat_cells.has(cells[index]): continue
+			var from := origin + (Vector2(cells[index - 1]) + Vector2(0.5, 0.5)) * tile_size
+			var travel := Vector2(cells[index] - cells[index - 1])
+			var side := travel.orthogonal() * tile_size
+			for fraction: float in [0.57, 0.72]:
+				var at := from + travel * (tile_size * fraction)
+				draw_line(at - side * 0.13, at + side * 0.13, Color("271922"), maxf(3, tile_size * 0.065), true)
+				draw_line(at - side * 0.105, at + side * 0.105, Color("ffe99a"), maxf(1, tile_size * 0.039), true)
+
+
 func _draw_target_glyph(at: Vector2, style: String, tint: Color) -> void:
 	var half := tile_size * 0.19
 	if style == "restore":
 		draw_line(at - Vector2(half, 0), at + Vector2(half, 0), tint, 3.5)
 		draw_line(at - Vector2(0, half), at + Vector2(0, half), tint, 3.5)
+	elif style == "ability":
+		var diamond := PackedVector2Array([at - Vector2(0, half), at + Vector2(half, 0),
+			at + Vector2(0, half), at - Vector2(half, 0), at - Vector2(0, half)])
+		draw_polyline(diamond, tint.lightened(0.25), 3.0, true)
 	elif style == "talk":
 		draw_arc(at - Vector2(0, half * 0.14), half, 0.0, TAU, 20, tint, 2.8, true)
 		draw_line(at + Vector2(0, half * 0.74), at + Vector2(-half * 0.47, half * 1.18), tint, 2.8)
@@ -745,25 +887,28 @@ func _draw_target_glyph(at: Vector2, style: String, tint: Color) -> void:
 func _draw_units() -> void:
 	var now := Time.get_ticks_msec()
 	for unit: Dictionary in snapshot.get("units", []):
-		if not unit.get("on_board", false):
-			continue
 		var id := int(unit.id)
+		var on_board := bool(unit.get("on_board", false))
+		var state := _unit_animation_state(id, now)
+		if not on_board and state != "defeat":
+			continue
 		var board_position := _animated_position(id, now)
 		var unit_cell := roundi(board_position.y) * int(snapshot.width) + roundi(board_position.x)
 		if _visibility.visibility_at(unit_cell) < 0.5:
 			continue
 		var centre := origin + (board_position + Vector2(0.5, 0.5)) * tile_size
-		var state := _unit_animation_state(id, now)
 		var elapsed := _unit_animation_elapsed(id, state, now)
+		if state == "idle" and not _ambient_motion_enabled:
+			elapsed = 0.0
 		var animation_config: Dictionary = profile_config.get("animation", {})
 		var gait := Locomotion.pose(
 			float(_unit_stride_distances.get(id, 0.0)), animation_config
 		)
-		var bob := (
-			float(gait.bob) * tile_size
-			if state == "move"
-			else sin(_pulse * 3.0 + float(id % 11)) * tile_size * 0.025
-		)
+		var bob := 0.0
+		if state == "move":
+			bob = float(gait.bob) * tile_size
+		elif _ambient_motion_enabled:
+			bob = sin(_pulse * 3.0 + float(id % 11)) * tile_size * 0.025
 		var frame_info := art.character_frame(
 			unit, state, elapsed, String(_unit_headings.get(id, ""))
 		)
@@ -778,7 +923,7 @@ func _draw_units() -> void:
 		)
 		var sprite_dimensions := Vector2(cell_size) * scale * GraphicsProfiles.MAP_FIGURE_SCALE
 		var sprite_size := maxf(sprite_dimensions.x, sprite_dimensions.y)
-		if int(unit.get("archetype", -1)) == 5:
+		if on_board and int(unit.get("archetype", -1)) == 5:
 			# Keep the faction colour on the character itself. A gold command ring
 			# makes leaders immediately findable without making them look like a
 			# third team.
@@ -810,11 +955,12 @@ func _draw_units() -> void:
 		)
 		if now < int(_event_flash_until.get(id, 0)):
 			var flash: Color = _event_flash_colours.get(id, Color.WHITE)
-			flash.a = 0.62 + sin(_pulse * 22.0) * 0.20
+			flash.a = 0.62 + sin(_pulse * 22.0) * 0.20 if _ambient_motion_enabled else 0.62
 			draw_rect(destination.grow(-4), flash, false, maxf(2.0, tile_size * 0.05))
-		_draw_health(unit, centre, sprite_size)
-		if unit.get("has_acted", false):
-			draw_circle(centre, tile_size * 0.39, Color(0.02, 0.03, 0.04, 0.38))
+		if on_board:
+			if unit.get("has_acted", false):
+				draw_circle(centre, tile_size * 0.39, Color(0.02, 0.03, 0.04, 0.38))
+			_draw_health(unit, centre, sprite_size)
 
 
 func _character_flip_h(id: int, frame_info: Dictionary) -> bool:
@@ -878,14 +1024,38 @@ func _draw_health(unit: Dictionary, centre: Vector2, sprite_size: float) -> void
 	var owner_colour := Color("ff5267")
 	if String(unit.get("side", "")) == "first":
 		owner_colour = Color("69d9ff") if int(unit.get("player", 1)) == 1 else Color("ffca63")
-	draw_rect(Rect2(at - Vector2(3, 3), size + Vector2(6, 6)), owner_colour, true)
+	var spent := bool(unit.get("has_acted", false))
+	var edge := owner_colour.darkened(0.4) if spent else owner_colour
+	var pip := maxf(2, size.y * 0.48)
+	var badge := at + Vector2(-pip * 2.6 - 2, size.y * 0.5)
+	draw_rect(Rect2(badge - Vector2(2 * pip, size.y * 0.5 + 3), Vector2(4 * pip + 2, size.y + 6)), Color("101820"))
+	if unit.get("side") == "first":
+		var n := clampi(int(unit.get("player", 1)), 1, 2)
+		for index in n:
+			var x := (float(index) - (n - 1) * 0.5) * pip * 1.8
+			draw_rect(Rect2(badge + Vector2(x - pip * 0.5, -pip), Vector2(pip, 2 * pip)), edge)
+	else:
+		draw_colored_polygon(PackedVector2Array([badge + Vector2(0, -1.3 * pip),
+			badge + Vector2(1.5 * pip, pip), badge + Vector2(-1.5 * pip, pip)]), edge)
+	if spent:
+		draw_line(badge + Vector2(-1.6, 0) * pip, badge + Vector2(1.6, 0) * pip, Color("e3ded1"), 1.5)
+	draw_rect(Rect2(at - Vector2(3, 3), size + Vector2(6, 6)), edge, true)
 	draw_rect(Rect2(at - Vector2(1, 1), size + Vector2(2, 2)), Color(0.01, 0.015, 0.025, 0.92), true)
-	draw_rect(Rect2(at, Vector2(size.x * ratio, size.y)), owner_colour, true)
+	var trail := _health_trails.shown(int(unit.id), Time.get_ticks_msec()) / maxf(float(unit.maximum_health), 1.0)
+	if trail > ratio:
+		draw_rect(Rect2(at, Vector2(size.x * trail, size.y)), Color("ffe2aa"), true)
+	draw_rect(Rect2(at, Vector2(size.x * ratio, size.y)), edge, true)
 	if _attack_forecast.has(int(unit.id)):
-		var after := clampf(float(_attack_forecast[int(unit.id)]) / maxf(float(unit.maximum_health), 1.0), 0.0, ratio)
-		for index in range(roundi(size.x * after), roundi(size.x * ratio)):
+		var after := clampf(float(_attack_forecast[int(unit.id)]) / maxf(float(unit.maximum_health), 1.0), 0.0, 1.0)
+		if is_equal_approx(after, ratio):
+			return
+		var start := floori(size.x * minf(ratio, after))
+		var end := ceili(size.x * maxf(ratio, after))
+		var light := Color("94f5b3") if after > ratio else Color("ffe2aa")
+		var dark := Color("265a40") if after > ratio else Color("552e37")
+		for index in range(start, end):
 			draw_line(at + Vector2(index, 0), at + Vector2(index, size.y),
-				Color("ffe2aa") if index % 4 < 2 else Color("552e37"))
+				light if (index - start) % 4 < 2 else dark)
 
 
 func _draw_cursors() -> void:
@@ -898,7 +1068,9 @@ func _draw_cursors() -> void:
 			origin + Vector2(cursor) * tile_size,
 			Vector2(tile_size, tile_size)
 		).grow(-4)
-		var wave := 0.72 + sin(_pulse * 6.0 + seat) * 0.22
+		if seat == 1 and seats[0].get("active", false) and Vector2i(seats[0].get("cursor", Vector2i(-1, -1))) == cursor:
+			rect = rect.grow(-maxf(4, tile_size * 0.095))
+		var wave := 0.72 + sin(_pulse * 6.0 + seat) * 0.22 if _ambient_motion_enabled else 0.9
 		var colour: Color = CURSOR_COLOURS[seat]
 		colour.a = wave
 		draw_rect(rect, colour, false, maxf(3.0, tile_size * 0.055))
@@ -910,8 +1082,11 @@ func _draw_cursor_dot(rect: Rect2, seat: int) -> void:
 	var centre := rect.position + Vector2(inset, inset)
 	if seat == 1:
 		centre.x = rect.end.x - inset
-	draw_circle(centre, clampf(tile_size * 0.105, 5.0, 8.0), Color("07131d"))
-	draw_circle(centre, clampf(tile_size * 0.065, 3.0, 5.0), CURSOR_COLOURS[seat])
+	var radius := clampf(tile_size * 0.05, 2.5, 4.0)
+	for pip in seat + 1:
+		var at := centre - Vector2(pip * radius * 2.7, 0)
+		draw_circle(at, radius + 1.5, Color("07131d"))
+		draw_circle(at, radius, CURSOR_COLOURS[seat])
 
 
 func _panel_style(colour: Color, radius: int) -> StyleBoxFlat:

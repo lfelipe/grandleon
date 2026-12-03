@@ -136,6 +136,9 @@ func run() -> void:
 		check(buy("Apprentice Focus"), "normal Buy can give a hero a weapon outside his affinities")
 		check(await until(func(): return not shop().pending and int(shop().company.gold) == 8), "native purchase updates wallet only after successful save")
 		check(held("Aren", focus) == 1, "purchased incompatible weapon belongs to the chosen hero")
+		var journal: RefCounted = player.session.checkpoints
+		var prior_shop: Dictionary = journal.read(0)
+		check(prior_shop.get("base") == player.session.native.campaign_checkpoint_bytes(), "the earlier shop boundary has its own automatic journal")
 		check(not buy("Field Tonic"), "full combined pack disables buying before spending any gold")
 		choose_hero("Mira")
 		var purchase_name := "Field Tonic" if players == 1 else "Apprentice Focus"
@@ -170,6 +173,9 @@ func run() -> void:
 		root.get_node("Localization").select_language("en", false)
 		player.queue_free()
 		await process_frame
+		# Model exit after native publication and before the player's next poll.
+		check(journal.write(0, prior_shop.base, prior_shop.commands, prior_shop.snapshot, prior_shop.native_slot),
+			"reopen with a valid journal from before the latest durable purchases")
 		launch(compiled.package, scope)
 		check(await until(func(): return player._management_visible() and shop().visible and not player.session.is_restoring()), "normal restart restores the shopping stage")
 		check(int(shop().company.gold) == wallet and int(offer("Field Tonic").remaining) == stock, "stock and gold survive actual save/reopen")

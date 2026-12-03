@@ -4,18 +4,28 @@ extends Control
 signal launch_requested(launch: Dictionary)
 signal closed
 
+const PAGE_SIZE := 12
 var catalog: Node
 var rows: VBoxContainer
+var scroll: ScrollContainer
 var status: Label
 var source_input: LineEdit
+var search_input: LineEdit
+var installed_only: CheckButton
+var previous_page: Button
+var next_page: Button
+var page_status: Label
+var page := 0
+var catalog_entries: Array = []
 var refresh_button: Button
 var back_button: Button
 var busy := false
 var refreshing := false
+var _waiting_for_list := false
 
 func configure(value: Node) -> void:
 	catalog = value
-	catalog.changed.connect(_render_entries)
+	catalog.entries_ready.connect(_display_entries)
 	catalog.progress.connect(_progress)
 
 func _ready() -> void:
@@ -51,7 +61,20 @@ func _ready() -> void:
 	var add := _button("catalog.add")
 	add.pressed.connect(_add_source)
 	source_row.add_child(add)
-	var scroll := ScrollContainer.new()
+	var filters := HBoxContainer.new()
+	column.add_child(filters)
+	search_input = LineEdit.new()
+	search_input.placeholder_text = _t("catalog.search")
+	search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	search_input.custom_minimum_size.y = 56
+	search_input.clear_button_enabled = true
+	search_input.text_changed.connect(func(_query: String): _show_page(0))
+	filters.add_child(search_input)
+	installed_only = CheckButton.new()
+	installed_only.text = _t("catalog.installed_only")
+	installed_only.toggled.connect(func(_enabled: bool): _show_page(0))
+	filters.add_child(installed_only)
+	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(scroll)
@@ -62,7 +85,19 @@ func _ready() -> void:
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(status)
-	var footer := HBoxContainer.new()
+	var pages := HBoxContainer.new()
+	column.add_child(pages)
+	previous_page = _button("catalog.previous")
+	previous_page.pressed.connect(func(): _show_page(page - 1))
+	pages.add_child(previous_page)
+	page_status = Label.new()
+	page_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pages.add_child(page_status)
+	next_page = _button("catalog.next")
+	next_page.pressed.connect(func(): _show_page(page + 1))
+	pages.add_child(next_page)
+	var footer := HFlowContainer.new()
 	column.add_child(footer)
 	refresh_button = _button("catalog.refresh")
 	refresh_button.pressed.connect(refresh_catalog)
@@ -70,12 +105,14 @@ func _ready() -> void:
 	back_button = _button("common.back")
 	back_button.pressed.connect(close)
 	footer.add_child(back_button)
-	_render_entries()
+	visibility_changed.connect(_render_entries)
+	_display_entries(catalog.entries_snapshot())
+	catalog.request_entries()
 
 func open() -> void:
+	refresh_catalog()
 	show()
 	back_button.grab_focus()
-	refresh_catalog()
 
 func close() -> void:
 	if busy and not refreshing: return
@@ -95,6 +132,9 @@ func refresh_catalog() -> void:
 	status.text = _t("catalog.loading")
 	_render_entries()
 	var result: Dictionary = await catalog.refresh()
+	_waiting_for_list = true
+	await catalog.wait_for_entries()
+	_waiting_for_list = false
 	refreshing = false
 	busy = false
 	refresh_button.disabled = false
@@ -113,18 +153,62 @@ func _add_source() -> void:
 	source_input.clear()
 	refresh_catalog()
 
+func _display_entries(entries: Array) -> void:
+	catalog_entries = entries
+	if not _waiting_for_list:
+		_render_entries()
+
+func _show_page(index: int) -> void:
+	page = index
+	scroll.scroll_vertical = 0
+	_render_entries()
+
+func _filtered_entries() -> Array:
+	var query := search_input.text.strip_edges().to_lower()
+	var matches: Array = []
+	for entry: Dictionary in catalog_entries:
+		if installed_only.button_pressed and not entry.get("installed", false) and entry.get("repair_entry", {}).is_empty():
+			continue
+		if query.is_empty():
+			matches.append(entry)
+			continue
+		var searchable := "\n".join([
+			str(entry.get("title", "")), str(entry.get("author", "")),
+			_source_name(entry), str(entry.get("source_url", "")),
+		]).to_lower()
+		if searchable.contains(query):
+			matches.append(entry)
+	return matches
+
 func _render_entries() -> void:
-	if rows == null: return
+	if rows == null or not is_visible_in_tree(): return
+	var focused := get_viewport().gui_get_focus_owner()
+	var action_key: Array = []
+	if focused != null and rows.is_ancestor_of(focused):
+		action_key = focused.get_meta("catalog_action", [])
 	for child: Node in rows.get_children():
 		rows.remove_child(child)
 		child.queue_free()
-	var entries: Array = catalog.entries()
+	var entries := _filtered_entries()
+	var pages := maxi(1, ceili(float(entries.size()) / PAGE_SIZE))
+	page = clampi(page, 0, pages - 1)
+	previous_page.disabled = page == 0
+	next_page.disabled = page + 1 >= pages
+	previous_page.get_parent().visible = pages > 1
+	if focused == previous_page and previous_page.disabled and not next_page.disabled:
+		next_page.grab_focus()
+	elif focused == next_page and next_page.disabled and not previous_page.disabled:
+		previous_page.grab_focus()
+	elif pages == 1 and (focused == previous_page or focused == next_page):
+		installed_only.grab_focus()
+	page_status.text = _t("catalog.page", {"current": page + 1, "total": pages}) if pages > 1 else ""
 	if entries.is_empty():
 		var empty := Label.new()
-		empty.text = _t("catalog.empty")
+		empty.text = _t("catalog.no_matches" if not catalog_entries.is_empty() else "catalog.empty")
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(empty)
-	for entry: Dictionary in entries:
+	for index in range(page * PAGE_SIZE, mini((page + 1) * PAGE_SIZE, entries.size())):
+		var entry: Dictionary = entries[index]
 		var panel := PanelContainer.new()
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("142735")
@@ -154,42 +238,92 @@ func _render_entries() -> void:
 		credit.text = _t("catalog.credit", {"author": str(entry.get("author", "")), "version": str(entry.get("version", ""))})
 		credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		column.add_child(credit)
-		var actions := HBoxContainer.new()
+		var installed_version := str(entry.get("installed_version", ""))
+		if bool(entry.get("update_available", false)) and not installed_version.is_empty():
+			var installed := Label.new()
+			installed.text = _t("catalog.installed_version", {"version": installed_version})
+			installed.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			column.add_child(installed)
+		var actions := HFlowContainer.new()
 		column.add_child(actions)
 		if bool(entry.get("installed", false)):
 			var play := _button("catalog.play")
 			play.set_meta("campaign_id", str(entry.get("id", "")))
+			play.set_meta("catalog_action", [entry.get("key", ""), "catalog.play"])
 			play.disabled = busy and not refreshing
 			play.pressed.connect(_play.bind(entry))
 			actions.add_child(play)
 		var repair: Dictionary = entry.get("repair_entry", {})
 		if not repair.is_empty():
 			_add_package_action(actions, "catalog.repair", repair)
+			_add_size(column, "catalog.repair_size", repair)
 		if bool(entry.get("update_available", false)) and repair.get("version", "") != entry.get("version", ""):
 			_add_package_action(actions, "catalog.update", entry)
+			_add_size(column, "catalog.download_size", entry)
 		elif not bool(entry.get("installed", false)) and repair.is_empty():
 			_add_package_action(actions, "catalog.download", entry)
+			_add_size(column, "catalog.download_size", entry)
 		if not bool(entry.get("available", false)):
 			var reason := Label.new()
 			reason.text = _error({"error": entry.get("reason", "invalid_catalog")})
+			if entry.get("reason") == "incompatible_player":
+				reason.text = _t("catalog.requires_version", {
+					"required": entry.get("minimumPlayerVersion", ""),
+					"current": catalog.player_version(),
+				})
 			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			column.add_child(reason)
+	if not action_key.is_empty():
+		_focus_action(action_key)
 
-func _add_package_action(actions: HBoxContainer, key: String, entry: Dictionary) -> void:
+func _focus_action(key: Array) -> void:
+	var same_entry: Button
+	for button: Button in rows.find_children("*", "Button", true, false):
+		var action: Array = button.get_meta("catalog_action", [])
+		if button.disabled or action.is_empty() or action[0] != key[0]:
+			continue
+		if action == key:
+			button.grab_focus()
+			return
+		if same_entry == null:
+			same_entry = button
+	if same_entry != null:
+		same_entry.grab_focus()
+	else:
+		installed_only.grab_focus()
+
+func _add_size(column: VBoxContainer, key: String, entry: Dictionary) -> void:
+	if not entry.get("available", false):
+		return
+	var bytes := int(entry.get("package", {}).get("sizeBytes", 0))
+	if bytes <= 0:
+		return
+	var size_label := Label.new()
+	size_label.text = _t(key, {"size": String.humanize_size(bytes)})
+	size_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(size_label)
+
+func _add_package_action(actions: HFlowContainer, key: String, entry: Dictionary) -> void:
 	var button := _button(key)
 	button.set_meta("campaign_id", str(entry.get("id", "")))
+	button.set_meta("catalog_action", [entry.get("key", ""), key])
 	button.disabled = not bool(entry.get("available", false)) or busy
 	button.pressed.connect(_install.bind(entry))
 	actions.add_child(button)
 
 func _install(entry: Dictionary, accept_fresh_start := false) -> void:
 	if busy: return
+	var focus := get_viewport().gui_get_focus_owner()
+	var action_key: Array = focus.get_meta("catalog_action", []) if focus != null else []
 	busy = true
 	refresh_button.disabled = true
 	back_button.disabled = true
 	_render_entries()
 	status.text = _t("catalog.downloading")
 	var result: Dictionary = await catalog.install(entry, accept_fresh_start)
+	_waiting_for_list = true
+	await catalog.wait_for_entries()
+	_waiting_for_list = false
 	busy = false
 	refresh_button.disabled = false
 	back_button.disabled = false
@@ -217,12 +351,13 @@ func _install(entry: Dictionary, accept_fresh_start := false) -> void:
 	else:
 		status.text = _t("catalog.updated_compatible" if result.get("save_compatible", true) else "catalog.updated_fresh") if result.get("ok", false) else _error(result)
 	_render_entries()
+	if not action_key.is_empty() and get_viewport().gui_get_focus_owner() == installed_only:
+		_focus_action(action_key)
 
 func _play(entry: Dictionary) -> void:
 	var launch: Dictionary = catalog.read_launch(entry)
 	if not launch.get("ok", false):
 		status.text = _error(launch)
-		_render_entries()
 		return
 	launch_requested.emit(launch)
 
@@ -232,7 +367,7 @@ func _progress(downloaded: int, total: int) -> void:
 
 func _error(result: Dictionary) -> String:
 	var code := str(result.get("error", "network_error"))
-	if code not in ["invalid_url", "invalid_catalog", "unsupported_assets", "incompatible_player", "invalid_package", "checksum_mismatch", "size_mismatch", "network_error", "http_error", "busy", "not_installed", "storage_error"]:
+	if code not in ["invalid_url", "invalid_catalog", "unsupported_assets", "incompatible_player", "invalid_package", "checksum_mismatch", "size_mismatch", "network_error", "http_error", "busy", "not_installed", "storage_error", "source_limit"]:
 		code = "network_error"
 	return _t("catalog.error." + code)
 

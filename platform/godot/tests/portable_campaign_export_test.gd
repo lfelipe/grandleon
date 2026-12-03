@@ -3,6 +3,18 @@ extends SceneTree
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const LocalCampaigns = preload("res://scripts/creator/local_campaigns.gd")
 const PortableExporter = preload("res://scripts/creator/portable_campaign_exporter.gd")
+
+class BundlePublishFailure extends PortableExporter:
+	func _publish_bundle(_staged: String, _destination: String) -> Error:
+		return ERR_CANT_CREATE
+
+class CountingCampaigns extends LocalCampaigns:
+	var inspections := 0
+
+	func inspect_file(path: String) -> Dictionary:
+		inspections += 1
+		return super.inspect_file(path)
+
 var failed := false
 func _initialize() -> void:
 	call_deferred("_run")
@@ -69,7 +81,11 @@ func _run() -> void:
 		quit(2)
 		return
 	check(FileAccess.get_file_as_bytes(result.path) == result.package, "Exported GPK must be the actual compiled artifact")
-	var local_games = LocalCampaigns.new(library.root_path.get_base_dir().path_join("local-imports"))
+	var exact_path: String = library.root_path.get_base_dir().path_join("chosen.gpk")
+	var explicit: Dictionary = creator._export_campaign_package(id, creator.export_campaign_id, exact_path)
+	check(explicit.get("ok", false) and explicit.path == exact_path, "An export can still publish to an explicit GPK path")
+	var explicit_archive := FileAccess.get_file_as_bytes(str(explicit.get("bundle_path", "")))
+	var local_games := CountingCampaigns.new(library.root_path.get_base_dir().path_join("local-imports"))
 	var local: Dictionary = local_games.import_file(result.bundle_path)
 	if not local.get("ok", false):
 		push_error("Local import refused: " + JSON.stringify(local))
@@ -78,6 +94,12 @@ func _run() -> void:
 	check(local.get("ok", false) and local.package == result.package, "Playable envelope must validate and import its actual native GPK")
 	check(local_games.import_file(result.bundle_path).get("id", "") == local.get("id", "missing"), "Identical reimport must preserve local save namespace")
 	var installed_path: String = local_games.root.path_join(local.id).path_join("game.grandleon.game.zip")
+	await create_timer(1.1).timeout
+	var listed := local_games.entries()
+	var inspections := local_games.inspections
+	check(listed.size() == 1 and not listed[0].has("package"), "Listing keeps display metadata only")
+	check(local_games.entries() == listed and local_games.inspections == inspections, "Unchanged library refresh reuses the validated listing")
+	check(local_games.read_launch(local).ok and local_games.inspections == inspections + 1, "Launching still validates the stored package")
 	check(PortableExporter.write_bytes(PackedByteArray([1, 2, 3]), installed_path).ok, "Fixture damages the installed archive")
 	check(local_games.entries().is_empty(), "Damaged local campaign is excluded from the games library")
 	check(local_games.import_file(result.bundle_path).get("ok", false), "Reimport repairs the damaged copy")
@@ -88,6 +110,20 @@ func _run() -> void:
 	home.local_campaigns = local_games
 	home.catalog = load("res://scripts/campaign_catalog.gd").new(library.root_path.get_base_dir().path_join("catalog"), "")
 	root.add_child(home)
+	home.library = library
+	home._refresh_games()
+	var game_focus := ["local", local.id]
+	home._restore_game_focus(game_focus)
+	check(root.gui_get_focus_owner().get_meta("game_focus", []) == game_focus, "Imported campaign can take keyboard focus")
+	home._refresh_games()
+	await process_frame
+	check(root.gui_get_focus_owner().get_meta("game_focus", []) == game_focus, "Home refresh restores the same campaign")
+	home._play_local(local)
+	check(home.player_choice_overlay.visible, "Playing the import offers the player count")
+	home._refresh_games()
+	await process_frame
+	home._cancel_player_choice()
+	check(root.gui_get_focus_owner().get_meta("game_focus", []) == game_focus, "Cancel returns focus to the rebuilt campaign button")
 	var opened: Dictionary = home._import_campaign_file(result.bundle_path)
 	check(opened.get("ok", false) and home.player_choice_overlay.visible, "Real Open Campaign handler must offer authored player choice")
 	home._choose_players(1)
@@ -161,19 +197,64 @@ func _run() -> void:
 	editor._paint_cell(1)
 	check(editor._save(), "Second authored edit must save")
 	var newer: Dictionary = creator._export_campaign_package(id, creator.export_campaign_id)
+	check(newer.path != result.path and FileAccess.get_file_as_bytes(result.path) == result.package,
+		"An updated export publishes a separate generation and keeps the original")
+	var refused := BundlePublishFailure.new(library).export_campaign_package(id, creator.export_campaign_id, exact_path)
+	check(not refused.ok and FileAccess.get_file_as_bytes(exact_path) == explicit.package and
+		FileAccess.get_file_as_bytes(explicit.bundle_path) == explicit_archive,
+		"Failure to publish the second file rolls back the first and preserves both previous artifacts")
+	var repeated: Dictionary = creator._export_campaign_package(id, creator.export_campaign_id, exact_path)
+	check(repeated.get("ok", false) and repeated.package == newer.package,
+		"A successful retry replaces the explicit export with both new artifacts")
 	var imported_new: Dictionary = local_games.import_file(newer.bundle_path)
 	check(imported_new.get("ok", false) and imported_new.id != local.id, "Changed native content must receive a distinct local save namespace")
 	check(local_games.read_launch(local).package == result.package, "New import must preserve the earlier game's bytes and saves")
 	DirAccess.remove_absolute(newer.bundle_path)
 	check(local_games.read_launch(imported_new).get("ok", false), "Installed game must remain playable after original export document is removed")
+	var legacy: Dictionary = library.load_source(id)
+	legacy.project.schemaVersion = ProjectLibrary.SHOP_PREVIOUS_SCHEMA_VERSION
+	var original := (JSON.stringify(integer_numbers(legacy.project)) + "\n").to_utf8_buffer()
+	var directory: String = library.root_path.path_join(id)
+	var primary := directory.path_join(ProjectLibrary.PROJECT_FILE)
+	var previous := directory.path_join(ProjectLibrary.PREVIOUS_FILE)
+	check(PortableExporter.write_bytes(original, primary).ok, "Legacy fixture writes its primary project")
+	home._refresh_games()
+	check(FileAccess.get_file_as_bytes(primary) == original, "Home listing leaves a legacy primary unchanged")
+	check(PortableExporter.write_bytes(original, previous).ok and DirAccess.remove_absolute(primary) == OK,
+		"Recovery fixture leaves only the previous copy")
+	home._refresh_games()
+	check(not FileAccess.file_exists(primary) and FileAccess.get_file_as_bytes(previous) == original,
+		"Home listing leaves an available recovery untouched")
+	check(not DirAccess.dir_exists_absolute(directory.path_join(ProjectLibrary.RECOVERY_DIRECTORY)),
+		"Home listing does not create a migration backup")
+	check(library.load_source(id).ok and FileAccess.file_exists(primary), "Explicit opening still performs recovery")
 	home.queue_free()
 	var asset_path: String = library.root_path.path_join(id).path_join("assets")
-	DirAccess.make_dir_recursive_absolute(asset_path)
-	var file := FileAccess.open(asset_path.path_join("custom.png"), FileAccess.WRITE)
-	file.store_buffer(PackedByteArray([1, 2, 3]))
-	file.close()
+	var portrait := Image.create_empty(16, 24, false, Image.FORMAT_RGBA8)
+	portrait.fill(Color("ca864a"))
+	var samples := {
+		"portraits/guardiã.png": portrait.save_png_to_buffer(),
+		"music/primeira_luz.ogg": FileAccess.get_file_as_bytes("res://audio/music/first_light.ogg"),
+	}
+	for relative: String in samples:
+		var path := asset_path.path_join(relative)
+		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_buffer(samples[relative])
+		file.close()
+		check(not samples[relative].is_empty(), "Source archive fixture has media bytes")
 	check(creator._export_campaign_package(id, creator.export_campaign_id).get("code", "") == "unsupported_assets", "Portable data-only export must reject unsupported custom files")
-	check(library.export_project(id).get("ok", false), "Custom files must remain exportable in editable source archives")
+	var media_archive: String = library.root_path.path_join("media-study.grandleon.zip")
+	var archived: Dictionary = library.export_project_to(id, media_archive)
+	check(archived.ok, "Custom files must remain exportable in editable source archives")
+	if archived.ok:
+		var restored: Dictionary = library.import_project(media_archive)
+		check(restored.ok and int(restored.get("assets", 0)) == samples.size(), "The editable archive imports both media files")
+		if restored.ok:
+			var restored_assets: String = library.root_path.path_join(str(restored.id)).path_join("assets")
+			for relative: String in samples:
+				check(FileAccess.get_file_as_bytes(restored_assets.path_join(relative)) == samples[relative],
+					"The imported media file is byte-identical: " + relative)
 	editor.queue_free()
 	creator.queue_free()
 	await process_frame

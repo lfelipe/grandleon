@@ -162,8 +162,15 @@ func read_archive(path: String) -> Dictionary:
 	}
 
 
-func collect_assets(asset_root: String) -> Dictionary:
+func collect_assets(asset_root: String, stop_at_first_file := false) -> Dictionary:
 	var entries: Array[Dictionary] = []
+	if asset_root.is_empty():
+		return {"ok": true, "entries": entries}
+	var parent := DirAccess.open(asset_root.get_base_dir())
+	if parent != null and parent.is_link(asset_root.get_file()):
+		return _failure("asset_path_invalid", "Project archives cannot follow asset links.")
+	if FileAccess.file_exists(asset_root):
+		return _failure("asset_path_invalid", "Project assets must be stored in an assets directory.")
 	if not DirAccess.dir_exists_absolute(asset_root):
 		return {"ok": true, "entries": entries}
 	var pending: Array[String] = [""]
@@ -194,6 +201,8 @@ func collect_assets(asset_root: String) -> Dictionary:
 			names[folded] = true
 			pending.append(child_relative)
 		var files := directory.get_files()
+		if stop_at_first_file and not files.is_empty():
+			return {"ok": true, "found": true}
 		files.sort()
 		for value: String in files:
 			if directory.is_link(value):

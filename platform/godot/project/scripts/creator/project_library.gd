@@ -6,11 +6,10 @@ const ProjectArchive = preload("res://scripts/creator/project_archive.gd")
 const PROJECT_FILE := "project.json"
 const PREVIOUS_FILE := "project.previous.json"
 const RECOVERY_DIRECTORY := "recovered"
-const CURRENT_SCHEMA_VERSION := "1.7.0"
-const SHOP_PREVIOUS_SCHEMA_VERSION := "1.6.0"
-const LOOT_PREVIOUS_SCHEMA_VERSION := "1.5.0"
-const PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION := "1.4.0"
+const CURRENT_SCHEMA_VERSION := "1.5.0"
+const PREVIOUS_RELEASE_SCHEMA_VERSION := "1.4.0"
 const LEGACY_SCHEMA_VERSION := "1.3.0"
+const MIGRATABLE_SCHEMA_VERSIONS := [PREVIOUS_RELEASE_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION]
 
 var root_path: String
 var compiler: RefCounted
@@ -107,11 +106,35 @@ func duplicate_project(project_id: String) -> Dictionary:
 	var loaded := load_source(project_id)
 	if not loaded.ok:
 		return loaded
+	var copy_title := _unique_copy_title(str(loaded.project.get("title", "Untitled Game")))
+	return _copy_project_source(project_id, loaded.source, copy_title)
+
+
+func recover_project_copy(project_id: String) -> Dictionary:
+	var inspected := inspect_source(project_id)
+	if inspected.get("code") != "project_unreadable" or not inspected.recovery.get("backup_available", false):
+		return _failure("recovery_unavailable", "No previous project copy is available for recovery.")
+	var previous := _project_path(project_id).path_join(PREVIOUS_FILE)
+	var upgraded := _upgrade_legacy_source(FileAccess.get_file_as_string(previous))
+	if not upgraded.ok:
+		return upgraded
+	var backup: Variant = JSON.parse_string(str(upgraded.source))
+	if not backup is Dictionary or str(backup.get("packageId", "")) != project_id:
+		return _failure("recovery_unavailable", "The previous copy does not belong to this project.")
+	var title := _unique_copy_title(str(backup.get("title", "Untitled Game")), "Recovered copy of ")
+	return _copy_project_source(project_id, upgraded.source, title)
+
+
+func _copy_project_source(project_id: String, source: String, title: String) -> Dictionary:
 	var collected: Dictionary = archive.collect_assets(_project_path(project_id).path_join("assets"))
 	if not collected.ok:
 		return collected
-	var copy_title := _unique_copy_title(str(loaded.project.get("title", "Untitled Game")))
-	return _create_project(copy_title, loaded.source, collected.entries)
+	return _create_project(title, source, collected.entries)
+
+
+func has_unsupported_player_assets(project_id: String) -> bool:
+	var scanned: Dictionary = archive.collect_assets(_project_path(project_id).path_join("assets"), true)
+	return not scanned.ok or bool(scanned.get("found", false))
 
 
 func _publish_copy(project_id: String, source: String, diagnostics: Array, assets: Array) -> Dictionary:
@@ -391,28 +414,21 @@ func save_source(project_id: String, source: String) -> Dictionary:
 			migration,
 			_recovery_details()
 		)
-	if FileAccess.file_exists(previous):
-		DirAccess.remove_absolute(previous)
-	if FileAccess.file_exists(target):
-		error = DirAccess.rename_absolute(target, previous)
-		if error != OK:
-			DirAccess.remove_absolute(temporary)
-			return _failure_with_details(
-				"replace_failed",
-				"The stored project could not be prepared for replacement.",
-				migration,
-				_recovery_details()
-			)
-	error = DirAccess.rename_absolute(temporary, target)
-	if error != OK:
-		if FileAccess.file_exists(previous):
-			DirAccess.rename_absolute(previous, target)
+	if FileAccess.file_exists(target) and not _replace_source_file(target, previous):
+		DirAccess.remove_absolute(temporary)
+		return _failure_with_details(
+			"replace_failed",
+			"The stored project could not be prepared for replacement.",
+			migration,
+			_source_preserved_recovery(PROJECT_FILE, previous)
+		)
+	if not _replace_source_file(temporary, target):
 		DirAccess.remove_absolute(temporary)
 		return _failure_with_details(
 			"replace_failed",
 			"The new project could not replace the stored project.",
 			migration,
-			_recovery_details()
+			_source_preserved_recovery(PREVIOUS_FILE, previous) if FileAccess.file_exists(previous) else _recovery_details()
 		)
 	if bool(upgraded.get("migrated", false)):
 		migration = _completed_migration(migration)
@@ -551,7 +567,7 @@ func inspect_source(project_id: String) -> Dictionary:
 		return checked
 	var migration: Dictionary = checked.migration.duplicate(true)
 	if str(migration.get("status", "")) == "not_needed":
-		for prior_version: String in [SHOP_PREVIOUS_SCHEMA_VERSION, LOOT_PREVIOUS_SCHEMA_VERSION, PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION]:
+		for prior_version: String in MIGRATABLE_SCHEMA_VERSIONS:
 			var prior_backup := _existing_migration_backup(directory, prior_version)
 			if not prior_backup.is_empty():
 				migration = _migration_details(
@@ -583,7 +599,7 @@ func _upgrade_legacy_source(source: String) -> Dictionary:
 			"migrated": false,
 			"migration": _migration_details("not_needed", version, version),
 		}
-	if version not in [LEGACY_SCHEMA_VERSION, PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION, LOOT_PREVIOUS_SCHEMA_VERSION, SHOP_PREVIOUS_SCHEMA_VERSION]:
+	if version not in MIGRATABLE_SCHEMA_VERSIONS:
 		return {
 			"ok": true,
 			"source": source,
@@ -597,11 +613,8 @@ func _upgrade_legacy_source(source: String) -> Dictionary:
 	# numbers as floats.
 	if version == LEGACY_SCHEMA_VERSION:
 		project["sourceLanguage"] = "en"
-		project["schemaVersion"] = PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION
-	# 1.4 -> 1.5 introduces optional hero choices. Retain both existing
-	# development choices and their absence; never invent personal defaults.
-	# 1.5 -> 1.6 adds optional drops. Do not assign any reward on upgrade.
-	# 1.6 -> 1.7 adds optional shops. Preserve their absence and any authored development shops.
+	# The 0.6 release adds optional fields. Preserve authored values and
+	# omissions for the previous release.
 	project["schemaVersion"] = CURRENT_SCHEMA_VERSION
 	var portable: Dictionary = _integer_numbers(project)
 	return {
@@ -753,14 +766,13 @@ func _game_id_exists(game_id: String) -> bool:
 	return false
 
 
-func _unique_copy_title(source_title: String) -> String:
+func _unique_copy_title(source_title: String, prefix := "Copy of ") -> String:
 	var used: Dictionary = {}
 	for project: Dictionary in list_projects():
 		used[str(project.get("title", ""))] = true
 	var number := 1
 	while number < 100000:
 		var suffix := "" if number == 1 else " (%d)" % number
-		var prefix := "Copy of "
 		var candidate := prefix + source_title.left(160 - prefix.length() - suffix.length()) + suffix
 		if not used.has(candidate):
 			return candidate
@@ -787,11 +799,16 @@ func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_buffer(bytes)
+	var stored := file.store_buffer(bytes)
 	file.flush()
-	var result := file.get_error()
+	var complete := stored and file.get_error() == OK and file.get_length() == bytes.size()
 	file.close()
-	return result == OK
+	return complete
+
+
+func _replace_source_file(source: String, destination: String) -> bool:
+	# In particular, preserve the previous snapshot if a Windows replace fails.
+	return compiler.replace_project_file(source, destination)
 
 
 func _source_file_is_readable(path: String) -> bool:
@@ -882,29 +899,18 @@ func _migration_details(
 	status: String = "not_needed", from_schema: String = "", to_schema: String = ""
 ) -> Dictionary:
 	var steps: Array[Dictionary] = []
-	if from_schema in [LEGACY_SCHEMA_VERSION, PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION, LOOT_PREVIOUS_SCHEMA_VERSION, SHOP_PREVIOUS_SCHEMA_VERSION] and to_schema == CURRENT_SCHEMA_VERSION:
+	if from_schema in MIGRATABLE_SCHEMA_VERSIONS and to_schema == CURRENT_SCHEMA_VERSION:
 		if from_schema == LEGACY_SCHEMA_VERSION:
 			steps.append({
-				"from": LEGACY_SCHEMA_VERSION, "to": PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION,
+				"from": LEGACY_SCHEMA_VERSION, "to": PREVIOUS_RELEASE_SCHEMA_VERSION,
 				"changed": "The game records the language its original text is written in, ready for manual translations that travel with every export.",
 				"message_key": "creator.migration.source_language",
 			})
-		if from_schema in [LEGACY_SCHEMA_VERSION, PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION]:
-			steps.append({
-				"from": PERSONAL_RULES_PREVIOUS_SCHEMA_VERSION, "to": LOOT_PREVIOUS_SCHEMA_VERSION,
-				"changed": "Heroes can keep their appearance, weapon choices and defeat rules when their role changes.",
-				"message_key": "creator.migration.personal_choices",
-			})
-		if from_schema != SHOP_PREVIOUS_SCHEMA_VERSION:
-			steps.append({
-				"from": LOOT_PREVIOUS_SCHEMA_VERSION, "to": SHOP_PREVIOUS_SCHEMA_VERSION,
-				"changed": "Characters can carry limited packs and collect gold, weapons and items during battle.",
-				"message_key": "creator.migration.enemy_loot",
-			})
 		steps.append({
-			"from": SHOP_PREVIOUS_SCHEMA_VERSION, "to": CURRENT_SCHEMA_VERSION,
-			"changed": "Battles can offer a shop where heroes buy equipment with their earned gold.",
-			"message_key": "creator.migration.shops",
+			"from": PREVIOUS_RELEASE_SCHEMA_VERSION if from_schema == LEGACY_SCHEMA_VERSION else from_schema,
+			"to": CURRENT_SCHEMA_VERSION,
+			"changed": "Heroes can keep personal equipment and defeat rules, carry and collect items, and visit shops before battles.",
+			"message_key": "creator.migration.release_06",
 		})
 	return {
 		"status": status,

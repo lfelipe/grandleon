@@ -3,9 +3,16 @@ extends Control
 
 const FLASH_TIME := 0.55
 
-var board: Control
+var board: CanvasItem
 var timers: Dictionary = {}
 var random := RandomNumberGenerator.new()
+var _motion_enabled := true
+
+
+func set_motion_enabled(enabled: bool) -> void:
+	if _motion_enabled == enabled: return
+	_motion_enabled = enabled
+	queue_redraw()
 
 
 func set_cells(cells: Array) -> void:
@@ -19,6 +26,10 @@ func set_cells(cells: Array) -> void:
 
 
 func _process(delta: float) -> void:
+	if not _motion_enabled:
+		# The cue is steady, but its projected position follows the camera.
+		queue_redraw()
+		return
 	var redraw := false
 	for cell: Vector2i in timers:
 		var time: float = timers[cell]
@@ -32,13 +43,17 @@ func _draw() -> void:
 	if not is_instance_valid(board) or not board.visible: return
 	for cell: Vector2i in timers:
 		var time: float = timers[cell]
-		if time > FLASH_TIME or not board.cell_is_visible(cell): continue
+		if (_motion_enabled and time > FLASH_TIME) or not board.cell_is_visible(cell): continue
 		var point: Vector2 = get_global_transform().affine_inverse() * board.screen_position_for_glint(cell)
 		if not Rect2(Vector2.ZERO, size).has_point(point): continue
-		var strength := sin(PI * time / FLASH_TIME)
-		draw_circle(point, 7.0, Color(1.0, 0.83, 0.40, strength * 0.16), true, -1.0, true)
-		draw_colored_polygon(PackedVector2Array([
+		var strength := sin(PI * time / FLASH_TIME) if _motion_enabled else 1.0
+		if _motion_enabled:
+			draw_circle(point, 7.0, Color(1.0, 0.83, 0.40, strength * 0.16), true, -1.0, true)
+		var shape := PackedVector2Array([
 			point + Vector2(0, -6), point + Vector2(1, -1), point + Vector2(5, 0),
 			point + Vector2(1, 1), point + Vector2(0, 6), point + Vector2(-1, 1),
 			point + Vector2(-5, 0), point + Vector2(-1, -1),
-		]), Color(1.0, 0.94, 0.67, strength * 0.90))
+		])
+		draw_colored_polygon(shape, Color(1.0, 0.94, 0.67, strength * 0.90))
+		shape.append(shape[0])
+		draw_polyline(shape, Color(0.22, 0.15, 0.08, strength), 1.25, true)

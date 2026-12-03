@@ -53,6 +53,7 @@ var action_modes: Array[String] = ["move", "move"]
 var highlight_styles: Array[String] = ["move", "move"]
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
+var _threat_cells := {}
 var camera_impulse_enabled := true
 
 var _viewport: SubViewport
@@ -62,6 +63,10 @@ var _environment: Environment
 var _key_light: DirectionalLight3D
 var _terrain_root: Node3D
 var _marker_root: Node3D
+var _cursor_root: Node3D
+var _route_renderers: Array[MeshInstance3D] = []
+var _movement_routes := [[], []]
+var _ability_areas := [[], []]
 var _threat_root: Node3D
 var _unit_root: Node3D
 var _effect_root: Node3D
@@ -77,6 +82,7 @@ var _unit_sprite_native_right: Dictionary = {}
 var _unit_sprite_directional: Dictionary = {}
 var _unit_sprite_headings: Dictionary = {}
 var _health_sprites: Dictionary = {}
+var _health_trails := preload("res://scripts/board_health_trails.gd").new()
 var _health_textures: Dictionary = {}
 var _attack_forecast: Dictionary = {}
 var _unit_animators: Dictionary = {}
@@ -150,6 +156,11 @@ func is_unit_moving(unit_id: int) -> bool:
 
 func set_ambient_motion_enabled(value: bool) -> void:
 	_ambient_motion_enabled = value
+	_health_trails.enabled = value
+	if not value:
+		for record: Dictionary in _health_trails.active.values():
+			_update_health_bar(record.unit)
+		_health_trails.active.clear()
 	if _natural_ground != null:
 		_natural_ground.set_motion_enabled(value)
 	if _natural_scenery != null:
@@ -200,14 +211,26 @@ func _ready() -> void:
 	_viewport.add_child(_world)
 	_terrain_root = Node3D.new()
 	_marker_root = Node3D.new()
+	_cursor_root = Node3D.new()
 	_threat_root = Node3D.new()
 	_unit_root = Node3D.new()
 	_effect_root = Node3D.new()
 	_world.add_child(_terrain_root)
 	_world.add_child(_marker_root)
+	_world.add_child(_cursor_root)
 	_world.add_child(_threat_root)
 	_world.add_child(_unit_root)
 	_world.add_child(_effect_root)
+	var route_material := StandardMaterial3D.new()
+	route_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	route_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	route_material.vertex_color_use_as_albedo = true
+	for seat in 2:
+		var route := MeshInstance3D.new()
+		route.material_override = route_material
+		route.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_world.add_child(route)
+		_route_renderers.append(route)
 	_create_environment()
 	RenderQuality.changed.connect(_apply_render_quality)
 	_apply_render_quality()
@@ -285,9 +308,12 @@ func configure(
 ) -> void:
 	_overview_duration = 0.0
 	_overview_elapsed = 0.0
+	_health_trails.clear()
+	for seat in 2:
+		set_movement_route(seat, [])
 	snapshot = new_snapshot
-	terrain = new_terrain
-	terrain_features = new_terrain_features.duplicate()
+	terrain = new_snapshot.get("sight_terrain", new_terrain)
+	terrain_features = new_snapshot.get("sight_terrain_features", new_terrain_features).duplicate()
 	route_identity = new_route_identity.duplicate(true)
 	terrain_theme = new_theme
 	surroundings = new_surroundings.duplicate(true)
@@ -295,6 +321,7 @@ func configure(
 	_rebuild_terrain()
 	_configure_visual_visibility()
 	update_snapshot(new_snapshot)
+	_rebuild_cursors()
 
 
 func set_surroundings(value: Dictionary) -> void:
@@ -331,15 +358,31 @@ func _surroundings_visual_signature(value: Dictionary) -> Dictionary:
 	return {"kind": "no_edge"}
 
 
-func set_visual_visibility(value: Dictionary) -> void:
+func set_visual_visibility(value: Dictionary, previous: VisualVisibility = null) -> void:
 	visual_visibility = value.duplicate(true)
 	_configure_visual_visibility()
+	_visibility.carry_exploration_from(previous)
 	_update_castle_reveal_target()
+	_update_castle_reveal(0.0)
+
+
+func visual_visibility_state() -> VisualVisibility:
+	return _visibility
 
 
 func update_snapshot(value: Dictionary) -> void:
+	var sight_changed: bool = snapshot.get("player_sight", []) != value.get("player_sight", [])
 	snapshot = value
+	if value.has("player_sight"):
+		if terrain != value.sight_terrain or terrain_features != value.sight_terrain_features:
+			terrain = value.sight_terrain
+			terrain_features = value.sight_terrain_features
+			_rebuild_terrain()
+			sight_changed = true
+		if sight_changed:
+			_configure_visual_visibility()
 	var now_msec := Time.get_ticks_msec()
+	_health_trails.observe(value.get("units", []), now_msec)
 	var present: Dictionary = {}
 	for unit: Dictionary in snapshot.get("units", []):
 		if not unit.get("on_board", false):
@@ -370,7 +413,7 @@ func update_snapshot(value: Dictionary) -> void:
 	for id: Variant in _unit_nodes.keys():
 		if not present.has(id):
 			var remove_after := int(_unit_animation_lock_until.get(id, 0))
-			if remove_after > now_msec:
+			if remove_after > now_msec and not _visibility.uses_native_sight():
 				_pending_unit_removal[id] = remove_after
 			else:
 				_remove_unit(int(id))
@@ -384,6 +427,9 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 		var kind := String(event.get("kind", ""))
 		var unit_id := int(event.get("unit_id", 0))
 		var related_id := int(event.get("related_unit_id", 0))
+		if event.has("x") and kind in ["unit_damaged", "attack_missed", "unit_restored", "unit_endured", "unit_defeated", "unit_talked"]:
+			if not outcome_cell_is_visible(Vector2i(event.x, event.y)):
+				continue
 		match kind:
 			"unit_moved":
 				_pending_motion_records[unit_id] = {
@@ -408,7 +454,6 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 					480 if action == "ability" else 430, true
 				)
 				_spawn_combat_effect(related_id, unit_id, action, content_id, false)
-				_spawn_impact(unit_id, Color("d8edf2"), 300)
 			"unit_restored":
 				_face_unit_toward(related_id, unit_id)
 				_play_unit_animation(related_id, "ability", 480, true)
@@ -419,8 +464,9 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 				_play_unit_animation(unit_id, "ability", 420, true)
 			"unit_talked":
 				_face_unit_toward(related_id, unit_id)
-				_play_unit_animation(related_id, "ability", 480, true)
-				_play_unit_animation(unit_id, "defeat", 700, true)
+				_face_unit_toward(unit_id, related_id)
+				_play_unit_animation(related_id, "talk", 480, true)
+				_play_unit_animation(unit_id, "idle", 480, true)
 				_spawn_impact(unit_id, Color("68dce8"), 620)
 			"unit_defeated":
 				_play_unit_animation(unit_id, "defeat", 900, true)
@@ -434,7 +480,7 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 
 func set_seats(value: Array) -> void:
 	var previous := seats
-	seats = value
+	seats = value.duplicate(true)
 	var focus_seat := -1
 	for index in min(2, seats.size()):
 		var next_seat: Dictionary = seats[index]
@@ -456,10 +502,14 @@ func set_seats(value: Array) -> void:
 				break
 	if focus_seat >= 0:
 		_focus_tactical_camera(Vector2i(seats[focus_seat].get("cursor", Vector2i.ZERO)))
-	_rebuild_markers()
+	_rebuild_cursors()
 
 
 func set_selected(seat: int, unit_id: int, mode: String) -> void:
+	if selected_units[seat] != unit_id or mode != "move":
+		set_movement_route(seat, [])
+	if selected_units[seat] != unit_id or mode != "ability":
+		_ability_areas[seat] = []
 	selected_units[seat] = unit_id
 	action_modes[seat] = mode
 	_rebuild_markers()
@@ -481,6 +531,70 @@ func set_attack_forecast(health_after: Dictionary) -> void:
 		if previous.has(id) or health_after.has(id):
 			_update_health_bar(unit)
 
+func set_ability_area(seat: int, tiles: Array) -> void:
+	if _ability_areas[seat] != tiles:
+		_ability_areas[seat] = tiles
+		_rebuild_markers()
+
+
+func set_movement_route(seat: int, cells: Array[Vector2i]) -> void:
+	if _route_renderers.is_empty() or _movement_routes[seat] == cells:
+		return
+	_movement_routes[seat] = cells
+	_rebuild_movement_route(seat)
+
+func _rebuild_movement_route(seat: int) -> void:
+	var cells: Array = _movement_routes[seat]
+	if cells.size() < 2:
+		_route_renderers[seat].mesh = null
+		return
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var colour: Color = CURSOR_COLOURS[seat]
+	for index in range(1, cells.size()):
+		var from := Vector2(cells[index - 1])
+		var to := Vector2(cells[index])
+		var offset := Vector3(from.y - to.y, 0, to.x - from.x)
+		var last := index == cells.size() - 1
+		var previous := _route_sample(from, to, 0.0, seat)
+		for step in range(1, 5):
+			var fraction := float(step) * 0.25 * (0.75 if last else 1.0)
+			var at := _route_sample(from, to, fraction, seat)
+			_route_strip(mesh, previous, at, offset * 0.067, Color("172834"))
+			_route_strip(mesh, previous + Vector3.UP * 0.006, at + Vector3.UP * 0.006,
+				offset * 0.036, colour)
+			previous = at
+		if _threat_cells.has(cells[index]):
+			for fraction: float in [0.57, 0.72]:
+				var a := _route_sample(from, to, fraction - 0.033, seat) + Vector3.UP * 0.012
+				var b := _route_sample(from, to, fraction + 0.033, seat) + Vector3.UP * 0.012
+				_route_strip(mesh, a, b, offset * 0.13, Color("271922"))
+				_route_strip(mesh, a.lerp(b, 0.20) + Vector3.UP * 0.002,
+					a.lerp(b, 0.80) + Vector3.UP * 0.002, offset * 0.105, Color("ffe99a"))
+		if last:
+			var tip := _route_sample(from, to, 1.0, seat)
+			_route_triangle(mesh, tip, previous + offset * 0.14, previous - offset * 0.14, colour)
+	mesh.surface_end()
+	_route_renderers[seat].mesh = mesh
+
+
+func _route_sample(from: Vector2, to: Vector2, fraction: float, seat: int) -> Vector3:
+	return _motion_world_position({
+		"from": from, "to": to, "position": from.lerp(to, fraction), "segment_progress": fraction,
+	}) + Vector3.UP * (0.045 + seat * 0.009)
+
+
+func _route_strip(mesh: ImmediateMesh, from: Vector3, to: Vector3, side: Vector3, colour: Color) -> void:
+	_route_triangle(mesh, from - side, to - side, to + side, colour)
+	_route_triangle(mesh, from - side, to + side, from + side, colour)
+
+
+func _route_triangle(mesh: ImmediateMesh, a: Vector3, b: Vector3, c: Vector3, colour: Color) -> void:
+	mesh.surface_set_color(colour)
+	mesh.surface_add_vertex(a)
+	mesh.surface_add_vertex(b)
+	mesh.surface_add_vertex(c)
+
 
 func set_threat_tiles(value: Array) -> void:
 	if threat_tiles == value or _threat_root == null:
@@ -490,8 +604,13 @@ func set_threat_tiles(value: Array) -> void:
 	_threat_root.queue_free()
 	_threat_root = Node3D.new()
 	_world.add_child(_threat_root)
-	for tile: Dictionary in threat_tiles:
-		_marker_at(int(tile.x), int(tile.y), Color("f56f69"), 0.28, 0.96, false, _threat_root)
+	_threat_cells = _marker_cells(threat_tiles)
+	for seat in _route_renderers.size():
+		if not _movement_routes[seat].is_empty():
+			_rebuild_movement_route(seat)
+	for cell: Vector2i in _threat_cells:
+		_marker_at(cell.x, cell.y, Color("f97763"), 0.23, 1.0, false, _threat_root,
+			_marker_edges(cell, _threat_cells))
 
 
 func cell_at(screen_position: Vector2) -> Vector2i:
@@ -566,7 +685,7 @@ func unit_cell_at(screen_position: Vector2) -> Vector2i:
 
 
 func cell_is_visible(cell: Vector2i) -> bool:
-	return _visibility.visibility_at(cell.y * int(snapshot.get("width", 0)) + cell.x) > 0.01
+	return _visibility.cell_is_visible(cell)
 
 
 func screen_position_for_cell(cell: Vector2i) -> Vector2:
@@ -577,10 +696,30 @@ func screen_position_for_cell(cell: Vector2i) -> Vector2:
 	return global_position + _camera.unproject_position(at)
 
 
+func screen_position_for_ground(cell: Vector2i) -> Vector2:
+	var at := _cell_position(cell.x, cell.y)
+	at.y = _surface_height(cell.x, cell.y) + 0.04
+	if _camera == null or _camera.is_position_behind(at): return Vector2.INF
+	return global_position + _camera.unproject_position(at)
+
+func screen_position_for_objective_unit(id: int) -> Vector2:
+	if _camera == null or not _is_unit_figure_visible(id): return Vector2.INF
+	var at: Vector3 = _unit_nodes[id].position
+	if not outcome_cell_is_visible(Vector2i(_cell_from_world(at).round())): return Vector2.INF
+	at += Vector3.UP * 0.95 + _camera.global_basis.x * 0.32
+	if _camera.is_position_behind(at): return Vector2.INF
+	return global_position + _camera.unproject_position(at)
+
 func screen_position_for_glint(cell: Vector2i) -> Vector2:
 	var at := _cell_position(cell.x, cell.y)
 	at.y = _surface_height(cell.x, cell.y) + 0.16
 	return global_position + _camera.unproject_position(at)
+
+func screen_position_for_outcome(cell: Vector2i) -> Vector2:
+	return screen_position_for_cell(cell) - Vector2(0, 12)
+
+func outcome_cell_is_visible(cell: Vector2i) -> bool:
+	return _cell_is_valid(cell) and _visibility.visibility_at(cell.y * int(snapshot.width) + cell.x) >= 0.5
 
 
 func begin_combat_focus(actor_cell: Vector2i, target_cell: Vector2i) -> bool:
@@ -789,6 +928,8 @@ func _process(delta: float) -> void:
 	if _ambient_motion_enabled:
 		_update_ambient_terrain()
 	var now_msec := Time.get_ticks_msec()
+	for record: Dictionary in _health_trails.active.values():
+		_update_health_bar(record.unit)
 	_update_effects(now_msec)
 	_update_tactical_camera(delta)
 	_update_camera_shake(now_msec)
@@ -894,6 +1035,7 @@ func _rebuild_terrain() -> void:
 	_occlusion_elapsed = 0.0
 	_ambient_props.clear()
 	_ambient_water_materials.clear()
+	_terrain_root.hide()
 	_terrain_root.queue_free()
 	_terrain_root = Node3D.new()
 	_world.add_child(_terrain_root)
@@ -927,9 +1069,12 @@ func _rebuild_terrain() -> void:
 			else:
 				_build_diorama_tile(outside_x, outside_y, outside_kind)
 			ring_index += 1
+	var sight: Array = snapshot.get("player_sight", [])
 	for y in height:
 		for x in width:
 			var index := y * width + x
+			if not sight.is_empty() and int(sight[index]) == 0:
+				continue
 			var kind := int(terrain[index]) if index < terrain.size() else 9
 			if kind == 255:
 				kind = 9
@@ -1029,50 +1174,12 @@ func _detect_castle_landmark() -> void:
 	_castle_reveal_progress = 0.0
 	_castle_reveal_target = 0.0
 	_castle_revealed = false
-	var width := int(snapshot.get("width", 0))
-	var minimum := Vector2i(width, int(snapshot.get("height", 0)))
-	var maximum := Vector2i(-1, -1)
-	for index in mini(terrain.size(), terrain_features.size()):
-		if not str(terrain_features[index]).begins_with("castle_"):
-			continue
-		var cell := Vector2i(index % width, index / width)
-		minimum.x = mini(minimum.x, cell.x)
-		minimum.y = mini(minimum.y, cell.y)
-		maximum.x = maxi(maximum.x, cell.x)
-		maximum.y = maxi(maximum.y, cell.y)
-	if maximum.x < minimum.x or maximum.y < minimum.y:
-		return
-	var candidate := Rect2i(minimum, maximum - minimum + Vector2i.ONE)
-	if _castle_footprint_matches(candidate):
-		_castle_bounds = candidate
-
-
-func _castle_footprint_matches(bounds: Rect2i) -> bool:
-	# The current art is authored for Steel and Cedar's exact connected keep:
-	# a 6x6 shell, two west-facing doors, a 4x4 chamber and a two-cell dais.
-	# A partial or differently shaped feature remains ordinary terrain instead
-	# of receiving a misleading structure that could hide playable cells.
-	if bounds.size != Vector2i(6, 6):
-		return false
-	var width := int(snapshot.get("width", 0))
-	for local_y in 6:
-		for local_x in 6:
-			var expected := "castle_floor"
-			if local_y in [0, 5] or local_x == 5 or (local_x == 0 and local_y in [1, 4]):
-				expected = "castle_wall"
-			elif local_x == 0:
-				expected = "castle_door"
-			elif local_x == 4 and local_y in [2, 3]:
-				expected = "castle_dais"
-			var cell := bounds.position + Vector2i(local_x, local_y)
-			var index := cell.y * width + cell.x
-			if index < 0 or index >= terrain_features.size() or str(terrain_features[index]) != expected:
-				return false
-	return true
+	_castle_bounds = TerrainSceneSelector.keep_bounds(terrain_features,
+		int(snapshot.get("width", 0)), int(snapshot.get("height", 0)))
 
 
 func _build_castle_landmark() -> void:
-	if _castle_bounds.size == Vector2i.ZERO:
+	if _castle_bounds.size == Vector2i.ZERO or snapshot.has("player_sight"):
 		return
 	# The keep is part of the board, not a billboard hovering over it. Its wall,
 	# doorway, floor and dais geometry are built by the authored cells below.
@@ -1123,7 +1230,7 @@ func _update_castle_reveal_target() -> void:
 
 
 func _update_castle_reveal(delta: float) -> void:
-	_visibility.advance(delta)
+	_visibility.advance(delta, _ambient_motion_enabled)
 	var state := _visibility.presentation_state()
 	_castle_reveal_progress = float(state.progress)
 	for index: int in _visibility_cover_materials:
@@ -1198,10 +1305,11 @@ func _configure_visual_visibility() -> void:
 	_visibility.configure(
 		visual_visibility, terrain_features,
 		int(snapshot.get("width", 0)), int(snapshot.get("height", 0)),
-		_castle_bounds.size == Vector2i(6, 6)
+		_castle_bounds.size == Vector2i(6, 6), snapshot.get("player_sight", [])
 	)
 	_visibility_cover_materials.clear()
 	if _visibility_cover_root != null:
+		_visibility_cover_root.hide()
 		_visibility_cover_root.queue_free()
 	_visibility_cover_root = Node3D.new()
 	_visibility_cover_root.name = "VisualVisibility"
@@ -1216,6 +1324,9 @@ func _configure_visual_visibility() -> void:
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var x := index % width
 		var y := index / width
+		if _visibility.uses_native_sight():
+			_build_sight_cover(x, y, index, material)
+			continue
 		var modular_roof := _castle_roof == null and _terrain_feature_at(x, y) in ["castle_floor", "castle_dais"]
 		if modular_roof:
 			material.albedo_color = Color("aaa191")
@@ -1229,6 +1340,26 @@ func _configure_visual_visibility() -> void:
 		)
 		cover.set_meta("visual_visibility_cell", index)
 		_visibility_cover_materials[index] = material
+
+
+func _build_sight_cover(x: int, y: int, index: int, material: StandardMaterial3D) -> void:
+	var unseen := _visibility.is_unseen(index)
+	material.albedo_color = Color(Color("182130"), 1.0 - _visibility.visibility_at(index))
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED if unseen else BaseMaterial3D.TRANSPARENCY_ALPHA
+	var at := _cell_position(x, y)
+	var cover: MeshInstance3D
+	if not unseen and _uses_natural_terrain() and _natural_ground != null and _river_crossing_axis(x, y) == 0:
+		cover = MeshInstance3D.new()
+		cover.mesh = _natural_ground.mesh_for(Vector2i(x, y))
+		cover.position = at + Vector3(0, 0.012, 0)
+		cover.material_override = material
+		_visibility_cover_root.add_child(cover)
+	else:
+		at.y = _surface_height(x, y) + 0.04
+		cover = _box(_visibility_cover_root, at, Vector3(1.0, 0.035, 1.0), material)
+	cover.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cover.set_meta("visual_visibility_cell", index)
 
 
 func _landmark_centre(anchor: Vector2i) -> Vector3:
@@ -1498,6 +1629,8 @@ func _build_ancient_grove_cutout(centre: Vector3) -> bool:
 
 
 func _surrounding_depth() -> int:
+	if snapshot.has("player_sight"):
+		return 0
 	var mode := String(surroundings.get("mode", "none"))
 	# Older packages did not author a surroundings policy. Continue their edge
 	# visually in 3D so a compatible map still sits in a world, not over void.
@@ -2272,23 +2405,43 @@ func _update_health_bar(unit: Dictionary) -> void:
 		maxf(1.0, float(unit.get("maximum_health", 1))),
 		0.0, 1.0
 	)
-	var step := clampi(roundi(ratio * 20.0), 0, 20)
+	var step := _health_step(ratio)
 	var owner := 0
 	if String(unit.get("side", "")) == "first":
 		owner = clampi(int(unit.get("player", 1)), 1, 2)
 	var spent := bool(unit.get("has_acted", false))
-	var after := -1
+	var after := step
+	var substep := 0
 	if _attack_forecast.has(id):
-		after = clampi(roundi(20.0 * float(_attack_forecast[id]) /
-			maxf(1.0, float(unit.get("maximum_health", 1)))), 0, step)
-	var key := "%d:%d:%d:%d" % [step, owner, int(spent), after]
-	if not _health_textures.has(key):
-		_health_textures[key] = _make_health_texture(step, owner, spent, after)
+		var after_ratio := clampf(float(_attack_forecast[id]) /
+			maxf(1.0, float(unit.get("maximum_health", 1))), 0.0, 1.0)
+		after = _health_step(after_ratio)
+		if after == step and not is_equal_approx(after_ratio, ratio):
+			substep = 1 if after_ratio > ratio else -1
+	var key := "%d:%d:%d:%d:%d" % [step, owner, int(spent), after, substep]
+	var trail := _health_step(_health_trails.shown(id, Time.get_ticks_msec()) / maxf(float(unit.get("maximum_health", 1)), 1.0))
 	var sprite: Sprite3D = _health_sprites[id]
+	if trail > step and after == step and not substep:
+		var trail_key := "%s:%d" % [key, trail]
+		if sprite.get_meta("trail_key", "") != trail_key:
+			sprite.texture = _make_health_texture(step, owner, spent, after, substep, trail)
+			sprite.set_meta("trail_key", trail_key)
+		return
+	if sprite.has_meta("trail_key"): sprite.remove_meta("trail_key")
+	if not _health_textures.has(key):
+		_health_textures[key] = _make_health_texture(step, owner, spent, after, substep)
 	sprite.texture = _health_textures[key]
 
 
-func _make_health_texture(step: int, owner: int, spent: bool, after: int) -> ImageTexture:
+func _health_step(ratio: float) -> int:
+	if ratio <= 0.0:
+		return 0
+	if ratio >= 1.0:
+		return 20
+	return clampi(roundi(ratio * 20.0), 1, 19)
+
+
+func _make_health_texture(step: int, owner: int, spent: bool, after: int, substep := 0, trail := 0) -> ImageTexture:
 	var image := Image.create(64, 8, false, Image.FORMAT_RGBA8)
 	var owner_colour := Color("ff5267")
 	if owner == 1:
@@ -2302,11 +2455,15 @@ func _make_health_texture(step: int, owner: int, spent: bool, after: int) -> Ima
 	var width := roundi(52.0 * float(step) / 20.0)
 	if width > 0:
 		image.fill_rect(Rect2i(10, 2, width, 4), edge)
-	if after >= 0 and after < step:
-		var remaining := roundi(52.0 * float(after) / 20.0)
+	if trail > step:
+		image.fill_rect(Rect2i(10 + width, 2, roundi(52.0 * trail / 20.0) - width, 4), Color("ffe2aa"))
+	var projected := roundi(52.0 * float(after) / 20.0) + substep
+	if projected != width:
+		var light := Color("94f5b3") if projected > width else Color("ffe2aa")
+		var dark := Color("265a40") if projected > width else Color("552e37")
 		for y in range(2, 6):
-			for x in range(10 + remaining, 10 + width):
-				image.set_pixel(x, y, Color("ffe2aa") if posmod(x + y, 4) < 2 else Color("552e37"))
+			for x in range(10 + mini(width, projected), 10 + maxi(width, projected)):
+				image.set_pixel(x, y, light if posmod(x + y, 4) < 2 else dark)
 	match owner:
 		1:
 			image.fill_rect(Rect2i(4, 2, 2, 4), owner_colour)
@@ -2369,53 +2526,74 @@ func _rebuild_markers() -> void:
 	_world.add_child(_marker_root)
 	for seat in min(2, highlight_tiles.size()):
 		var style := highlight_styles[seat]
-		var glyph := int({"attack": 1, "ability": 1, "restore": 2, "talk": 3}.get(style, 0))
+		var glyph := int({"attack": 1, "restore": 2, "talk": 3, "ability": 4}.get(style, 0))
 		var colour: Color = CURSOR_COLOURS[seat]
 		if glyph:
-			colour = [Color.WHITE, Color("ff6975"), Color("76f0a5"), Color("dfc16c")][glyph]
-		var covered := {}
-		if not glyph:
-			for tile: Dictionary in highlight_tiles[seat]:
-				covered[Vector2i(tile.x, tile.y)] = true
+			colour = [Color.WHITE, Color("ff6975"), Color("76f0a5"), Color("dfc16c"), Color("cd9bff")][glyph]
+		var covered := _marker_cells(highlight_tiles[seat]) if not glyph else {}
 		for tile: Dictionary in highlight_tiles[seat]:
 			var position := Vector2i(tile.x, tile.y)
-			var edge_mask := 0
-			for edge in TerrainSceneSelector.CARDINAL_OFFSETS.size():
-				if not glyph and not covered.has(position + TerrainSceneSelector.CARDINAL_OFFSETS[edge]):
-					edge_mask |= 1 << edge
+			var edge_mask := 0 if glyph else _marker_edges(position, covered)
 			_marker_at(position.x, position.y, colour, 0.28 if glyph else 0.20,
 				0.83 if glyph else 1.0, false, null, edge_mask, glyph)
+		var area := _marker_cells(_ability_areas[seat])
+		for position: Vector2i in area:
+			_marker_at(position.x, position.y, Color("dfbdff"), 0.24,
+				1.0, false, null, _marker_edges(position, area), 0, 0.009)
+
+
+func _marker_cells(tiles: Array) -> Dictionary:
+	var covered := {}
+	for tile: Dictionary in tiles:
+		covered[Vector2i(tile.x, tile.y)] = true
+	return covered
+
+
+func _marker_edges(cell: Vector2i, covered: Dictionary) -> int:
+	var edges := 0
+	for edge in TerrainSceneSelector.CARDINAL_OFFSETS.size():
+		if not covered.has(cell + TerrainSceneSelector.CARDINAL_OFFSETS[edge]):
+			edges |= 1 << edge
+	return edges
+
+
+func _rebuild_cursors() -> void:
+	if _cursor_root == null or snapshot.is_empty():
+		return
+	_cursor_root.hide()
+	_cursor_root.queue_free()
+	_cursor_root = Node3D.new()
+	_world.add_child(_cursor_root)
 	for seat in min(2, seats.size()):
 		var value: Dictionary = seats[seat]
 		if not value.get("active", false):
 			continue
 		var cursor: Vector2i = value.get("cursor", Vector2i.ZERO)
-		_player_marker_at(cursor.x, cursor.y, seat)
+		if _cell_is_valid(cursor):
+			_player_marker_at(cursor.x, cursor.y, seat)
 
 
 func _player_marker_at(x: int, y: int, seat: int) -> void:
 	var colour: Color = CURSOR_COLOURS[seat]
-	_marker_at(x, y, colour, 0.58, 0.88)
+	var shared: bool = seats.size() >= 2 and seats[1 - seat].get("active", false) and Vector2i(seats[1 - seat].get("cursor", Vector2i(-1, -1))) == Vector2i(x, y)
+	var footprint := 0.68 if shared and seat == 1 else 0.9
+	_marker_at(x, y, colour, 0.10, footprint, true, _cursor_root, 0, 0, 0.012 * (seat + 1))
 	var corner_x := -0.31 if seat == 0 else 0.31
-	_box(
-		_marker_root,
-		_cell_position(x, y) + Vector3(
-			corner_x, _surface_height(x, y) + 0.15, -0.31
-		),
-		Vector3(0.12, 0.26, 0.12),
-		_material("cursor_%d" % seat, colour, 0.96, true, true)
-	)
+	for pip in seat + 1:
+		_box(_cursor_root, _cell_position(x, y) + Vector3(
+			corner_x - pip * 0.15, _surface_height(x, y) + 0.15, -0.31),
+			Vector3(0.10, 0.23, 0.10), _material("cursor_%d" % seat, colour, 0.96, true, true))
 
 
 func _marker_at(
 	x: int, y: int, colour: Color, alpha: float, scale_value: float,
-	outlined := false, parent: Node3D = null, edge_mask := 0, glyph := 0
+	outlined := false, parent: Node3D = null, edge_mask := 0, glyph := 0, extra_lift := 0.0
 ) -> void:
-	var ground_wash := parent != null
-	var layer := parent if ground_wash else _marker_root
+	var ground_wash := parent == _threat_root
+	var layer := parent if parent != null else _marker_root
 	var marker := MeshInstance3D.new()
 	marker.position = _cell_position(x, y)
-	var lift := 0.022 if ground_wash else 0.045
+	var lift := (0.022 if ground_wash else 0.045) + extra_lift
 	var natural := _uses_natural_terrain() and _natural_ground != null
 	var crossing := _river_crossing_axis(x, y) if natural else 0
 	if natural and not crossing:
@@ -2423,6 +2601,7 @@ func _marker_at(
 	else:
 		var plane := PlaneMesh.new()
 		var transverse := BRIDGE_DECK_WIDTH - 0.04 if crossing else scale_value
+		if crossing and parent == _cursor_root: transverse *= scale_value
 		plane.size = Vector2(transverse, scale_value) if crossing == 2 else Vector2(scale_value, transverse)
 		marker.mesh = plane
 		marker.position.y = _surface_height(x, y) + lift
@@ -2693,6 +2872,8 @@ func _spawn_combat_effect(
 		return
 	var origin: Vector3 = _unit_nodes[actor_id].position + Vector3(0, 0.72, 0)
 	var destination: Vector3 = _unit_nodes[target_id].position + Vector3(0, 0.72, 0)
+	if not outcome_cell_is_visible(Vector2i(_cell_from_world(origin).round())) or not outcome_cell_is_visible(Vector2i(_cell_from_world(destination).round())):
+		return
 	var distance := origin.distance_to(destination)
 	var kind := "slash"
 	var duration := 420
@@ -2721,7 +2902,12 @@ func _spawn_combat_effect(
 		texture = _slash_texture_value()
 	if not landed:
 		colour = colour.lerp(Color("b7cbd3"), 0.62)
+		if kind in ["projectile", "magic"]:
+			var flight := destination - origin
+			destination += Vector3(-flight.z, 0, flight.x).normalized() * 0.42 + Vector3.UP * 0.12
 	var sprite := _effect_sprite(texture, colour, pixel_size)
+	if kind == "projectile":
+		sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
 	sprite.position = destination if kind in ["slash", "aura"] else origin
 	_effect_root.add_child(sprite)
 	var start := Time.get_ticks_msec()
@@ -2944,7 +3130,14 @@ func _update_effects(now_msec: int) -> void:
 				lerpf(0.72, 1.08, sin(progress * PI)) if kind == "projectile"
 				else lerpf(0.58, 1.38, sin(progress * PI))
 			)
-			node.rotation.z = progress * (1.2 if kind == "projectile" else 4.8)
+			if kind == "projectile" and _camera != null:
+				var tangent := destination - origin + Vector3.UP * (cos(progress * PI) * PI * 0.45)
+				var along := _camera.unproject_position(node.position + tangent * 0.05)
+				var at := _camera.unproject_position(node.position)
+				var roll := Basis(Vector3.BACK, -(along - at).angle())
+				node.basis = _camera.global_basis.orthonormalized() * roll * Basis.from_scale(node.scale)
+			else:
+				node.rotation.z = progress * 4.8
 		elif kind == "slash":
 			node.position = destination
 			node.scale = Vector3.ONE * lerpf(0.52, 1.34, minf(1.0, progress * 2.4))
@@ -2992,6 +3185,7 @@ func _update_camera_shake(now_msec: int) -> void:
 
 func _remove_unit(id: int) -> void:
 	if _unit_nodes.has(id):
+		_unit_nodes[id].hide()
 		_unit_nodes[id].queue_free()
 	_unit_nodes.erase(id)
 	_unit_targets.erase(id)

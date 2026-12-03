@@ -20,7 +20,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var legacy_source := str(created.source).replace(
-		'"schemaVersion": "1.7.0",\n  "sourceLanguage": "en",',
+		'"schemaVersion": "1.5.0",\n  "sourceLanguage": "en",',
 		'"schemaVersion": "1.3.0",'
 	)
 	var migrated: Dictionary = library.save_source(str(created.id), legacy_source)
@@ -195,6 +195,10 @@ func _run() -> void:
 	var wrapped_po := fuzzy_po.replace('#| msgid "Hello {name}"', '#| msgid ""\n#| "Hello "\n#| "{name}"')
 	var wrapped_import := TranslationPO.import_catalog(wrapped_po, "pt-BR", changed_messages, {})
 	_expect("gettext can wrap the previous source across multiple lines", wrapped_import.get("entries", []), fuzzy_import.get("entries", []))
+	var regional_po := wrapped_po.replace("Language: pt-BR\\n", "Language: pt_BR\\n")
+	var regional_import := TranslationPO.import_catalog(regional_po, "pt-BR", changed_messages, {})
+	_expect("gettext's regional spelling preserves fuzzy entries", regional_import.get("entries", []), fuzzy_import.get("entries", []))
+	_expect("import retains the project spelling of the language", regional_import.get("language", ""), "pt-BR")
 	var acknowledged_po := fuzzy_po.replace('#, fuzzy\n#| msgid "Hello {name}"\n', "")
 	var acknowledged_import := TranslationPO.import_catalog(
 		acknowledged_po, "pt-BR", changed_messages, {}
@@ -205,6 +209,10 @@ func _run() -> void:
 		"pt-BR", editor.messages, editor._catalog("pt-BR")
 	)
 	_expect("gettext import rejects the wrong language", wrong_language.error, "language_mismatch")
+	var wrong_region := TranslationPO.import_catalog(
+		fuzzy_po.replace("Language: pt-BR\\n", "Language: pt_PT\\n"), "pt-BR", changed_messages, {}
+	)
+	_expect("gettext import rejects the wrong region", wrong_region.get("error", ""), "language_mismatch")
 	await _verify_fuzzy_without_old_source(editor, po_path)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(po_path))
 
