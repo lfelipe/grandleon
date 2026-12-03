@@ -218,6 +218,82 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("Invalid source checkout in artifacts/builder", invalid.stderr)
 
+    def test_relative_bundle_preserves_same_named_disc_and_report_files(self):
+        args = []
+        for label in ("offline", "wsl"):
+            disc = self.root / "discs" / label
+            disc.mkdir(parents=True)
+            image = disc / "game.bin"
+            cue = disc / "game.cue"
+            image.write_bytes(label.encode("ascii"))
+            cue.write_bytes(b'FILE "game.bin" BINARY')
+            files = {f"{label}-bin": image, f"{label}-cue": cue}
+            logs = self.root / "logs" / label
+            logs.mkdir(parents=True)
+            report = logs / "result.json"
+            report.write_text(json.dumps({
+                "passed": True, "tested_artifacts": {key: identity(file) for key, file in files.items()},
+            }), encoding="utf-8")
+            for key, file in files.items():
+                args.extend(["--artifact", f"{key}={file}", "--artifact-check", f"{label}={key}"])
+            args.extend(["--passed", f"{label}={report}"])
+
+        flat = self.generate(*args)
+        self.assertNotEqual(flat.returncode, 0)
+        self.assertIn("Stage the different inputs named game.bin", flat.stderr)
+        generated = self.generate("--relative-paths", *args)
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        manifest = json.loads(self.manifest.read_bytes())
+        self.assertEqual(manifest["layout"], "relative")
+        self.assertEqual(manifest["artifacts"]["wsl-cue"]["file"], "discs/wsl/game.cue")
+        self.assertEqual(manifest["checks"]["offline"]["file"], "logs/offline/result.json")
+        verified = self.command("--verify", self.manifest, "--with-logs")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIn("Verified 9 release files", verified.stdout)
+
+        image.write_bytes((self.root / "discs/offline/game.bin").read_bytes())
+        refused = self.command("--verify", self.manifest, "--with-logs")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("Size or SHA-256 mismatch for artifacts/wsl-bin", refused.stderr)
+
+    def test_relative_bundle_refuses_paths_outside_its_directory(self):
+        self.manifest = self.root / "staging/evidence.json"
+        refused = self.generate("--relative-paths")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("Candidate file must be inside the manifest directory", refused.stderr)
+        self.assertFalse(self.manifest.exists())
+
+        self.manifest = self.root / "evidence.json"
+        generated = self.generate("--relative-paths")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        original = self.manifest.read_bytes()
+        for value in ("../windows.zip", "/windows.zip", "discs/../windows.zip", "C:/windows.zip", "discs\\windows.zip"):
+            with self.subTest(value=value):
+                manifest = json.loads(original)
+                manifest["artifacts"]["windows"]["file"] = value
+                self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+                refused = self.command("--verify", self.manifest, "--with-logs")
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("Invalid candidate path", refused.stderr)
+
+    def test_relative_bundle_refuses_a_link_outside_its_directory(self):
+        generated = self.generate("--relative-paths")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / self.archive.name
+            target.write_bytes(self.archive.read_bytes())
+            link = self.root / "linked.zip"
+            try:
+                link.symlink_to(target)
+            except OSError as error:
+                if sys.platform == "win32":
+                    self.skipTest(f"Creating symlinks requires permission on this host: {error}")
+                raise
+            link.replace(self.archive)
+            refused = self.command("--verify", self.manifest)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("Candidate path leaves the manifest directory", refused.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

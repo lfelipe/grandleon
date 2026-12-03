@@ -37,14 +37,34 @@ def artifact_bindings(values):
     return result
 
 
-def file_record(name, output):
+def bundled_file(root, name):
+    if not isinstance(name, str) or any(c in name for c in "\\:\0"):
+        raise ValueError(f"Invalid candidate path: {name!r}")
+    parts = name.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"Invalid candidate path: {name!r}")
+    path = root.joinpath(*parts).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError(f"Candidate path leaves the manifest directory: {name}")
+    return path
+
+
+def file_record(name, output, relative_paths=False):
     path = Path(name)
     if path.resolve() == output.resolve() or (output.exists() and path.samefile(output)):
         raise ValueError("The output must be separate from all input files")
+    recorded_name = path.name
+    if relative_paths:
+        base = output.parent.resolve()
+        try:
+            recorded_name = path.resolve().relative_to(base).as_posix()
+        except ValueError:
+            raise ValueError(f"Candidate file must be inside the manifest directory: {path}") from None
+        path = bundled_file(base, recorded_name)
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
         size = stream.tell()
-    return {"file": path.name, "bytes": size, "sha256": digest}
+    return {"file": recorded_name, "bytes": size, "sha256": digest}
 
 
 def git(source_root, *args):
@@ -84,10 +104,15 @@ def verify_manifest(path, search_roots, with_logs):
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or manifest.get("schema") != "grandleon.release-evidence.v1":
         raise ValueError("Expected a Grandleon v1 release evidence manifest")
-    roots = list(dict.fromkeys(root.resolve() for root in [path.parent, *search_roots]))
-    for root in roots:
-        if not root.is_dir():
-            raise ValueError(f"Search directory does not exist: {root}")
+    layout = manifest.get("layout", "flat")
+    if layout not in ("flat", "relative"):
+        raise ValueError(f"Invalid release evidence layout: {layout!r}")
+    base = path.parent.resolve()
+    if layout == "flat":
+        roots = list(dict.fromkeys([base, *(root.resolve() for root in search_roots)]))
+        for root in roots:
+            if not root.is_dir():
+                raise ValueError(f"Search directory does not exist: {root}")
 
     verified = 0
     for group in ("artifacts", "notices", "checks"):
@@ -106,9 +131,13 @@ def verify_manifest(path, search_roots, with_logs):
             if group == "checks" and not with_logs:
                 continue
             name = recorded.get("file") if isinstance(recorded, dict) else None
-            if (not isinstance(name, str) or name in ("", ".", "..") or
-                    "/" in name or "\\" in name or Path(name).name != name):
+            if layout == "relative":
+                candidates = [bundled_file(base, name)]
+            elif (not isinstance(name, str) or name in ("", ".", "..") or
+                  "/" in name or "\\" in name or Path(name).name != name):
                 raise ValueError(f"Invalid filename in {group}/{key}")
+            else:
+                candidates = [root / name for root in roots]
             if group == "artifacts" and "source" in recorded:
                 source = recorded["source"]
                 revision = source.get("revision") if isinstance(source, dict) else None
@@ -117,7 +146,7 @@ def verify_manifest(path, search_roots, with_logs):
                     raise ValueError(f"Invalid source checkout in {group}/{key}")
             if group == "checks" and recorded.get("verdict") not in ("passed", "failed"):
                 raise ValueError(f"Invalid verdict in {group}/{key}")
-            matches = [root / name for root in roots if (root / name).is_file()]
+            matches = [candidate for candidate in candidates if candidate.is_file()]
             if len(matches) != 1:
                 raise ValueError(f"Expected one file for {group}/{key} ({name}), found {len(matches)}")
             actual = file_record(matches[0], path)
@@ -138,6 +167,8 @@ def main():
     parser.add_argument("--search-root", type=Path, action="append", default=[],
                         help="Also look for files in this directory when verifying")
     parser.add_argument("--with-logs", action="store_true", help="Verify check logs along with release files")
+    parser.add_argument("--relative-paths", action="store_true",
+                        help="Record paths relative to the output manifest's directory")
     parser.add_argument("--source-root", type=Path,
                         help="Default checkout that produced the artifacts, when separate from this script")
     parser.add_argument("--artifact", metavar="NAME=FILE", action="append", default=[])
@@ -152,8 +183,8 @@ def main():
     parser.add_argument("--unverified", metavar="SCENARIO", action="append", default=[])
     args = parser.parse_args()
     if args.verify:
-        if any((args.source_root, args.artifact, args.artifact_source, args.notice, args.toolchain, args.passed, args.failed,
-                args.artifact_check, args.unverified)):
+        if any((args.relative_paths, args.source_root, args.artifact, args.artifact_source, args.notice, args.toolchain,
+                args.passed, args.failed, args.artifact_check, args.unverified)):
             parser.error("Evidence inputs require --output")
         try:
             verify_manifest(args.verify, args.search_root, args.with_logs)
@@ -188,15 +219,17 @@ def main():
             "version": version,
             "source": source,
             "toolchains": toolchains,
-            "artifacts": {key: file_record(path, args.output) for key, path in artifacts.items()},
-            "notices": {key: file_record(path, args.output) for key, path in notices.items()},
+            "artifacts": {key: file_record(path, args.output, args.relative_paths) for key, path in artifacts.items()},
+            "notices": {key: file_record(path, args.output, args.relative_paths) for key, path in notices.items()},
             "checks": {
-                name: {"verdict": verdict, **file_record(path, args.output)}
+                name: {"verdict": verdict, **file_record(path, args.output, args.relative_paths)}
                 for verdict, checks in (("passed", passed), ("failed", failed))
                 for name, path in checks.items()
             },
             "unverified": sorted(set(args.unverified)),
         }
+        if args.relative_paths:
+            manifest["layout"] = "relative"
         for name, artifact_source in artifact_sources.items():
             manifest["artifacts"][name]["source"] = artifact_source
         for check, targets in bindings.items():
@@ -206,12 +239,12 @@ def main():
             report = manifest["checks"][check]
             require_tested_artifacts(Path(passed[check]), report, manifest["artifacts"], ordered, check)
             report["artifact"] = ordered[0] if len(ordered) == 1 else ordered
-        basenames = {}
+        recorded_files = {}
         for group in ("artifacts", "notices", "checks"):
             for record in manifest[group].values():
                 name = record["file"]
                 identity = (record["bytes"], record["sha256"])
-                if basenames.setdefault(name, identity) != identity:
+                if recorded_files.setdefault(name, identity) != identity:
                     raise ValueError(f"Stage the different inputs named {name} under distinct filenames")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         staging = None

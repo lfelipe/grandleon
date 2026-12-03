@@ -69,6 +69,14 @@ The verifier checks filenames beside the manifest and directly inside each
 those directories. Add `--with-logs` and the log directories to verify the
 bytes behind the recorded verdicts, including any failed checks.
 
+Use `--relative-paths` when staging a complete candidate in one directory
+tree. Put the manifest at the root and keep each console export in its
+own subdirectory. This preserves the filenames inside each BIN/CUE pair
+when separate exports both produce `game.bin` and `game.cue`. Verify
+these manifests with `--verify` and `--with-logs`. The verifier resolves
+each file from the manifest's directory, so the whole candidate tree
+can move together.
+
 Run desktop launcher acceptance with `check-pc-acceptance.py --archive`
 against the Linux tar.gz and Windows ZIP you plan to distribute. For Windows, name the
 download with `--artifact windows=staging/downloads/windows.zip` and bind the
