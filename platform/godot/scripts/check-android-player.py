@@ -94,9 +94,12 @@ def main():
     parser.add_argument("--apk", required=True, type=Path, help="Exact development preview APK installed on this device")
     parser.add_argument("--output", required=True, type=Path, help="New directory for the screenshot, logs, and verdict")
     parser.add_argument("--timeout", type=int, default=60, help="Seconds allowed for launch and for the first frame")
+    parser.add_argument("--page-size", type=int, help="Require and record the device kernel page size in bytes")
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
+    if args.page_size is not None and args.page_size < 1:
+        parser.error("--page-size must be positive")
 
     def adb(*command, timeout=20):
         return subprocess.run([args.adb, "-s", args.serial, *command],
@@ -119,6 +122,11 @@ def main():
         }
         result["device"]["emulated"] = any(adb("shell", "getprop", prop).strip() == b"1"
                                            for prop in ("ro.kernel.qemu", "ro.boot.qemu"))
+        if args.page_size is not None:
+            page_size = int(adb("shell", "getconf", "PAGE_SIZE").strip())
+            result["device"]["page_size"] = page_size
+            if page_size != args.page_size:
+                raise ValueError(f"Android uses {page_size}-byte pages, expected {args.page_size}")
         with args.apk.open("rb") as stream:
             apk_size = os.fstat(stream.fileno()).st_size
             result["apk_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()

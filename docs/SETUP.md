@@ -144,6 +144,11 @@ python3 platform/godot/scripts/check-android-player.py --serial emulator-5554 \
     --output out/android-startup-evidence
 ```
 
+For a 16 KiB startup check, add `--page-size 16384`. The check records the
+device's kernel page size and stops before launch if it differs. Use a device
+or emulator with 16 KiB pages and disable Android's page size compatibility
+mode during the test. [Android page size testing](https://developer.android.com/guide/practices/page-sizes#test)
+
 Tap to select units and destinations; drag to pan and pinch to zoom. Unit
 actions appear after selection; secondary controls live in the game menu.
 Same-device two-player games also have a player-switch button. Android Back cancels the
