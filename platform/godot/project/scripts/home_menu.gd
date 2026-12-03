@@ -885,7 +885,9 @@ func _panel(fill: Color, radius: int, border: Color, padding: int) -> StyleBoxFl
 func _start_catalog_browser() -> void:
 	if browser == null:
 		await RenderingServer.frame_post_draw
-		_build_browser()
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
+	_build_browser()
 	browser.refresh_catalog()
 
 

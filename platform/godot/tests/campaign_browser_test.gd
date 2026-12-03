@@ -239,6 +239,16 @@ func _run() -> void:
 	check(player_only.browser == null and player_only.catalog == null, "Standalone player must not browse or refresh catalogues")
 	player_only.queue_free()
 	home.queue_free()
+	var leaving_home = load("res://scripts/home_menu.gd").new()
+	var leaving_catalog = load("res://scripts/campaign_catalog.gd").new("user://catalog-leaving-home-" + str(Time.get_ticks_usec()), url)
+	leaving_home.catalog = leaving_catalog
+	root.add_child(leaving_home)
+	var browser_status: String = leaving_home.browser.status.text
+	root.remove_child(leaving_home)
+	await process_frame
+	check(leaving_home.browser.status.text == browser_status and leaving_catalog.sources()[0].reason.is_empty(),
+		"Leaving Home before its deferred refresh must not query the catalogue")
+	leaving_home.free()
 	await process_frame
 	await process_frame
 	print("campaign browser real HTTP + GUI + native package integration: ", "FAIL" if failed else "PASS")

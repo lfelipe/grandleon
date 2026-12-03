@@ -87,6 +87,10 @@ The Windows Server 2025 installation environment ran Microsoft Windows build `10
 
 - [x] **APP-10 · P2. Let touch drags scroll the Campaign Browser.** Five swipes over a crowded browser on the API 35 emulator left the same row at y=502. The card panel consumed input before the scroll container could handle it. Cards and their action buttons now pass drag input to the list. A QA APK moved the same row up 39 pixels from a swipe starting on Download and 73 pixels from a swipe starting on the card. Swiping down returned it to its initial position. The first drag sent no package request. A separate tap downloaded the campaign and the regular chooser offered both offline player modes. The desktop HTTP and GUI tests passed with the same scripts. [Campaign Browser](../platform/godot/project/scripts/campaign_browser.gd) · [Browser tests](../platform/godot/tests/campaign_browser_test.gd)
 
+### Catalog refresh when leaving Home
+
+A Windows acceptance attempt logged `ERR_UNCONFIGURED` when a deferred Home refresh started after the launcher had left the scene tree. The real HTTP and GUI test reproduced the failure by removing Home before its refresh ran. Home now checks its lifecycle before starting that work. The headless and rendered tests passed with the guard, including catalog refresh, downloads, focus and launch. The tested Windows ZIP predates this source fix. [Home refresh](../platform/godot/project/scripts/home_menu.gd) · [Catalog regression](../platform/godot/tests/campaign_browser_test.gd)
+
 ### Android LAN host restart replay
 
 Android 15 API 35 x86-64 ran the standard development APK `80ed633a710c2811305db3707a46cbb4e3a5f1f8f25d9d6b9d019c436f725e9a` at 1280×800. The Android LAN lobby joined the desktop's native campaign and ENet session at the emulator's direct UDP address. Touch moved player two's Mira from `(1,4)` to `(2,4)` during deployment. Android HOME and foregrounding opened Resume in the same process. After abrupt desktop host loss, the guest showed Connecting and rejoined automatically when a new host process opened the same save. The restored roster matched and the journal still held one deployment command.
