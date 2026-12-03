@@ -5,6 +5,8 @@ const Catalog = preload("res://scripts/campaign_catalog.gd")
 class CountingCatalog extends Catalog:
 	var installation_reads := 0
 	var delay_reads := false
+	var validated_entries := 0
+	var delay_validation := false
 
 	func _read_json(path: String) -> Variant:
 		if path.get_base_dir().get_file() == "installed":
@@ -12,6 +14,12 @@ class CountingCatalog extends Catalog:
 			if delay_reads:
 				OS.delay_usec(1000)
 		return super._read_json(path)
+
+	func _validate_source_entry(value: Variant, url: String, source_key: String) -> Dictionary:
+		validated_entries += 1
+		if delay_validation:
+			OS.delay_usec(1000)
+		return super._validate_source_entry(value, url, source_key)
 
 class OfflineCatalog extends Node:
 	signal entries_ready(entries: Array)
@@ -164,6 +172,45 @@ func _exercise_shared_scan(entry: Dictionary) -> void:
 	await process_frame
 	expect(published.size() == 2, "leaving the tree cancels pending results")
 
+func _exercise_cold_catalog(entry: Dictionary) -> void:
+	var model := CountingCatalog.new(work.path_join("cold-catalog"), entry.source_url)
+	root.add_child(model)
+	var records: Array[Dictionary] = []
+	for index in Catalog.ENTRY_LIMIT:
+		var record := entry.duplicate(true)
+		record.id = "cold-%03d" % index
+		records.append(record)
+	var cache := model._source_dir(entry.source_key).path_join("catalog.json")
+	var document := {"format": "grandleon-campaign-catalog", "formatVersion": 1,
+		"id": "cold-fixture", "title": "Cold fixture", "campaigns": records}
+	expect(model._write_atomic(cache, JSON.stringify(document).to_utf8_buffer()), "cold catalog written")
+	model.delay_validation = true
+	var published: Array = []
+	model.entries_ready.connect(func(entries: Array): published.append(entries))
+	model.request_entries()
+	while model.validated_entries == 0:
+		await process_frame
+	expect(model.validated_entries < records.size() and model.entries_snapshot().is_empty() and published.is_empty(),
+		"cold validation yields without publishing part of a source")
+	await model.wait_for_entries()
+	expect(model.validated_entries == records.size() and published.size() == 1,
+		"cold validation publishes once after checking every entry")
+	expect(published[0].size() == records.size() and published[0] == model.entries(),
+		"the incremental catalog matches a synchronous listing")
+
+	var detached := CountingCatalog.new(model.storage_root, entry.source_url)
+	root.add_child(detached)
+	detached.delay_validation = true
+	detached.request_entries()
+	while detached.validated_entries == 0:
+		await process_frame
+	root.remove_child(detached)
+	await process_frame
+	expect(detached.entries_snapshot().is_empty() and detached._catalog_loads.is_empty(),
+		"removing the catalog drops its unfinished cached validation")
+	detached.queue_free()
+	model.queue_free()
+
 func _run() -> void:
 	root.get_node("Localization").select_language("en", false)
 	base = OS.get_environment("GRANDLEON_CATALOG_TEST_URL")
@@ -204,6 +251,7 @@ func _run() -> void:
 		"the installed entry still appears in the listing")
 	expect(library.installation_reads == 1, "a refresh reads each saved installation pointer once")
 	await _exercise_shared_scan(one)
+	await _exercise_cold_catalog(one)
 	var launch: Dictionary = library.read_launch(one)
 	expect(progress_events > 0, "real request emits progress")
 	expect(launch.ok and launch.campaign == "steel_and_cedar" and launch.package.size() == int(one.package.sizeBytes), "native inspected actual Steel and Cedar package launches")
@@ -298,7 +346,7 @@ func _run() -> void:
 		expect(library.read_launch(unavailable).ok, "installed compatible version stays playable")
 	control("valid")
 	await library.refresh()
-	for mode in ["traversal", "duplicate", "oversized", "invalid_json", "catalog_too_large", "malformed_assets", "invalid_version", "boolean_format_version", "unsafe_catalog_redirect", "down"]:
+	for mode in ["traversal", "duplicate", "late_duplicate", "oversized", "invalid_json", "catalog_too_large", "malformed_assets", "invalid_version", "boolean_format_version", "unsafe_catalog_redirect", "down"]:
 		control(mode)
 		var refreshed: Dictionary = await library.refresh()
 		expect(not refreshed.sources[0].ok, "invalid response rejected: " + mode)

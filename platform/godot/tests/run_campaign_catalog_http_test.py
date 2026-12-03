@@ -166,6 +166,9 @@ func _init() -> void:
                     elif mode == 'oversized':
                         entry['package']['sizeBytes'] = 16 * 1024 * 1024 + 1
                 entries = [entry, copy.deepcopy(entry)] if is_a and mode == 'duplicate' else [entry]
+                if is_a and mode == 'late_duplicate':
+                    entries += [dict(copy.deepcopy(entry), id=f'late-{index}') for index in range(126)]
+                    entries.append(copy.deepcopy(entry))
                 document = {'format': 'grandleon-campaign-catalog', 'formatVersion': 1,
                             'id': 'test.a' if is_a else 'test.b', 'title': 'HTTP fixture', 'campaigns': entries}
                 if is_a and mode == 'boolean_format_version':

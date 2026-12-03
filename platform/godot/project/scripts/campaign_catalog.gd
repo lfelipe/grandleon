@@ -14,6 +14,13 @@ const ENTRY_LIMIT := 128
 const SOURCE_LIMIT := 16
 const ENTRY_SCAN_BUDGET_US := 12000
 
+class CatalogValidation extends RefCounted:
+	var candidates: Array = []
+	var catalog: Dictionary = {}
+	var ids: Dictionary = {}
+	var index := 0
+	var result: Dictionary = {}
+
 class EntryScan extends RefCounted:
 	var result: Array = []
 	var source_index := 0
@@ -32,6 +39,7 @@ var _default_source := OFFICIAL_URL
 var _loaded := false
 var _sources: Array = []
 var _catalogs: Dictionary = {}
+var _catalog_loads: Dictionary[String, CatalogValidation] = {}
 var _busy := false
 var _request: HTTPRequest
 var _progress_clock := 0.0
@@ -58,6 +66,7 @@ func _exit_tree() -> void:
 	_request = null
 	_session = null
 	_entry_scan = null
+	_catalog_loads.clear()
 	_entries_requested = false
 
 
@@ -170,12 +179,21 @@ func _ensure_loaded() -> void:
 		var key := url.sha256_text()
 		_sources.append({"url": url, "key": key, "status": "offline", "reason": ""})
 
-func _cached_catalog(source: Dictionary) -> Dictionary:
-	if not _catalogs.has(source.key):
+func _load_cached_catalog(source: Dictionary, deadline: int) -> bool:
+	if _catalogs.has(source.key):
+		return true
+	var validation: CatalogValidation = _catalog_loads.get(source.key)
+	if validation == null:
+		if deadline != 0 and Time.get_ticks_usec() >= deadline:
+			return false
 		var cached: Variant = _read_json(_source_dir(source.key).path_join("catalog.json"))
-		var checked := _validate_catalog(cached, source.url)
-		_catalogs[source.key] = checked.get("catalog", {})
-	return _catalogs[source.key]
+		validation = _begin_catalog_validation(cached)
+		_catalog_loads[source.key] = validation
+	if not _advance_catalog_validation(validation, source, deadline):
+		return false
+	_catalogs[source.key] = validation.result.get("catalog", {})
+	_catalog_loads.erase(source.key)
+	return true
 
 func sources() -> Array:
 	_ensure_loaded()
@@ -225,7 +243,13 @@ func player_version() -> String:
 	return str(session.player_version()) if session != null and session.has_method("player_version") else "0.0.0"
 
 func _validate_entry(value: Variant, url: String) -> Dictionary:
-	if not value is Dictionary or not _url_ok(url):
+	if not _url_ok(url):
+		return _error("invalid_catalog")
+	return _validate_source_entry(value, url, url.sha256_text())
+
+# Catalog scans use registered sources whose URL and key are already checked.
+func _validate_source_entry(value: Variant, url: String, source_key: String) -> Dictionary:
+	if not value is Dictionary:
 		return _error("invalid_catalog")
 	for field in ["id", "title", "description", "author", "version", "campaign", "playerMode", "minimumPlayerVersion"]:
 		if not value.get(field) is String or value[field].length() > (2048 if field == "description" else 160):
@@ -261,7 +285,7 @@ func _validate_entry(value: Variant, url: String) -> Dictionary:
 	entry.package.sha256 = entry.package.sha256.to_lower()
 	entry.source_url = url
 	entry.source_title = value.get("source_title", url) if value.get("source_title", url) is String and str(value.get("source_title", url)).length() <= 160 else url
-	entry.source_key = url.sha256_text()
+	entry.source_key = source_key
 	entry.key = entry.source_key + ":" + entry.id
 	entry.reason = ""
 	if assets.get("kind") != "builtin" or assets.get("pack") != "grandleon-core" or assets.get("version") != 1:
@@ -271,26 +295,39 @@ func _validate_entry(value: Variant, url: String) -> Dictionary:
 	entry.available = entry.reason.is_empty()
 	return {"ok": true, "entry": entry}
 
-func _validate_catalog(value: Variant, url: String) -> Dictionary:
+func _begin_catalog_validation(value: Variant) -> CatalogValidation:
+	var validation := CatalogValidation.new()
 	if not value is Dictionary or value.get("format") != "grandleon-campaign-catalog" or not (value.get("formatVersion") is int or value.get("formatVersion") is float) or value.get("formatVersion") != 1:
-		return _error("invalid_catalog")
-	if not value.get("id") is String or not _matches("^[a-z0-9][a-z0-9._-]{0,95}$", value.id) or not value.get("title") is String or value.title.is_empty() or value.title.length() > 160:
-		return _error("invalid_catalog")
-	if not value.get("campaigns") is Array or value.campaigns.size() > ENTRY_LIMIT:
-		return _error("invalid_catalog")
-	var entries_by_id: Dictionary = {}
-	var catalog: Dictionary = value.duplicate(true)
-	catalog.campaigns = []
-	for candidate in value.campaigns:
-		var checked := _validate_entry(candidate, url)
+		validation.result = _error("invalid_catalog")
+	elif not value.get("id") is String or not _matches("^[a-z0-9][a-z0-9._-]{0,95}$", value.id) or not value.get("title") is String or value.title.is_empty() or value.title.length() > 160:
+		validation.result = _error("invalid_catalog")
+	elif not value.get("campaigns") is Array or value.campaigns.size() > ENTRY_LIMIT:
+		validation.result = _error("invalid_catalog")
+	else:
+		validation.candidates = value.campaigns
+		validation.catalog = value.duplicate()
+		validation.catalog.campaigns = []
+	return validation
+
+func _advance_catalog_validation(validation: CatalogValidation, source: Dictionary, deadline: int) -> bool:
+	if not validation.result.is_empty():
+		return true
+	while validation.index < validation.candidates.size():
+		if deadline != 0 and Time.get_ticks_usec() >= deadline:
+			return false
+		var checked := _validate_source_entry(validation.candidates[validation.index], source.url, source.key)
 		if not checked.ok:
-			return checked
-		if entries_by_id.has(checked.entry.id):
-			return _error("invalid_catalog", "duplicate_id")
-		entries_by_id[checked.entry.id] = true
-		checked.entry.source_title = catalog.title
-		catalog.campaigns.append(checked.entry)
-	return {"ok": true, "catalog": catalog}
+			validation.result = checked
+			return true
+		if validation.ids.has(checked.entry.id):
+			validation.result = _error("invalid_catalog", "duplicate_id")
+			return true
+		validation.ids[checked.entry.id] = true
+		checked.entry.source_title = validation.catalog.title
+		validation.catalog.campaigns.append(checked.entry)
+		validation.index += 1
+	validation.result = {"ok": true, "catalog": validation.catalog}
+	return true
 
 func _installed_pointer(entry: Dictionary) -> String:
 	return _source_dir(entry.source_key).path_join("installed").path_join("entry-" + entry.id.sha256_text() + ".json")
@@ -299,10 +336,10 @@ func _installation(entry: Dictionary) -> Dictionary:
 	_ensure_loaded()
 	# All filesystem components are derived again from validated source/id data.
 	var checked := _validate_entry(entry, str(entry.get("source_url", "")))
-	if not checked.ok or not _url_ok(checked.entry.source_url):
+	if not checked.ok:
 		return {}
 	var saved: Variant = _read_json(_installed_pointer(checked.entry))
-	var installed := _validate_entry(saved, checked.entry.source_url)
+	var installed := _validate_source_entry(saved, checked.entry.source_url, checked.entry.source_key)
 	if not installed.ok or installed.entry.id != checked.entry.id:
 		return {}
 	return _installation_metadata(installed.entry, saved)
@@ -370,7 +407,9 @@ func _advance_entry_scan(scan: EntryScan, deadline: int) -> bool:
 			return false
 		var source: Dictionary = _sources[scan.source_index]
 		if scan.installed_dir.is_empty():
-			var cached := _cached_catalog(source)
+			if not _load_cached_catalog(source, deadline):
+				return false
+			var cached: Dictionary = _catalogs[source.key]
 			scan.catalog_title = cached.get("title", "")
 			scan.current = cached.get("campaigns", []).duplicate(true)
 			for entry: Dictionary in scan.current:
@@ -385,7 +424,7 @@ func _advance_entry_scan(scan: EntryScan, deadline: int) -> bool:
 			if not filename.ends_with(".json"):
 				continue
 			var saved: Variant = _read_json(scan.installed_dir.path_join(filename))
-			var checked := _validate_entry(saved, source.url)
+			var checked := _validate_source_entry(saved, source.url, source.key)
 			if not checked.ok or _installed_pointer(checked.entry).get_file() != filename:
 				continue
 			scan.installations[checked.entry.id] = _installation_metadata(checked.entry.duplicate(true), saved)
@@ -491,10 +530,12 @@ func refresh() -> Dictionary:
 		var fetched := await _fetch(source.url, CATALOG_LIMIT)
 		var checked: Dictionary = fetched
 		if fetched.ok:
-			checked = _validate_catalog(_parse_json(fetched.body.get_string_from_utf8()), source.url)
+			var validation := _begin_catalog_validation(_parse_json(fetched.body.get_string_from_utf8()))
+			_advance_catalog_validation(validation, source, 0)
+			checked = validation.result
 			if checked.ok:
-				# An offline scan can read this source while other requests finish.
-				_cached_catalog(source)
+				# Keep the previous source visible until the complete refresh publishes.
+				_load_cached_catalog(source, 0)
 				if _write_atomic(_source_dir(source.key).path_join("catalog.json"), fetched.body):
 					updated[source.key] = checked.catalog
 				else:
