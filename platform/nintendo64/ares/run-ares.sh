@@ -231,9 +231,19 @@ set -e
 log="${out_dir}/${log_name}"
 require="${GRANDLEON_N64_ARES_REQUIRE:-^RESULT PASS }"
 min_checks="${GRANDLEON_N64_ARES_MIN_CHECKS:-0}"
+report_guest_log() {
+    echo "Log: ${log}"
+    if [ -s "${log}" ]; then
+        tail -n 60 "${log}"
+    else
+        echo "  (no ROM output at all)"
+    fi
+} >&2
+
 if [ -n "${GRANDLEON_N64_ARES_INPUT_SEQUENCE:-}" ] &&
         [ "$(cat "${out_dir}/input-sequence.status" 2>/dev/null)" != 0 ]; then
     echo "error: external controller sequence did not complete successfully." >&2
+    report_guest_log
     exit 1
 fi
 if [ "${GRANDLEON_N64_ARES_ALLOW_TIMEOUT:-0}" = "1" ] && [ "${status}" -eq 124 ]; then
@@ -260,7 +270,5 @@ fi
 if [ "${status}" -ne 0 ]; then
     echo "error: ares exited ${status} running ${rom_name}." >&2
 fi
-echo "Log: ${log}" >&2
-grep -E "^(ok |FAIL|info|RESULT|grandleon)" "${log}" 2>/dev/null | tail -n 40 >&2 \
-    || echo "  (no ROM output at all)" >&2
+report_guest_log
 exit 1

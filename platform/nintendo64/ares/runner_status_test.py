@@ -23,7 +23,7 @@ if args[-1] == "/opt/ares/ARES_COMMIT":
     print(os.environ["GRANDLEON_ARES_COMMIT"])
     sys.exit(0)
 out = pathlib.Path(os.environ["GRANDLEON_N64_BUILD_DIR"]) / "ares"
-(out / "case.log").write_text("CHECKPOINT READY" + chr(10))
+(out / "case.log").write_text("CHECKPOINT READY" + chr(10) + "Assertion failed in guest" + chr(10))
 marker = os.environ.get("MOCK_INPUT_STATUS", "missing")
 if marker != "missing":
     (out / "input-sequence.status").write_text(marker + chr(10))
@@ -76,6 +76,11 @@ class RunnerExitPolicy(unittest.TestCase):
 
     def test_previous_controller_success_cannot_mask_an_incomplete_run(self):
         self.assertNotEqual(self.run_case(124, inputs=True, stale=True).returncode, 0)
+
+    def test_failed_run_preserves_guest_diagnostics(self):
+        for result in (self.run_case(124, allow=False), self.run_case(0, inputs=True)):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Assertion failed in guest", result.stderr)
 
     def test_metrics_mode_validates_and_runs_the_recorded_image(self):
         self.assertEqual(self.run_case(0, pin_image=True).returncode, 0)
