@@ -534,6 +534,10 @@ func check_revision_recovery(base: String, port: int, public_sight: bool) -> voi
 	check(original.ok and revised.ok and original.package != revised.package, "compile two revisions of the same campaign")
 	if not original.ok or not revised.ok: return
 
+	var save_root := ProjectSettings.globalize_path(base.path_join("saves"))
+	var legacy := await seed_legacy_native_save(original.package, campaign, save_root)
+	if legacy.is_empty(): return
+
 	var host: Node = Transport.new()
 	var guest: Node = Transport.new()
 	host.storage_root = base.path_join("host")
@@ -553,6 +557,12 @@ func check_revision_recovery(base: String, port: int, public_sight: bool) -> voi
 		"preserve the legacy room and returning guest seat in the intended transport mode")
 	var game: RefCounted = Campaign.new(guest)
 	check(game.start_package(guest.package_bytes, campaign), "attach the running guest to the original revision")
+	check(await open_revision_battle(host, original.package, campaign, save_root),
+		"the original LAN package resumes the native checkpoint")
+	check(host_game.native.campaign_checkpoint_bytes(1) == legacy.bytes,
+		"the numbered legacy native checkpoint is also available to the original package")
+	host_game.stop()
+	host_game = null
 
 	if not public_sight:
 		host.leave()
@@ -582,6 +592,15 @@ func check_revision_recovery(base: String, port: int, public_sight: bool) -> voi
 	fresh_guest.join("127.0.0.1", port)
 	check(await until(func(): return host.connected and fresh_guest.connected)
 		and fresh_guest.metadata.room != legacy_room, "a new LAN lobby join can enter the revised campaign")
+	check(await open_revision_battle(host, revised.package, campaign, save_root),
+		"the revised room reaches a native battle despite the incompatible original checkpoint")
+	check(host_game.native.campaign_checkpoint_bytes(1).is_empty(),
+		"the revised native save directory omits the incompatible numbered checkpoint")
+	check(FileAccess.get_file_as_bytes(legacy.path) == legacy.bytes
+		and FileAccess.get_file_as_bytes(legacy.manual_path) == legacy.bytes,
+		"both original native saves remain byte-identical across the revised launch")
+	host_game.stop()
+	host_game = null
 	fresh_guest.leave()
 	fresh_guest.queue_free()
 
@@ -591,10 +610,45 @@ func check_revision_recovery(base: String, port: int, public_sight: bool) -> voi
 		and guest.metadata.room == legacy_room and guest.adapter == game
 		and guest._load_json("joined.json").get(legacy_room) == saved_seat,
 		"the original package reclaims its unchanged seat and guest adapter after rollback")
+	check(await open_revision_battle(host, original.package, campaign, save_root)
+		and host_game.native.campaign_checkpoint_bytes(1) == legacy.bytes,
+		"rolling back reopens the original native saves")
+	host_game.stop()
+	host_game = null
 	game.stop()
 	guest.queue_free()
 	host.queue_free()
 	await process_frame
+
+func seed_legacy_native_save(bytes: PackedByteArray, campaign: String, save_root: String) -> Dictionary:
+	var native = ClassDB.instantiate("GrandleonSession")
+	check(native.start_package(bytes, campaign, 2, save_root, "en"), "create a native save before package scoping")
+	var saved := await until(func():
+		for event: Dictionary in native.poll():
+			if event.get("type") == "management": native.submit_management("proceed")
+		return not native.campaign_checkpoint_bytes(0).is_empty() or not native.running())
+	native.stop()
+	var checkpoint: PackedByteArray = native.campaign_checkpoint_bytes(0)
+	check(saved and not checkpoint.is_empty(), "the old native player reached a durable checkpoint")
+	if checkpoint.is_empty(): return {}
+	var info: Dictionary = native.inspect_campaign(bytes, campaign)
+	var directory := save_root.path_join(str(info.gameId))
+	if info.playerMode == "choice": directory = directory.path_join("local-2")
+	for file: String in DirAccess.get_files_at(directory):
+		if not file.begins_with("campaign-") or not file.ends_with(".gls"): continue
+		var path := directory.path_join(file)
+		var manual_path := directory.path_join("slot-" + file.trim_prefix("campaign-").trim_suffix(".gls") + "-1.gls")
+		check(DirAccess.copy_absolute(path, manual_path) == OK, "stage a numbered save from native checkpoint bytes")
+		return {"bytes": checkpoint, "path": path, "manual_path": manual_path}
+	check(false, "locate the legacy native checkpoint")
+	return {}
+
+func open_revision_battle(host: Node, bytes: PackedByteArray, campaign: String, save_root: String) -> bool:
+	host_snapshot = {}
+	host_game = Campaign.new(host)
+	if not host_game.start_package(bytes, campaign, 2, save_root, "en"): return false
+	await until(func(): return not host_snapshot.is_empty() or not host_game.native.running())
+	return not host_snapshot.is_empty()
 
 func _guest_room_is_open() -> bool:
 	for event: Dictionary in guest_events:

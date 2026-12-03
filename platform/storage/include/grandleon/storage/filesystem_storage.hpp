@@ -3,6 +3,8 @@
 
 #include <grandleon/storage/slot_storage.hpp>
 
+#include <utility>
+
 #include <string>
 
 // Slots as files in one directory, for the desktop.
@@ -49,6 +51,12 @@ public:
         std::string_view slot,
         const std::vector<std::uint8_t>& bytes
     ) override;
+    // Copy prevalidated legacy slots once, preserving any already published
+    // slots. The marker prevents a later reset from importing them again.
+    [[nodiscard]] StorageError import_slots_once(
+        std::string_view marker,
+        const std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& candidates
+    );
     [[nodiscard]] StorageRead read(std::string_view slot) const override;
     [[nodiscard]] bool contains(std::string_view slot) const override;
     [[nodiscard]] StorageError erase(std::string_view slot) override;
@@ -63,6 +71,9 @@ public:
     static constexpr std::string_view file_suffix = ".gls";
 
 private:
+    [[nodiscard]] StorageError write_locked(
+        std::string_view slot, const std::vector<std::uint8_t>& bytes
+    );
     std::string root_;
     StorageBudget budget_{1U << 20U, 64U << 20U, 256U};
     bool available_{false};

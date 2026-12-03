@@ -172,7 +172,7 @@ func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save
 				_error = Localization.text("lan.storage_error")
 				return false
 			_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
-		if not native.start_package(bytes, campaign, 2, save_root, chosen_language): return false
+		if not native.start_package(bytes, campaign, 2, save_root, chosen_language, package_hash): return false
 		if native.started_from_battle_checkpoint():
 			_restoring_native = true
 			return true
@@ -180,7 +180,7 @@ func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save
 			if not checkpoints.keep_rejected_auto(): return false
 			_error = ""
 			_events.append({"type": "recovery_notice", "key": "player.recovery.unavailable"})
-			if not native.running(): return native.start_package(bytes, campaign, 2, save_root, chosen_language)
+			if not native.running(): return native.start_package(bytes, campaign, 2, save_root, chosen_language, package_hash)
 	return true
 
 func _copy_matching_legacy_checkpoints(save_root: String, campaign: String, package_hash: String) -> bool:

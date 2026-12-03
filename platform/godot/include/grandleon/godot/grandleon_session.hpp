@@ -260,7 +260,8 @@ public:
         const ::godot::String& campaign_key,
         std::int64_t local_players = 1,
         const ::godot::String& save_root = {},
-        const ::godot::String& language = {}
+        const ::godot::String& language = {},
+        const ::godot::String& checkpoint_namespace = {}
     );
     [[nodiscard]] ::godot::Dictionary package_languages(
         const ::godot::PackedByteArray& package_bytes
@@ -377,8 +378,10 @@ private:
         const ::godot::String& campaign_key,
         std::int64_t local_players,
         const ::godot::String& save_root,
-        const ::godot::String& language
+        const ::godot::String& language,
+        const ::godot::String& checkpoint_namespace = {}
     );
+    [[nodiscard]] bool import_legacy_slots(const std::string& legacy_root);
     [[nodiscard]] bool launch_worker();
     [[nodiscard]] std::string automatic_slot_name() const;
     [[nodiscard]] std::string manual_slot_name(std::int64_t slot) const;

@@ -20,6 +20,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -893,10 +894,10 @@ void GrandleonSession::_bind_methods() {
     gd::ClassDB::bind_method(
         gd::D_METHOD(
             "start_package", "package_bytes", "campaign_key", "local_players",
-            "save_root", "language"
+            "save_root", "language", "checkpoint_namespace"
         ),
         &GrandleonSession::start_package,
-        DEFVAL(1), DEFVAL(gd::String()), DEFVAL(gd::String())
+        DEFVAL(1), DEFVAL(gd::String()), DEFVAL(gd::String()), DEFVAL(gd::String())
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD("package_languages", "package_bytes"),
@@ -1057,7 +1058,8 @@ bool GrandleonSession::start_package(
     const gd::String& campaign_key,
     std::int64_t local_players,
     const gd::String& save_root,
-    const gd::String& language
+    const gd::String& language,
+    const gd::String& checkpoint_namespace
 ) {
     reset_for_start();
     std::vector<std::uint8_t> bytes(
@@ -1067,7 +1069,7 @@ bool GrandleonSession::start_package(
     for (std::size_t index = 0; index < bytes.size(); ++index) {
         bytes[index] = input[index];
     }
-    return start_bytes(bytes, campaign_key, local_players, save_root, language);
+    return start_bytes(bytes, campaign_key, local_players, save_root, language, checkpoint_namespace);
 }
 
 gd::Dictionary GrandleonSession::package_languages(
@@ -1341,7 +1343,8 @@ bool GrandleonSession::start_bytes(
     const gd::String& campaign_key,
     std::int64_t local_players,
     const gd::String& save_root,
-    const gd::String& language
+    const gd::String& language,
+    const gd::String& checkpoint_namespace
 ) {
     auto loaded = pf::load_mock_package(
         package_bytes,
@@ -1388,6 +1391,13 @@ bool GrandleonSession::start_bytes(
     local_players_ = players;
     const std::string root = narrow(save_root);
     if (!root.empty()) {
+        const std::string scope = narrow(checkpoint_namespace);
+        if (!scope.empty() && (scope.size() != 64U ||
+                scope.find_first_not_of("0123456789abcdef") != std::string::npos)) {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            last_error_ = "invalid campaign checkpoint namespace";
+            return false;
+        }
         std::filesystem::path scoped = std::filesystem::u8path(root);
         scoped /= hexadecimal(package_.game_id.data(), package_.game_id.size());
         // Choice campaigns can have different rosters, encounters and routes
@@ -1396,6 +1406,8 @@ bool GrandleonSession::start_bytes(
         if (local_players_ == 2 && mode == pr::LocalPlayerMode::choice) {
             scoped /= "local-2";
         }
+        const std::string legacy_root = scope.empty() ? std::string{} : scoped.u8string();
+        if (!scope.empty()) scoped /= scope;
         storage_ = std::make_unique<storage::FilesystemSlotStorage>(
             scoped.u8string()
         );
@@ -1405,9 +1417,41 @@ bool GrandleonSession::start_bytes(
             last_error_ = "campaign save storage is unavailable";
             return false;
         }
+        if (!legacy_root.empty() && !import_legacy_slots(legacy_root)) {
+            storage_.reset();
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            last_error_ = "existing campaign checkpoints could not be imported";
+            return false;
+        }
         save_slot_ = automatic_slot_name();
     }
     return launch_worker();
+}
+
+bool GrandleonSession::import_legacy_slots(const std::string& legacy_root) {
+    const std::string marker = "imported-" + hexadecimal(campaign_id_);
+    if (storage_->contains(marker)) return true;
+    // The legacy directory is the parent of the package-specific directory.
+    // Validate the captured bytes before copying, and keep the source intact.
+    const storage::FilesystemSlotStorage legacy{legacy_root};
+    std::vector<std::pair<std::string, std::vector<std::uint8_t>>> candidates;
+    const std::array slots{
+        automatic_slot_name(), manual_slot_name(1), manual_slot_name(2), manual_slot_name(3)
+    };
+    for (const auto& slot : slots) {
+        if (storage_->contains(slot)) continue;
+        auto saved = legacy.read(slot);
+        if (saved.error == storage::StorageError::not_found ||
+            saved.error == storage::StorageError::too_large) continue;
+        if (!saved) return false;
+        storage::MemorySlotStorage staging{storage_->budget()};
+        client::SlotFailure failure;
+        if (staging.write(slot, saved.bytes) == storage::StorageError::none &&
+            checkpoint_can_resume(package_, campaign_id_, local_players_, staging, slot, failure)) {
+            candidates.emplace_back(slot, std::move(saved.bytes));
+        }
+    }
+    return storage_->import_slots_once(marker, candidates) == storage::StorageError::none;
 }
 
 bool GrandleonSession::launch_worker() {

@@ -699,6 +699,32 @@ void the_desktop_directory_is_a_directory() {
     );
 }
 
+void desktop_slot_imports_resume_without_replacing_existing_saves() {
+    const std::string root = test_root("slot-import");
+    a_fresh_directory(root);
+    storage::FilesystemSlotStorage device(root, {64U, 256U, 4U});
+    const auto original = payload(16, 1);
+    const auto updated = payload(16, 2);
+    const auto numbered = payload(16, 3);
+    expect(device.import_slots_once("imported", {{"auto", original}, {"slot-1", payload(65, 4)}}) ==
+               storage::StorageError::too_large,
+           "an interrupted import reports its failure");
+    expect(!device.contains("imported") && device.read("auto").bytes == original,
+           "an incomplete import retains completed slots and can be retried");
+    expect(device.write("auto", updated) == storage::StorageError::none,
+           "a save can advance before retrying the import");
+    expect(device.import_slots_once("imported", {{"auto", original}, {"slot-1", numbered}}) ==
+               storage::StorageError::none,
+           "retry imports the remaining slots");
+    expect(device.contains("imported") && device.read("auto").bytes == updated &&
+               device.read("slot-1").bytes == numbered,
+           "retry publishes its marker and retains the newer save");
+    expect(device.erase("auto") == storage::StorageError::none &&
+               device.import_slots_once("imported", {{"auto", original}}) == storage::StorageError::none &&
+               !device.contains("auto"),
+           "resetting an imported save does not resurrect legacy progress");
+}
+
 void concurrent_desktop_writes_keep_the_budget_and_complete_bytes() {
     const std::string root = test_root("concurrent");
     a_fresh_directory(root);
@@ -806,6 +832,7 @@ int main() {
     a_byte_window_survives_the_device_that_wrote_it();
     torn_console_writes_preserve_the_bytes_of_a_damaged_image();
     the_desktop_directory_is_a_directory();
+    desktop_slot_imports_resume_without_replacing_existing_saves();
     concurrent_desktop_writes_keep_the_budget_and_complete_bytes();
     a_campaign_survives_a_device();
     return failures == 0 ? 0 : 1;

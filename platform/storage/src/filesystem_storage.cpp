@@ -148,12 +148,41 @@ StorageError FilesystemSlotStorage::write(
     if (!available_) {
         return StorageError::unavailable;
     }
-    if (bytes.size() > budget_.maximum_slot_bytes) {
-        return StorageError::too_large;
-    }
+    if (bytes.size() > budget_.maximum_slot_bytes) return StorageError::too_large;
     const SaveDirectoryLock lock(fs::u8path(root_));
     if (!lock.locked()) return StorageError::io_failure;
+    return write_locked(slot, bytes);
+}
 
+StorageError FilesystemSlotStorage::import_slots_once(
+    std::string_view marker,
+    const std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& candidates
+) {
+    if (!is_valid_slot_name(marker) || std::any_of(
+            candidates.begin(), candidates.end(), [marker](const auto& candidate) {
+                return !is_valid_slot_name(candidate.first) || candidate.first == marker;
+            })) {
+        return StorageError::invalid_slot_name;
+    }
+    if (!available_) return StorageError::unavailable;
+    const SaveDirectoryLock lock(fs::u8path(root_));
+    if (!lock.locked()) return StorageError::io_failure;
+    const auto marker_status = slot_file_status(path_of(root_, marker));
+    if (marker_status != StorageError::not_found) return marker_status;
+    for (const auto& [slot, bytes] : candidates) {
+        const auto status = slot_file_status(path_of(root_, slot));
+        if (status == StorageError::none) continue;
+        if (status != StorageError::not_found) return status;
+        const auto result = write_locked(slot, bytes);
+        if (result != StorageError::none) return result;
+    }
+    return write_locked(marker, {});
+}
+
+StorageError FilesystemSlotStorage::write_locked(
+    std::string_view slot, const std::vector<std::uint8_t>& bytes
+) {
+    if (bytes.size() > budget_.maximum_slot_bytes) return StorageError::too_large;
     const std::vector<std::string> existing = slots();
     const bool replacing =
         std::find(existing.begin(), existing.end(), std::string(slot)) != existing.end();
