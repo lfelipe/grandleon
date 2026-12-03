@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grandleon readability study</title>
+<style>
+  :root { color-scheme: dark; font: 17px system-ui, sans-serif; background: #171a1c; color: #f3efe8; }
+  body { margin: 0; }
+  [hidden] { display: none !important; }
+  main { max-width: 37rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; }
+  label, fieldset, button { display: block; margin-top: 1rem; }
+  input, select, textarea, button { box-sizing: border-box; font: inherit; }
+  input, select, textarea { display: block; width: 100%; padding: .4rem; }
+  textarea { min-height: 4.5rem; }
+  button { padding: .45rem .9rem; }
+  :focus-visible { outline: 2px solid #ebc275; outline-offset: 4px; }
+  #stage:not([hidden]) { position: fixed; inset: 0; display: grid; place-items: center; background: #101010; }
+  #stage img, #stage video { display: block; image-rendering: pixelated; }
+  #error { color: #ffbdaa; }
+</style>
+<main>
+  <h1>Grandleon readability study</h1>
+  <p id="error" role="alert" hidden></p>
+  <form id="setup">
+    <label>Participant code <input name="participant" required maxlength="40" autocomplete="off"></label>
+    <label>Display and setup notes <input name="display" required maxlength="200" autocomplete="off"></label>
+    <label>Study
+      <select name="study"><option value="lighting">Target recognition</option><option value="motion">Combat motion</option></select>
+    </label>
+    <label>Player <select name="platform"></select></label>
+    <label>Group
+      <select name="group"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select>
+    </label>
+    <button>Prepare session</button>
+  </form>
+  <section id="ready" hidden>
+    <p id="prompt"></p>
+    <button id="show" disabled>Show capture</button>
+  </section>
+  <form id="answer" hidden>
+    <fieldset id="lighting">
+      <legend>Target recognition</legend>
+      <label>Which unit was targeted? <input name="target" required maxlength="300"></label>
+      <label>What helped you identify that unit? <textarea name="cue" required maxlength="1000"></textarea></label>
+    </fieldset>
+    <fieldset id="motion">
+      <legend>Combat motion</legend>
+      <label>Who struck first, and who took that hit? <input name="strike" required maxlength="300"></label>
+      <label>What happened next, and who took any later hit? <input name="counter" required maxlength="300"></label>
+      <label>What did you notice about the fighters’ outlines, contact with the ground, or terrain highlights?
+        <textarea name="visual_notes" maxlength="1000"></textarea>
+      </label>
+    </fieldset>
+    <label>How sure are you?
+      <select name="confidence" required><option value="">Choose one</option><option value="low">Unsure</option><option value="medium">Somewhat sure</option><option value="high">Very sure</option></select>
+    </label>
+    <button>Record answer</button>
+  </form>
+  <section id="complete" hidden>
+    <p>Session recorded.</p>
+    <button id="download">Download session results</button>
+  </section>
+</main>
+<div id="stage" hidden aria-label="Study capture"></div>
+<script src="captures.js"></script>
+<script>
+  const byId = id => document.getElementById(id);
+  const setup = byId("setup");
+  const ready = byId("ready");
+  const answer = byId("answer");
+  const stage = byId("stage");
+  const show = byId("show");
+  const stillMilliseconds = 5000;
+  const lightingGroups = ["day-full", "dusk-full", "day-reduced", "dusk-reduced"];
+  const motionGroups = [
+    [["greywater", "full"], ["deepwood", "reduced"]],
+    [["greywater", "reduced"], ["deepwood", "full"]],
+    [["deepwood", "full"], ["greywater", "reduced"]],
+    [["deepwood", "reduced"], ["greywater", "full"]],
+  ];
+  let session, trials, media, capture, presentation, timer, shownAt;
+  let exposureInvalid = false;
+
+  for (const [key, player] of Object.entries(study.platforms)) {
+    setup.elements.platform.add(new Option(player.label, key));
+  }
+
+  setup.addEventListener("submit", event => {
+    event.preventDefault();
+    const settings = Object.fromEntries(new FormData(setup));
+    if (!settings.participant.trim() || !settings.display.trim()) return;
+    const player = study.platforms[settings.platform];
+    const group = Number(settings.group);
+    const lighting = settings.study === "lighting";
+    session = {schema: study.schema, ...settings, responses: []};
+    trials = lighting
+      ? [{layout: "greywater", condition: lightingGroups[group], capture: player.lighting[lightingGroups[group]]}]
+      : motionGroups[group].map(([layout, condition]) => ({layout, condition, capture: player.motion[layout][condition]}));
+    for (const kind of ["lighting", "motion"]) {
+      byId(kind).hidden = kind !== settings.study;
+      byId(kind).disabled = kind !== settings.study;
+    }
+    setup.hidden = true;
+    prepare();
+  });
+
+  function prepare() {
+    const lighting = session.study === "lighting";
+    const trial = trials[session.responses.length];
+    capture = trial.capture;
+    byId("prompt").textContent = lighting
+      ? "Look for the targeted unit. Press Space once when you recognize it."
+      : "Watch who strikes and who takes each hit. Press Space when you see each impact.";
+    ready.hidden = false;
+    show.disabled = true;
+    media = document.createElement(lighting ? "img" : "video");
+    media.addEventListener(lighting ? "load" : "canplay", () => {
+      show.disabled = false;
+      show.focus();
+    }, {once: true});
+    media.addEventListener("error", () => invalidate("The capture could not be loaded."));
+    if (!lighting) {
+      media.preload = "auto";
+      media.muted = true;
+      media.playsInline = true;
+      media.addEventListener("ended", finish);
+      media.addEventListener("waiting", () => {
+        if (!stage.hidden && shownAt !== undefined) invalidate("Video playback paused.");
+      });
+    } else {
+      media.alt = "Tactical battle forecast";
+    }
+    media.src = capture.file;
+    stage.replaceChildren(media);
+  }
+
+  show.addEventListener("click", async () => {
+    const [width, height] = capture.dimensions;
+    const dpr = window.devicePixelRatio;
+    if (Math.floor(window.innerWidth * dpr) < width || Math.floor(window.innerHeight * dpr) < height) {
+      setError("Make the browser window large enough to show the whole capture at its recorded size.");
+      return;
+    }
+    byId("error").hidden = true;
+    presentation = {
+      viewport: [window.innerWidth, window.innerHeight],
+      device_pixel_ratio: dpr,
+      marks_ms: [],
+    };
+    Object.assign(media.style, {width: `${width / dpr}px`, height: `${height / dpr}px`});
+    ready.hidden = true;
+    stage.hidden = false;
+    if (session.study === "motion") {
+      try {
+        await media.play();
+        if (!stage.hidden) shownAt = performance.now();
+      } catch {
+        invalidate("The browser could not play the clip.");
+      }
+    } else {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (stage.hidden) return;
+        shownAt = performance.now();
+        timer = setTimeout(finish, stillMilliseconds);
+      }));
+    }
+  });
+
+  function setError(message) {
+    byId("error").textContent = message;
+    byId("error").hidden = false;
+  }
+
+  function invalidate(message) {
+    clearTimeout(timer);
+    if (media instanceof HTMLVideoElement) media.pause();
+    stage.hidden = true;
+    ready.hidden = true;
+    answer.hidden = true;
+    exposureInvalid = true;
+    setError(message + " Discard this session and reload the page for a fresh participant.");
+  }
+
+  function finish() {
+    if (stage.hidden || exposureInvalid) return;
+    presentation.duration_ms = Math.round(performance.now() - shownAt);
+    shownAt = undefined;
+    stage.hidden = true;
+    answer.hidden = false;
+    answer.querySelector("fieldset:not([disabled]) input").focus();
+  }
+
+  document.addEventListener("keydown", event => {
+    if (stage.hidden || shownAt === undefined || event.code !== "Space") return;
+    event.preventDefault();
+    const lighting = session.study === "lighting";
+    if (!event.repeat && presentation.marks_ms.length < (lighting ? 1 : 2)) {
+      const elapsed = lighting ? performance.now() - shownAt : media.currentTime * 1000;
+      presentation.marks_ms.push(Math.round(elapsed));
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && !stage.hidden) invalidate("The capture was interrupted.");
+  });
+  window.addEventListener("resize", () => {
+    if (!stage.hidden) invalidate("The display size changed during the capture.");
+  });
+
+  answer.addEventListener("submit", event => {
+    event.preventDefault();
+    const answers = Object.fromEntries(new FormData(answer));
+    const trial = trials[session.responses.length];
+    session.responses.push({...trial, presentation, answers});
+    answer.reset();
+    answer.hidden = true;
+    if (session.responses.length < trials.length) {
+      prepare();
+    } else {
+      byId("complete").hidden = false;
+      byId("download").focus();
+    }
+  });
+
+  byId("download").addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(session, null, 2) + "\n"], {type: "application/json"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "grandleon-readability-session.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+</script>
+</html>

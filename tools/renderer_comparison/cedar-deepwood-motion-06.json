@@ -90,6 +90,55 @@
         }
       }
     },
+    "godot-large": {
+      "source": "Godot 4.7.2 Linux release player, source snapshot 6477c8a2cc54a26e4d720292a129dd3f78827dad",
+      "clock": "Host monotonic clock. Software rendering and 30 Hz sampled window.",
+      "linux_archive_sha256": "20831ec7bcec37fa62553b62f5d2a6fc1c41f60c971dc8dde7d4395dce702e67",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "godot-large-full/motion.mp4",
+            "sha256": "7df6d05db7ef004e2e7897966bc18f7f1f5fc3b332dcdf56ae4f73ef3576b33a",
+            "dimensions": [
+              1280,
+              720
+            ],
+            "seconds": 12.566667,
+            "frames": 377,
+            "average_frame_rate": "30/1"
+          },
+          "forecast": {
+            "file": "godot-large-full/forecast.png",
+            "sha256": "57f354350ffe4b9b6543a6dab285ceeec9b371adf53e8b92f5de638452c6ebfe"
+          },
+          "timeline": {
+            "file": "godot-large-full/motion.json",
+            "sha256": "ab8d33de79cf727d993d6e8f3c31f591790482cab528e4dfbf5cbe4560014c9a"
+          }
+        },
+        "reduced": {
+          "clip": {
+            "file": "godot-large-reduced/motion.mp4",
+            "sha256": "a684dbd899ff8d3051b15f664b3e443bb4fb32a21117fb60592ba4b8b9726160",
+            "dimensions": [
+              1280,
+              720
+            ],
+            "seconds": 11.066667,
+            "frames": 332,
+            "average_frame_rate": "30/1"
+          },
+          "forecast": {
+            "file": "godot-large-reduced/forecast.png",
+            "sha256": "6c20910cd0450173f7d9f21385d61a6ee831a3e4cff45313565415ae7833cf29"
+          },
+          "timeline": {
+            "file": "godot-large-reduced/motion.json",
+            "sha256": "0f2b499850f302e6bd6659f68182c751d294e56498598cdbe00598bd9be82862"
+          }
+        }
+      }
+    },
     "playstation": {
       "source": "PCSX-Redux software GPU at commit a415a98e6c347b41ca5a1d3f23bbc4eb26059687",
       "disc_sha256": "7c434ebd659d84f0058f9620b33a62938b7fcb789d9b5b128b6bcffd7863bfd8",

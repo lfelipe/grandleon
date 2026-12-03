@@ -133,5 +133,19 @@ base within each player when comparing its two motion settings.
 [cedar-deepwood-motion-06.json](cedar-deepwood-motion-06.json) repeats the
 motion comparison in a seven-unit wooded scene. It includes the original
 PS1 close-up with the health panel overlap and a matched replay with the
-higher fallback-floor camera. Use the second layout for follow-up
-recognition trials after Greywater.
+higher fallback-floor camera, plus Godot motion clips at 480×320 and
+1280×720.
+
+### Offline observer kit
+
+With the capture directories from the three study indexes available
+locally and `ffprobe` on PATH, build a new ZIP from the repository root.
+
+```sh
+python3 tools/renderer_comparison/build_readability_kit.py build/grandleon-readability-observer.zip
+```
+
+Extract the ZIP and run `sha256sum -c SHA256SUMS` in the extracted
+folder. Open `index.html` directly in a browser. Run each session using
+the bundled [facilitator protocol](READABILITY_STUDY.md). Capture the
+downloaded result before starting the next session.
