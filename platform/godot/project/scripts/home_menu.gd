@@ -638,6 +638,7 @@ func _launch_package_for_mode(
 		player_choice_return_focus = get_viewport().gui_get_focus_owner()
 		if player_choice_return_focus != null:
 			player_choice_game_focus = player_choice_return_focus.get_meta("game_focus", [])
+		_set_player_choice_background_focus(Control.FOCUS_BEHAVIOR_DISABLED)
 		player_choice_overlay.visible = true
 		var first_choice := player_one_button if mode == "choice" else player_two_button
 		first_choice.grab_focus()
@@ -701,12 +702,19 @@ func _cancel_player_choice() -> void:
 
 func _clear_player_choice() -> void:
 	player_choice_overlay.visible = false
+	_set_player_choice_background_focus(Control.FOCUS_BEHAVIOR_INHERITED)
 	pending_package = PackedByteArray()
 	pending_campaign = ""
 	pending_preview = false
 	pending_save_scope = ""
 	player_choice_return_focus = null
 	player_choice_game_focus = []
+
+
+func _set_player_choice_background_focus(behavior: Control.FocusBehaviorRecursive) -> void:
+	home_frame.focus_behavior_recursive = behavior
+	if browser != null:
+		browser.focus_behavior_recursive = behavior
 
 
 func _open_editor() -> void:

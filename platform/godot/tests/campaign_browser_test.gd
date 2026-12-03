@@ -32,6 +32,26 @@ func _idle(browser: Control) -> void:
 		await process_frame
 	check(not browser.busy, "Catalogue request exceeded bounded test wait")
 
+func _check_player_choice_focus(home: Control, launch: Button) -> void:
+	launch.grab_focus()
+	launch.pressed.emit()
+	await process_frame
+	check(root.gui_get_focus_owner() == home.player_one_button, "Player choice initially focuses the solo button")
+	check(launch.get_focus_mode_with_override() == Control.FOCUS_NONE, "Player choice keeps the underlying launcher out of focus navigation")
+	var down := InputEventAction.new()
+	down.action = &"ui_down"
+	down.pressed = true
+	root.push_input(down, true)
+	down.pressed = false
+	root.push_input(down, true)
+	check(root.gui_get_focus_owner() == home.player_two_button, "Down moves from one player to two players")
+	var cancel := InputEventJoypadButton.new()
+	cancel.button_index = JOY_BUTTON_B
+	cancel.pressed = true
+	root.push_input(cancel, true)
+	check(not home.player_choice_overlay.visible and root.gui_get_focus_owner() == launch,
+		"Cancelling restores focus to the launcher")
+
 func _home_catalog_keys(home: Control) -> Array:
 	var keys: Array = []
 	for button: Button in home.games_list.find_children("*", "Button", true, false):
@@ -162,6 +182,7 @@ func _run() -> void:
 	check(play != null, "Verified native package must offer Play")
 	if play != null:
 		check(play.mouse_filter == Control.MOUSE_FILTER_PASS, "Play button must pass touch drags to the scroll container")
+		await _check_player_choice_focus(home, play)
 		play.pressed.emit()
 	check(home.player_choice_overlay.visible, "Downloaded campaign must reuse real player choice")
 	check(not home.pending_save_scope.is_empty(), "Downloaded launch must isolate its saves")
@@ -198,6 +219,8 @@ func _run() -> void:
 	home.player_two_button.pressed.emit()
 	check(not home.player_choice_overlay.visible and home.observed_launch.players == 2, "Local co-op starts the fixed two-player campaign with two players")
 	await _exercise_home_pages(home)
+	if home.first_button != null:
+		await _check_player_choice_focus(home, home.first_button)
 	var context = root.get_node("LaunchContext")
 	context.stage_package(PackedByteArray([1]), "test", false, 1, "", "", "es", scope)
 	var staged: Dictionary = context.take_package()

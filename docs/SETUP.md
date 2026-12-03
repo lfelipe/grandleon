@@ -122,6 +122,8 @@ adb -s DEVICE_SERIAL install --no-incremental -r \
     out/grandleon-android-development/grandleon-android-development.apk
 ```
 
+Incremental ADB installs of both the release candidate and the rebuilt APK caused a linker crash on the Android 15 emulator with 16 KiB pages. Both APKs cold-launched after the streamed install above. [Android install comparison](COMPONENT_BACKLOG.md#android-two-controller-replay)
+
 A 64-bit Android 7.0 or newer device with OpenGL ES 3.0 is required. The APK includes all
 built-in artwork and audio, so it is currently about 450 MB. Physical phone
 and tablet testing remains on the [Android work list](../TODO.md#android-player-and-editor).
