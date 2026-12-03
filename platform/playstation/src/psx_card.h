@@ -241,6 +241,8 @@ public:
     }
 
 private:
+    [[nodiscard]] bool fetch_frame(std::size_t at, std::uint8_t* into);
+    [[nodiscard]] bool store_frame(std::size_t at, const std::uint8_t* from);
     [[nodiscard]] bool claim_blocks();
     [[nodiscard]] bool fill();
     [[nodiscard]] bool verify_mounted_file();
@@ -262,6 +264,7 @@ private:
     bool present_{false};
     bool adopted_{false};
     bool directory_written_{false};
+    bool insertion_flag_cleared_{false};
     std::uint8_t published_entries_{};
     Fault fault_{Fault::none};
     std::uint32_t frames_read_{0};
@@ -282,7 +285,9 @@ private:
 // device rather than the window: the check that formats a card and the check
 // that reads one back. Both answer a fault rather than a bool so that a
 // failure can be reported by name.
-[[nodiscard]] Fault read_frame(std::size_t frame, std::uint8_t* into) noexcept;
+[[nodiscard]] Fault read_frame(
+    std::size_t frame, std::uint8_t* into, bool* inserted = nullptr
+) noexcept;
 [[nodiscard]] Fault write_frame(
     std::size_t frame, const std::uint8_t* from, bool reject_fresh = false
 ) noexcept;

@@ -147,8 +147,8 @@ def prepare_bindings(build, work, nm, *, sight=False, worn=False):
     (work / "bindings.lua").write_text("require('ffi').cdef[[\n" + state + "\n]]\nreturn " + helpers.lua(bindings) + "\n")
 
 
-def play(build, work, phase, players, initial=None, *, probe="market_ford", tag="FORD"):
-    output = work / f"{phase}-{players}p"
+def play(build, work, phase, players, initial=None, *, probe="market_ford", tag="FORD", case=None):
+    output = work / f"{case or phase}-{players}p"
     output.mkdir()
     cartridge = output / "campaign.mcd"
     if initial is not None:
@@ -208,36 +208,43 @@ def verify_card_links(build, work):
     assert foreign not in (head, tail) and prepared[foreign * FRAME] == 0xA0
     sentinel = bytes(range(256)) * (BLOCK // 256)
 
-    def add_foreign_link(card, target):
+    def add_foreign_link(card, target, *, damaged=False):
         image = bytearray(card)
         entry = bytearray(FRAME)
         struct.pack_into("<IIH", entry, 0, 0x51, 2 * BLOCK, target - 1)
         name = b"BASLUS-06000TRIAL15"
         entry[10:10 + len(name)] = name
-        entry[-1] = reduce(xor, entry[:-1], 0)
+        entry[-1] = reduce(xor, entry[:-1], 0) ^ int(damaged)
         image[foreign * FRAME:(foreign + 1) * FRAME] = entry
         image[foreign * BLOCK:(foreign + 1) * BLOCK] = sentinel
         return bytes(image)
 
-    shared_tail = add_foreign_link(prepared, tail)
-    refused, unchanged = play(build, work, "linked-file", 2, shared_tail)
-    assert "MIPSYNC_CAMPAIGN_READY card=0 continue=0" in refused
-    assert unchanged == shared_tail
+    damaged_own_entry = bytearray(prepared)
+    damaged_own_entry[(head + 1) * FRAME - 1] ^= 1
+    for case, card in (
+        ("shared-tail", add_foreign_link(prepared, tail)),
+        ("damaged-shared-tail", add_foreign_link(prepared, tail, damaged=True)),
+        ("damaged-own-entry", bytes(damaged_own_entry)),
+    ):
+        refused, unchanged = play(build, work, "linked-file", 2, card, case=case)
+        assert "MIPSYNC_CAMPAIGN_READY card=0 continue=0" in refused, case
+        assert unchanged == card, case
 
     deleted = bytearray(prepared)
     for block in (head, tail):
         start = block * FRAME
         deleted[start] = 0xA0 | (deleted[start] & 0x0F)
         deleted[start + FRAME - 1] = reduce(xor, deleted[start:start + FRAME - 1], 0)
-    linked_free = add_foreign_link(deleted, head)
-    bought, relocated = play(build, work, "buy", 2, linked_free)
-    purchase, = checkpoints(bought, "purchase")
-    assert purchase[1:] == ("2", "4", "0") and container(relocated)[1] // BLOCK == tail
-    for block in (head, foreign):
-        for size in (FRAME, BLOCK):
-            region = slice(block * size, (block + 1) * size)
-            assert relocated[region] == linked_free[region]
-    print("PS1 Market Ford protected a shared file tail and preserved a linked free block.")
+    for damaged, case in ((False, "linked-free"), (True, "damaged-linked-free")):
+        linked_free = add_foreign_link(deleted, head, damaged=damaged)
+        bought, relocated = play(build, work, "buy", 2, linked_free, case=case)
+        purchase, = checkpoints(bought, "purchase")
+        assert purchase[1:] == ("2", "4", "0") and container(relocated)[1] // BLOCK == tail, case
+        for block in (head, foreign):
+            for size in (FRAME, BLOCK):
+                region = slice(block * size, (block + 1) * size)
+                assert relocated[region] == linked_free[region], case
+    print("PS1 Market Ford preserved intact and damaged shared links, a damaged save entry and a linked free block.")
 
 
 def main():
