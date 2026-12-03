@@ -4,6 +4,7 @@ extends Node
 const SCHEMA_VERSION := 1
 const MAX_VISIBLE_CONTROLS := 256
 const MAX_TEXT_LENGTH := 512
+const MEASUREMENT_GRACE_USEC := 5_000_000
 const KEY_CODES := {
 	"enter": KEY_ENTER,
 	"escape": KEY_ESCAPE,
@@ -45,7 +46,8 @@ var screenshots_dir := ""
 var capture_command: Dictionary = {}
 var capture_frames := -1
 var measurement: Dictionary = {}
-var measurement_samples: Array[float] = []
+var measurement_samples := PackedFloat64Array()
+var measure_rendered_frames := false
 
 
 func _ready() -> void:
@@ -58,6 +60,7 @@ func _ready() -> void:
 	if control_root.is_empty():
 		set_process(false)
 		return
+	measure_rendered_frames = DisplayServer.get_name() != "headless"
 	if not control_root.is_absolute_path():
 		control_root = ProjectSettings.globalize_path("user://").path_join(control_root)
 	control_root = control_root.simplify_path()
@@ -78,15 +81,26 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_measurement()
 	if not control_root.is_empty():
 		DirAccess.remove_absolute(control_root.path_join("ready.json"))
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and not measurement.is_empty():
+		_fail_measurement("application suspended during measurement")
+
+
 func _process(_delta: float) -> void:
-	if not measurement.is_empty():
-		measurement_samples.append(_delta)
-		if Time.get_ticks_msec() >= int(measurement.until):
-			_finish_measurement()
+	if not measurement.is_empty() and not measurement.done:
+		if not measure_rendered_frames:
+			_sample_measurement()
+		elif Time.get_ticks_usec() >= int(measurement.until_usec) + MEASUREMENT_GRACE_USEC:
+			# Give a stalled frame the rest of this iteration to finish drawing.
+			if measurement.timed_out:
+				_fail_measurement("rendered frames stopped during measurement")
+			else:
+				measurement.timed_out = true
 	if capture_frames > 0:
 		capture_frames -= 1
 	elif capture_frames == 0:
@@ -130,8 +144,16 @@ func _execute(command_id: String, command: Dictionary) -> void:
 			if not measurement.is_empty():
 				_write_result(command_id, operation, false, {"error": "measurement busy"})
 				return
-			measurement_samples.clear()
-			measurement = {"id": command_id, "until": Time.get_ticks_msec() + clampi(int(command.get("seconds", 30)), 1, 120) * 1000}
+			measurement = {
+				"id": command_id,
+				"duration_usec": clampi(int(command.get("seconds", 30)), 1, 120) * 1_000_000,
+				"last_usec": -1,
+				"until_usec": Time.get_ticks_usec(),
+				"done": false,
+				"timed_out": false,
+			}
+			if measure_rendered_frames:
+				RenderingServer.frame_post_draw.connect(_sample_measurement)
 		"inspect":
 			_write_result(command_id, operation, true, _inspect_scene())
 		"screenshot":
@@ -253,7 +275,27 @@ func _inspect_game(scene: Node) -> Dictionary:
 	return data
 
 
+func _sample_measurement() -> void:
+	if measurement.is_empty() or measurement.done:
+		return
+	var now := Time.get_ticks_usec()
+	var previous := int(measurement.last_usec)
+	if previous < 0:
+		measurement.last_usec = now
+		measurement.until_usec = now + int(measurement.duration_usec)
+		return
+	if now <= previous:
+		return
+	measurement.last_usec = now
+	measurement_samples.append((now - previous) / 1_000_000.0)
+	if now >= int(measurement.until_usec):
+		measurement.done = true
+		_finish_measurement.call_deferred()
+
+
 func _finish_measurement() -> void:
+	if measurement.is_empty() or not measurement.done:
+		return
 	var seconds := 0.0
 	for delta: float in measurement_samples: seconds += delta
 	measurement_samples.sort()
@@ -261,8 +303,10 @@ func _finish_measurement() -> void:
 	var data := _inspect_scene()
 	data["performance"] = {
 		"frames": count, "seconds": seconds,
-		"fps": float(count) / maxf(seconds, 0.001),
-		"p95_msec": measurement_samples[clampi(ceili(count * 0.95) - 1, 0, count - 1)] * 1000.0,
+		"fps": float(count) / seconds,
+		"source": "frame_post_draw" if measure_rendered_frames else "process",
+		"p95_msec": measurement_samples[ceili(count * 0.95) - 1] * 1000.0,
+		"p99_msec": measurement_samples[ceili(count * 0.99) - 1] * 1000.0,
 		"peak_msec": measurement_samples[-1] * 1000.0,
 		"gpu": RenderingServer.get_video_adapter_name(),
 		"objects": Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
@@ -270,6 +314,17 @@ func _finish_measurement() -> void:
 		"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 	}
 	_write_result(str(measurement.id), "measure", true, data)
+	_clear_measurement()
+
+
+func _fail_measurement(reason: String) -> void:
+	_write_result(str(measurement.id), "measure", false, {"error": reason})
+	_clear_measurement()
+
+
+func _clear_measurement() -> void:
+	if RenderingServer.frame_post_draw.is_connected(_sample_measurement):
+		RenderingServer.frame_post_draw.disconnect(_sample_measurement)
 	measurement.clear()
 	measurement_samples.clear()
 
