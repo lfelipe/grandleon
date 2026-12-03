@@ -12,6 +12,8 @@ import tempfile
 import urllib.request
 import zipfile
 
+from godot_process import run_godot
+
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "4.7.2"
 ARCHIVE = f"Godot_v{VERSION}-stable_win64.exe.zip"
@@ -28,21 +30,36 @@ def runtime_archive():
     cache = ROOT / "build-tools" / "godot-windows-4.7.2"
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / ARCHIVE
-    if not archive.exists():
-        partial = archive.with_suffix(".part")
+
+    def valid(path):
         try:
+            with path.open("rb") as source:
+                return hashlib.file_digest(source, "sha256").hexdigest() == SHA256
+        except FileNotFoundError:
+            return False
+
+    if valid(archive):
+        return archive
+    with tempfile.NamedTemporaryFile(dir=cache, prefix=ARCHIVE + ".", suffix=".part",
+                                     delete=False) as output:
+        partial = Path(output.name)
+    try:
+        with partial.open("wb") as output:
             with urllib.request.urlopen(
                 f"https://github.com/godotengine/godot-builds/releases/download/"
                 f"{VERSION}-stable/{ARCHIVE}", timeout=120
-            ) as response, partial.open("wb") as output:
+            ) as response:
                 shutil.copyfileobj(response, output)
-            partial.rename(archive)
-        finally:
-            partial.unlink(missing_ok=True)
-    with archive.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
-    if digest != SHA256:
-        raise ValueError(f"Godot checksum mismatch: {archive}; remove it and retry")
+        if not valid(partial):
+            raise ValueError(f"Godot download checksum mismatch: {ARCHIVE}")
+        try:
+            partial.replace(archive)
+        except PermissionError:
+            # Another Windows packager may already have the verified file open.
+            if not valid(archive):
+                raise
+    finally:
+        partial.unlink(missing_ok=True)
     return archive
 
 
@@ -145,7 +162,7 @@ def main():
                 parser.error("--wine is only for cross-packaging")
             command[-1] = "Z:" + (temporary / "project").as_posix()
             command.insert(0, str(args.wine.resolve()))
-        subprocess.run(command, cwd=ROOT, check=True, timeout=300)
+        run_godot(*command, cwd=ROOT, timeout=300)
         shutil.rmtree(temporary / "project/.godot/editor", ignore_errors=True)
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)

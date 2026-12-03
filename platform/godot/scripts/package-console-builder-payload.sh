@@ -176,7 +176,9 @@ else
     [[ "$(git -C "${temp}/mipsync" rev-parse HEAD)" == \
         "${mipsync_revision}" ]] || exit 65
 fi
-git -C "${repo_root}" archive --format=tar HEAD > "${temp}/source.tar"
+# Documentation screenshots are only used by readers outside the sandbox.
+git -C "${repo_root}" archive --format=tar HEAD -- . ':(exclude)docs/screenshots' \
+    > "${temp}/source.tar"
 source_revision="$(git -C "${repo_root}" rev-parse HEAD)"
 container="$(docker create --env "GRANDLEON_SOURCE_REVISION=${source_revision}" \
     "${image}" /bin/bash -euo pipefail -c '

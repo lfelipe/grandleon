@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Build a development Android APK containing the Grandleon player and creator."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -15,35 +16,24 @@ import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 
+from godot_process import run_godot
+
 ROOT = Path(__file__).resolve().parents[3]
 GODOT_VERSION = '4.7.2'
+GODOT_SOURCE_REVISION = 'ed1daf0bf001b61586d9930840f2f1394092c079'
 TEMPLATES_SHA256 = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
 TEMPLATES_NAME = f'Godot_v{GODOT_VERSION}-stable_export_templates.tpz'
 NDK_VERSION = '28.1.13356709'
+TEMPLATE_NDK_VERSION = '29.0.14206865'
 BUILD_TOOLS = '36.1.0'
 ABIS = {'arm64-v8a': 183, 'x86_64': 62}
+TEMPLATE_ABIS = (*ABIS, 'armeabi-v7a', 'x86')
+TEMPLATE_VARIANTS = ('debug', 'release')
+PICKER_PATCH = Path(__file__).with_name('android-document-picker.patch')
 
 
 def run(*args, env=None):
     subprocess.run([str(a) for a in args], cwd=ROOT, env=env, check=True)
-
-
-def run_godot(*args, env=None):
-    # Godot can exit successfully after reporting a GDScript parse error.
-    # A signed APK is not usable if its application scripts failed to import.
-    failed = False
-    with subprocess.Popen([str(a) for a in args], cwd=ROOT, env=env,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, bufsize=1) as process:
-        for line in process.stdout:
-            print(line, end='', flush=True)
-            if re.search(r'SCRIPT ERROR:|(?:^|\s)ERROR:|Parse Error:', line):
-                failed = True
-        code = process.wait()
-    if code:
-        raise subprocess.CalledProcessError(code, args)
-    if failed:
-        raise RuntimeError('Godot reported script/import errors; refusing to package this application')
 
 
 def preserve_native_inputs(stage, libraries):
@@ -83,7 +73,7 @@ def elf_info(path, abi):
     return {'sha256': digest(path), 'loadAlignments': alignments}
 
 
-def templates(archive):
+def download_templates(archive):
     archive.parent.mkdir(parents=True, exist_ok=True)
     if not archive.exists():
         temporary = archive.with_suffix('.part')
@@ -98,13 +88,83 @@ def templates(archive):
             temporary.unlink(missing_ok=True)
     if digest(archive) != TEMPLATES_SHA256:
         raise ValueError(f'Export template checksum mismatch: {archive}')
-    destination = archive.parent / 'templates'
-    destination.mkdir(exist_ok=True)
-    with zipfile.ZipFile(archive) as source:
-        for name in ['android_debug.apk', 'android_release.apk']:
-            with source.open('templates/' + name) as contents, (destination / name).open('wb') as output:
-                shutil.copyfileobj(contents, output)
-    return destination
+
+
+def rebuild_templates(archive, destination, sdk, env):
+    if not shutil.which('scons', path=env['PATH']):
+        raise ValueError('Install SCons to configure the Godot Android template build')
+    if not (sdk / 'ndk' / TEMPLATE_NDK_VERSION / 'source.properties').is_file():
+        raise ValueError(f'Install Android NDK {TEMPLATE_NDK_VERSION} to rebuild the Godot templates')
+
+    with tempfile.TemporaryDirectory(prefix='grandleon-android-templates-', dir=archive.parent) as work:
+        work = Path(work)
+        source = work / 'godot'
+        run('git', 'clone', '--quiet', '--depth', '1', '--branch', f'{GODOT_VERSION}-stable',
+            'https://github.com/godotengine/godot.git', source, env=env)
+        revision = subprocess.check_output(['git', '-C', source, 'rev-parse', 'HEAD'], env=env, text=True).strip()
+        if revision != GODOT_SOURCE_REVISION:
+            raise ValueError(f'Unexpected Godot Android template source revision: {revision}')
+        run('git', '-C', source, 'apply', PICKER_PATCH, env=env)
+
+        # Gradle compiles the patched Android library with the official native binaries.
+        java = source / 'platform' / 'android' / 'java'
+        entries = [f'lib/{abi}/{name}' for abi in TEMPLATE_ABIS
+                   for name in ('libgodot_android.so', 'libc++_shared.so')]
+        native_hashes = {}
+        with zipfile.ZipFile(archive) as stock:
+            for variant in TEMPLATE_VARIANTS:
+                stock_apk = work / f'android_{variant}.apk'
+                with stock.open(f'templates/{stock_apk.name}') as contents, stock_apk.open('wb') as output:
+                    shutil.copyfileobj(contents, output)
+                with zipfile.ZipFile(stock_apk) as package:
+                    for entry in entries:
+                        binary = java / 'lib/libs' / variant / entry.removeprefix('lib/')
+                        binary.parent.mkdir(parents=True, exist_ok=True)
+                        with package.open(entry) as contents, binary.open('wb') as output:
+                            shutil.copyfileobj(contents, output)
+                        native_hashes[variant, entry] = digest(binary)
+
+        subprocess.run([str(java / 'gradlew'), '--no-daemon', '--max-workers=3', 'generateGodotTemplates'],
+                       cwd=java, env=env, check=True)
+        staged = work / 'verified'
+        staged.mkdir()
+        hashes = {}
+        for variant in TEMPLATE_VARIANTS:
+            name = f'android_{variant}.apk'
+            rebuilt = source / 'bin' / name
+            with zipfile.ZipFile(rebuilt) as package:
+                for entry in entries:
+                    with package.open(entry) as binary:
+                        if hashlib.file_digest(binary, 'sha256').hexdigest() != native_hashes[variant, entry]:
+                            raise ValueError(f'Godot {variant} template changed the official binary {entry}')
+            shutil.copy2(rebuilt, staged / name)
+            hashes[name] = digest(rebuilt)
+        (staged / 'templates.json').write_text(json.dumps(hashes, indent=2) + '\n')
+        staged.rename(destination)
+        return hashes
+
+
+def templates(archive, sdk, env):
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    patch_sha = digest(PICKER_PATCH)
+    revision_tag = GODOT_SOURCE_REVISION[:12]
+    archive_tag = TEMPLATES_SHA256[:12]
+    destination = archive.parent / f'templates-{revision_tag}-{archive_tag}-{patch_sha[:12]}'
+    with (archive.parent / '.templates.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if destination.exists():
+            names = {f'android_{variant}.apk' for variant in TEMPLATE_VARIANTS}
+            hashes = json.loads((destination / 'templates.json').read_text())
+            if set(hashes) != names or any(digest(destination / name) != hashes[name] for name in names):
+                raise ValueError(f'Cached Godot Android template checksum mismatch: {destination}')
+        else:
+            download_templates(archive)
+            hashes = rebuild_templates(archive, destination, sdk, env)
+    return destination, {
+        'godotSourceRevision': GODOT_SOURCE_REVISION,
+        'documentPickerPatchSha256': patch_sha,
+        'templateApkSha256': hashes,
+    }
 
 
 def main():
@@ -171,7 +231,7 @@ def main():
     compiler = host / 'grandleon_content_compile'
     if not host_library.is_file() or not compiler.is_file():
         parser.error('Host compiler and extension missing; build without --no-host-build')
-    template_dir = templates(args.templates_archive.resolve())
+    template_dir, template_proof = templates(args.templates_archive.resolve(), sdk, env)
     build.mkdir(parents=True, exist_ok=True)
     stage = build / 'app'
     if output.is_relative_to(stage):
@@ -281,12 +341,12 @@ def main():
                    'permissions/internet=true\npermissions/change_wifi_multicast_state=true\npermissions/access_wifi_state=true\npermissions/read_external_storage=false\npermissions/write_external_storage=false\n'
                    'screen/support_small=true\nscreen/support_normal=true\nscreen/support_large=true\nscreen/support_xlarge=true\n'
                    'texture_format/s3tc_bptc=false\ntexture_format/etc2_astc=true\n')
-    run_godot(godot, '--headless', '--editor', '--import', '--quit', '--path', stage, env=env)
+    run_godot(godot, '--headless', '--editor', '--import', '--quit', '--path', stage, cwd=ROOT, env=env)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=output.name + '.tmp-', dir=output.parent))
     try:
         apk = temporary / 'grandleon-android-development.apk'
-        run_godot(godot, '--headless', '--path', stage, '--export-debug', 'Android development', apk, env=env)
+        run_godot(godot, '--headless', '--path', stage, '--export-debug', 'Android development', apk, cwd=ROOT, env=env)
         run(signer, 'verify', '--verbose', apk, env=env)
         run(sdk / 'build-tools' / BUILD_TOOLS / 'zipalign', '-c', '-P', '16', '4', apk, env=env)
         manifest = subprocess.check_output([
@@ -305,10 +365,10 @@ def main():
         (temporary / 'BUILD-INFO.json').write_text(json.dumps({
             'development': True, 'uiTest': args.ui_test, 'packageId': package_id, 'milestone': '0.6', 'sourceRevision': revision,
             'sourceTree': 'dirty' if dirty else 'clean', 'godotVersion': GODOT_VERSION,
-            'templatesSha256': TEMPLATES_SHA256, 'ndkVersion': NDK_VERSION,
+            'templatesSha256': TEMPLATES_SHA256, **template_proof, 'ndkVersion': NDK_VERSION,
             'buildTools': BUILD_TOOLS, 'nativeLibraries': native_proof,
             'minimumSdk': 24, 'targetSdk': 36, 'apkSizeBytes': apk.stat().st_size,
-            'apkSha256': digest(apk), 'applicationId': 'org.grandleon.app.dev',
+            'apkSha256': digest(apk), 'applicationId': package_id,
             'signing': 'local development key, not an official release',
         }, indent=2) + '\n')
         temporary.rename(output)
