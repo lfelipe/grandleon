@@ -22,6 +22,11 @@ var back_button: Button
 var busy := false
 var refreshing := false
 var _waiting_for_list := false
+var _rendered_page_entries: Array = []
+var _rendered_language := ""
+var _rendered_empty_text := ""
+var _play_buttons: Array[Button] = []
+var _available_package_buttons: Array[Button] = []
 
 func configure(value: Node) -> void:
 	catalog = value
@@ -186,9 +191,6 @@ func _render_entries() -> void:
 	var action_key: Array = []
 	if focused != null and rows.is_ancestor_of(focused):
 		action_key = focused.get_meta("catalog_action", [])
-	for child: Node in rows.get_children():
-		rows.remove_child(child)
-		child.queue_free()
 	var entries := _filtered_entries()
 	var pages := maxi(1, ceili(float(entries.size()) / PAGE_SIZE))
 	page = clampi(page, 0, pages - 1)
@@ -202,13 +204,31 @@ func _render_entries() -> void:
 	elif pages == 1 and (focused == previous_page or focused == next_page):
 		installed_only.grab_focus()
 	page_status.text = _t("catalog.page", {"current": page + 1, "total": pages}) if pages > 1 else ""
+	var visible_entries := entries.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+	var language := Localization.current_language()
+	var empty_text := ""
+	if entries.is_empty():
+		empty_text = _t("catalog.no_matches" if not catalog_entries.is_empty() else "catalog.empty")
+	# Refresh and visibility changes can leave the visible catalog page intact.
+	if visible_entries == _rendered_page_entries and language == _rendered_language and empty_text == _rendered_empty_text:
+		_update_action_availability()
+		if not action_key.is_empty() and focused is Button and focused.disabled:
+			_focus_action(action_key)
+		return
+	_rendered_page_entries = visible_entries.duplicate(true)
+	_rendered_language = language
+	_rendered_empty_text = empty_text
+	_play_buttons.clear()
+	_available_package_buttons.clear()
+	for child: Node in rows.get_children():
+		rows.remove_child(child)
+		child.queue_free()
 	if entries.is_empty():
 		var empty := Label.new()
-		empty.text = _t("catalog.no_matches" if not catalog_entries.is_empty() else "catalog.empty")
+		empty.text = empty_text
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(empty)
-	for index in range(page * PAGE_SIZE, mini((page + 1) * PAGE_SIZE, entries.size())):
-		var entry: Dictionary = entries[index]
+	for entry: Dictionary in visible_entries:
 		var panel := PanelContainer.new()
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("142735")
@@ -250,7 +270,7 @@ func _render_entries() -> void:
 			var play := _button("catalog.play")
 			play.set_meta("campaign_id", str(entry.get("id", "")))
 			play.set_meta("catalog_action", [entry.get("key", ""), "catalog.play"])
-			play.disabled = busy and not refreshing
+			_play_buttons.append(play)
 			play.pressed.connect(_play.bind(entry))
 			actions.add_child(play)
 		var repair: Dictionary = entry.get("repair_entry", {})
@@ -273,8 +293,15 @@ func _render_entries() -> void:
 				})
 			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			column.add_child(reason)
+	_update_action_availability()
 	if not action_key.is_empty():
 		_focus_action(action_key)
+
+func _update_action_availability() -> void:
+	for button in _play_buttons:
+		button.disabled = busy and not refreshing
+	for button in _available_package_buttons:
+		button.disabled = busy
 
 func _focus_action(key: Array) -> void:
 	var same_entry: Button
@@ -307,7 +334,9 @@ func _add_package_action(actions: HFlowContainer, key: String, entry: Dictionary
 	var button := _button(key)
 	button.set_meta("campaign_id", str(entry.get("id", "")))
 	button.set_meta("catalog_action", [entry.get("key", ""), key])
-	button.disabled = not bool(entry.get("available", false)) or busy
+	button.disabled = not bool(entry.get("available", false))
+	if not button.disabled:
+		_available_package_buttons.append(button)
 	button.pressed.connect(_install.bind(entry))
 	actions.add_child(button)
 

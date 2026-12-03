@@ -174,6 +174,16 @@ func _run() -> void:
 	check(home.observed_launch.players == 1 and home.observed_launch.save_scope == scope, "Player choice must stage selected count and source scope")
 	var two_download := _campaign_button(home.browser, "fixed-two", localization.text("catalog.download"))
 	check(two_download != null and not two_download.disabled, "Fixed two-player campaign must offer download")
+	var installed_play := _campaign_button(home.browser, "steel", localization.text("catalog.play"))
+	if installed_play != null and two_download != null:
+		installed_play.grab_focus()
+		home.browser.refresh_button.pressed.emit()
+		check(two_download.disabled and not installed_play.disabled, "Refresh disables downloads and keeps cached Play available")
+		await _idle(home.browser)
+		check(_campaign_button(home.browser, "fixed-two", localization.text("catalog.download")) == two_download and not two_download.disabled,
+			"Unchanged refresh retains the Download button and restores its availability")
+		check(_campaign_button(home.browser, "steel", localization.text("catalog.play")) == installed_play and root.gui_get_focus_owner() == installed_play,
+			"Unchanged refresh retains the focused Play button")
 	if two_download != null: two_download.pressed.emit()
 	await _idle(home.browser)
 	var two_play := _campaign_button(home.browser, "fixed-two", localization.text("catalog.play"))
