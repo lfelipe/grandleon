@@ -80,6 +80,22 @@ static func _hash(bytes: PackedByteArray) -> String:
 
 func _token() -> String: return Crypto.new().generate_random_bytes(24).hex_encode()
 
+func _host_room(scope: String, campaign: String, package_hash: String) -> Dictionary:
+	var key := (scope + ":" + campaign).sha256_text()
+	# Retain the existing seat for the first package served from a legacy room.
+	# Once bound, each other package gets a separate persistent room and seat.
+	var legacy_file := key + ".json"
+	var legacy := _load_json(legacy_file)
+	if not legacy.is_empty() and legacy.get("package_sha256", package_hash) == package_hash:
+		legacy.package_sha256 = package_hash
+		legacy.file = legacy_file
+		return legacy
+	var file := key + "-" + package_hash + ".json"
+	var room := _load_json(file)
+	if room.is_empty(): room = {"id": _token(), "seat_token": ""}
+	room.file = file
+	return room
+
 func host(bytes: PackedByteArray, campaign: String, title: String, scope := "", game_port := GAME_PORT, discovery_port := DISCOVERY_PORT) -> bool:
 	leave()
 	var inspector = ClassDB.instantiate("GrandleonSession")
@@ -99,11 +115,9 @@ func host(bytes: PackedByteArray, campaign: String, title: String, scope := "", 
 	port = game_port
 	_discovery_port = discovery_port
 	package_bytes = bytes.duplicate()
-	var key := (scope + ":" + campaign).sha256_text() + ".json"
-	_room = _load_json(key)
-	if _room.is_empty(): _room = {"id": _token(), "seat_token": ""}
-	_room.file = key
-	if not _save_json(key, _room):
+	var package_hash := _hash(bytes)
+	_room = _host_room(scope, campaign, package_hash)
+	if not _save_json(str(_room.file), _room):
 		leave()
 		_status("lan.storage_error")
 		return false
@@ -122,7 +136,7 @@ func host(bytes: PackedByteArray, campaign: String, title: String, scope := "", 
 			"battle_closeups": presentation.get("battle_closeups", true),
 		})
 	else:
-		metadata.sha256 = _hash(bytes)
+		metadata.sha256 = package_hash
 	peer.peer_connected.connect(_peer_connected)
 	peer.peer_disconnected.connect(_peer_disconnected)
 	discovery = PacketPeerUDP.new()
@@ -383,6 +397,10 @@ func _receive(value: Dictionary, sender := 0) -> void:
 		var meta: Variant = value.get("metadata")
 		var bytes: Variant = value.get("package")
 		if not meta is Dictionary or not bytes is PackedByteArray or bytes.size() > 16 * 1024 * 1024 or _hash(bytes) != meta.get("sha256", ""): return
+		if adapter != null and (meta.get("campaign") != metadata.get("campaign") or meta.get("sha256") != metadata.get("sha256")):
+			_close_peer()
+			_status("lan.different_room")
+			return
 		var inspector = ClassDB.instantiate("GrandleonSession")
 		var info: Dictionary = inspector.inspect_campaign(bytes, str(meta.get("campaign", "")))
 		if not info.get("ok", false):

@@ -5,6 +5,13 @@ const Checkpoint = preload("res://scripts/network/lan_checkpoint.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 
+class LegacyRoomTransport extends "res://scripts/network/lan_session.gd":
+	func _host_room(scope: String, campaign: String, _package_hash: String) -> Dictionary:
+		var file := (scope + ":" + campaign).sha256_text() + ".json"
+		var room := _load_json(file)
+		room.file = file
+		return room
+
 class DelayedRelay extends Node:
 	const ONE_WAY_MS := 40
 	const DUPLICATE_INTERVAL := 7
@@ -382,6 +389,8 @@ func run() -> void:
 	host_net.queue_free()
 	await process_frame
 	await check_room_recovery(base, game_port + 2000)
+	await check_revision_recovery(base.path_join("revision"), game_port + 2002, false)
+	await check_revision_recovery(base.path_join("public-revision"), game_port + 2004, true)
 	await create_timer(0.15).timeout
 	print("LAN_SESSION_", "PASS" if failures == 0 else "FAIL", " checks=", checks, " real_discovery=true real_enet=true native_campaign=true save_resume=true")
 	quit(1 if failures else 0)
@@ -508,6 +517,83 @@ func check_room_recovery(base: String, port: int) -> void:
 	host_game = null
 	guest_net.queue_free()
 	host_net.queue_free()
+	await process_frame
+
+func check_revision_recovery(base: String, port: int, public_sight: bool) -> void:
+	var path := "res://content/templates/starter_campaign.json"
+	if public_sight:
+		path = get_script().resource_path.get_base_dir().path_join("../../../tests/fixtures/campaign_projects/night_watch.json")
+	var source: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var campaign: String = source.campaigns[0].id
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var library := ProjectLibrary.new()
+	var original: Dictionary = compiler.compile_source_json(JSON.stringify(library._integer_numbers(source)))
+	source.contentRevision = "0.1.1"
+	source.campaigns[0].name = "Revised Adventure"
+	var revised: Dictionary = compiler.compile_source_json(JSON.stringify(library._integer_numbers(source)))
+	check(original.ok and revised.ok and original.package != revised.package, "compile two revisions of the same campaign")
+	if not original.ok or not revised.ok: return
+
+	var host: Node = Transport.new()
+	var guest: Node = Transport.new()
+	host.storage_root = base.path_join("host")
+	guest.storage_root = base.path_join("guest")
+	root.add_child(host)
+	root.add_child(guest)
+	var legacy_room := "a".repeat(48)
+	var saved_seat := "b".repeat(48)
+	var joined := {"id": legacy_room, "seat_token": saved_seat}
+	check(host._save_json((":" + campaign).sha256_text() + ".json", joined)
+		and guest._save_json("joined.json", {legacy_room: saved_seat}), "stage the pre-revision host room and saved guest seat")
+	check(host.host(original.package, campaign, "Original", "", port, port + 1)
+		and host.public_room() == public_sight, "host the original revision in the intended transport mode")
+	guest.join("127.0.0.1", port)
+	check(await until(func(): return host.connected and guest.connected)
+		and guest.metadata.room == legacy_room and guest.package_bytes.is_empty() == public_sight,
+		"preserve the legacy room and returning guest seat in the intended transport mode")
+	var game: RefCounted = Campaign.new(guest)
+	check(game.start_package(guest.package_bytes, campaign), "attach the running guest to the original revision")
+
+	if not public_sight:
+		host.leave()
+		var old_host := LegacyRoomTransport.new()
+		old_host.storage_root = host.storage_root
+		root.add_child(old_host)
+		check(old_host.host(revised.package, campaign, "Revised", "", port, port + 1)
+			and old_host.metadata.room == legacy_room, "an older host keeps the room ID for revised package bytes")
+		guest.rejoin()
+		check(await until(func(): return guest.connected or guest.status_key == "lan.different_room")
+			and guest.status_key == "lan.different_room" and guest.package_bytes == original.package,
+			"the guest refuses changed package bytes even when the host keeps the room ID")
+		old_host.leave()
+		old_host.queue_free()
+
+	check(host.host(revised.package, campaign, "Revised", "", port, port + 1), "rehost the revised campaign at the same address")
+	guest.rejoin()
+	check(await until(func(): return guest.connected or guest.status_key == "lan.different_room")
+		and guest.status_key == "lan.different_room" and not guest.connected,
+		"the running guest refuses to reconnect to another package revision")
+	check(guest.metadata.room == legacy_room and not host.has_reserved_seat(),
+		"the old guest retains its identity and the revised room starts with a free seat")
+
+	var fresh_guest: Node = Transport.new()
+	fresh_guest.storage_root = guest.storage_root
+	root.add_child(fresh_guest)
+	fresh_guest.join("127.0.0.1", port)
+	check(await until(func(): return host.connected and fresh_guest.connected)
+		and fresh_guest.metadata.room != legacy_room, "a new LAN lobby join can enter the revised campaign")
+	fresh_guest.leave()
+	fresh_guest.queue_free()
+
+	check(host.host(original.package, campaign, "Original", "", port, port + 1), "reopen the original package")
+	guest.rejoin()
+	check(await until(func(): return host.connected and guest.connected)
+		and guest.metadata.room == legacy_room and guest.adapter == game
+		and guest._load_json("joined.json").get(legacy_room) == saved_seat,
+		"the original package reclaims its unchanged seat and guest adapter after rollback")
+	game.stop()
+	guest.queue_free()
+	host.queue_free()
 	await process_frame
 
 func _guest_room_is_open() -> bool:
