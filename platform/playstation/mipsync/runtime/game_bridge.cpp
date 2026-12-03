@@ -1359,9 +1359,11 @@ void sync_visibility_entities(bool close_combat) {
     if (g_grandleon_visibility_cell_count == 0U) return;
     if (g_grandleon_visibility_per_cell) {
         for (unsigned index = 0; index < g_grandleon_visibility_cell_count; ++index) {
-            ps1_entity* cell = grandleon_scene_mutable_entity(g_grandleon_visibility_entity_indices[index]);
-            // tick_camera has already applied the normal scenery culling.
-            if (cell) cell->mesh_enabled = cell->mesh_enabled && !close_combat && !s_visibility_revealed[index];
+            // Camera culling chooses which unrevealed covers to show. This pass
+            // hides revealed cells and suppresses all covers in close combat.
+            if (!close_combat && !s_visibility_revealed[index]) continue;
+            if (auto* cell = grandleon_scene_mutable_entity(g_grandleon_visibility_entity_indices[index]))
+                cell->mesh_enabled = 0;
         }
         return;
     }
