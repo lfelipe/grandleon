@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: MIT
--- Inject raw digital pad packets and observe the production UI across both stage executables.
+-- Inject raw pad packets and observe the production UI across both stage executables.
 local ffi,bit = require('ffi'),require('bit')
 local bindings = dofile('/probe/bindings.lua')
 local players = assert(tonumber(os.getenv('FORD_PLAYERS')))
 local phase = assert(os.getenv('FORD_PHASE'))
-local U = {browse=0,move=1,action=2,attack=3,deployment=6,result=7,opponent=8,complete=9, moment=13,
+local U = {browse=0,move=1,action=2,attack=3,deployment=6,result=7,opponent=8,complete=9,pause=10,moment=13,
            title=14,players=15,story=16,objective=17,aftermath=18,error=19,overview=23,
            stats=27,rewards=29,retry=31,merchant=32,notice=33}
 local B = {cross=0x4000,circle=0x2000,start=0x0008,up=0x0010,right=0x0020,down=0x0040,left=0x0080}
@@ -43,6 +43,7 @@ local function point_to(stage,x,y)
   if position[1]~=y then return position[1]<y and B.down or B.up end
   return B.cross
 end
+local handoff = phase=='handoff' and dofile('/scripts/controller_handoff_cases.lua')(U,B,ptr) or nil
 local function ready_ally(stage)
   local snapshot, unit=stage.layout.EncounterSnapshot,stage.layout.UnitSnapshot
   local array=ptr(stage.snapshot+snapshot.units,'const uint32_t*')
@@ -60,7 +61,7 @@ local function decide(stage)
   local ui=observed
   if ui.mode==U.error then error('campaign save error '..ui.headline) end
   if ui.mode==U.title then
-    local row=(phase=='buy' or phase=='prepared' or phase=='formation') and 0 or 1
+    local row=(phase=='buy' or phase=='prepared' or phase=='formation' or phase=='handoff') and 0 or 1
     return ui.campaign==row and B.cross or B.down,1
   end
   if ui.mode==U.players then return ui.campaign==players-1 and B.cross or B.down,1 end
@@ -202,6 +203,7 @@ for _,stage in ipairs(bindings) do
           local value=ptr(pending.output,'const grandleon_ui_state*')[0]
           observed={stage=pending.stage,mode=tonumber(value.mode),menu=tonumber(value.menu_index),
                     count=tonumber(value.menu_count),campaign=tonumber(value.campaign_menu_index),
+                    pause=tonumber(value.pause_menu_index),
                     headline=string_at(tonumber(value.headline)),body=string_at(tonumber(value.body)),
                     can_buy=value.merchant_can_buy~=0,deploy_selected=value.deployment_selected~=0}
           pending=nil
@@ -213,12 +215,15 @@ for _,stage in ipairs(bindings) do
   end)
   for player=1,2 do
     local address=stage.pads+(player-1)*34
-    hooks[#hooks+1]=PCSX.addBreakpoint(address,'Read',1,'Supply digital pads',function()
+    hooks[#hooks+1]=PCSX.addBreakpoint(address,'Read',1,'Supply pad packets',function()
       if matches(stage) then
         local raw=ptr(address,'uint8_t*')
         local buttons=bit.band(bit.bnot(held[player]),0xffff)
-        raw[0]=player<=players and 0 or 0xff
-        raw[1]=0x41;raw[2]=bit.band(buttons,255);raw[3]=bit.rshift(buttons,8)
+        local sample=handoff and handoff.sample(player)
+        raw[0]=player<=players and not (sample and sample.unplugged) and 0 or 0xff
+        raw[1]=sample and sample.stick and 0x73 or 0x41
+        raw[2]=bit.band(buttons,255);raw[3]=bit.rshift(buttons,8)
+        raw[4],raw[5],raw[6],raw[7]=128,128,sample and sample.stick or 128,128
       end
       return true
     end)
@@ -226,6 +231,15 @@ for _,stage in ipairs(bindings) do
   hooks[#hooks+1]=PCSX.addBreakpoint(stage.update,'Exec',4,'Drive measured player path',function()
     if not matches(stage) then return true end
     frame=frame+1;held[1]=0;held[2]=0
+    if frame>5600 and ending==nil then print('PS1_FORD_FAIL traversal timed out');ending=1 end
+    if handoff and ending==nil then
+      local regs=PCSX.getRegisters().GPR.n
+      local ok,active,done=pcall(handoff.advance,frame,observed,stage,
+          bit.band(tonumber(regs.a0),0xffff),bit.band(tonumber(regs.a1),0xffff),held)
+      if not ok then print('PS1_FORD_FAIL '..tostring(active));ending=1;return true end
+      if done then capture('handoff',true);return true end
+      if active then return true end
+    end
     if not shot and ending==nil and frame>=earliest then
       local ok,button,player=pcall(decide,stage)
       if not ok then print('PS1_FORD_FAIL '..tostring(button));ending=1
@@ -234,7 +248,6 @@ for _,stage in ipairs(bindings) do
         print(string.format('PS1_FORD_PAD stage=%d player=%d button=%x mode=%d cursor=%d',stage.merchant and 2 or 1,player,button,observed.mode,ptr(stage.cursor,'const int16_t*')[0]))
       end
     end
-    if frame>5600 then print('PS1_FORD_FAIL traversal timed out');ending=1 end
     return true
   end)
 end

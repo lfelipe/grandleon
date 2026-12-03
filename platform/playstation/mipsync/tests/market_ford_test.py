@@ -202,8 +202,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="directory produced by build-project.sh for Market Ford")
     parser.add_argument("output", type=Path, help="new evidence directory")
-    parser.add_argument("--defeat-retry", action="store_true",
-                        help="test the lethal-bow variant with a deployment zone")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--defeat-retry", action="store_true",
+                       help="test the lethal-bow variant with a deployment zone")
+    modes.add_argument("--controller-handoff", action="store_true",
+                       help="test two connected seats and interrupted input with the deployment variant")
     args = parser.parse_args()
     build, work = args.build.resolve(strict=True), args.output.resolve()
     work.mkdir(parents=True)
@@ -212,6 +215,14 @@ def main():
     prepare_bindings(build, work, os.environ.get("GRANDLEON_PSN00B_NM", "nm"))
     if args.defeat_retry:
         verify_defeat_retry(build, work)
+        return
+    if args.controller_handoff:
+        log, _ = play(build, work, "handoff", 2)
+        pause = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=pause")
+        aftermath = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=aftermath", pause)
+        begin_battle = log.index("MIPSYNC_DEPLOYMENT_END", aftermath)
+        assert "PS1_CONTROLLER_HANDOFF_PASS screen=deployment" in log[begin_battle:], str(work)
+        print("PS1 Market Ford passed two-controller interruptions across pause, aftermath, and deployment.")
         return
 
     for players, x in ((1, 1), (2, 3)):

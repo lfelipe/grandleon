@@ -42,7 +42,8 @@ static uint16_t s_gpu_ready_tick;
 static int s_frame_pending, s_last_present_vblank;
 static uint8_t s_pad_buffers[2][34];
 static uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
-static uint8_t s_pads_waiting_for_neutral;
+/* A campaign stage loads a fresh executable while the pads can still be held. */
+static uint8_t s_pads_waiting_for_neutral = 0x03u;
 
 int grandleon_platform_fast_held(unsigned players) {
     return ((s_last_buttons[0] & (players == 2 ? s_last_buttons[1] : 0xffffu)) & PAD_R1) == 0;

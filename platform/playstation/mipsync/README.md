@@ -188,6 +188,22 @@ real unit inside an authored deployment area before starting battle. See
 `VALIDATION.md` for the 0.5 review and [this milestone's measurements](../../../TODO.md#performance-and-memory)
 for current results.
 
+The Market Ford controller regression exercises two-seat pause, aftermath and
+deployment. Give the Market Ford fixture a deployment area that contains both
+starting positions, then build and verify the disc with the usual toolchain.
+The probe takes a new directory for its card, logs and screenshot.
+
+```sh
+jq '(.campaigns[0].flow.nodes[] | select(.id == "market")).deployment =
+    {id:"handoff", tiles:[{x:0,y:1},{x:1,y:1},{x:3,y:1},{x:4,y:1}]}' \
+  tests/fixtures/campaign_projects/market_ford.json > /tmp/controller-handoff.json
+PSN00BSDK_ROOT=/path/to/PSn00bSDK \
+  platform/playstation/mipsync/scripts/build-project.sh \
+  /tmp/controller-handoff.json /tmp/controller-handoff-disc
+python3 platform/playstation/mipsync/tests/market_ford_test.py \
+  /tmp/controller-handoff-disc /tmp/controller-handoff-evidence --controller-handoff
+```
+
 ## Battle history reader trial
 
 For a reader-trial disc, set `GRANDLEON_MIPSYNC_HISTORY_TRIAL=ON` when running
