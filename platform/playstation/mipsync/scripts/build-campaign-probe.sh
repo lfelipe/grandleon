@@ -47,8 +47,7 @@ source=${MIPSYNC_SOURCE:-$UPSTREAM_URL}
 
 git clone --quiet --no-checkout "$source" "$upstream"
 git -C "$upstream" checkout --quiet --detach "$UPSTREAM_REVISION"
-"$repo_root/tools/upstream_patches/manage.sh" apply mipsync "$upstream"
-patched_revision=$(git -C "$upstream" rev-parse HEAD)
+patched_tree=$("$repo_root/tools/upstream_patches/manage.sh" stage mipsync "$upstream")
 
 normalized=$output/dependencies/psn00b
 mkdir -p "$normalized"
@@ -129,12 +128,17 @@ image=${GRANDLEON_PLAYSTATION_TOOLCHAIN_IMAGE:-grandleon/playstation-toolchain:e
 disc=$output/disc
 mkdir -p "$disc"
 boot_file=
+disc_files=
 for stage in bell deep watch village gate; do
     disc_file=$(tr -d '\r\n' < "$output/${stage}-source/generated/stage-filename.txt")
     case "$disc_file" in
         STG[0-9][0-9].EXE) ;;
         *) echo "invalid generated stage filename: $disc_file" >&2; exit 1 ;;
     esac
+    case " $disc_files " in
+        *" $disc_file "*) echo "duplicate generated stage filename: $disc_file" >&2; exit 1 ;;
+    esac
+    disc_files="${disc_files}${disc_files:+ }$disc_file"
     cp "$output/${stage}-build/grandleon_mipsync.exe" "$disc/$disc_file"
     if test "$(tr -d '\r\n' < "$output/${stage}-source/generated/stage-is-boot.txt")" = 1; then
         test -z "$boot_file" || { echo "campaign has more than one boot stage" >&2; exit 1; }
@@ -143,19 +147,18 @@ for stage in bell deep watch village gate; do
 done
 test -n "$boot_file" || { echo "campaign has no boot stage" >&2; exit 1; }
 printf 'BOOT = cdrom:\\%s;1\nTCB = 4\nEVENT = 16\nSTACK = 801FFFF0\n' "$boot_file" > "$disc/system.cnf"
-printf '%s\n' \
-    '<?xml version="1.0" encoding="utf-8"?>' \
-    '<iso_project><track type="data">' \
-    '<identifiers system="PLAYSTATION" volume="GRANDLEON_CAMPAIGN" volume_set="GRANDLEON_CAMPAIGN" publisher="GRANDLEON" data_preparer="GRANDLEON" application="PLAYSTATION" copyright="SYSTEM.CNF;1" />' \
-    '<directory_tree>' \
-    '<file name="SYSTEM.CNF" type="data" source="system.cnf" />' \
-    '<file name="STG01.EXE" type="data" source="STG01.EXE" />' \
-    '<file name="STG02.EXE" type="data" source="STG02.EXE" />' \
-    '<file name="STG03.EXE" type="data" source="STG03.EXE" />' \
-    '<file name="STG04.EXE" type="data" source="STG04.EXE" />' \
-    '<file name="STG05.EXE" type="data" source="STG05.EXE" />' \
-    '<dummy sectors="1024" />' \
-    '</directory_tree></track></iso_project>' > "$disc/disc.xml"
+{
+    printf '%s\n' \
+        '<?xml version="1.0" encoding="utf-8"?>' \
+        '<iso_project><track type="data">' \
+        '<identifiers system="PLAYSTATION" volume="GRANDLEON_CAMPAIGN" volume_set="GRANDLEON_CAMPAIGN" publisher="GRANDLEON" data_preparer="GRANDLEON" application="PLAYSTATION" copyright="SYSTEM.CNF;1" />' \
+        '<directory_tree>' \
+        '<file name="SYSTEM.CNF" type="data" source="system.cnf" />'
+    for disc_file in $disc_files; do
+        printf '<file name="%s" type="data" source="%s" />\n' "$disc_file" "$disc_file"
+    done
+    printf '%s\n' '<dummy sectors="1024" />' '</directory_tree></track></iso_project>'
+} > "$disc/disc.xml"
 (cd "$disc" && "$PSN00BSDK_ROOT/bin/mkpsxiso" -y \
     -o "$output/grandleon-mipsync-campaign.bin" \
     -c "$output/grandleon-mipsync-campaign.cue" disc.xml)
@@ -170,7 +173,7 @@ for stage in bell deep watch village gate; do
         --size-tool "$PSN00BSDK_ROOT/bin/mipsel-none-elf-size" \
         --nm-tool "$PSN00BSDK_ROOT/bin/mipsel-none-elf-nm" \
         --upstream-base "$UPSTREAM_REVISION" \
-        --upstream-patched "$patched_revision" \
+        --upstream-patched-tree "$patched_tree" \
         --output "$output/${stage}-build-manifest.json"
 done
 

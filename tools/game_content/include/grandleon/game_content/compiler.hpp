@@ -3,15 +3,18 @@
 
 #include <grandleon/core/map_conversation.hpp>
 #include <grandleon/core/hidden_item.hpp>
+#include <grandleon/core/battle_merchant.hpp>
 #include <grandleon/core/role_matchups.hpp>
 #include <grandleon/core/starting_stats.hpp>
 #include <grandleon/core/level_growth.hpp>
+#include <grandleon/core/weapon_condition.hpp>
 
 #include <grandleon/package_format/package.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -720,6 +723,8 @@ struct Encounter final {
     std::vector<core::HiddenItem> hidden_items{};
     core::EnemyLevels enemy_levels{};
     std::vector<EntryArea> entry_areas;
+    std::optional<core::BattleMerchant> battle_merchant{};
+    std::uint8_t allied_sight_radius{};
 };
 
 enum class CampaignNodeKind : std::uint8_t {
@@ -914,6 +919,7 @@ struct CampaignMember final {
     std::uint16_t carry_capacity{};
     bool states_carry_capacity{false};
     core::CharacterStart start{};
+    std::vector<core::WeaponCondition> starting_weapon_copies{};
 };
 
 // A quantity of one item the campaign puts into its shared store, and where in

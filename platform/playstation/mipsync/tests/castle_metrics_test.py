@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: MIT
+"""Exercise timing and budget failures without a console toolchain."""
+import copy
+import csv
+from pathlib import Path
+import tempfile
+import unittest
+
+from castle_metrics import CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, compare, read_timing
+
+
+class CastleMetricsTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.capture = Path(scratch.name)
+        self.windows = [(phase, offset, offset + 80) for phase, offset in zip(PHASES, (20, 150, 280))]
+        self.samples = []
+        for phase, start, end in self.windows:
+            self.samples.append(("outside", RETRACE_CYCLES * (start - 2), start - 2))
+            self.samples.extend((phase, RETRACE_CYCLES * update, update) for update in range(start, end, 2))
+            self.samples.append(("outside", RETRACE_CYCLES * end, end))
+        self.write_csv("scroll-windows.csv", ["phase", "first_update", "end_update"], self.windows)
+        self.baseline = self.report()
+
+    def write_csv(self, file, header, rows):
+        with (self.capture / file).open("w", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(header)
+            writer.writerows(rows)
+
+    def report(self):
+        self.write_trace()
+        return {
+            "schema": SCHEMA, "players": 2, "cpu_hz": CPU_HZ,
+            "observer": "PutDispEnv execution, emulated CPU cycles", "scene_sha256": "scene",
+            "probe_sha256": "probe", "emulator_image_id": "image",
+            "identities": {"game.bin": "disc"},
+            "stills": {"entry": "frame"},
+            "memory": {"ram": {"bytes": 2096924, "capacity": 2097152},
+                       "texture_vram": {"bytes": 200256, "capacity": 720896},
+                       "packets": {"bytes": 38860, "capacity": 57344}},
+            "phases": read_timing(self.capture),
+        }
+
+    def write_trace(self, skip=()):
+        self.write_csv("scroll-swaps.csv", ["index", "phase", "cycle", "update"],
+                       [(index, *row) for index, row in enumerate(self.samples) if index not in skip])
+
+    def test_steady_trace_and_memory_deltas(self):
+        candidate = self.report()
+        candidate["memory"]["ram"]["bytes"] += 4
+        result = compare(self.baseline, candidate)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["phases"]["room"]["fps_delta_percent"], 0)
+        self.assertEqual(result["memory"]["ram"]["headroom_bytes"], 224)
+        self.assertEqual(result["memory"]["ram"]["used_delta_bytes"], 4)
+
+    def test_missing_middle_samples_fails_cadence(self):
+        del self.samples[10:13]
+        result = compare(self.baseline, self.report())
+        self.assertFalse(result["passed"])
+        self.assertIn("room: observed cadence fell by more than 3%", result["failures"])
+
+    def test_longest_hold_grows_with_same_interval_count(self):
+        self.samples = [(phase, cycle + 2 * RETRACE_CYCLES - 1 if 160 <= update <= 230 else cycle, update)
+                        for phase, cycle, update in self.samples]
+        candidate = self.report()
+        self.assertEqual(candidate["phases"]["horizontal"]["longest_hold_updates"], [158, 160])
+        self.assertEqual(candidate["phases"]["horizontal"]["holds_at_least_four_retraces"], 1)
+        result = compare(self.baseline, candidate)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["phases"]["horizontal"]["interval_delta"], 0)
+        self.assertEqual(result["phases"]["horizontal"]["long_hold_count_delta"], 1)
+        self.assertEqual(result["failures"], ["horizontal: longest hold grew by at least two nominal retraces"])
+
+    def test_previous_reports_can_still_be_compared(self):
+        for phase in self.baseline["phases"].values():
+            del phase["holds_at_least_four_retraces"]
+            del phase["longest_hold_updates"]
+        result = compare(self.baseline, self.report())
+        self.assertTrue(result["passed"])
+        self.assertNotIn("long_hold_count_delta", result["phases"]["horizontal"])
+
+    def test_one_extra_retrace_requests_repeat(self):
+        phase, cycle, update = self.samples[10]
+        self.samples[10] = (phase, cycle + RETRACE_CYCLES, update)
+        result = compare(self.baseline, self.report())
+        self.assertTrue(result["passed"])
+        self.assertEqual(len(result["warnings"]), 1)
+
+    def test_truncated_window_rejected_even_with_a_long_internal_gap(self):
+        self.samples[7] = ("room", RETRACE_CYCLES * 43, 43)
+        del self.samples[8:13]
+        self.write_trace(skip=range(1, 6))
+        with self.assertRaisesRegex(ValueError, "missing or reordered"):
+            read_timing(self.capture)
+
+    def test_unbracketed_or_disordered_capture_rejected(self):
+        original = list(self.samples)
+        del self.samples[:1]
+        with self.assertRaisesRegex(ValueError, "needs a recorded display sample before and after"):
+            self.report()
+        self.samples = original
+        self.samples[10], self.samples[11] = self.samples[11], self.samples[10]
+        with self.assertRaisesRegex(ValueError, "out of order"):
+            self.report()
+
+    def test_unmatched_scene_or_over_budget_rejected(self):
+        candidate = copy.deepcopy(self.baseline)
+        candidate["scene_sha256"] = "different"
+        with self.assertRaisesRegex(ValueError, "scene_sha256"):
+            compare(self.baseline, candidate)
+        candidate = copy.deepcopy(self.baseline)
+        candidate["memory"]["packets"]["bytes"] = 57345
+        with self.assertRaisesRegex(ValueError, "packets exceeds"):
+            compare(self.baseline, candidate)
+
+
+if __name__ == "__main__":
+    unittest.main()

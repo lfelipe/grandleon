@@ -158,6 +158,17 @@ enum class LocalPlayerMode : std::uint8_t {
     LocalPlayerMode mode
 ) noexcept;
 
+// A zero request selects the authored default. A zero result means that
+// the requested player count is unavailable.
+[[nodiscard]] constexpr std::uint8_t select_local_player_count(
+    LocalPlayerMode mode, std::uint8_t requested
+) noexcept {
+    if (requested == 0) return mode == LocalPlayerMode::two ? 2 : 1;
+    if (requested == 1 && mode != LocalPlayerMode::two) return 1;
+    if (requested == 2 && mode != LocalPlayerMode::one) return 2;
+    return 0;
+}
+
 // What this campaign does with a character who falls in battle.
 //
 // A statement about what kind of game this is, and the only thing it decides is

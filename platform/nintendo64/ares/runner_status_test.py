@@ -11,8 +11,14 @@ HERE = Path(__file__).resolve().parent
 MOCK = '''#!/usr/bin/env python3
 import os, pathlib, sys
 args = sys.argv[1:]
+image_id = "sha256:" + "a" * 64
 if args[0] == "image":
+    if "--format" in args:
+        print(image_id)
     sys.exit(0)
+if os.environ.get("GRANDLEON_N64_ARES_RECORD_IMAGE") == "1":
+    actual = args[2] if args[-1] == "/opt/ares/ARES_COMMIT" else args[args.index("timeout") - 1]
+    assert actual == image_id
 if args[-1] == "/opt/ares/ARES_COMMIT":
     print(os.environ["GRANDLEON_ARES_COMMIT"])
     sys.exit(0)
@@ -26,7 +32,7 @@ sys.exit(int(os.environ["MOCK_EXIT_STATUS"]))
 
 
 class RunnerExitPolicy(unittest.TestCase):
-    def run_case(self, status, *, allow=True, inputs=False, marker="missing", stale=False):
+    def run_case(self, status, *, allow=True, inputs=False, marker="missing", stale=False, pin_image=False):
         with tempfile.TemporaryDirectory(prefix="grandleon-ares-exit-") as tmp:
             root = Path(tmp)
             mock = root / "docker"
@@ -43,11 +49,15 @@ class RunnerExitPolicy(unittest.TestCase):
                        GRANDLEON_N64_BUILD_DIR=str(root),
                        GRANDLEON_N64_ARES_LOG="case.log",
                        GRANDLEON_N64_ARES_REQUIRE="^CHECKPOINT READY",
+                       GRANDLEON_N64_ARES_RECORD_IMAGE="1" if pin_image else "0",
                        GRANDLEON_N64_ARES_ALLOW_TIMEOUT="1" if allow else "0",
                        GRANDLEON_N64_ARES_INPUT_SEQUENCE="wait:1" if inputs else "",
                        MOCK_EXIT_STATUS=str(status), MOCK_INPUT_STATUS=marker)
-            return subprocess.run(["bash", str(HERE / "run-ares.sh"), str(rom)],
-                                  env=env, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["bash", str(HERE / "run-ares.sh"), str(rom)],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            if pin_image:
+                self.assertEqual((root / "ares/run-image.txt").read_text(), "sha256:" + "a" * 64 + "\ntest-revision\n")
+            return result
 
     def test_only_expected_timeout_can_be_accepted(self):
         self.assertEqual(self.run_case(124).returncode, 0)
@@ -66,6 +76,9 @@ class RunnerExitPolicy(unittest.TestCase):
 
     def test_previous_controller_success_cannot_mask_an_incomplete_run(self):
         self.assertNotEqual(self.run_case(124, inputs=True, stale=True).returncode, 0)
+
+    def test_metrics_mode_validates_and_runs_the_recorded_image(self):
+        self.assertEqual(self.run_case(0, pin_image=True).returncode, 0)
 
 
 if __name__ == "__main__":

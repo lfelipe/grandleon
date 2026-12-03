@@ -1,0 +1,238 @@
+{
+  "date": "2026-12-02",
+  "method": "Nine fresh Windows engine processes in rotating preset order. Each samples every rendered interval over 45 seconds while stepping through five fixed camera poses three times. Ambient motion is enabled and the Dummy audio backend isolates the drawing workload.",
+  "limits": [
+    "The software renderer describes this KVM guest. Desktop and mobile hardware, temperature, cutouts and real touch require separate tests.",
+    "All runs used fresh processes with the same installation and shared cache state. The first draw took much longer in the first run.",
+    "This is a board-rendering fixture. It exercises ground picks without a user interface or campaign input."
+  ],
+  "source_revision": "4b99c9c1785258f8d906d7e2cbef0f7768902141",
+  "archive_sha256": "4a7a450defcdab8843d9bdee07971f8d141ed0be58851b31430293cdf57b8f33",
+  "benchmark_sha256": "f6cc8df8a2dee116c9a30095812d1eb5cfd08c7ba7411f0f3ae7ea28340706c2",
+  "fixture": {
+    "campaign": "three_courts",
+    "package_sha256": "1d78ece700a4d51d16144fd7cb1e6dc0a2a85e576042eb0c07a43e422d421634",
+    "cells": [
+      32,
+      24
+    ],
+    "players": 2,
+    "initial_hidden_cells": 170,
+    "surroundings": "automatic",
+    "ground_picks_per_run": 5
+  },
+  "environment": {
+    "os": "Windows Server 2025 Desktop Experience x64 under KVM",
+    "godot": "4.7.2",
+    "renderer": "OpenGL ES 3.0 Compatibility via ANGLE and Microsoft Basic Render Driver (Direct3D11)",
+    "display_driver": "10.0.26100.1",
+    "guest_desktop": [
+      1024,
+      768
+    ],
+    "window": [
+      1280,
+      720
+    ],
+    "board_viewport": [
+      1920,
+      1080
+    ]
+  },
+  "presets": {
+    "low": {
+      "scale": 0.6,
+      "shadows": false
+    },
+    "medium": {
+      "scale": 0.8,
+      "shadows": true,
+      "shadow_mode": "orthogonal",
+      "shadow_distance": 40
+    },
+    "high": {
+      "scale": 1.0,
+      "shadows": true,
+      "shadow_mode": "four splits",
+      "shadow_distance": 100
+    }
+  },
+  "aggregate": {
+    "low": {
+      "median_fps": 7.474,
+      "median_p95_ms": 154.895,
+      "median_p99_ms": 157.684,
+      "worst_frame_ms": 371.89,
+      "max_peak_working_set_bytes": 603713536
+    },
+    "medium": {
+      "median_fps": 4.694,
+      "median_p95_ms": 236.11,
+      "median_p99_ms": 241.581,
+      "worst_frame_ms": 437.139,
+      "max_peak_working_set_bytes": 664322048
+    },
+    "high": {
+      "median_fps": 3.221,
+      "median_p95_ms": 631.544,
+      "median_p99_ms": 666.089,
+      "worst_frame_ms": 684.929,
+      "max_peak_working_set_bytes": 680321024
+    }
+  },
+  "runs": [
+    {
+      "order": 1,
+      "quality": "low",
+      "script_to_first_draw_ms": 44102.384,
+      "board_configure_ms": 6163.139,
+      "process_wall_ms": 93438,
+      "peak_working_set_bytes": 573493248,
+      "sample_seconds": 45.089,
+      "frames": 337,
+      "fps": 7.474,
+      "p50_ms": 131.433,
+      "p95_ms": 155.767,
+      "p99_ms": 157.684,
+      "peak_ms": 371.89,
+      "mean_draw_calls": 297.65,
+      "mean_primitives": 83444.125
+    },
+    {
+      "order": 2,
+      "quality": "medium",
+      "script_to_first_draw_ms": 14719.782,
+      "board_configure_ms": 5824.09,
+      "process_wall_ms": 65151,
+      "peak_working_set_bytes": 627740672,
+      "sample_seconds": 45.13,
+      "frames": 211,
+      "fps": 4.675,
+      "p50_ms": 214.433,
+      "p95_ms": 236.661,
+      "p99_ms": 241.581,
+      "peak_ms": 437.139,
+      "mean_draw_calls": 1096.555,
+      "mean_primitives": 662272.294
+    },
+    {
+      "order": 3,
+      "quality": "high",
+      "script_to_first_draw_ms": 9141.942,
+      "board_configure_ms": 5753.616,
+      "process_wall_ms": 61493,
+      "peak_working_set_bytes": 673615872,
+      "sample_seconds": 45.017,
+      "frames": 145,
+      "fps": 3.221,
+      "p50_ms": 313.228,
+      "p95_ms": 623.696,
+      "p99_ms": 658.511,
+      "peak_ms": 682.198,
+      "mean_draw_calls": 1079.372,
+      "mean_primitives": 663878.303
+    },
+    {
+      "order": 4,
+      "quality": "medium",
+      "script_to_first_draw_ms": 6862.594,
+      "board_configure_ms": 5755.716,
+      "process_wall_ms": 57505,
+      "peak_working_set_bytes": 664322048,
+      "sample_seconds": 45.109,
+      "frames": 213,
+      "fps": 4.722,
+      "p50_ms": 211.702,
+      "p95_ms": 235.011,
+      "p99_ms": 240.413,
+      "peak_ms": 245.932,
+      "mean_draw_calls": 1097.77,
+      "mean_primitives": 662058.075
+    },
+    {
+      "order": 5,
+      "quality": "high",
+      "script_to_first_draw_ms": 6672.35,
+      "board_configure_ms": 5714.439,
+      "process_wall_ms": 59257,
+      "peak_working_set_bytes": 680321024,
+      "sample_seconds": 45.149,
+      "frames": 145,
+      "fps": 3.212,
+      "p50_ms": 316.537,
+      "p95_ms": 631.544,
+      "p99_ms": 681.952,
+      "peak_ms": 684.929,
+      "mean_draw_calls": 1076.421,
+      "mean_primitives": 664006.193
+    },
+    {
+      "order": 6,
+      "quality": "low",
+      "script_to_first_draw_ms": 6892.432,
+      "board_configure_ms": 5844.201,
+      "process_wall_ms": 56143,
+      "peak_working_set_bytes": 597307392,
+      "sample_seconds": 45.121,
+      "frames": 336,
+      "fps": 7.447,
+      "p50_ms": 134.181,
+      "p95_ms": 154.895,
+      "p99_ms": 159.64,
+      "peak_ms": 164.86,
+      "mean_draw_calls": 297.083,
+      "mean_primitives": 83913.607
+    },
+    {
+      "order": 7,
+      "quality": "high",
+      "script_to_first_draw_ms": 6784.095,
+      "board_configure_ms": 5790.674,
+      "process_wall_ms": 59273,
+      "peak_working_set_bytes": 667353088,
+      "sample_seconds": 45.082,
+      "frames": 146,
+      "fps": 3.239,
+      "p50_ms": 312.179,
+      "p95_ms": 633.085,
+      "p99_ms": 666.089,
+      "peak_ms": 669.064,
+      "mean_draw_calls": 1077.603,
+      "mean_primitives": 663955.37
+    },
+    {
+      "order": 8,
+      "quality": "low",
+      "script_to_first_draw_ms": 6854.701,
+      "board_configure_ms": 5837.268,
+      "process_wall_ms": 56018,
+      "peak_working_set_bytes": 603713536,
+      "sample_seconds": 45.038,
+      "frames": 337,
+      "fps": 7.482,
+      "p50_ms": 133.752,
+      "p95_ms": 154.328,
+      "p99_ms": 157.299,
+      "peak_ms": 157.834,
+      "mean_draw_calls": 297.261,
+      "mean_primitives": 83325.134
+    },
+    {
+      "order": 9,
+      "quality": "medium",
+      "script_to_first_draw_ms": 6948.052,
+      "board_configure_ms": 5772.511,
+      "process_wall_ms": 57558,
+      "peak_working_set_bytes": 661807104,
+      "sample_seconds": 45.163,
+      "frames": 212,
+      "fps": 4.694,
+      "p50_ms": 212.4,
+      "p95_ms": 236.11,
+      "p99_ms": 243.277,
+      "peak_ms": 249.758,
+      "mean_draw_calls": 1096.538,
+      "mean_primitives": 662186.868
+    }
+  ]
+}

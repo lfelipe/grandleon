@@ -5,14 +5,40 @@
 #include <grandleon/view/ambient_motion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <vector>
 
 namespace grandleon::nintendo64::pyrite {
+namespace {
+
+constexpr std::size_t max_part_vertices = [] {
+    std::size_t largest = 0;
+    for (const auto& part : castle_art::parts) {
+        largest = std::max(largest, static_cast<std::size_t>(part.count));
+    }
+    return largest;
+}();
+
+static_assert([] {
+    std::size_t next_vertex = 0;
+    for (const auto& part : castle_art::parts) {
+        if (part.first != next_vertex || part.index_count % 3U != 0U ||
+            static_cast<std::size_t>(part.index_first) + part.index_count > castle_art::indices.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < part.index_count; ++i) {
+            if (castle_art::indices[part.index_first + i] >= part.count) return false;
+        }
+        next_vertex += part.count;
+    }
+    return next_vertex == castle_art::vertices.size();
+}(), "keep draw batches must own disjoint vertex ranges with local indices");
+
+}  // namespace
 
 bool StoneKeep::build(std::int16_t centre_x, std::int16_t centre_z,
                      std::int16_t wall_floor, std::int16_t gate_floor) {
-    active_ = false;
+    clear();
     if (castle_art::vertices.empty()) return false;
     if (!vertices_) {
         vertices_ = static_cast<T3DVertPacked*>(malloc_uncached(
@@ -20,17 +46,17 @@ bool StoneKeep::build(std::int16_t centre_x, std::int16_t centre_z,
         masonry_ = sprite_load("rom:/castle_masonry.sprite");
     }
     if (!vertices_ || !masonry_) return false;
-    std::vector<float> nx(castle_art::vertices.size(), 0.0F);
-    std::vector<float> ny(castle_art::vertices.size(), 0.0F);
-    std::vector<float> nz(castle_art::vertices.size(), 0.0F);
     for (const auto& part : castle_art::parts) {
+        // Each draw batch owns its vertices. Accumulate its normals before
+        // packing that batch, and reuse the scratch for the next one.
+        std::array<std::array<float, 3>, max_part_vertices> normals{};
         for (std::size_t i = 0; i + 2U < part.index_count; i += 3U) {
-            const auto ia = part.first + castle_art::indices[part.index_first + i];
-            const auto ib = part.first + castle_art::indices[part.index_first + i + 1U];
-            const auto ic = part.first + castle_art::indices[part.index_first + i + 2U];
-            const auto& a = castle_art::vertices[ia];
-            const auto& b = castle_art::vertices[ib];
-            const auto& c = castle_art::vertices[ic];
+            const auto ia = castle_art::indices[part.index_first + i];
+            const auto ib = castle_art::indices[part.index_first + i + 1U];
+            const auto ic = castle_art::indices[part.index_first + i + 2U];
+            const auto& a = castle_art::vertices[part.first + ia];
+            const auto& b = castle_art::vertices[part.first + ib];
+            const auto& c = castle_art::vertices[part.first + ic];
             const float ux = static_cast<float>(b.x - a.x);
             const float uy = static_cast<float>(b.y - a.y);
             const float uz = static_cast<float>(b.z - a.z);
@@ -43,13 +69,11 @@ bool StoneKeep::build(std::int16_t centre_x, std::int16_t centre_z,
             const float len = std::sqrt(cx * cx + cy * cy + cz * cz);
             if (len < 0.001F) continue;
             for (const auto idx : {ia, ib, ic}) {
-                nx[idx] += cx / len;
-                ny[idx] += cy / len;
-                nz[idx] += cz / len;
+                normals[idx][0] += cx / len;
+                normals[idx][1] += cy / len;
+                normals[idx][2] += cz / len;
             }
         }
-    }
-    for (const auto& part : castle_art::parts) {
         std::int16_t bottom = 32767;
         for (std::size_t i = 0; i < part.count; ++i) {
             bottom = std::min(bottom, castle_art::vertices[part.first + i].y);
@@ -69,7 +93,7 @@ bool StoneKeep::build(std::int16_t centre_x, std::int16_t centre_z,
             *t3d_vertbuffer_get_color(vertices_, static_cast<int>(index)) = source.colour;
             // Blend outward face normal with up so baked masonry keeps crisp
             // relief while catching live directional sun and beacon lights.
-            float fx = nx[index], fy = ny[index], fz = nz[index];
+            float fx = normals[i][0], fy = normals[i][1], fz = normals[i][2];
             const float flen = std::sqrt(fx * fx + fy * fy + fz * fz);
             if (flen > 0.001F) { fx /= flen; fy /= flen; fz /= flen; }
             else { fx = 0.0F; fy = 1.0F; fz = 0.0F; }
@@ -87,6 +111,69 @@ bool StoneKeep::build(std::int16_t centre_x, std::int16_t centre_z,
     roof_lift_ = 0;
     active_ = true;
     return true;
+}
+
+void StoneKeep::prepare_commands() {
+    if (!active_ || geometry_[0]) return;
+    heap_stats_t before{};
+    sys_get_heap_stats(&before);
+    // Allow for queue block growth and preserve space for combat poses,
+    // turn events and the next save. The board already has its stage assets.
+    constexpr auto command_space = castle_art::indices.size() / 3U * 8U +
+        castle_art::parts.size() * 64U + 4096U;
+    constexpr auto battle_reserve = 64U * 1024U;
+    const int contiguous_free = before.free - before.fragmented;
+    if (contiguous_free < static_cast<int>(command_space) ||
+        before.free < static_cast<int>(command_space + battle_reserve)) {
+        debugf("GRANDLEON_N64_KEEP_DIRECT free=%d contiguous=%d\n", before.free, contiguous_free);
+        return;
+    }
+
+    for (const bool upper : {false, true}) {
+        for (const bool textured : {false, true}) {
+            const auto slot = static_cast<unsigned>(upper) * 2U + static_cast<unsigned>(textured);
+            rspq_block_begin();
+            draw_geometry(upper, textured);
+            geometry_[slot] = rspq_block_end();
+        }
+    }
+    heap_stats_t after{};
+    sys_get_heap_stats(&after);
+    if (after.free < static_cast<int>(battle_reserve)) {
+        release_commands();
+        return;
+    }
+    debugf("GRANDLEON_N64_KEEP_COMMANDS retained_bytes=%d free=%d\n",
+        after.used - before.used, after.total - after.used);
+}
+
+void StoneKeep::release_commands() {
+    if (std::any_of(geometry_.begin(), geometry_.end(), [](auto* block) { return block != nullptr; })) {
+        rspq_wait();
+        for (auto*& block : geometry_) {
+            if (block) rspq_block_free(block);
+            block = nullptr;
+        }
+    }
+}
+
+void StoneKeep::clear() {
+    release_commands();
+    active_ = false;
+    roof_lift_ = 0;
+}
+
+void StoneKeep::draw_geometry(bool upper, bool textured) const {
+    for (const auto& part : castle_art::parts) {
+        if (part.masonry != textured || part.upper != upper) continue;
+        t3d_vert_load(vertices_ + part.first / 2U, 0, part.count);
+        for (std::size_t index = 0; index < part.index_count; index += 3U) {
+            const auto first = part.index_first + index;
+            t3d_tri_draw(castle_art::indices[first], castle_art::indices[first + 1U],
+                         castle_art::indices[first + 2U]);
+        }
+        t3d_tri_sync();
+    }
 }
 
 void StoneKeep::animate(std::uint32_t tick, bool enabled, std::int16_t roof_lift) {
@@ -123,9 +210,14 @@ void StoneKeep::draw(std::uint8_t roof_alpha) const {
     const auto draw_subset = [&](bool upper_only, std::uint8_t alpha) {
         const bool translucent = alpha < 255U;
         for (const bool textured : {true, false}) {
+            // The lower pass loaded TILE0 with the same repeat settings.
+            // Its flat geometry leaves the texels and palette in TMEM, but
+            // changes the palette mode. Restore CI8 mode before the roof.
+            const bool reuse_masonry = upper_only && textured &&
+                sprite_get_format(masonry_) == FMT_CI8 && sprite_get_lod_count(masonry_) == 1;
             rdpq_mode_begin();
                 rdpq_mode_zbuf(true, !translucent);
-                rdpq_mode_tlut(TLUT_NONE);
+                rdpq_mode_tlut(reuse_masonry ? TLUT_RGBA16 : TLUT_NONE);
                 if (translucent) {
                     if (textured) {
                         rdpq_mode_combiner(RDPQ_COMBINER1(
@@ -144,7 +236,7 @@ void StoneKeep::draw(std::uint8_t roof_alpha) const {
                 rdpq_mode_fog(0);
             rdpq_mode_end();
             if (translucent) rdpq_set_prim_color({255, 255, 255, alpha});
-            if (textured) {
+            if (textured && !reuse_masonry) {
                 rdpq_texparms_t repeat{};
                 repeat.s.repeats = REPEAT_INFINITE;
                 repeat.t.repeats = REPEAT_INFINITE;
@@ -152,16 +244,10 @@ void StoneKeep::draw(std::uint8_t roof_alpha) const {
             }
             t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_DEPTH |
                 (textured ? T3D_FLAG_TEXTURED : 0)));
-            for (const auto& part : castle_art::parts) {
-                if (part.masonry != textured || part.upper != upper_only) continue;
-                t3d_vert_load(vertices_ + part.first / 2U, 0, part.count);
-                for (std::size_t i = 0; i < part.index_count; i += 3U) {
-                    const auto first = part.index_first + i;
-                    t3d_tri_draw(castle_art::indices[first], castle_art::indices[first + 1U],
-                                 castle_art::indices[first + 2U]);
-                }
-                t3d_tri_sync();
-            }
+            const auto slot = static_cast<unsigned>(upper_only) * 2U +
+                static_cast<unsigned>(textured);
+            if (geometry_[slot]) rspq_block_run(geometry_[slot]);
+            else draw_geometry(upper_only, textured);
         }
     };
     draw_subset(false, 255U);

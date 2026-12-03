@@ -125,6 +125,7 @@ mkdir -p "${saves}"
 #                              process finds.
 input_sequence="${ARES_INPUT_SEQUENCE:-}"
 input_settings=(--setting "Input/Driver=None")
+export ARES_NATIVE_SHOTS_DIR=""
 if [ -n "${input_sequence}" ]; then
     # The review driver presses an ordinary external keyboard.  The ROM is the
     # production artifact, with no autopilot or capture-only input compiled in.
@@ -154,6 +155,13 @@ if [ -n "${input_sequence}" ]; then
             --setting "VirtualPad2/A..South=0x1/0/40"
             --setting "VirtualPad2/X..West=0x1/0/41"
             --setting "VirtualPad2/Start=0x1/0/54"
+        )
+    fi
+    if [[ "${input_sequence}" =~ (^|,)[[:space:]]*native-shot: ]]; then
+        ARES_NATIVE_SHOTS_DIR="$(mktemp -d /tmp/ares-screenshots.XXXXXX)"
+        input_settings+=(
+            --setting "Hotkey/CaptureScreenshot=0x1/0/12"
+            --setting "Paths/Screenshots=${ARES_NATIVE_SHOTS_DIR}/"
         )
     fi
 fi

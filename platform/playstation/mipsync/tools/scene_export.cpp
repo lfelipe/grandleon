@@ -5,6 +5,7 @@
 // party renderer ABI.
 
 #include <grandleon/core/content_identity.hpp>
+#include <grandleon/core/random.hpp>
 #include <grandleon/package_format/package.hpp>
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/package_runtime/campaign.hpp>
@@ -101,7 +102,7 @@ void write_dialogue_lines(
             output << ",\"unit_type_id\":";
             const auto* type = loaded.dialogue.speaker_unit_type(line);
             write_id(output, type ? *type : 0U);
-            output << '}';
+            output << ",\"backdrop\":" << static_cast<unsigned>(loaded.dialogue.backdrop) << '}';
         }
     }
     output << ']';
@@ -219,7 +220,7 @@ void write_localized_moments(
                 output << ",\"unit_type_id\":";
                 const auto* type = loaded.dialogue.speaker_unit_type(line);
                 write_id(output, type ? *type : 0U);
-                output << '}';
+                output << ",\"backdrop\":" << static_cast<unsigned>(loaded.dialogue.backdrop) << '}';
             }
         }
         output << "]}";
@@ -340,6 +341,22 @@ void write_campaign(
         output << ",\"starting_weapons\":"; write_numbers(output, member.rules.starting_weapons);
         output << ",\"states_weapon_affinities\":" << (member.rules.states_weapon_affinities ? 1 : 0);
         output << ",\"states_starting_weapons\":" << (member.rules.states_starting_weapons ? 1 : 0);
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (!member.rules.starting_weapon_copies.empty()) {
+            output << ",\"starting_weapon_copies\":[";
+            bool first_copy = true;
+            for (const auto& copy : member.rules.starting_weapon_copies) {
+                if (!first_copy) output << ',';
+                first_copy = false;
+                output << '[';
+                write_id(output, copy.copy_id);
+                output << ',';
+                write_id(output, copy.weapon_id);
+                output << ',' << copy.uses << ']';
+            }
+            output << ']';
+        }
+#endif
         output << ",\"defeat_policy\":" << static_cast<unsigned>(member.rules.defeat_policy);
         const auto kit = pr::load_unit_starting_items(package, member.unit_type_id);
         output << ",\"starting_items\":"; write_numbers(output, kit.items);
@@ -537,19 +554,18 @@ void write_localizations(
             const auto type_name = pr::content_name(package, pf::SectionType::unit_types, unit.unit_type_id);
             return pr::localized_content_name(package, language, pf::SectionType::unit_types, unit.unit_type_id, type_name);
         };
-        if (snapshot.turn_order == sim::TurnOrder::initiative) {
-            output << ",\"initiative_names\":[";
-            for (std::size_t index = 0; index < snapshot.units.size(); ++index) {
-                if (index != 0U) output << ',';
-                const auto& unit = snapshot.units[index];
-                output << "{\"unit\":";
-                write_id(output, unit.id);
-                output << ",\"name\":";
-                write_string(output, localized_name(unit));
-                output << '}';
-            }
-            output << ']';
+        // Close combat and the inspector also use these names on side-based maps.
+        output << ",\"initiative_names\":[";
+        for (std::size_t index = 0; index < snapshot.units.size(); ++index) {
+            if (index != 0U) output << ',';
+            const auto& unit = snapshot.units[index];
+            output << "{\"unit\":";
+            write_id(output, unit.id);
+            output << ",\"name\":";
+            write_string(output, localized_name(unit));
+            output << '}';
         }
+        output << ']';
         output << ",\"conversations\":[";
         bool first_conversation = true;
         for (const auto& reply : encounter.talk_replies) {
@@ -656,9 +672,11 @@ int main(int argc, char** argv) {
     }
 
     pf::LoadOptions options;
-    options.engine_version = {0, 1, 0};
+    options.engine_version = pf::current_engine_version();
     options.target = pf::TargetProfile::desktop;
-    options.supported_features = pf::feature_hidden_items | pf::feature_map_conversations | pf::feature_entry_areas;
+    options.supported_features = pf::feature_hidden_items | pf::feature_map_conversations |
+        pf::feature_entry_areas | pf::feature_battle_merchants | pf::feature_allied_sight |
+        pf::feature_weapon_condition;
     options.maximum_units_per_encounter = 48;
     options.maximum_records_per_section = 20'000;
     const pf::LoadResult package = pf::load_mock_package(bytes, options);
@@ -667,7 +685,23 @@ int main(int argc, char** argv) {
         return 65;
     }
 
-    const std::uint64_t encounter_id = core::stable_content_id_v1(argv[2]);
+    const std::string encounter_key = argv[2];
+    const std::size_t slash = encounter_key.find('/');
+    const std::string campaign_key = encounter_key.substr(0, slash);
+    const std::uint64_t campaign_id = core::stable_content_id_v1(campaign_key);
+    const pr::CampaignLoadResult campaign = pr::load_campaign(package.package, campaign_id);
+    if (!campaign) {
+        std::cerr << "campaign rejected: " << pr::error_name(campaign.error) << '\n';
+        return 65;
+    }
+    if (pr::select_local_player_count(campaign.definition.player_mode,
+            static_cast<std::uint8_t>(local_players)) == 0) {
+        std::cerr << "campaign player mode is "
+                  << pr::local_player_mode_name(campaign.definition.player_mode)
+                  << " and does not support " << local_players << " local players\n";
+        return 65;
+    }
+    const std::uint64_t encounter_id = core::stable_content_id_v1(encounter_key);
     pr::EncounterLoadResult loaded = pr::load_encounter(
         package.package, encounter_id,
         {static_cast<std::uint8_t>(local_players)}
@@ -686,18 +720,6 @@ int main(int argc, char** argv) {
         std::cerr << "presentation rejected: " << pr::error_name(shown.error) << '\n';
         return 65;
     }
-    const std::string encounter_key = argv[2];
-    const std::size_t slash = encounter_key.find('/');
-    const std::string campaign_key = encounter_key.substr(0, slash);
-    const std::uint64_t campaign_id = core::stable_content_id_v1(campaign_key);
-    const pr::CampaignLoadResult campaign = pr::load_campaign(
-        package.package, campaign_id
-    );
-    if (!campaign) {
-        std::cerr << "campaign rejected: " << pr::error_name(campaign.error) << '\n';
-        return 65;
-    }
-
     // Include shared equipment definitions even when no opening unit holds
     // them. A later grant or a transfer before battle can put them in play.
     auto equipment = loaded.definition;
@@ -749,6 +771,14 @@ int main(int argc, char** argv) {
     write_id(output, loaded.map_id);
     output << ",\n  \"canonical_hash\": ";
     write_id(output, created.encounter.canonical_hash());
+    if ((package.package.required_features & pf::feature_allied_sight) != 0U) {
+        output << ",\n  \"sight_package_fingerprint\": ";
+        write_id(output, core::fnv1a64_bytes(bytes.data(), bytes.size()));
+    }
+    if (package.package.find(pf::SectionType::weapon_condition, campaign_id) != nullptr) {
+        output << ",\n  \"weapon_condition_fingerprint\": ";
+        write_id(output, core::fnv1a64_bytes(bytes.data(), bytes.size()));
+    }
     output << ",\n  \"width\": " << snapshot.width
            << ",\n  \"height\": " << snapshot.height
            << ",\n  \"theme\": " << static_cast<unsigned>(shown.presentation.theme)
@@ -771,7 +801,8 @@ int main(int argc, char** argv) {
         if (index != 0) output << ',';
         output << loaded.visual_visibility.hidden_cells[index];
     }
-    output << "]},\n  \"campaign\": ";
+    output << "]},\n  \"battle_closeups\": " << shown.presentation.battle_closeups
+           << ",\n  \"campaign\": ";
     write_campaign(
         output, package.package, campaign.definition, campaign_id,
         encounter_id, loaded.definition,
@@ -800,9 +831,11 @@ int main(int argc, char** argv) {
         output << '"' << loaded.terrain[index] << '"';
     }
     output << "],\n  \"passability\": [";
-    for (std::size_t index = 0; index < snapshot.terrain.size(); ++index) {
+    // The simulation reserves the stall tile when it opens the encounter.
+    // Stage data must carry the authored terrain so that rule runs once.
+    for (std::size_t index = 0; index < loaded.definition.terrain.size(); ++index) {
         if (index != 0) output << ',';
-        output << static_cast<unsigned>(snapshot.terrain[index]);
+        output << static_cast<unsigned>(loaded.definition.terrain[index]);
     }
     output << "],\n  \"units\": [\n";
     for (std::size_t index = 0; index < snapshot.units.size(); ++index) {
@@ -834,6 +867,22 @@ int main(int argc, char** argv) {
            << ",\n    \"random_seed\": ";
     write_id(output, loaded.definition.random_seed);
     output << ",\n    \"inventory_mode\": " << static_cast<unsigned>(loaded.definition.inventory_mode);
+    if (loaded.definition.allied_sight_radius != 0U) {
+        output << ",\n    \"allied_sight\": {\"radius\":"
+               << static_cast<unsigned>(loaded.definition.allied_sight_radius)
+               << '}';
+    }
+    if (const auto& merchant = loaded.definition.battle_merchant) {
+        output << ",\n    \"battle_merchant\": {\"offer\":";
+        write_id(output, merchant->offer_id);
+        output << ",\"item\":";
+        write_id(output, merchant->item_id);
+        output << ",\"x\":" << merchant->x << ",\"y\":" << merchant->y
+               << ",\"price\":" << merchant->price << ",\"stock\":" << merchant->stock
+               << ",\"package_fingerprint\":";
+        write_id(output, core::fnv1a64_bytes(bytes.data(), bytes.size()));
+        output << '}';
+    }
     output << ",\n    \"hidden_items\": [";
     bool first_discovery = true;
     for (const auto& discovery : loaded.definition.hidden_items) {

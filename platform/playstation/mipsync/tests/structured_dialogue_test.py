@@ -29,12 +29,12 @@ for code in ('en', 'es', 'pt-BR'):
     languages.append({'code': code, 'nodes': [
         {'id': 7, 'name': 'Parley', 'dialogue': 'obsolete first-line-only fallback',
          'dialogue_lines': [
-             {'speaker': 'Vere', 'text': code + ': the envoy speaks first.', 'unit_type_id': '901'},
+             {'speaker': 'Vere', 'text': code + ': the envoy speaks first.', 'unit_type_id': '901', 'backdrop': 3},
              {'speaker': 'Rowan', 'text': code + ': the commander answers.', 'unit_type_id': '902'},
              {'speaker': 'Masatora', 'text': code + ': the lord answers last.', 'unit_type_id': '903'}]},
         {'id': 8, 'name': 'Legacy', 'dialogue': code + ': compatible flat text'},
     ], 'moments': [{'dialogue_id': 9, 'lines': [
-        {'speaker': 'Masatora', 'text': code + ': battle speech', 'unit_type_id': '903'}]}],
+        {'speaker': 'Masatora', 'text': code + ': battle speech', 'unit_type_id': '903', 'backdrop': 2}]}],
         'conversations': [{
             'unit': '18446744073709551000', 'flag': '18446744073709551001', 'key': 'reply_gate',
             'speaker': code + ': Mensageira',
@@ -59,7 +59,7 @@ prefix = '''#include <grandleon/core/map_conversation.hpp>
 #include <string_view>
 #include <cassert>
 struct grandleon_generated_dialogue_line {
- const char* speaker{}; const char* text{}; std::uint64_t unit_type_id{};
+ const char* speaker{}; const char* text{}; std::uint64_t unit_type_id{}; std::uint8_t backdrop{};
 };
 struct grandleon_generated_conversation_offer {
  const char* speaker{""}; grandleon::core::MapConversation conversation;
@@ -75,12 +75,13 @@ for index, code in enumerate(('en', 'es', 'pt-BR')):
         checks += [f'assert(std::string_view(lines[{offset}].speaker)=="{speaker}");',
                    f'assert(lines[{offset}].unit_type_id=={cast});',
                    f'assert(std::string_view(lines[{offset}].text)=="{code}: {text}");']
-    checks += [f'assert(std::string_view(grandleon_generated_campaign_node_dialogue_for({index},7))==lines[0].text);',
+    checks += ['assert(lines[0].backdrop==3 && lines[1].backdrop==0);',
+               f'assert(std::string_view(grandleon_generated_campaign_node_dialogue_for({index},7))==lines[0].text);',
                f'const auto& legacy=grandleon_generated_campaign_node_lines({index},8);',
                'assert(legacy.size()==1 && legacy[0].unit_type_id==0 && !legacy[0].speaker[0]);',
                f'assert(std::string_view(legacy[0].text)=="{code}: compatible flat text");',
                f'const auto& battle=grandleon_generated_moment_lines({index},9);',
-               'assert(battle.size()==1 && battle[0].unit_type_id==903);',
+               'assert(battle.size()==1 && battle[0].unit_type_id==903 && battle[0].backdrop==2);',
                f'const auto generated=grandleon_generated_conversation({index},18446744073709551000ULL);',
                f'assert(std::string_view(generated.speaker)=="{code}: Mensageira");',
                'const auto& offer=generated.conversation;',

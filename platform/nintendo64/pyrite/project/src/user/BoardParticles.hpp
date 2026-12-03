@@ -24,7 +24,8 @@ public:
     };
 
     bool open(sprite_t* soft_orb);
-    void clear(int min_x, int max_x, int min_z, int max_z, AmbientStyle style);
+    void configure_ambient(int min_x, int max_x, int min_z, int max_z, AmbientStyle style);
+    void clear_effects();
     void add_fire_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
     void add_water_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_dust(std::int16_t x, std::int16_t y, std::int16_t z);
@@ -34,7 +35,7 @@ public:
     void spawn_projectile(std::int16_t x0, std::int16_t y0, std::int16_t z0,
                           std::int16_t x1, std::int16_t y1, std::int16_t z1,
                           bool magic, std::uint8_t frames);
-    void update(std::uint32_t tick, bool animate,
+    void update(std::uint32_t tick, bool animate, int water_axis,
                 float eye_x, float eye_y, float eye_z,
                 float target_x, float target_y, float target_z);
     void draw() const;

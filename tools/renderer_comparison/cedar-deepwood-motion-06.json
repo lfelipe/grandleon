@@ -1,0 +1,360 @@
+{
+  "schema": "grandleon.cedar-deepwood.motion-study.v1",
+  "fixture": "Steel and Cedar, Cedar Deepwood as the solo campaign entry",
+  "package_sha256": "0b7901ac5743eacf4d3b99766b4740c52928c804457f485fa29fbc32fce38b74",
+  "capture_directory": "build/component-review/study06-deepwood.k27VaQ",
+  "route": {
+    "players": 1,
+    "commands": [
+      {
+        "player": 1,
+        "name": "Ser Rowan Vale",
+        "action": "move",
+        "x": 5,
+        "y": 2
+      },
+      {
+        "player": 1,
+        "name": "Ser Rowan Vale",
+        "action": "attack",
+        "target": "March Sword"
+      }
+    ]
+  },
+  "forecast": {
+    "actor_cell": [
+      5,
+      2
+    ],
+    "target_cell": [
+      5,
+      1
+    ],
+    "health": [
+      24,
+      15
+    ],
+    "damage": 6,
+    "counter": 1
+  },
+  "health_after": [
+    23,
+    9
+  ],
+  "players": {
+    "godot": {
+      "source": "Godot 4.7.2 Linux release player, source snapshot 6477c8a2cc54a26e4d720292a129dd3f78827dad",
+      "clock": "Host monotonic clock. Software rendering and 30 Hz sampled window.",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/godot-full.mp4",
+            "sha256": "64a936c4a03d9fd8a2cc2ba22e5c251a5d6e4be44bc84ee57063279f4464d6a2",
+            "dimensions": [
+              480,
+              320
+            ],
+            "seconds": 13.8,
+            "frames": 414,
+            "average_frame_rate": "30/1"
+          },
+          "forecast": {
+            "file": "godot-validated-full/forecast.png",
+            "sha256": "a84309e501f4620132571065f657a486c623dc6b07641561d7408a86a91636e9"
+          },
+          "timeline": {
+            "file": "godot-validated-full/motion.json",
+            "sha256": "7d880b698e0cdb5a06e438c9cbdc4103b4f08b97fa94b75601cf9276821f9b7b"
+          }
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/godot-reduced.mp4",
+            "sha256": "c34de8e51379e05387de076bdd9ae7da8e1a76c5f1a03e90d18f67ca62cdc261",
+            "dimensions": [
+              480,
+              320
+            ],
+            "seconds": 13.3,
+            "frames": 399,
+            "average_frame_rate": "30/1"
+          },
+          "forecast": {
+            "file": "godot-validated-reduced/forecast.png",
+            "sha256": "f6576c9d70fa1d8a8aa43f709474358af1d02dea9ef082e16d631acf55c6a20f"
+          },
+          "timeline": {
+            "file": "godot-validated-reduced/motion.json",
+            "sha256": "fb3c2c797bf8fcc2458fa31b975d76f226d1ac428fe5a3fed63c4856d7e6ad14"
+          }
+        }
+      }
+    },
+    "playstation": {
+      "source": "PCSX-Redux software GPU at commit a415a98e6c347b41ca5a1d3f23bbc4eb26059687",
+      "disc_sha256": "7c434ebd659d84f0058f9620b33a62938b7fcb789d9b5b128b6bcffd7863bfd8",
+      "clock": "33,868,800 Hz emulated CPU cycles sampled at each VSync",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/ps1-full.mp4",
+            "sha256": "e5902983e6b0c2fb77a1dde6717c148a146b7dd1fbb14567ac32255d33b68e9c",
+            "dimensions": [
+              320,
+              240
+            ],
+            "seconds": 4.282711,
+            "frames": 257,
+            "average_frame_rate": "103622400/1726789"
+          },
+          "forecast": {
+            "file": "ps1-day-full/forecast.png",
+            "sha256": "a3f35a6c1c55f000efba454f806fba7042d8e39f6ba837a6dcb6eb1ae26eee56"
+          },
+          "log": {
+            "file": "ps1-day-full/run.log",
+            "sha256": "d26a68e46daeb4a0803c5bb5af9153f04ec13bdd8a9c26f91a27b40989a67a49"
+          },
+          "trace": {
+            "file": "ps1-day-full/motion.csv",
+            "sha256": "12d92b82a2891624cb047941e8e4a8b2cfcaa7fcd34d22429a755c667893654a"
+          },
+          "confirm_to_settled_seconds": 2.166352070342026,
+          "pre_settle_samples": 130,
+          "distinct_pictures_before_settle": 61
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/ps1-reduced.mp4",
+            "sha256": "7850cd2de58bc586e5441de7bbdc2cea0691fec213f14e3080952514818f66af",
+            "dimensions": [
+              320,
+              240
+            ],
+            "seconds": 4.299375,
+            "frames": 258,
+            "average_frame_rate": "1456358400/24269113"
+          },
+          "forecast": {
+            "file": "ps1-day-reduced/forecast.png",
+            "sha256": "80e45a09b893ca33c07db01196975adaf6aae54ab8a77b098086ef5f6bb375f3"
+          },
+          "log": {
+            "file": "ps1-day-reduced/run.log",
+            "sha256": "b415398b49fecea86256d670a85b8b09525435c01e1b3b68e0121b0ae26d5c92"
+          },
+          "trace": {
+            "file": "ps1-day-reduced/motion.csv",
+            "sha256": "ae3cef4a43f114ff5cfe1c12f1d25fde68048dd277590bca0e94dc2cd50ef981"
+          },
+          "confirm_to_settled_seconds": 2.1830161092214664,
+          "pre_settle_samples": 131,
+          "distinct_pictures_before_settle": 16
+        }
+      }
+    },
+    "nintendo64": {
+      "source": "ares v148 at commit 0aafd85789215e84e1e43415c07d4c88461b7899, 4 MiB mode",
+      "rom_sha256": "a974321fbf1d916b201f045b4a8d03d5e20ee603123483018eef182db8dca763",
+      "clock": "Host video sampling at 30 Hz. The original 640x480 recording is trimmed and resized to 320x240 without changing playback speed.",
+      "battle_hash": "7621192749712943605",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/n64-full.mp4",
+            "sha256": "c3f6047e60210ced71b9b678273296dfd793f9e02f7f9673c724f23d8282a4e1",
+            "dimensions": [
+              320,
+              240
+            ],
+            "seconds": 24.3,
+            "frames": 729,
+            "average_frame_rate": "30/1"
+          },
+          "original_video": {
+            "file": "n64-full-long/ares/controller-film.mp4",
+            "sha256": "ed8a4559d6cca0a05194e8a8c383921c1b182b2c87c99429a965b20b33941486",
+            "dimensions": [
+              640,
+              480
+            ],
+            "seconds": 28.0,
+            "frames": 840,
+            "average_frame_rate": "30/1"
+          },
+          "forecast": {
+            "file": "n64-full-long/ares/forecast.png",
+            "sha256": "49e0a4537dc07b70d660da0c256a607641598df4acbcd52902caa48d25ab0427"
+          },
+          "log": {
+            "file": "n64-full-long/ares/play.log",
+            "sha256": "26b8c48a1da7cd942693c847b3dff5cdf08eb6b833342b771284ccebc2c471c7"
+          }
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/n64-reduced.mp4",
+            "sha256": "9e85c60ab0d850ca4af987f65f1ccb527156e699de9dbc9ce53d960f6ab73be2",
+            "dimensions": [
+              320,
+              240
+            ],
+            "seconds": 11.5,
+            "frames": 345,
+            "average_frame_rate": "30/1"
+          },
+          "original_video": {
+            "file": "n64-reduced-long/ares/controller-film.mp4",
+            "sha256": "e78807e19ca30c04977b92824e9f51c70c1c3857946fe1eaebd90d67f95d5dc4",
+            "dimensions": [
+              640,
+              480
+            ],
+            "seconds": 28.0,
+            "frames": 840,
+            "average_frame_rate": "30/1"
+          },
+          "forecast": {
+            "file": "n64-reduced-long/ares/forecast.png",
+            "sha256": "593cc316335ee925d743b3c3d185e9e85cc2b31544a4953bb95076d25f95cc1d"
+          },
+          "log": {
+            "file": "n64-reduced-long/ares/play.log",
+            "sha256": "20b035f0e45119312774173d89b82339adff1d571acb51b37056bea2e32015b1"
+          }
+        }
+      }
+    }
+  },
+  "ps1_camera_comparison": {
+    "scope": "Same-source schema 1.5.0 exports of the same source fixture, with the combat camera height changed from 6 to 9 only for a stage without a combat plate.",
+    "comparison_image": {
+      "file": "review/ps1-camera-comparison.png",
+      "sha256": "d6c96c6629910ac82e5ce8682d162552216e1ab240c531476c8c008d65d2ef37"
+    },
+    "control_disc_sha256": "552f3f7a1c20c8420b08377162595cb88508d84de0f3dce62536bd7a61ca12b8",
+    "candidate_disc_sha256": "4dcb411db10e87bec1ac07dacab17c4f91cfbf215c36ff994793d6d43e8e6f05",
+    "linked_main_ram_bytes": 1672792,
+    "texture_vram_bytes": 135422,
+    "modes": {
+      "full": {
+        "control": {
+          "clip": {
+            "file": "ps1-control15-full/motion.mp4",
+            "sha256": "b13731f9cfd7236f81f52432a4f9efc1cee2ec408b37d620ed0fdf5ec5d16220"
+          },
+          "trace": {
+            "file": "ps1-control15-full/motion.csv",
+            "sha256": "44c461a72c65eda9f500ae26cfadc9d93031ced22a9e25c1acba6af4c4d57e79"
+          },
+          "confirm_to_settled_seconds": 2.1663520408163266
+        },
+        "candidate": {
+          "clip": {
+            "file": "ps1-corrected9-full/motion.mp4",
+            "sha256": "cd5f4191fbf619fba4c8a3080d9252055561a3b81a4caebaf77a3ae77581b1b3"
+          },
+          "trace": {
+            "file": "ps1-corrected9-full/motion.csv",
+            "sha256": "58af451685fc7e5f8e2702d6aae261ac6589a6f47f24b10d19f402e4b21d7bb5"
+          },
+          "confirm_to_settled_seconds": 2.1663520408163266
+        },
+        "matched_board_checkpoints": {
+          "opening": {
+            "file": "ps1-corrected9-full/opening.bin",
+            "sha256": "c2119f3703ff4bc2b58d1c78e4194c442d67f0a12eccb98715f26169fc3c9f61"
+          },
+          "forecast": {
+            "file": "ps1-corrected9-full/forecast.bin",
+            "sha256": "69ca5d825edf3dca9df07fa93479b8b7e58e2dc3f631dbb3afc5ac6406670f67"
+          },
+          "return": {
+            "file": "ps1-corrected9-full/return.bin",
+            "sha256": "f0ffd13f322e3342ddea9351f83f929015c44553ffc01ab9797241a122478deb"
+          }
+        }
+      },
+      "reduced": {
+        "control": {
+          "clip": {
+            "file": "ps1-control15-reduced/motion.mp4",
+            "sha256": "373b9b2a32465094da4af958c6f86e84de2303e9154cb7e2f75534828d77ae8d"
+          },
+          "trace": {
+            "file": "ps1-control15-reduced/motion.csv",
+            "sha256": "4475b53bb0b6704f8926b35b6bee90e6bc746517690b1d796200c8091e33c445"
+          },
+          "confirm_to_settled_seconds": 2.183016079695767
+        },
+        "candidate": {
+          "clip": {
+            "file": "ps1-corrected9-reduced/motion.mp4",
+            "sha256": "ead686b7f295abaea9637cb60e9814d169c972e7e10bd1e8a99b22f328d83959"
+          },
+          "trace": {
+            "file": "ps1-corrected9-reduced/motion.csv",
+            "sha256": "c13e61c39cfd6ff4e3ea74f993297b94e5723bd755888ac1d3d92eb2f67466b3"
+          },
+          "confirm_to_settled_seconds": 2.183016256849962
+        },
+        "matched_board_checkpoints": {
+          "opening": {
+            "file": "ps1-corrected9-reduced/opening.bin",
+            "sha256": "f9bcb4be9cab5044a18a69112163afe5d0b2eb3a8c3c40b498500f18d7243d6b"
+          },
+          "forecast": {
+            "file": "ps1-corrected9-reduced/forecast.bin",
+            "sha256": "d2dda805e65ff8893cca12c03e0f7f24eb32cee31072ef324d73a5327a6bd7f6"
+          },
+          "return": {
+            "file": "ps1-corrected9-reduced/return.bin",
+            "sha256": "5946e61ede684888937047e868d8187b30fce83bf3272e14e11158ab7e44546e"
+          }
+        }
+      }
+    },
+    "greywater_cross_check": {
+      "package_sha256": "aa27f33b50b891d4de85849aed88e0c84eca173d8e5880413eddd1b5ab93a42e",
+      "candidate_disc_sha256": "15c49647cd948f30ffb57fc9a5a0817ff383e971e0b610848b783ec2c5d1aa1c",
+      "strike_frame": {
+        "file": "greywater-corrected-strike.png",
+        "sha256": "d04f17882ede3cd68d90e52097951cba3492aef4f4a9be9c8594057af9d7cf03"
+      },
+      "modes": {
+        "full": {
+          "clip": {
+            "file": "greywater-camera/ps1-day-full/motion.mp4",
+            "sha256": "ab30443df6e65383e1a10c2ea9ee308533e120af5be80464efed129b96ad7fb0"
+          },
+          "trace": {
+            "file": "greywater-camera/ps1-day-full/motion.csv",
+            "sha256": "529522f073eadc970f9d54c0b3ad24bb17f79d3af1c828e31c337d349a18f5b4"
+          },
+          "matched_checkpoints": [
+            "opening",
+            "forecast",
+            "return"
+          ],
+          "confirm_to_settled_seconds": 2.183016197798564
+        },
+        "reduced": {
+          "clip": {
+            "file": "greywater-camera/ps1-day-reduced/motion.mp4",
+            "sha256": "0ae1003e5f3850e6a432732ed1289e2d58c528c81df1ae7f1ddc73c7ce6a233e"
+          },
+          "trace": {
+            "file": "greywater-camera/ps1-day-reduced/motion.csv",
+            "sha256": "b65fe1e566be632a3cc199723f7ce089553728303affd789283ecea4918704df"
+          },
+          "matched_checkpoints": [
+            "opening",
+            "forecast",
+            "return"
+          ],
+          "confirm_to_settled_seconds": 2.183016168272865
+        }
+      }
+    }
+  }
+}

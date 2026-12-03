@@ -44,6 +44,7 @@ option(
     "Build and boot the Nintendo 64 Pyrite projects as part of ctest"
     OFF
 )
+option(GRANDLEON_N64_WEAPON_CONDITION "Build weapon condition into the Nintendo 64 player" OFF)
 # Adds the Mipsync PlayStation project-export gate to the test suite. Off by
 # default because it needs a container runtime and builds two complete discs.
 option(
@@ -102,6 +103,10 @@ add_library(grandleon::core ALIAS grandleon_core)
 set_property(TARGET grandleon_core PROPERTY EXPORT_NAME core)
 
 target_compile_features(grandleon_core PUBLIC cxx_std_17)
+# Pyrite's exporter sets this alongside the same flag for Makefile.custom.
+if(NOT N64_TARGET OR GRANDLEON_N64_WEAPON_CONDITION)
+    target_compile_definitions(grandleon_core PUBLIC GRANDLEON_WEAPON_CONDITION)
+endif()
 target_include_directories(
     grandleon_core
     PUBLIC
@@ -227,6 +232,7 @@ target_compile_options(grandleon_package_runtime PRIVATE ${GRANDLEON_WARNING_FLA
 add_library(grandleon_campaign_runtime
     engine/campaign_runtime/src/battle_experience.cpp
     engine/campaign_runtime/src/campaign_runtime.cpp
+    engine/campaign_runtime/src/content_validation.cpp
 )
 add_library(grandleon::campaign_runtime ALIAS grandleon_campaign_runtime)
 set_property(
@@ -253,6 +259,7 @@ target_compile_options(
 # the Nintendo 64 ROM both build it, so a new front end is a Presenter and
 # nothing else.
 add_library(grandleon_client
+    platform/client/src/battle_journal.cpp
     platform/client/src/roster.cpp
     platform/client/src/session.cpp
 )
@@ -283,6 +290,7 @@ target_compile_options(grandleon_client PRIVATE ${GRANDLEON_WARNING_FLAGS})
 # a reader will find it.
 add_library(grandleon_client_campaign
     platform/client/src/campaign_session.cpp
+    platform/client/src/merchant_journal.cpp
 )
 add_library(grandleon::client_campaign ALIAS grandleon_client_campaign)
 set_property(
@@ -428,7 +436,7 @@ add_executable(grandleon_content_compile
 )
 target_link_libraries(
     grandleon_content_compile
-    PRIVATE grandleon::game_content
+    PRIVATE grandleon::game_content grandleon::storage_filesystem
 )
 target_compile_features(grandleon_content_compile PRIVATE cxx_std_17)
 target_compile_options(grandleon_content_compile PRIVATE ${GRANDLEON_WARNING_FLAGS})
@@ -495,6 +503,39 @@ target_compile_options(
     grandleon_campaign_measure PRIVATE ${GRANDLEON_WARNING_FLAGS}
 )
 
+add_executable(grandleon_night_watch_trial EXCLUDE_FROM_ALL
+    tools/tactical_trials/night_watch.cpp
+)
+target_link_libraries(grandleon_night_watch_trial PRIVATE grandleon::simulation grandleon::storage_filesystem)
+target_compile_features(grandleon_night_watch_trial PRIVATE cxx_std_20)
+target_compile_options(grandleon_night_watch_trial PRIVATE ${GRANDLEON_WARNING_FLAGS})
+
+find_package(Threads QUIET)
+if(Threads_FOUND)
+    add_executable(grandleon_market_ford_trial EXCLUDE_FROM_ALL
+        tools/tactical_trials/market_ford.cpp
+        engine/simulation/src/encounter.cpp
+    )
+    target_include_directories(grandleon_market_ford_trial PRIVATE
+        engine/simulation/include
+        engine/campaign_runtime/include
+        engine/package_runtime/include
+    )
+    target_link_libraries(grandleon_market_ford_trial PRIVATE
+        grandleon::campaign grandleon::storage_filesystem Threads::Threads
+    )
+    target_compile_definitions(grandleon_market_ford_trial PRIVATE GRANDLEON_MARKET_FORD_TRIAL)
+    target_compile_features(grandleon_market_ford_trial PRIVATE cxx_std_20)
+    target_compile_options(grandleon_market_ford_trial PRIVATE ${GRANDLEON_WARNING_FLAGS})
+endif()
+
+add_executable(grandleon_worn_blade_trial EXCLUDE_FROM_ALL
+    tools/tactical_trials/worn_blade.cpp
+)
+target_link_libraries(grandleon_worn_blade_trial PRIVATE grandleon::simulation grandleon::storage_filesystem)
+target_compile_features(grandleon_worn_blade_trial PRIVATE cxx_std_20)
+target_compile_options(grandleon_worn_blade_trial PRIVATE ${GRANDLEON_WARNING_FLAGS})
+
 add_executable(grandleon_play
     platform/desktop/src/main.cpp
     platform/desktop/src/terminal_presenter.cpp
@@ -550,7 +591,7 @@ add_executable(grandleon_package_check
 )
 target_link_libraries(
     grandleon_package_check
-    PRIVATE grandleon::package_format
+    PRIVATE grandleon::campaign_runtime
 )
 target_compile_features(grandleon_package_check PRIVATE cxx_std_17)
 target_compile_options(grandleon_package_check PRIVATE ${GRANDLEON_WARNING_FLAGS})

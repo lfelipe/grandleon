@@ -10,12 +10,17 @@ namespace sim = grandleon::simulation;
 
 bool GameplaySlice::open(
     const sim::EncounterDefinition& definition,
-    std::uint8_t local_players
+    std::uint8_t local_players,
+    const std::vector<std::uint64_t>* authored_terrain,
+    std::vector<std::uint8_t> remembered
 ) {
     auto created = sim::create_encounter(definition);
     if (!created) return false;
     encounter_.emplace(std::move(created.encounter));
-    snapshot_ = encounter_->snapshot();
+    sight_enabled_ = definition.allied_sight_radius != 0U;
+    sight_ = client::BattleSight(std::move(remembered));
+    authored_terrain_ = authored_terrain;
+    refresh_snapshot();
     const sim::UnitSnapshot* initial = nullptr;
     for (const auto& authored : definition.units) {
         const auto* candidate = unit(authored.id);
@@ -50,6 +55,40 @@ bool GameplaySlice::open(
     opening_hash_ = encounter_->canonical_hash();
     accepted_commands_ = 0;
     return true;
+}
+
+void GameplaySlice::resume_from_checkpoint(std::size_t accepted_commands) {
+    refresh_snapshot();
+    transition_ = {};
+    accepted_commands_ = accepted_commands;
+    for (std::uint8_t player = 0; player < local_players_; ++player) {
+        const sim::UnitSnapshot* focus = nullptr;
+        for (const auto& unit : snapshot_.units) {
+            if (unit.local_player != player + 1U || unit.side != sim::Side::first || !sim::on_board(unit)) continue;
+            if (focus == nullptr || (!unit.has_acted && focus->has_acted)) focus = &unit;
+            if (unit.id == snapshot_.active_unit_id) {
+                focus = &unit;
+                break;
+            }
+        }
+        if (focus != nullptr) players_[player].cursor = focus->position;
+    }
+    sanitise_local_inputs();
+}
+
+void GameplaySlice::observe_checkpoint_sight(const sim::Encounter& encounter) {
+    if (sight_enabled_) sight_.observe(encounter.snapshot());
+}
+
+void GameplaySlice::refresh_snapshot() {
+    auto state = encounter_->snapshot();
+    if (sight_enabled_) {
+        static const std::vector<std::uint64_t> empty;
+        sight_.observe(state);
+        snapshot_ = sight_.project(state, encounter_->objectives(), authored_terrain_ ? *authored_terrain_ : empty);
+    } else {
+        snapshot_ = std::move(state);
+    }
 }
 
 const sim::UnitSnapshot* GameplaySlice::unit_at(sim::Position position) const {
@@ -146,6 +185,7 @@ void GameplaySlice::sanitise_local_inputs() {
 
 bool GameplaySlice::apply(const sim::Command& command, std::uint8_t player) {
     transition_ = {};
+    settlement_events_.clear();
     transition_.attempted = true;
     transition_.command = command;
     transition_.before_hash = encounter_->canonical_hash();
@@ -153,12 +193,21 @@ bool GameplaySlice::apply(const sim::Command& command, std::uint8_t player) {
         transition_.from = actor->position;
         transition_.to = actor->position;
     }
-    const sim::CommandResult result = encounter_->apply(command);
+    sim::CommandResult result = command_applier_
+        ? command_applier_(*encounter_, command, player) : encounter_->apply(command);
     transition_.error = result.error;
     transition_.accepted = static_cast<bool>(result);
     if (!result) return false;
-    transition_.events = result.events;
-    snapshot_ = encounter_->snapshot();
+    if (sight_enabled_) {
+        auto before = std::move(snapshot_);
+        refresh_snapshot();
+        transition_.sight_changed = before.player_sight != snapshot_.player_sight;
+        transition_.events = client::BattleSight::events(result, before, snapshot_).events;
+        settlement_events_ = std::move(result.events);
+    } else {
+        transition_.events = std::move(result.events);
+        refresh_snapshot();
+    }
     if (const sim::UnitSnapshot* actor = unit(command.unit_id)) {
         transition_.to = actor->position;
     }

@@ -134,6 +134,22 @@ struct InventoryStack final {
     std::uint32_t quantity{};
 };
 
+#ifdef GRANDLEON_WEAPON_CONDITION
+inline constexpr std::size_t maximum_weapon_copies = 1024;
+
+// Tracked copies count toward their owner's ordinary stack quantity.
+struct InventoryWeaponCopy final {
+    std::uint64_t id{};
+    PersistentEntityId owner{};
+    DefinitionRef weapon{};
+    std::uint16_t uses{};
+};
+
+[[nodiscard]] constexpr bool operator==(const InventoryWeaponCopy& a, const InventoryWeaponCopy& b) noexcept {
+    return a.id == b.id && a.owner == b.owner && a.weapon == b.weapon && a.uses == b.uses;
+}
+#endif
+
 // One member of the roster: who they are, what they are, and whether they are
 // still with you.
 struct PersistentUnit final {
@@ -291,6 +307,10 @@ struct CampaignState final {
     // entered, which is what every campaign written before `graph.hpp` existed
     // looks like.
     CampaignProgress progress;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    // Ascending by copy id. Owner zero is the shared store.
+    std::vector<InventoryWeaponCopy> weapon_copies;
+#endif
 };
 
 // Read-only questions the rest of the engine asks of a campaign. Free
@@ -375,6 +395,9 @@ enum class StateError : std::uint8_t {
     unauthorized_player_name,
     // Currency belongs to the shared wallet, never a member's usable kit.
     carried_currency,
+#ifdef GRANDLEON_WEAPON_CONDITION
+    invalid_weapon_copy,
+#endif
 };
 
 [[nodiscard]] std::string_view state_error_name(StateError error) noexcept;

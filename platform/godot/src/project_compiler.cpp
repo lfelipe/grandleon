@@ -17,6 +17,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -433,6 +434,10 @@ gd::Array budget_stages(const gc::GameSource& source) {
 
 void GrandleonProjectCompiler::_bind_methods() {
     gd::ClassDB::bind_method(
+        gd::D_METHOD("replace_project_file", "source", "destination"),
+        &GrandleonProjectCompiler::replace_project_file
+    );
+    gd::ClassDB::bind_method(
         gd::D_METHOD("set_campaign_member_rules", "source_json", "campaign_id", "member_id", "rules_json"),
         &GrandleonProjectCompiler::set_campaign_member_rules
     );
@@ -744,6 +749,17 @@ gd::String GrandleonProjectCompiler::stable_source_id(
     const gd::String& source_key
 ) const {
     return text(std::to_string(core::stable_content_id_v1(narrow(source_key))));
+}
+
+bool GrandleonProjectCompiler::replace_project_file(
+    const gd::String& source, const gd::String& destination
+) const {
+    std::error_code error;
+    std::filesystem::rename(
+        std::filesystem::u8path(narrow(source)),
+        std::filesystem::u8path(narrow(destination)), error
+    );
+    return !error;
 }
 
 gd::Dictionary GrandleonProjectCompiler::compile_source_json(

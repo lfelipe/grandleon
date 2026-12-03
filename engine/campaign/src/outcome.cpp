@@ -215,6 +215,12 @@ OutcomeError apply_operation(
                     return moved;
                 }
             }
+#ifdef GRANDLEON_WEAPON_CONDITION
+            if (operation.selector == static_cast<std::uint8_t>(DeathInventory::return_to_supplies)) {
+                for (auto& copy : state.weapon_copies)
+                    if (copy.owner == operation.subject) copy.owner = {};
+            }
+#endif
             return OutcomeError::none;
         }
         case OutcomeOperationKind::grant_experience: {
@@ -354,6 +360,32 @@ OutcomeError apply_operation(
             );
             return OutcomeError::none;
         }
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case OutcomeOperationKind::set_weapon_copy: {
+            if (operation.weapon_copy_id == 0 || operation.weapon_copy_id == UINT64_MAX)
+                return OutcomeError::reserved_identity;
+            if (operation.amount < -1 || operation.amount > UINT16_MAX)
+                return OutcomeError::invalid_amount;
+            auto position = std::lower_bound(state.weapon_copies.begin(), state.weapon_copies.end(),
+                operation.weapon_copy_id, [](const auto& copy, auto id) { return copy.id < id; });
+            const bool exists = position != state.weapon_copies.end() &&
+                position->id == operation.weapon_copy_id;
+            if (operation.amount == -1) {
+                if (!exists) return OutcomeError::insufficient_items;
+                state.weapon_copies.erase(position);
+                return OutcomeError::none;
+            }
+            InventoryWeaponCopy copy{operation.weapon_copy_id, operation.subject,
+                                     operation.definition, static_cast<std::uint16_t>(operation.amount)};
+            if (exists) {
+                if (!(position->weapon == copy.weapon)) return OutcomeError::invalid_selector;
+                *position = copy;
+            } else {
+                state.weapon_copies.insert(position, copy);
+            }
+            return OutcomeError::none;
+        }
+#endif
         case OutcomeOperationKind::set_world_flag: {
             if (operation.selector !=
                     static_cast<std::uint8_t>(WorldValueType::boolean) &&
@@ -398,7 +430,12 @@ OutcomeError apply_operation(
     hash = hash_integer(hash, operation.selector);
     hash = hash_integer(hash, operation.subject.value);
     hash = hash_definition_ref(hash, operation.definition);
-    return hash_integer(hash, static_cast<std::uint64_t>(operation.amount));
+    hash = hash_integer(hash, static_cast<std::uint64_t>(operation.amount));
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (operation.kind == OutcomeOperationKind::set_weapon_copy)
+        hash = hash_integer(hash, operation.weapon_copy_id);
+#endif
+    return hash;
 }
 
 }  // namespace
@@ -425,6 +462,10 @@ std::string_view outcome_operation_name(OutcomeOperationKind kind) noexcept {
             return "set_world_flag";
         case OutcomeOperationKind::grow_stat:
             return "grow_stat";
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case OutcomeOperationKind::set_weapon_copy:
+            return "set_weapon_copy";
+#endif
     }
     return "unknown";
 }
@@ -503,6 +544,16 @@ CampaignOutcomeOperation grant_experience(
     operation.amount = static_cast<std::int64_t>(experience);
     return operation;
 }
+
+#ifdef GRANDLEON_WEAPON_CONDITION
+CampaignOutcomeOperation set_weapon_copy(InventoryWeaponCopy copy) noexcept {
+    return {OutcomeOperationKind::set_weapon_copy, 0, copy.owner, copy.weapon, copy.uses, copy.id};
+}
+
+CampaignOutcomeOperation remove_weapon_copy(std::uint64_t id) noexcept {
+    return {OutcomeOperationKind::set_weapon_copy, 0, {}, {}, -1, id};
+}
+#endif
 
 CampaignOutcomeOperation advance_level(
     PersistentEntityId id,

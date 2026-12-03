@@ -140,6 +140,31 @@ To review motion rather than still frames, run
 `scripts/capture-review-motion.sh` against a full campaign build. It records a
 real routed move and attack from the CUE/BIN and writes a browser-ready MP4.
 
+For [The Three Courts](../../../games/steel_and_cedar/prototypes/README.md),
+record a baseline and compare a candidate using the same scene and seat count.
+Run these commands separately for the `one.json` and `two.json` scenes.
+
+```sh
+export PSN00BSDK_ROOT=/path/to/PSn00bSDK
+castle_probe=platform/playstation/mipsync/tests/modular_castle_test.sh
+GRANDLEON_MEASURE_PS1_SWAPS=1 GRANDLEON_MEASURE_PS1_PACKETS=1 \
+  "$castle_probe" /tmp/reference/stages/01/two.json /tmp/reference /tmp/empty-reference-capture
+GRANDLEON_PS1_CASTLE_BASELINE=/tmp/empty-reference-capture/castle-metrics.json \
+  "$castle_probe" /tmp/candidate/stages/01/two.json /tmp/candidate /tmp/empty-candidate-capture
+```
+
+The reports record the exact disc, scene, emulator image and checkpoint
+framebuffers, along with display submissions at `PutDispEnv`, committed RAM,
+texture VRAM and the native packet watermark. The indexed `scroll-swaps.csv`
+trace brackets the room and both scrolling windows with outside samples. A
+comparison flags a cadence loss above 3% or a longest hold about two 60 Hz
+retraces longer. One extra nominal retrace calls for a repeat. Each report
+locates the longest hold by its surrounding update numbers and counts holds
+of approximately four or more retraces. The comparison reports the change in
+that count, memory headroom and any changed stills. These checks measure
+regressions against the matched emulator reference. Physical display timing
+remains a hardware check.
+
 The combat probe boots the CUE through the pinned BIOS-style PCSX-Redux
 interpreter, injects controller edges only at the public update boundary and
 requires real animated movement, Player 1 Attack and healing, Player 2 Wait,
@@ -155,11 +180,19 @@ real unit inside an authored deployment area before starting battle. See
 `VALIDATION.md` for the 0.5 review and [this milestone's measurements](../../../TODO.md#performance-and-memory)
 for current results.
 
-For [The Three Courts](../../../games/steel_and_cedar/prototypes/README.md),
-run `tests/modular_castle_test.sh` with the exported stage manifest, disc
-directory and an empty evidence directory. Set `GRANDLEON_MEASURE_PS1_SWAPS=1`
-to also record emulated CPU cycles at display swaps during room entry and
-both scrolling directions in `scroll-swaps.csv`.
+## Battle history reader trial
+
+For a reader-trial disc, set `GRANDLEON_MIPSYNC_HISTORY_TRIAL=ON` when running
+`scripts/build-project.sh` with the usual toolchain and source arguments.
+Production builds default to `OFF`.
+
+Open **History** from the battle pause menu. The panel shows the last 16
+visible combat results, newest first. Use the directional pad to scroll and
+Circle to return. In co-op, the controller that opened pause controls the
+panel. History starts empty when opening or retrying a battle.
+
+Use the [reader trial notes](../../../docs/COMPONENT_BACKLOG.md#idea-03-battle-explanation-trial)
+for the native-size measurements and the participant prompts.
 
 ## Budgets and validation
 
@@ -192,6 +225,12 @@ terrain material across a floor that extends beyond the camera, so it no
 longer exposes the edge of a small floating quad. The generated surroundings
 policy stays portable across renderers (`natural_blend`, `extend_edges` or
 `fixed_terrain`).
+
+During combat, hold R1 to play at triple speed or press Circle to skip the
+remaining presentation, including secondary ability targets. The simulation
+resolves the same exchange in all three cases. A project's authored battle
+view applies until a player changes the setting. Existing saved settings
+retain the player's previous view.
 
 Unchanged world frames reuse their GPU commands. Static ground and nearby
 landmarks can also retain commands as one group while units and foliage

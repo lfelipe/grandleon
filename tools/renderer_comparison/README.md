@@ -20,6 +20,28 @@ supply the current README captures.
 phone/tablet LAN samples at each graphics setting. These use the two-player
 opening with eight units; they are separate from the one-player comparison.
 
+### Godot desktop graphics measurements
+
+Run the profiling script against an imported Godot app with the native
+extension. Start each quality preset in a fresh process and use the same GPK
+and window size. This example uses the [Three Courts fixture](../../games/steel_and_cedar/prototypes/castle_expansion.py).
+
+```sh
+godot --path "$APP" --script "$PWD/tools/renderer_comparison/godot_board_profile.gd" -- \
+  --source="$THREE_COURTS_GPK" --campaign=three_courts --players=2 \
+  --quality=low --sustained=45 --output="$PWD/low.json" --capture="$PWD/low.png"
+```
+
+The sustained workload steps through five fixed camera poses with ambient
+motion enabled. It records the selected render scale and shadows, complete
+frame-time percentiles, the worst interval, and five ground-pick results.
+Compare the package hash, covered-cell count, renderer and board viewport in
+each report. Collect process peak working set and device temperature separately
+where available. Leaving out `--sustained` runs the shorter idle, scroll,
+ambient and cinematic samples with the player's five-second timing window.
+[windows-performance-06.json](windows-performance-06.json) records the
+three runs per preset on the Windows guest's software renderer.
+
 [mipsync-followups-06.json](mipsync-followups-06.json) records the texture-safety
 and projection follow-ups, matched PS1 frame comparisons and unchanged campaign
 memory limits. Deepwood meets the strict frame-pacing gate; the heavier castle
@@ -42,3 +64,40 @@ encoding it. Current PS1 cadence and remaining misses are recorded in
 [ps1-display-deadlines-06.json](ps1-display-deadlines-06.json). The N64 decoder
 and its original movement capture are documented in
 [n64-native-movement-06.json](n64-native-movement-06.json).
+
+### Target readability at game resolution
+
+The [Greywater targeting study](../../docs/COMPONENT_BACKLOG.md#study-06-greywater-targeting-trial)
+compares the same pre-strike selection under day and late-sun lighting.
+Keep the attacker, target, forecast, camera and motion setting matched
+between lighting variants. Record the original dimensions and SHA-256
+digest with each frame.
+
+Use `native-shot:forecast.png` in the ares controller sequence to save the
+core's video output before the host-window scaling. `view-shot:forecast-window.png`
+saves the displayed emulator viewport as a separate sample. Use a fresh
+output directory and require a successful controller sequence. For Greywater,
+the ares scanout is 640×240 and the window capture is 768×576. Preserve both
+originals and halve the scanout width for the 320×240 review copy. Use the 320×240 PCSX-Redux
+frame directly and record the actual Godot render dimensions.
+
+For a player session, assign day or dusk first in balanced order. Show the
+first image at the intended size for the same time and ask which unit is
+targeted. Score the first answer and record response time and confidence.
+Use different layouts for later trials so a remembered tile does not answer
+the question. Test motion and impact timing with separate clips at their
+original cadence.
+
+[greywater-motion-06.json](greywater-motion-06.json) indexes the matched day
+clips for Godot at two window sizes, PlayStation and Nintendo 64. The clips
+start at the forecast and hold through the board return. Godot cue timestamps
+use the host clock. PlayStation samples the emulated CPU clock at each VSync.
+Nintendo 64 uses the displayed ares window and a 320×240 review copy, with
+the original 640×480 video preserved alongside it. Use the recorded time
+base within each player when comparing its two motion settings.
+
+[cedar-deepwood-motion-06.json](cedar-deepwood-motion-06.json) repeats the
+motion comparison in a seven-unit wooded scene. It includes the original
+PS1 close-up with the health panel overlap and a matched replay with the
+higher fallback-floor camera. Use the second layout for follow-up
+recognition trials after Greywater.

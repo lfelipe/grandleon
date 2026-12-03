@@ -1333,6 +1333,44 @@ CompileResult compile(const GameSource& source) {
             }
         }
         const auto found_map = maps_by_id.find(definition.map_id);
+        if (definition.allied_sight_radius != 0U) {
+            const bool uses_other_actions = std::any_of(definition.placements.begin(),
+                definition.placements.end(), [&](const auto& placement) {
+                    const auto role = unit_types_by_id.find(placement.unit_type_id);
+                    return placement.talk_flag_id != 0U || placement.conversation.result_flag != 0U ||
+                        placement.arrival_round != 0U || (role != unit_types_by_id.end() &&
+                            (!role->second->abilities.empty() || !role->second->starting_items.empty()));
+                });
+            if (definition.inventory_mode != InventoryMode::legacy || definition.battle_merchant ||
+                !definition.deployment.tiles.empty() || definition.deployment.capacity != 0U ||
+                !definition.entry_areas.empty() ||
+                !definition.hidden_items.empty() || uses_other_actions) {
+                result.diagnostics.push_back(
+                    {DiagnosticCode::invalid_placement, path + ".alliedSightRadius", definition.id}
+                );
+            }
+        }
+        if (definition.battle_merchant) {
+            const auto& merchant = *definition.battle_merchant;
+            const auto merchant_path = path + ".battleMerchant";
+            if (definition.inventory_mode != InventoryMode::carried || found_map == maps_by_id.end() ||
+                !core::valid_battle_merchant(merchant, found_map->second->width, found_map->second->height)) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_placement, merchant_path, definition.id});
+            }
+            validate_reference(merchant.item_id, item_ids, merchant_path + ".itemId", result.diagnostics);
+            const auto occupies_merchant = [&](std::int16_t x, std::int16_t y) {
+                return x == merchant.x && y == merchant.y;
+            };
+            const bool conflicts = std::any_of(definition.placements.begin(), definition.placements.end(),
+                [&](const auto& placement) {
+                    return occupies_merchant(placement.x, placement.y) || (placement.states_two_player_position &&
+                        occupies_merchant(placement.two_player_x, placement.two_player_y));
+                }) || std::any_of(definition.deployment.tiles.begin(), definition.deployment.tiles.end(),
+                [&](const auto& tile) { return occupies_merchant(tile.x, tile.y); });
+            if (conflicts) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_placement, merchant_path, definition.id});
+            }
+        }
         const auto crossings_for = [&](StableId unit_type) -> std::uint8_t {
             const auto role = unit_types_by_id.find(unit_type);
             if (role == unit_types_by_id.end()) return crossing_none;
@@ -1807,6 +1845,7 @@ CompileResult compile(const GameSource& source) {
         // before the nodes are walked because a node's placements are checked
         // against it, and a node's recruits are part of it.
         std::map<StableId, const CampaignMember*> members_by_id;
+        std::set<StableId> weapon_copy_ids;
         std::size_t founding_members = 0;
         for (const CampaignMember& member : definition.roster) {
             const std::string member_path = path + ".roster";
@@ -1844,6 +1883,15 @@ CompileResult compile(const GameSource& source) {
                                 member_path + ".weapon_affinities", result.diagnostics);
             validate_references(member.starting_weapons, weapon_ids,
                                 member_path + ".starting_weapons", result.diagnostics);
+            for (const auto& copy : member.starting_weapon_copies) {
+                const auto copy_path = member_path + ".startingWeaponCopies";
+                if (copy.copy_id == 0 || copy.copy_id == UINT64_MAX || !weapon_copy_ids.insert(copy.copy_id).second)
+                    result.diagnostics.push_back({DiagnosticCode::duplicate_id, copy_path, copy.copy_id});
+                validate_reference(copy.weapon_id, weapon_ids, copy_path, result.diagnostics);
+            }
+            if (!member.starting_weapon_copies.empty() && definition.inventory_mode != InventoryMode::carried)
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,
+                    member_path + ".startingWeaponCopies", member.id});
             if ((!member.states_weapon_affinities && !member.weapon_affinities.empty()) ||
                 (!member.states_starting_weapons && !member.starting_weapons.empty()) ||
                 static_cast<std::uint8_t>(member.defeat_policy) > 3U) {
@@ -1873,6 +1921,8 @@ CompileResult compile(const GameSource& source) {
             }
             if (member.join_node_id == 0) ++founding_members;
         }
+        validate_count(weapon_copy_ids.size(), core::maximum_weapon_copies,
+                       path + ".roster.startingWeaponCopies", definition.id, result.diagnostics);
         // A campaign nobody can be founded from: no roster at all, or a roster
         // whose every member joins later. Both leave a company somebody would
         // otherwise have to invent, and inventing one is exactly what this
@@ -2215,7 +2265,8 @@ CompileResult compile(const GameSource& source) {
             const auto& weapons=member.states_starting_weapons?member.starting_weapons:role.starting_weapons;
             const bool stated=member.states_carry_capacity || role.states_carry_capacity;
             const auto capacity=member.states_carry_capacity?member.carry_capacity:role.carry_capacity;
-            if(carried && stated && weapons.size()+role.starting_items.size()>capacity)
+            if (carried && stated &&
+                weapons.size() + role.starting_items.size() + member.starting_weapon_copies.size() > capacity)
                 result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".roster.carry_capacity",member.id});
         }
         for (const auto& node : campaign.nodes) {
@@ -2225,6 +2276,10 @@ CompileResult compile(const GameSource& source) {
                 (!carried || node.kind != CampaignNodeKind::encounter || node.shop_offers.size() > 32U)))
                 result.diagnostics.push_back({DiagnosticCode::invalid_range, shop_path, node.id});
             std::set<StableId> offers;
+            const auto encounter = encounters_by_id.find(node.encounter_id);
+            if (encounter != encounters_by_id.end() && encounter->second->battle_merchant) {
+                offers.insert(encounter->second->battle_merchant->offer_id);
+            }
             for (const auto& offer : node.shop_offers) {
                 if (!offer.id || !offers.insert(offer.id).second || !offer.price || offer.price > 32767U ||
                     ((offer.item_id == 0U) == (offer.weapon_id == 0U)) ||
@@ -2258,6 +2313,10 @@ CompileResult compile(const GameSource& source) {
     }
     if (has_hidden_items) package.required_features |= package_format::feature_hidden_items;
     if (has_entry_areas) package.required_features |= package_format::feature_entry_areas;
+    if (std::any_of(source.encounters.begin(), source.encounters.end(),
+                    [](const auto& encounter) { return encounter.battle_merchant.has_value(); })) {
+        package.required_features |= package_format::feature_battle_merchants;
+    }
     package.sections = {
         package_format::SectionSource{
             package_format::SectionType::manifest,
@@ -3778,6 +3837,64 @@ CompileResult compile(const GameSource& source) {
             shops.records.push_back({campaign.id, std::move(bytes)});
         }
         if (!shops.records.empty()) package.sections.push_back(std::move(shops));
+    }
+    {
+        package_format::SectionSource merchants;
+        merchants.type = package_format::SectionType::battle_merchants;
+        merchants.flags = package_format::section_flag_required;
+        for (const auto& encounter : source.encounters) {
+            if (!encounter.battle_merchant) continue;
+            const auto& merchant = *encounter.battle_merchant;
+            Bytes bytes;
+            put_u64(bytes, merchant.offer_id);
+            put_u64(bytes, merchant.item_id);
+            put_i16(bytes, merchant.x);
+            put_i16(bytes, merchant.y);
+            put_u16(bytes, merchant.price);
+            put_u16(bytes, merchant.stock);
+            merchants.records.push_back({encounter.id, std::move(bytes)});
+        }
+        if (!merchants.records.empty()) package.sections.push_back(std::move(merchants));
+    }
+    {
+        package_format::SectionSource sight;
+        sight.type = package_format::SectionType::allied_sight;
+        sight.flags = package_format::section_flag_required;
+        for (const auto& encounter : source.encounters) {
+            if (encounter.allied_sight_radius != 0U)
+                sight.records.push_back({encounter.id, Bytes{encounter.allied_sight_radius}});
+        }
+        if (!sight.records.empty()) {
+            package.required_features |= package_format::feature_allied_sight;
+            package.sections.push_back(std::move(sight));
+        }
+    }
+    {
+        package_format::SectionSource condition;
+        condition.type = package_format::SectionType::weapon_condition;
+        condition.flags = package_format::section_flag_required;
+        for (const auto& campaign : source.campaigns) {
+            Bytes rows;
+            std::uint16_t count{};
+            for (const auto& member : campaign.roster) {
+                for (const auto& copy : member.starting_weapon_copies) {
+                    ++count;
+                    put_u64(rows, member.id);
+                    put_u64(rows, copy.copy_id);
+                    put_u64(rows, copy.weapon_id);
+                    put_u16(rows, copy.uses);
+                }
+            }
+            if (count == 0) continue;
+            Bytes bytes;
+            put_u16(bytes, count);
+            bytes.insert(bytes.end(), rows.begin(), rows.end());
+            condition.records.push_back({campaign.id, std::move(bytes)});
+        }
+        if (!condition.records.empty()) {
+            package.required_features |= package_format::feature_weapon_condition;
+            package.sections.push_back(std::move(condition));
+        }
     }
     package.sections.erase(
         std::remove_if(

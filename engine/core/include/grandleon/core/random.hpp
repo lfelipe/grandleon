@@ -70,6 +70,12 @@ inline constexpr std::uint64_t fnv1a64_prime = 1099511628211ULL;
     return hash;
 }
 
+[[nodiscard]] constexpr std::uint64_t fnv1a64_bytes(const std::uint8_t* bytes, std::size_t size) noexcept {
+    auto hash = fnv1a64_offset_basis;
+    for (std::size_t index = 0; index < size; ++index) hash = fnv1a64_step(hash, bytes[index]);
+    return hash;
+}
+
 // What a stream is for. Identity is per purpose rather than per encounter, so
 // that adding a roll to one rule cannot move the numbers another rule sees.
 // That is the failure mode a single shared stream makes almost inevitable,

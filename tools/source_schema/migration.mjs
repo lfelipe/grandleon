@@ -7,13 +7,9 @@
 // registry for the authoring source, and it keeps that module's four rules
 // rather than inventing a second philosophy for the same question:
 //
-// * **Version by version, never in a leap.** A step goes from one version to
-//   the next and no further. A project at `1.0.0` reaching tooling at `1.6.0`
-//   runs each registered step in order, including 1.5.0 -> 1.6.0, rather than
-//   leaping over the versions in between
-//   with its own test. One function per (old, new) pair is quadratic in the
-//   number of versions and gives the pair nobody thought to write no diagnostic
-//   at all.
+// * **Follow the registered release steps.** Each released schema has one
+//   route to its successor. A project at `1.0.0` runs the steps through
+//   `1.4.0` in order, then takes the single release 0.6 step to `1.5.0`.
 // * **A gap is `missing_step`, and it is named.** `planUpgrade` walks the chain
 //   one version at a time and stops at the first version with no step out of
 //   it, saying which version that was. Never a silent skip, and never running
@@ -435,9 +431,8 @@ const GAMES_NAME_THEIR_SOURCE_LANGUAGE =
   "the game records the language its original text is written in, ready for " +
   "manual translations that travel with every export";
 
-/** What 1.5.0 adds without changing any existing hero. */
-const HEROES_KEEP_PERSONAL_CHOICES =
-  "heroes can keep their appearance, weapon choices and defeat rules when their role changes";
+const RELEASE_06_CHANGES =
+  "heroes can keep personal equipment and defeat rules, carry and collect items, and visit shops before battles";
 
 /**
  * Infer the launch choice an older campaign already expressed through its
@@ -459,17 +454,9 @@ function legacyPlayerMode(campaign) {
 /**
  * Every step this build ships.
  *
- * Seven, and each exists because its version exists.
- *
- * `1.7.0` adds optional shops before battles. No shop, price or stock is
- * invented when an older project is upgraded.
- *
- * `1.6.0` adds optional gold and weapon drops. It changes only the version;
- * no enemy gains a reward merely because the project was upgraded.
- *
- * `1.5.0` adds optional stable character artwork and personal hero rules.
- * The step invents no defaults: omitted rules retain their existing behavior,
- * while development projects that already contain these fields keep them.
+ * Release 0.6.0 upgrades the last released schema, `1.4.0`, directly to
+ * `1.5.0`. This step changes only the version and preserves authored fields
+ * and omissions.
  *
  * `1.4.0` makes the source language explicit and introduces optional manual
  * translation catalogs. Older games have always authored their source strings
@@ -543,19 +530,7 @@ export function sourceMigrations() {
     .add({
       from: "1.4.0",
       to: "1.5.0",
-      changed: HEROES_KEEP_PERSONAL_CHOICES,
-      apply: (project) => project
-    })
-    .add({
-      from: "1.5.0",
-      to: "1.6.0",
-      changed: "characters can carry limited packs and collect gold, weapons and items during battle",
-      apply: (project) => project
-    })
-    .add({
-      from: "1.6.0",
-      to: "1.7.0",
-      changed: "battles can offer a shop where heroes buy equipment with their earned gold",
+      changed: RELEASE_06_CHANGES,
       apply: (project) => project
     });
 }

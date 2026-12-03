@@ -47,10 +47,15 @@ bool GpkRuntimeAdapter::load_package(const char* rom_asset) noexcept {
             package_size_,
         },
         {
-            {0, 1, 0},
+            package_format::current_engine_version(),
             package_format::TargetProfile::nintendo64,
             package_format::feature_hidden_items | package_format::feature_map_conversations |
-                package_format::feature_entry_areas,
+                package_format::feature_entry_areas | package_format::feature_battle_merchants |
+                package_format::feature_allied_sight
+#ifdef GRANDLEON_WEAPON_CONDITION
+                | package_format::feature_weapon_condition
+#endif
+                ,
             64,
             20'000,
             48,

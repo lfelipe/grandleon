@@ -333,13 +333,10 @@ struct CampaignContext final {
 // header, three stat rows, a weapons heading with one row per carried weapon,
 // an abilities heading with one row per ability, and an items heading with one
 // row per carried item. Sixteen leaves room for a character carrying more than
-// any shipped one does; anything past it is dropped rather than allowed to
-// write off the end, which is also what bounds the sheet's height on a screen.
+// any shipped one does. A remainder row fits within the same screen height.
 inline constexpr int unit_sheet_capacity = 16;
 
-// The most weapons, abilities and items a sheet lists. A character carrying
-// more has the remainder dropped, which is a screen that ran out rather than a
-// sheet that lied: everything shown is still that character's own.
+// The most individual entries a sheet lists in each section.
 inline constexpr int unit_sheet_max_weapons = 4;
 inline constexpr int unit_sheet_max_abilities = 4;
 inline constexpr int unit_sheet_max_items = 4;

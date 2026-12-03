@@ -187,6 +187,11 @@ enum class SaveSectionType : std::uint32_t {
     // Personal equipment is authoritative, even when every pack is empty.
     // Readers that might regenerate role equipment must refuse this save.
     carried_inventory = 9,
+#ifdef GRANDLEON_WEAPON_CONDITION
+    // Required when present. An older reader cannot preserve the relationship
+    // between the owned stack and its tracked copies when it changes a pack.
+    weapon_copies = 10,
+#endif
 };
 
 [[nodiscard]] std::string_view save_section_name(std::uint32_t type) noexcept;

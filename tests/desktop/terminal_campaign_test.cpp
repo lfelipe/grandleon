@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -204,7 +205,8 @@ Sitting play(
     storage::SlotStorage& device,
     const std::string& slot,
     bool resume,
-    const std::string& script
+    const std::string& script,
+    std::string_view campaign_key = "muster_road"
 ) {
     Sitting sitting;
     const std::unique_ptr<client::CampaignFrontEnd> front_end =
@@ -221,7 +223,7 @@ Sitting play(
     options.resume = resume;
     sitting.status = client::run_persistent_campaign(
         package,
-        core::stable_content_id_v1("muster_road"),
+        core::stable_content_id_v1(campaign_key),
         *front_end,
         watcher,
         device,
@@ -964,11 +966,7 @@ void a_company_that_benched_everybody_is_told_and_stands() {
     );
 }
 
-// A slot that is not a save is refused in the envelope's own words, and the
-// campaign the session was already holding is what gets played. The property
-// belongs to `load_campaign_migrated_into` and is proved in `tests/campaign`;
-// what is proved here is that a client surfaces it instead of dying on it.
-void a_damaged_slot_is_named_and_survived() {
+void refused_existing_slots_are_preserved() {
     const pf::LoadedPackage package = compile_the_maintained_demo();
     if (failures != 0) return;
 
@@ -981,8 +979,8 @@ void a_damaged_slot_is_named_and_survived() {
 
     const Sitting sitting = play(package, device, "damaged", true, "proceed\nquit\n");
     expect(
-        sitting.status == client::CampaignSessionError::none,
-        "the session does not fail; it plays the campaign it was holding"
+        sitting.status == client::CampaignSessionError::resume_refused,
+        "a corrupt checkpoint cannot become a fresh session in the same slot"
     );
     expect(
         sitting.refusals.size() == 1U &&
@@ -1002,9 +1000,9 @@ void a_damaged_slot_is_named_and_survived() {
         "and says the session survived it"
     );
     expect(
-        !sitting.resumed && sitting.boards.size() == 1U &&
-            sitting.boards.front().excluded.empty(),
-        "which it did: a full roster takes the opening board"
+        !sitting.resumed && sitting.boards.empty() &&
+            device.read("damaged").bytes == rubbish,
+        "the terminal never starts a battle or changes the rejected bytes"
     );
 
     // A slot that is not there at all is the device's refusal, not the
@@ -1022,6 +1020,19 @@ void a_damaged_slot_is_named_and_survived() {
         "storage not_found",
         "and the terminal says so in the device's own words"
     );
+    expect(missing.status == client::CampaignSessionError::none && !missing.boards.empty(),
+           "a genuinely empty slot still opens a fresh campaign");
+
+    const auto unreadable = std::filesystem::path{GRANDLEON_TERMINAL_TEST_ROOT} / "cannot-read.gls";
+    std::filesystem::create_directory(unreadable);
+    const Sitting blocked = play(package, device, "cannot-read", true, "proceed\nquit\n");
+    expect(blocked.status == client::CampaignSessionError::resume_refused &&
+           blocked.refusals.size() == 1U &&
+           blocked.refusals.front().storage == storage::StorageError::io_failure &&
+           device.erase("cannot-read") == storage::StorageError::io_failure &&
+           std::filesystem::is_directory(unreadable),
+           "an unreadable slot is distinct from an empty one");
+    std::filesystem::remove(unreadable);
 
     // And a slot holding somebody else's campaign (valid bytes, valid state,
     // standing in a graph this flow does not contain) is the session's own
@@ -1049,6 +1060,7 @@ void a_damaged_slot_is_named_and_survived() {
         ) == storage::StorageError::none,
         "and written to a slot as a save this build reads perfectly well"
     );
+    const auto original = device.read("elsewhere").bytes;
     const Sitting foreign = play(package, device, "elsewhere", true, "proceed\nquit\n");
     expect(
         !foreign.refusals.empty() && foreign.refusals.front().wrong_campaign &&
@@ -1061,9 +1073,10 @@ void a_damaged_slot_is_named_and_survived() {
         "and the terminal says which question it could not answer"
     );
     expect(
-        !foreign.resumed && foreign.boards.size() == 1U &&
-            foreign.boards.front().excluded.empty(),
-        "and the muster road is played from its own beginning"
+        foreign.status == client::CampaignSessionError::resume_refused &&
+            !foreign.resumed && foreign.boards.empty() &&
+            device.read("elsewhere").bytes == original,
+        "a wrong campaign cannot overwrite the existing slot"
     );
 }
 
@@ -1326,6 +1339,45 @@ void carried_loot_can_be_collected_and_committed_at_the_terminal() {
            "exchanging a one-slot pack retains the recovered tonic and leaves the sword behind");
 }
 
+void a_battle_checkpoint_obeys_the_resume_section_limit() {
+    const auto fixture = std::string(GRANDLEON_SOURCE_DIR) + "/tests/fixtures/campaign_projects/market_ford.json";
+    std::ifstream file(fixture);
+    const std::string json{std::istreambuf_iterator<char>(file), {}};
+    const auto parsed = grandleon::game_content::parse_source_project_json(json);
+    expect(bool(parsed), "the Market Ford fixture parses");
+    if (!parsed) return;
+    const auto compiled = grandleon::game_content::compile(parsed.source);
+    expect(bool(compiled), "the Market Ford fixture compiles");
+    if (!compiled) return;
+    const auto loaded = pf::load_mock_package(compiled.package, {pf::current_engine_version(), pf::TargetProfile::desktop,
+        pf::desktop_campaign_features | pf::feature_battle_merchants});
+    expect(bool(loaded), "the portable package is mounted by the terminal campaign");
+    if (!loaded) return;
+
+    storage::FilesystemSlotStorage device(GRANDLEON_TERMINAL_TEST_ROOT);
+    const std::string slot = "merchant-full-envelope";
+    (void)device.erase(slot);
+    const auto earned = play(loaded.package, device, slot, false, "proceed\nattack 3 2\nquit\n", "market_ford");
+    expect(earned.status == client::CampaignSessionError::none && earned.aftermaths.size() == 1,
+           "the terminal earns gold and reaches the merchant battle's campaign boundary");
+    const auto boundary = device.read(slot);
+    auto padded = campaign::load_campaign(boundary.bytes, {});
+    const auto decoded = campaign::decode_save_envelope(boundary.bytes, {});
+    if (!padded || !decoded) return;
+    const auto limit = campaign::SaveLimits{}.maximum_sections;
+    for (auto count = decoded.decoded.sections.size(); count < limit; ++count) {
+        padded.save.retained.push_back({10'000U + static_cast<std::uint32_t>(count), 1, 0, 0, {1}});
+    }
+    const auto bytes = campaign::save_campaign(padded.save);
+    const auto envelope = campaign::decode_save_envelope(bytes, {});
+    expect(envelope && envelope.decoded.sections.size() == limit && campaign::load_campaign(bytes, {}) &&
+           device.write(slot, bytes) == storage::StorageError::none, "a boundary with all resume sections occupied is valid");
+    const auto refused = play(loaded.package, device, slot, true, "proceed\n", "market_ford");
+    expect(refused.status == client::CampaignSessionError::battle_save_failed && refused.resumed &&
+           refused.printed.find("Battle begins") == std::string::npos && device.read(slot).bytes == bytes,
+           "adding the journal would exceed resume limits and leaves the existing slot intact before opening the board");
+}
+
 }  // namespace
 
 int main() {
@@ -1335,6 +1387,7 @@ int main() {
     a_capped_board_is_counted_and_its_cap_is_refused_by_name();
     an_uncapped_boards_screen_is_what_it_was();
     carried_loot_can_be_collected_and_committed_at_the_terminal();
-    a_damaged_slot_is_named_and_survived();
+    refused_existing_slots_are_preserved();
+    a_battle_checkpoint_obeys_the_resume_section_limit();
     return failures == 0 ? 0 : 1;
 }

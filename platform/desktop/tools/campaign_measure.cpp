@@ -35,7 +35,9 @@
 //
 // `--commands` additionally prints every command the policy chose, in the
 // vocabulary `grandleon_play` takes at its prompt, under the board facts a
-// press table needs to turn it into gestures:
+// controller replay needs to turn it into gestures. ENCOUNTER identifies the
+// authored board even when a detour changes its place in the traversal. SEAT
+// names the controller and EQUIP identifies the weapon used by an attack.
 //
 //     WHERE actor 1 2
 //     PLAY move 3 5 2
@@ -79,6 +81,7 @@
 #include <grandleon/storage/byte_window_storage.hpp>
 #include <grandleon/tactics/policy.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -152,8 +155,8 @@ class Measurer final : public client::CampaignFrontEnd {
     ) override {
         weapons_ = weapons;
         abilities_ = abilities;
+        objectives_ = objectives;
         static_cast<void>(items);
-        static_cast<void>(objectives);
     }
 
     void draw(
@@ -227,6 +230,10 @@ class Measurer final : public client::CampaignFrontEnd {
                       << command_ceiling << " commands\n";
             return {client::IntentKind::quit};
         }
+        if (snapshot.collecting_loot) {
+            if (print_commands_) std::cout << "PLAY continue\n";
+            return {client::IntentKind::finish_collection};
+        }
         for (const sim::UnitSnapshot& unit : snapshot.units) {
             if (unit.side != snapshot.active_side || !sim::on_board(unit)) {
                 continue;
@@ -247,6 +254,24 @@ class Measurer final : public client::CampaignFrontEnd {
             if (snapshot.active_unit_id != 0 &&
                 snapshot.active_unit_id != unit.id) {
                 continue;
+            }
+            // An advancing escort can complete its objective by taking an
+            // available exit. Holding keeps the company's stationary policy.
+            for (const auto& goal : objectives_) {
+                if (company_ != tactics::Behavior::pursue ||
+                    goal.kind != sim::ObjectiveKind::reach_tiles ||
+                    goal.side != unit.side || goal.target_unit_id != unit.id) {
+                    continue;
+                }
+                const auto reachable = sim::reachable_tiles(snapshot, unit.id);
+                for (const auto exit : goal.exit_tiles) {
+                    if (std::find(reachable.begin(), reachable.end(), exit) == reachable.end()) {
+                        continue;
+                    }
+                    const sim::Command command{sim::CommandType::move, unit.id, exit};
+                    if (print_commands_) print_command(snapshot, command);
+                    return intent_for(command);
+                }
             }
             const tactics::Plan plan = tactics::decide(
                 snapshot, unit.id, company_, {}, abilities_, weapons_
@@ -279,7 +304,10 @@ class Measurer final : public client::CampaignFrontEnd {
     }
 
     void board_prepared(const client::CampaignBoard& board) override {
-        static_cast<void>(board);
+        if (print_commands_) {
+            std::cout << "ENCOUNTER " << board.encounter_id << " node "
+                      << board.node.stable_id << '\n';
+        }
     }
 
     void battle_aftermath(const client::BattleAftermath& aftermath) override {
@@ -446,8 +474,12 @@ class Measurer final : public client::CampaignFrontEnd {
     ) const {
         const sim::UnitSnapshot* const actor =
             standing(snapshot, command.unit_id);
-        if (actor != nullptr) print_where("actor", *actor);
+        if (actor != nullptr) {
+            std::cout << "SEAT " << static_cast<unsigned>(actor->local_player) << '\n';
+            print_where("actor", *actor);
+        }
         if (command.type == sim::CommandType::attack) {
+            std::cout << "EQUIP " << command.weapon_id << '\n';
             const sim::UnitSnapshot* const target =
                 standing(snapshot, command.target_id);
             if (target != nullptr) print_where("target", *target);
@@ -512,6 +544,7 @@ class Measurer final : public client::CampaignFrontEnd {
 
     std::vector<sim::WeaponDefinition> weapons_;
     std::vector<sim::AbilityDefinition> abilities_;
+    std::vector<sim::ObjectiveDefinition> objectives_;
     sim::EncounterSnapshot last_{};
     tactics::Behavior company_{tactics::Behavior::pursue};
     sim::Side player_side_{sim::Side::first};
@@ -530,7 +563,7 @@ int main(int argc, char** argv) {
     std::string slot = "measure";
     tactics::Behavior company = tactics::Behavior::pursue;
     bool print_commands = false;
-    std::uint8_t local_players = 1;
+    std::uint8_t requested_players = 0;
 
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index];
@@ -542,17 +575,22 @@ int main(int argc, char** argv) {
             print_commands = true;
         } else if (argument.rfind("--campaign=", 0) == 0) {
             campaign_key = argument.substr(11);
-        } else if (argument.rfind("--slot=", 0) == 0) {
+        } else if (argument.rfind("--slot=", 0) == 0 && argument.size() > 7) {
             slot = argument.substr(7);
         } else if (argument == "--players=1") {
-            local_players = 1;
+            requested_players = 1;
         } else if (argument == "--players=2") {
-            local_players = 2;
+            requested_players = 2;
         } else if (argument.rfind("--players=", 0) == 0) {
             std::cerr << "--players must be 1 or 2\n";
             return 64;
-        } else if (path.empty()) {
+        } else if (argument == "--" && path.empty() && index + 2 == argc) {
+            path = argv[++index];
+        } else if (path.empty() && !argument.empty() && argument.front() != '-') {
             path = argument;
+        } else {
+            std::cerr << "unexpected argument: " << argument << '\n';
+            return 64;
         }
     }
     if (path.empty() || campaign_key.empty()) {
@@ -573,12 +611,25 @@ int main(int argc, char** argv) {
     );
     const auto loaded = pf::load_mock_package(
         bytes,
-        {{0, 1, 0}, pf::TargetProfile::desktop, 0, 4096, 4'000'000}
+        {pf::current_engine_version(), pf::TargetProfile::desktop, pf::desktop_campaign_features, 4096, 4'000'000}
     );
     if (loaded.error != pf::Error::none) {
         std::cerr << "the package did not open: "
                   << pf::error_name(loaded.error) << '\n';
         return 65;
+    }
+    const auto campaign_id = core::stable_content_id_v1(campaign_key);
+    const auto authored = pr::load_campaign(loaded.package, campaign_id);
+    if (!authored) {
+        std::cerr << "campaign rejected: " << pr::error_name(authored.error) << '\n';
+        return 65;
+    }
+    const auto local_players = pr::select_local_player_count(
+        authored.definition.player_mode, requested_players
+    );
+    if (local_players == 0) {
+        std::cerr << "campaign does not support --players=" << static_cast<int>(requested_players) << '\n';
+        return 64;
     }
 
     // The cartridge, in memory. A campaign has to be kept for the roster to
@@ -598,7 +649,7 @@ int main(int argc, char** argv) {
     options.local_players = local_players;
     const auto status = client::run_persistent_campaign(
         loaded.package,
-        core::stable_content_id_v1(campaign_key),
+        campaign_id,
         measurer,
         measurer,
         device,

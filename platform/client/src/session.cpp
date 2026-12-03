@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/client/session.hpp>
+#include <grandleon/client/battle_sight.hpp>
 #include <grandleon/package_runtime/manifest.hpp>
 
 #include <grandleon/package_runtime/campaign.hpp>
@@ -7,7 +8,10 @@
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/tactics/policy.hpp>
 
+#include <algorithm>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,18 +42,19 @@ void present_if_present(
 // Bounded rather than looped until done: a behaviour that cannot act would
 // otherwise spin, and a battle that will not hand the turn back is a bug worth
 // surfacing as a stuck board rather than a hang.
-void play_opposing_side(
+template<class Apply, class Publish>
+bool play_opposing_side(
     sim::Encounter& encounter,
     const std::vector<pr::UnitBehaviorBinding>& behaviors,
     sim::Side player_side,
-    const Roster& roster,
-    Presenter& presenter,
-    std::vector<sim::Event>& log
+    std::vector<sim::Event>& log,
+    Apply apply,
+    Publish publish
 ) {
     for (int guard = 0; guard < 256; ++guard) {
         const auto snapshot = encounter.snapshot();
-        if (snapshot.outcome != sim::Outcome::ongoing) return;
-        if (snapshot.active_side == player_side) return;
+        if (snapshot.outcome != sim::Outcome::ongoing) return true;
+        if (snapshot.active_side == player_side) return true;
 
         bool acted = false;
         for (const sim::UnitSnapshot& unit : snapshot.units) {
@@ -84,17 +89,16 @@ void play_opposing_side(
                 encounter.weapons()
             );
             if (!plan.actionable) continue;
-            auto result = encounter.apply(plan.command);
+            auto result = apply({plan.command});
+            if (result.error == sim::CommandError::checkpoint_failed) return false;
             if (!result) {
                 // Behaviour is policy; the engine is the authority. A refused
                 // proposal falls back to waiting rather than stalling.
-                result = encounter.apply(
-                    {sim::CommandType::wait, unit.id, {}, 0, 0}
-                );
+                result = apply({{sim::CommandType::wait, unit.id}});
+                if (result.error == sim::CommandError::checkpoint_failed) return false;
             }
             if (result) {
                 log.insert(log.end(), result.events.begin(), result.events.end());
-                presenter.report(result, roster);
                 // And the board the command produced, on exactly the terms
                 // every other accepted command in this file is drawn on: a
                 // report animates the event out of the state it happened in,
@@ -104,13 +108,14 @@ void play_opposing_side(
                 // opposing side's characters snap back to where they started
                 // and stay there until the player's own next command draws the
                 // current state.
-                presenter.draw(encounter.snapshot(), roster);
+                publish(snapshot, result);
                 acted = true;
                 break;
             }
         }
-        if (!acted) return;
+        if (!acted) return true;
     }
+    return true;
 }
 
 }  // namespace
@@ -386,6 +391,8 @@ std::string_view error_name(SessionError error) noexcept {
         case SessionError::campaign_rejected: return "campaign_rejected";
         case SessionError::encounter_rejected: return "encounter_rejected";
         case SessionError::flow_stalled: return "flow_stalled";
+        case SessionError::checkpoint_rejected: return "checkpoint_rejected";
+        case SessionError::checkpoint_failed: return "checkpoint_failed";
     }
     return "unknown";
 }
@@ -395,24 +402,147 @@ SessionError play_battle(
     sim::Side player_side,
     Presenter& presenter,
     BattleReport& report,
-    bool allow_retry
+    bool allow_retry,
+    BattleJournal* journal,
+    const std::vector<std::uint8_t>& remembered_sight
 ) {
+    if (loaded.definition.battle_merchant && !journal) return SessionError::encounter_rejected;
+    const bool shared_sight = loaded.definition.allied_sight_radius != 0U;
+    if (shared_sight && player_side != sim::Side::first) return SessionError::encounter_rejected;
     auto created = sim::create_encounter(loaded.definition);
     if (!created) return SessionError::encounter_rejected;
 
+    BattleSight sight(remembered_sight);
     Roster roster;
+    const auto observe_sight = [&](const sim::Encounter& encounter) {
+        const auto snapshot = encounter.snapshot();
+        sight.observe(snapshot);
+        roster.remember_visible(sight.project(snapshot, encounter.objectives(), loaded.terrain));
+    };
+    if (shared_sight) observe_sight(created.encounter);
+
+    std::optional<JournaledBattle> durable;
+    std::size_t deployment_events{};
+    std::optional<sim::Encounter> opening;
+    const auto mark_opening = [&](const sim::Encounter& encounter) {
+        if (allow_retry && !opening && !encounter.snapshot().deploying) {
+            opening = encounter;
+            deployment_events = report.events.size();
+        }
+    };
+    if (journal) {
+        durable.emplace(*journal);
+        mark_opening(created.encounter);
+        std::set<std::pair<std::int16_t, std::int16_t>> visited;
+        const auto remember = [&](const sim::Encounter& encounter, const BattleAction& action) {
+            const auto snapshot = encounter.snapshot();
+            for (const auto& unit : snapshot.units) {
+                if (unit.side != player_side || !sim::on_board(unit)) continue;
+                visited.emplace(unit.position.x, unit.position.y);
+                if (action.command.type == sim::CommandType::move && action.command.unit_id == unit.id) {
+                    const auto route = sim::movement_route(snapshot, unit.id, action.command.destination);
+                    for (const auto position : route.tiles) visited.emplace(position.x, position.y);
+                }
+            }
+        };
+        const auto original_event_count = report.events.size();
+        const auto opened = durable->open(created.encounter, remember,
+            [&](const sim::Encounter& encounter, const sim::CommandResult& result) {
+                report.events.insert(report.events.end(), result.events.begin(), result.events.end());
+                if (shared_sight) observe_sight(encounter);
+                mark_opening(encounter);
+            });
+        if (opened != SessionError::none) {
+            report.events.resize(original_event_count);
+            return opened;
+        }
+        if (shared_sight && durable->restored()) {
+            presenter.battle_recovered({});
+        } else if (!shared_sight && durable->action_count() != 0U) {
+            std::vector<sim::Position> positions;
+            positions.reserve(visited.size());
+            for (const auto& [x, y] : visited) positions.push_back({x, y});
+            presenter.battle_recovered(positions);
+        }
+    }
+
+    const auto apply = [&](const BattleAction& action) {
+        if (durable) return durable->apply(created.encounter, action);
+        if (action.command.type == sim::CommandType::receive_purchase)
+            return sim::CommandResult{sim::CommandError::invalid_command, {}};
+        return created.encounter.apply(action.command);
+    };
+
+    const auto publish_merchant = [&] {
+        if (!durable) return;
+        if (const auto merchant = durable->merchant_status()) presenter.battle_merchant(*merchant);
+    };
+    const auto& objectives = created.encounter.objectives();
+    const auto public_snapshot = [&](sim::EncounterSnapshot snapshot) {
+        if (shared_sight) return sight.project(snapshot, objectives, loaded.terrain);
+        return snapshot;
+    };
+    const auto public_objectives = [&](const sim::EncounterSnapshot& view) {
+        auto visible = objectives;
+        if (shared_sight)
+            visible.erase(std::remove_if(visible.begin(), visible.end(),
+                [&](const auto& objective) { return !sight.allows(view, objective); }), visible.end());
+        return visible;
+    };
+    const auto publish_definitions = [&](const sim::EncounterSnapshot& view) {
+        if (!shared_sight) {
+            presenter.battle_definitions(created.encounter.weapons(), created.encounter.abilities(),
+                                         created.encounter.items(), objectives);
+            return;
+        }
+        std::vector<sim::WeaponDefinition> known;
+        for (const auto& weapon : created.encounter.weapons()) {
+            if (std::any_of(view.units.begin(), view.units.end(), [&](const auto& unit) {
+                return std::find(unit.weapon_ids.begin(), unit.weapon_ids.end(), weapon.id) != unit.weapon_ids.end();
+            })) known.push_back(weapon);
+        }
+        presenter.battle_definitions(known, {}, {}, public_objectives(view));
+    };
     const auto publish_board = [&] {
-        roster.rebuild(created.encounter.snapshot());
-        presenter.battle_begins(
-            created.encounter.snapshot(), roster, player_side, loaded.terrain
-        );
-        presenter.battle_surroundings(loaded.surroundings);
-        presenter.battle_visual_visibility(loaded.visual_visibility);
-        presenter.battle_definitions(
-            created.encounter.weapons(), created.encounter.abilities(),
-            created.encounter.items(), created.encounter.objectives()
-        );
-        presenter.battle_moments(loaded.moments, loaded.placements);
+        const auto view = public_snapshot(created.encounter.snapshot());
+        if (!shared_sight) roster.rebuild(view);
+        if (shared_sight) {
+            presenter.battle_begins(view, roster, player_side, view.player_terrain);
+            presenter.battle_surroundings({});
+            presenter.battle_visual_visibility({});
+            publish_definitions(view);
+            std::vector<pr::EncounterMoment> opening_moments;
+            for (const auto& moment : loaded.moments) {
+                if (moment.trigger == pr::MomentTrigger::stage_opens && moment.placement_id == 0U)
+                    opening_moments.push_back(moment);
+            }
+            presenter.battle_moments(opening_moments, {});
+        } else {
+            presenter.battle_begins(view, roster, player_side, loaded.terrain);
+            presenter.battle_surroundings(loaded.surroundings);
+            presenter.battle_visual_visibility(loaded.visual_visibility);
+            publish_definitions(view);
+            presenter.battle_moments(loaded.moments, loaded.placements);
+        }
+        publish_merchant();
+    };
+    const auto publish_action = [&](const sim::EncounterSnapshot& before, const sim::CommandResult& result) {
+        if (!shared_sight) {
+            presenter.report(result, roster);
+            return;
+        }
+        const auto after = created.encounter.snapshot();
+        const auto old_view = sight.project(before, objectives, loaded.terrain);
+        sight.observe(after);
+        const auto view = sight.project(after, objectives, loaded.terrain);
+        const auto visible_events = sight.events(result, old_view, view);
+        if (visible_events.events.empty() && old_view.units.size() == view.units.size() &&
+            before.active_side == after.active_side && old_view.player_sight == view.player_sight) return;
+
+        roster.remember_visible(view);
+        publish_definitions(view);
+        if (!visible_events.events.empty()) presenter.report(visible_events, roster);
+        presenter.draw(view, roster);
     };
     publish_board();
     // The phase before the first activation, where there is one. It is run
@@ -469,7 +599,7 @@ SessionError play_battle(
             } else {
                 command.type = sim::CommandType::begin_battle;
             }
-            const auto result = created.encounter.apply(command);
+            const auto result = apply({command});
             if (!result) {
                 presenter.refused(result.error);
                 continue;
@@ -482,21 +612,22 @@ SessionError play_battle(
         }
     }
 
-    const std::size_t deployment_events = report.events.size();
-    const std::optional<sim::Encounter> opening = allow_retry
-        ? std::optional{created.encounter} : std::nullopt;
+    mark_opening(created.encounter);
     for (;;) {
-        presenter.draw(created.encounter.snapshot(), roster);
+        presenter.draw(public_snapshot(created.encounter.snapshot()), roster);
 
         while (true) {
             auto snapshot = created.encounter.snapshot();
             if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) break;
 
             if (snapshot.active_side != player_side) {
-                play_opposing_side(
-                    created.encounter, loaded.behaviors, player_side, roster,
-                    presenter, report.events
-                );
+                if (!play_opposing_side(
+                    created.encounter, loaded.behaviors, player_side, report.events, apply,
+                    [&](const auto& before, const auto& result) {
+                        publish_action(before, result);
+                        if (!shared_sight) presenter.draw(created.encounter.snapshot(), roster);
+                    }
+                )) return SessionError::checkpoint_failed;
                 snapshot = created.encounter.snapshot();
                 if (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot) break;
                 // No draw here. Every command the opposing side had accepted was
@@ -507,7 +638,10 @@ SessionError play_battle(
                 continue;
             }
 
-            const Intent intent = presenter.next_intent(snapshot, roster);
+            std::optional<sim::EncounterSnapshot> projected;
+            if (shared_sight) projected = sight.project(snapshot, objectives, loaded.terrain);
+            const auto& view = projected ? *projected : snapshot;
+            const Intent intent = presenter.next_intent(view, roster);
             switch (intent.kind) {
                 case IntentKind::jump_to_stage:
                     // Carried out, not acted on. Where the campaign goes is the
@@ -525,9 +659,9 @@ SessionError play_battle(
                     return SessionError::none;
                 case IntentKind::show_state:
                     presenter.show_state(
-                        snapshot,
-                        created.encounter.canonical_hash(),
-                        created.encounter.objectives()
+                        view,
+                        shared_sight ? 0U : created.encounter.canonical_hash(),
+                        public_objectives(view)
                     );
                     continue;
                 case IntentKind::none:
@@ -537,7 +671,7 @@ SessionError play_battle(
                 case IntentKind::accept_defeat:
                     continue;
                 case IntentKind::redraw:
-                    presenter.draw(snapshot, roster);
+                    presenter.draw(view, roster);
                     continue;
                 default:
                     break;
@@ -546,14 +680,21 @@ SessionError play_battle(
             sim::Command command{};
             command.unit_id = intent.unit_id;
             command.ground_item_id = intent.ground_item_id;
-            command.carried_category = intent.carried_category;
             command.carried_content_id = intent.carried_content_id;
-            if (intent.kind == IntentKind::pick_up) {
+#ifdef GRANDLEON_WEAPON_CONDITION
+            command.weapon_copy_id = intent.weapon_copy_id;
+#endif
+            if (intent.kind == IntentKind::buy_battle_offer) {
+                command.type = sim::CommandType::receive_purchase;
+                command.offer_id = intent.offer_id;
+            } else if (intent.kind == IntentKind::pick_up) {
                 command.type = sim::CommandType::pick_up;
             } else if (intent.kind == IntentKind::drop_carried) {
                 command.type = sim::CommandType::drop_carried;
+                command.carried_category = intent.carried_category;
             } else if (intent.kind == IntentKind::exchange_carried) {
                 command.type = sim::CommandType::exchange_carried;
+                command.carried_category = intent.carried_category;
             } else if (intent.kind == IntentKind::finish_collection) {
                 command.type = sim::CommandType::finish_collection;
             } else if (intent.kind == IntentKind::move_to) {
@@ -578,7 +719,8 @@ SessionError play_battle(
                 command.type = sim::CommandType::wait;
             }
 
-            const auto result = created.encounter.apply(command);
+            const auto buyer = intent.kind == IntentKind::buy_battle_offer ? intent.buying_player : std::uint8_t{0};
+            const auto result = apply({command, buyer});
             if (!result) {
                 presenter.refused(result.error);
                 continue;
@@ -586,20 +728,22 @@ SessionError play_battle(
             report.events.insert(
                 report.events.end(), result.events.begin(), result.events.end()
             );
-            presenter.report(result, roster);
-            presenter.draw(created.encounter.snapshot(), roster);
+            publish_action(snapshot, result);
+            if (command.type == sim::CommandType::receive_purchase) publish_merchant();
+            if (!shared_sight) presenter.draw(created.encounter.snapshot(), roster);
         }
 
         report.final_snapshot = created.encounter.snapshot();
         report.canonical_hash = created.encounter.canonical_hash();
         report.outcome = report.final_snapshot.outcome;
         report.objectives = report.final_snapshot.objectives;
+        if (shared_sight) report.explored_sight = sight.explored();
 
         const auto defeated = report.outcome != sim::Outcome::ongoing &&
             report.outcome != (player_side == sim::Side::first
                 ? sim::Outcome::first_side_won : sim::Outcome::second_side_won);
         if (!opening || !defeated) break;
-        const auto choice = presenter.choose_after_defeat(report.final_snapshot, roster);
+        const auto choice = presenter.choose_after_defeat(public_snapshot(report.final_snapshot), roster);
         if (choice == IntentKind::quit) {
             report.quit = true;
             return SessionError::none;
@@ -608,11 +752,17 @@ SessionError play_battle(
 
         // The complete encounter owns the opening random stream and deployment.
         // Campaign consequences are applied only to the returned attempt.
+        if (durable && !durable->rewind(*opening)) return SessionError::checkpoint_failed;
         created.encounter = *opening;
         report.events.resize(deployment_events);
+        if (shared_sight) {
+            sight = BattleSight(remembered_sight);
+            roster = Roster{};
+            observe_sight(created.encounter);
+        }
         publish_board();
     }
-    presenter.battle_ended(report.final_snapshot, report.canonical_hash);
+    presenter.battle_ended(public_snapshot(report.final_snapshot), shared_sight ? 0U : report.canonical_hash);
     return SessionError::none;
 }
 
@@ -636,6 +786,7 @@ SessionError run_campaign(
     pr::CampaignCursor cursor(std::move(campaign.definition));
     const bool record_statistics = pr::show_end_statistics(package);
     simulation::CampaignStatistics statistics;
+    std::map<std::uint64_t, std::vector<std::uint8_t>> explored;
 
     for (int guard = 0; guard < 256; ++guard) {
         const pr::CampaignNode& node = cursor.current();
@@ -660,12 +811,15 @@ SessionError run_campaign(
         if (!loaded) return SessionError::encounter_rejected;
         presenter.battle_route(node.id, node.encounter_id, loaded.map_id);
         BattleReport battle;
-        const SessionError status =
-            play_battle(loaded, player_side, presenter, battle, pr::allow_battle_retry(package));
+        const auto remembered = explored.find(node.encounter_id);
+        const SessionError status = play_battle(loaded, player_side, presenter, battle,
+            pr::allow_battle_retry(package), nullptr,
+            remembered == explored.end() ? std::vector<std::uint8_t>{} : remembered->second);
         if (status != SessionError::none) return status;
         if (battle.quit || battle.outcome == sim::Outcome::ongoing) {
             return SessionError::none;
         }
+        if (!battle.explored_sight.empty()) explored[node.encounter_id] = std::move(battle.explored_sight);
         if (record_statistics) {
             sim::tally_battle(statistics, battle.final_snapshot, battle.events,
                 statistics.battles + 1U);

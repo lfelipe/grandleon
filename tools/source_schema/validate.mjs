@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import sourceMap from "json-source-map";
+import { rejectDuplicateKeys, sourceLocation } from "./source_json.mjs";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(directory, "../..");
@@ -93,20 +94,19 @@ function readDocument(filename) {
   const text = fs.readFileSync(filename, "utf8");
   try {
     const parsed = sourceMap.parse(text);
+    rejectDuplicateKeys(text);
     return { data: parsed.data, pointers: parsed.pointers, diagnostics: [] };
   } catch (error) {
     const match = /position\s+(\d+)/i.exec(String(error));
-    const position = match ? Number(match[1]) : 0;
-    const prefix = text.slice(0, position);
-    const lines = prefix.split("\n");
+    const position = error.position ?? (match ? Number(match[1]) : 0);
     return {
       diagnostics: [
         diagnostic(
           filename,
-          "SOURCE_JSON_INVALID",
+          error.code ?? "SOURCE_JSON_INVALID",
           "/",
           String(error),
-          { line: lines.length - 1, column: lines.at(-1)?.length ?? 0 }
+          sourceLocation(text, position)
         )
       ]
     };
@@ -454,6 +454,7 @@ export function validateProject(filename) {
       // joined, and the whole company has to be known before any board is
       // read.
       const memberUnitTypes = new Map();
+      const weaponCopies = new Set();
       const admitMember = (member, memberPath) => {
         if (memberUnitTypes.has(member.id)) {
           const instancePath = `${memberPath}/id`;
@@ -479,6 +480,16 @@ export function validateProject(filename) {
           requireReference("weapon_type", id, `${memberPath}/weaponAffinityTypeIds/${index}`);
         for (const [index, id] of (member.startingWeaponIds ?? []).entries())
           requireReference("weapon", id, `${memberPath}/startingWeaponIds/${index}`);
+        for (const [index, copy] of (member.startingWeaponCopies ?? []).entries()) {
+          const copyPath = `${memberPath}/startingWeaponCopies/${index}`;
+          requireReference("weapon", copy.weaponId, `${copyPath}/weaponId`);
+          if (weaponCopies.has(copy.id)) {
+            diagnostics.push(diagnostic(filename, "SOURCE_WEAPON_COPY_ID_DUPLICATE", `${copyPath}/id`,
+              `duplicate weapon copy '${copy.id}' in campaign '${campaign.id}'`,
+              document.pointers[`${copyPath}/id`]?.value));
+          }
+          weaponCopies.add(copy.id);
+        }
         const type = (project.unitTypes ?? []).find(value => value.id === member.unitTypeId);
         const role = (project.classes ?? []).find(value => value.id === type?.classId);
         const allowed = member.weaponAffinityTypeIds ??
@@ -575,6 +586,29 @@ export function validateProject(filename) {
           : (project.maps ?? []).find((candidate) => candidate.id === node.mapId);
         if (node.mapId !== undefined) {
           requireReference("map", node.mapId, `${nodePath}/mapId`);
+        }
+        if (node.battleMerchant !== undefined) {
+          const merchant = node.battleMerchant;
+          const merchantPath = `${nodePath}/battleMerchant`;
+          if (node.kind !== "encounter" || campaign.inventoryMode !== "carried") {
+            diagnostics.push(diagnostic(filename, "SOURCE_MERCHANT_REQUIRES_CARRIED_BATTLE", merchantPath,
+              "a battle merchant needs an encounter in a carried-inventory campaign", document.pointers[merchantPath]?.value));
+          }
+          requireReference("item", merchant.itemId, `${merchantPath}/itemId`);
+          const usesMerchantTile = (position) => position?.x === merchant.x && position?.y === merchant.y;
+          if ((map && (merchant.x >= map.width || merchant.y >= map.height)) ||
+              (node.placements ?? []).some(placement => usesMerchantTile(placement) || usesMerchantTile(placement.twoPlayerPosition)) ||
+              (node.deployment?.tiles ?? []).some(usesMerchantTile)) {
+            diagnostics.push(diagnostic(filename, "SOURCE_MERCHANT_TILE", merchantPath,
+              "the merchant needs a tile within the map that is clear of placements and deployment",
+              document.pointers[merchantPath]?.value));
+          }
+          if (node.shop?.offers.some(offer => offer.id === merchant.id)) {
+            const idPath = `${merchantPath}/id`;
+            diagnostics.push(diagnostic(filename, "SOURCE_MERCHANT_OFFER_DUPLICATE", idPath,
+              "the merchant needs an identity distinct from preparation shop offers on this battle",
+              document.pointers[idPath]?.value));
+          }
         }
         if (node.shop !== undefined) {
           const shopPath = `${nodePath}/shop`;
@@ -1223,14 +1257,21 @@ export function validateProject(filename) {
             `campaign '${campaign.id}' uses '${type.id}' with physical inventory rules; explicitly enable carried inventories`,
             document.pointers[`/campaigns/${index}`]?.value));
         }
-        if (members.some(member => member.carryCapacity !== undefined)) {
+        if (members.some(member => member.carryCapacity !== undefined || member.startingWeaponCopies?.length)) {
           const instancePath = `/campaigns/${index}/inventoryMode`;
           diagnostics.push(diagnostic(filename, "SOURCE_CARRIED_INVENTORY_REQUIRED", instancePath,
-            `campaign '${campaign.id}' authors a personal carry capacity; explicitly enable carried inventories`,
+            `campaign '${campaign.id}' authors personal carry rules; explicitly enable carried inventories`,
             document.pointers[`/campaigns/${index}`]?.value));
         }
       }
       if (campaign.inventoryMode === "carried") {
+        const copyCount = members.reduce((count, member) => count + (member.startingWeaponCopies?.length ?? 0), 0);
+        if (copyCount > 1024) {
+          const instancePath = `/campaigns/${index}`;
+          diagnostics.push(diagnostic(filename, "SOURCE_WEAPON_COPY_LIMIT", instancePath,
+            `campaign '${campaign.id}' declares more than 1024 tracked weapon copies`,
+            document.pointers[instancePath]?.value));
+        }
         const supplyLists = [
           [campaign.startingStore, `/campaigns/${index}/startingStore`],
           ...(campaign.flow?.nodes ?? []).map((node, nodeIndex) =>
@@ -1245,7 +1286,8 @@ export function validateProject(filename) {
         for (const member of members) {
           const type = (project.unitTypes ?? []).find(value => value.id === member.unitTypeId);
           const capacity = member.carryCapacity ?? type?.carryCapacity;
-          const held = (member.startingWeaponIds ?? type?.startingWeaponIds ?? []).length + (type?.startingItemIds ?? []).length;
+          const held = (member.startingWeaponIds ?? type?.startingWeaponIds ?? []).length +
+            (type?.startingItemIds ?? []).length + (member.startingWeaponCopies?.length ?? 0);
           if (capacity !== undefined && held > capacity) {
             const instancePath = `/campaigns/${index}`;
             diagnostics.push(diagnostic(filename, "SOURCE_CARRY_CAPACITY_EXCEEDED", instancePath,

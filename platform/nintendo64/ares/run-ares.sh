@@ -36,6 +36,10 @@
 # capture tools set them and name their own log, trail, shot and film so a film
 # run cannot overwrite the evidence of a check run.
 #
+# A `native-shot:NAME.png` action in GRANDLEON_N64_ARES_INPUT_SEQUENCE records
+# ares' video output before the host stretches it to the emulator window.
+# The core's scanout dimensions can differ from the game's framebuffer.
+#
 # GRANDLEON_N64_ARES_MIN_CHECKS is the number of assertions the ROM must have
 # reached for the run to count, and it is what stops `RESULT PASS 0/0` being
 # read as a pass. It is a floor rather than a number to match, because the
@@ -81,6 +85,7 @@ seconds="${GRANDLEON_N64_ARES_SECONDS:-300}"
 saves_dir="${GRANDLEON_N64_ARES_SAVES:-}"
 
 # An optional CaptureContainerfile layer adds ffmpeg without rebuilding ares.
+# A metrics capture can pin and record the resolved image rather than its tag.
 image="${GRANDLEON_N64_ARES_IMAGE:-grandleon/n64-ares:${ares_commit}}"
 
 rebuild_image=0
@@ -145,6 +150,10 @@ if [ "${rebuild_image}" -eq 1 ] || ! "${docker}" image inspect "${image}" >/dev/
         "${repository_root}/platform/nintendo64/ares"
 fi
 
+record_image="${GRANDLEON_N64_ARES_RECORD_IMAGE:-0}"
+if [ "${record_image}" -eq 1 ]; then
+    image="$("${docker}" image inspect --format '{{.Id}}' "${image}")"
+fi
 installed_commit="$(
     "${docker}" run --rm "${image}" cat /opt/ares/ARES_COMMIT
 )"
@@ -158,6 +167,9 @@ fi
 
 out_dir="${build_dir}/ares"
 mkdir -p "${out_dir}"
+if [ "${record_image}" -eq 1 ]; then
+    printf '%s\n' "${image}" "${installed_commit}" > "${out_dir}/run-image.txt"
+fi
 
 # The previous run's log goes before this one starts. headless.sh truncates it
 # inside the container, so a run that got as far as starting cannot be judged

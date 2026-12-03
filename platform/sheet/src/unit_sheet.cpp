@@ -5,7 +5,9 @@
 #include <grandleon/package_runtime/localization.hpp>
 #include <grandleon/package_runtime/names.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <string_view>
 
 namespace grandleon::sheet {
@@ -727,8 +729,9 @@ UnitSheet build(
     TextEncoding encoding
 ) {
     UnitSheet sheet;
-    const auto next = [&sheet]() -> char* {
-        if (sheet.count >= unit_sheet_capacity) return nullptr;
+    int available_rows = unit_sheet_capacity;
+    const auto next = [&sheet, &available_rows]() -> char* {
+        if (sheet.count >= available_rows) return nullptr;
         return sheet.lines[sheet.count++];
     };
 
@@ -823,6 +826,20 @@ UnitSheet build(
             .number(static_cast<int>(unit.evasion));
     }
 
+    const auto weapon_rows = std::min<std::size_t>(unit.weapon_ids.size(), unit_sheet_max_weapons);
+    const auto ability_rows = std::min<std::size_t>(unit.ability_ids.size(), unit_sheet_max_abilities);
+    const auto item_rows = std::min<std::size_t>(unit.item_ids.size(), unit_sheet_max_items);
+    const auto requested_rows = static_cast<std::size_t>(sheet.count) + 3U
+        + std::max<std::size_t>(1U, weapon_rows)
+        + std::max<std::size_t>(1U, ability_rows)
+        + std::max<std::size_t>(1U, item_rows);
+    const bool needs_remainder = requested_rows > unit_sheet_capacity
+        || weapon_rows < unit.weapon_ids.size()
+        || ability_rows < unit.ability_ids.size()
+        || item_rows < unit.item_ids.size();
+    if (needs_remainder) --available_rows;
+    std::size_t shown = 0U;
+
     if (char* row = next()) {
         Line(row).text(shell_word(language, "WEAPONS", "ARMAS", "ARMAS"));
     }
@@ -833,12 +850,10 @@ UnitSheet build(
             ));
         }
     }
-    for (std::size_t i = 0;
-         i < unit.weapon_ids.size() &&
-         i < static_cast<std::size_t>(unit_sheet_max_weapons);
-         ++i) {
+    for (std::size_t i = 0; i < weapon_rows; ++i) {
         char* row = next();
         if (row == nullptr) break;
+        ++shown;
         const sim::ContentId id = unit.weapon_ids[i];
         Line line(row);
         line.text("  ")
@@ -887,12 +902,10 @@ UnitSheet build(
             ));
         }
     }
-    for (std::size_t i = 0;
-         i < unit.ability_ids.size() &&
-         i < static_cast<std::size_t>(unit_sheet_max_abilities);
-         ++i) {
+    for (std::size_t i = 0; i < ability_rows; ++i) {
         char* row = next();
         if (row == nullptr) break;
+        ++shown;
         const sim::ContentId id = unit.ability_ids[i];
         Line line(row);
         line.text("  ")
@@ -933,12 +946,10 @@ UnitSheet build(
             ));
         }
     }
-    for (std::size_t i = 0;
-         i < unit.item_ids.size() &&
-         i < static_cast<std::size_t>(unit_sheet_max_items);
-         ++i) {
+    for (std::size_t i = 0; i < item_rows; ++i) {
         char* row = next();
         if (row == nullptr) break;
+        ++shown;
         const sim::ContentId id = unit.item_ids[i];
         Line line(row);
         line.text("  ")
@@ -969,6 +980,15 @@ UnitSheet build(
     if (unit.talk_record_id != 0) {
         if (char* row = next()) {
             Line(row).text(unit.departed ? "HAS WALKED AWAY" : "WILL TALK");
+        }
+    }
+
+    if (needs_remainder) {
+        const auto remaining = unit.weapon_ids.size() + unit.ability_ids.size() + unit.item_ids.size() - shown;
+        if (remaining != 0U) {
+            Line(sheet.lines[sheet.count++]).text("+").number(
+                static_cast<int>(std::min<std::size_t>(remaining, std::numeric_limits<int>::max()))
+            ).text(shell_word(language, " MORE", " MAS", " MAIS"));
         }
     }
 

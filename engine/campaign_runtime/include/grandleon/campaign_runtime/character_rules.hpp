@@ -8,6 +8,25 @@
 #include <vector>
 
 namespace grandleon::campaign_runtime {
+#ifdef GRANDLEON_WEAPON_CONDITION
+template<class AuthoredMembers>
+bool valid_saved_weapon_copies(
+    const campaign::CampaignState& state, const core::PackageId& package,
+    const AuthoredMembers& members
+) {
+    return std::all_of(state.weapon_copies.begin(), state.weapon_copies.end(), [&](const auto& copy) {
+        if (copy.weapon.package_id != package) return false;
+        return std::any_of(members.begin(), members.end(), [&](const auto& member) {
+            const auto& initial = member.rules.starting_weapon_copies;
+            return std::any_of(initial.begin(), initial.end(), [&](const auto& starting) {
+                return starting.copy_id == copy.id && starting.weapon_id == copy.weapon.stable_id &&
+                    copy.uses <= starting.uses;
+            });
+        });
+    });
+}
+#endif
+
 // Shared by package-backed campaigns and generated console campaigns. The
 // inventory remains intact; only the battle's usable equipment is selected.
 inline bool apply_member_kit(
@@ -15,7 +34,13 @@ inline bool apply_member_kit(
     const campaign::PersistentUnit& record,
     const package_runtime::MemberRules* rules,
     bool carried_mode = false
+#ifdef GRANDLEON_WEAPON_CONDITION
+    , const std::vector<campaign::InventoryWeaponCopy>* copies = nullptr
+#endif
 ) {
+#ifdef GRANDLEON_WEAPON_CONDITION
+    unit.weapon_condition.clear();
+#endif
     if(carried_mode){
         std::vector<simulation::CarriedStack> owned;
         std::vector<simulation::ContentId> weapons,items;
@@ -42,6 +67,14 @@ inline bool apply_member_kit(
         unit.carried_inventory=std::move(owned);unit.weapon_ids=std::move(ordered);
         unit.item_ids=std::move(items);unit.item_counts=std::move(counts);
         unit.states_carry_capacity=limited;unit.carry_capacity=limited?capacity:0;
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (copies != nullptr) {
+            for (const auto& copy : *copies) {
+                if (copy.owner == record.id)
+                    unit.weapon_condition.push_back({copy.id, copy.weapon.stable_id, copy.uses});
+            }
+        }
+#endif
         return true;
     }
     std::vector<simulation::ContentId> identities;

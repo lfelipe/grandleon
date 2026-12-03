@@ -23,12 +23,16 @@ grandleon_combat_audio = PCSX.addBreakpoint(cue_address, 'Exec', 4, 'Combat soun
 end)
 local quit = PCSX.quit
 PCSX.quit = function(code)
+  if code ~= 0 then return quit(code) end
   assert(#launches >= 2 and #impacts >= 2, string.format(
       'attack and counterattack must both play (launches=%d, impacts=%d)',
       #launches, #impacts))
-  assert(launches[1] == 28 and impacts[1] == 37, 'first attack audio is out of phase')
-  assert(launches[2] == 68 and impacts[2] == 77, 'counterattack audio is out of phase')
-  print('MIPSYNC_COMBAT_AUDIO_PASS launch=28 impact=37 counter_launch=68 counter_impact=77')
+  local board = os.getenv('GRANDLEON_PROBE_VIEW')
+  board = board == 'board' or board == 'reduced'
+  assert(launches[1] == (board and 0 or 28) and impacts[1] == (board and 8 or 37), 'first attack audio is out of phase')
+  assert(launches[2] == (board and 24 or 68) and impacts[2] == (board and 32 or 77), 'counterattack audio is out of phase')
+  print(string.format('MIPSYNC_COMBAT_AUDIO_PASS launch=%d impact=%d counter_launch=%d counter_impact=%d',
+                      launches[1], impacts[1], launches[2], impacts[2]))
   local cursor = ffi.cast('int16_t*', PCSX.getMemPtr() + bit.band(cursor_address, 0x1fffff))
   local players = ffi.cast('int16_t*', PCSX.getMemPtr() + bit.band(players_address, 0x1fffff))
   local ai = ffi.cast('uint8_t*', PCSX.getMemPtr() + bit.band(ai_address, 0x1fffff))

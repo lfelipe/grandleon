@@ -70,6 +70,58 @@ try {
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.resolve(directory, "../../tests/fixtures/source_projects");
 
+assert.deepEqual(validateProject(path.resolve(fixtures, "../campaign_projects/night_watch.json")), [],
+  "the authored Night Watch fixture passes source validation");
+
+{
+  const source = path.resolve(fixtures, "../campaign_projects/worn_blade.json");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-weapon-copies-"));
+  const filename = path.join(temp, "project.json");
+  const authored = JSON.parse(fs.readFileSync(source, "utf8"));
+  try {
+    assert.deepEqual(validateProject(source), [], "the condition fixture uses the release schema");
+    for (const [edit, code] of [
+      [campaign => { delete campaign.inventoryMode; }, "SOURCE_CARRIED_INVENTORY_REQUIRED"],
+      [campaign => { campaign.roster[0].carryCapacity = 3; }, "SOURCE_CARRY_CAPACITY_EXCEEDED"],
+      [campaign => { campaign.roster[1].startingWeaponCopies = [campaign.roster[0].startingWeaponCopies[0]]; },
+        "SOURCE_WEAPON_COPY_ID_DUPLICATE"]
+    ]) {
+      const variant = structuredClone(authored);
+      edit(variant.campaigns[0]);
+      fs.writeFileSync(filename, JSON.stringify(variant));
+      assert.ok(validateProject(filename).some(entry => entry.code === code), code);
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-battle-merchant-"));
+  const filename = path.join(temp, "project.json");
+  const source = path.resolve(fixtures, "../campaign_projects/market_ford.json");
+  const original = JSON.parse(fs.readFileSync(source, "utf8"));
+  try {
+    assert.deepEqual(validateProject(source), [], "the authored Market Ford fixture passes source validation");
+    const variants = [
+      [(campaign) => delete campaign.inventoryMode, "SOURCE_MERCHANT_REQUIRES_CARRIED_BATTLE"],
+      [(_campaign, battle) => battle.battleMerchant.x = 5, "SOURCE_MERCHANT_TILE"],
+      [(_campaign, battle) => battle.placements[1].twoPlayerPosition = {x:2,y:1}, "SOURCE_MERCHANT_TILE"],
+      [(_campaign, battle) => battle.deployment = {id:"deploy", tiles:[{x:0,y:1},{x:2,y:1}]}, "SOURCE_MERCHANT_TILE"],
+      [(_campaign, battle) => battle.shop = {offers:[{id:"ford_tonic", itemId:"tonic", price:6}]}, "SOURCE_MERCHANT_OFFER_DUPLICATE"]
+    ];
+    for (const [edit, expected] of variants) {
+      const project = structuredClone(original);
+      const campaign = project.campaigns[0];
+      edit(campaign, campaign.flow.nodes[1]);
+      fs.writeFileSync(filename, JSON.stringify(project));
+      assert.ok(validateProject(filename).some(diagnostic => diagnostic.code === expected), expected);
+    }
+  } finally {
+    fs.rmSync(temp, {recursive:true, force:true});
+  }
+}
+
 // Exercise every exact visual ID through the public schema validator. A
 // temporary source document also proves canonical source round trips keep it.
 {
@@ -190,13 +242,13 @@ const fixtures = path.resolve(directory, "../../tests/fixtures/source_projects")
     campaign.inventoryMode = "carried";
     for (const explicit of [false,true]) {
       const old = explicit ? structuredClone(base) : JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
-      old.schemaVersion = "1.5.0";
+      old.schemaVersion = "1.4.0";
       const before = structuredClone(old);
       const upgraded = upgradeProject(sourceMigrations(), old);
       assert.ok(upgraded.ok);
-      assert.deepEqual(upgraded.project, {...before,schemaVersion:"1.7.0"}, "1.5 upgrade only moves version; opt-in, capacity, loot and omissions survive");
+      assert.deepEqual(upgraded.project, {...before,schemaVersion:"1.5.0"}, "opt-in, capacity, loot and omissions survive the release upgrade");
       assert.deepEqual(old,before,"migration leaves original source untouched");
-      assert.deepEqual(upgraded.applied.map(step=>`${step.from}->${step.to}`), ["1.5.0->1.6.0", "1.6.0->1.7.0"]);
+      assert.deepEqual(upgraded.applied.map(step=>`${step.from}->${step.to}`), ["1.4.0->1.5.0"]);
     }
   } finally { fs.rmSync(temp,{recursive:true,force:true}); }
 }
@@ -242,12 +294,12 @@ const fixtures = path.resolve(directory, "../../tests/fixtures/source_projects")
     delete campaign.flow.nodes[2].shop;
     for (const authored of [false,true]) {
       if (authored) node.shop = structuredClone(shop);
-      project.schemaVersion = "1.6.0";
+      project.schemaVersion = "1.4.0";
       const before = structuredClone(project);
       const upgraded = upgradeProject(sourceMigrations(), project);
       assert.ok(upgraded.ok);
-      assert.deepEqual(upgraded.project, {...before,schemaVersion:"1.7.0"}, "shop migration preserves authored fields and omission exactly");
-      assert.deepEqual(upgraded.applied.map(s=>`${s.from}->${s.to}`), ["1.6.0->1.7.0"]);
+      assert.deepEqual(upgraded.project, {...before,schemaVersion:"1.5.0"}, "shop migration preserves authored fields and omission exactly");
+      assert.deepEqual(upgraded.applied.map(s=>`${s.from}->${s.to}`), ["1.4.0->1.5.0"]);
       assert.deepEqual(project,before,"shop migration never mutates the caller");
     }
   } finally {fs.rmSync(temp,{recursive:true,force:true});}
@@ -1439,13 +1491,13 @@ assert.ok(
   // says it does.
   assert.equal(
     sourceMigrations().size,
-    7,
-    "seven steps ship: the ones that reach 1.1.0 through 1.7.0"
+    5,
+    "one step per released source version"
   );
   assert.deepEqual(
     sourceMigrations().versions(),
-    [FIRST_SOURCE_VERSION, "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"],
-    "and therefore eight versions a project may have been written at"
+    [FIRST_SOURCE_VERSION, "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"],
+    "the release chain visits only released schemas and the current destination"
   );
 
   // A project written before moments existed walks all the way up and is left
@@ -1467,17 +1519,16 @@ assert.ok(
         "1.1.0->1.2.0",
         "1.2.0->1.3.0",
         "1.3.0->1.4.0",
-        "1.4.0->1.5.0",
-        "1.5.0->1.6.0", "1.6.0->1.7.0"
+        "1.4.0->1.5.0"
       ],
       "all steps, in the order the chain holds them"
     );
-    assert.equal(walked.project.schemaVersion, "1.7.0", "arriving at the version");
+    assert.equal(walked.project.schemaVersion, "1.5.0", "arriving at the version");
     assert.equal(walked.project.sourceLanguage, "en", "with historical English made explicit");
     assert.equal(walked.project.title, "An Old Game", "with the game untouched");
     assert.equal(
       walked.changed.length,
-      7,
+      5,
       "and one sentence for each step, which is what the author is shown"
     );
     assert.equal(
@@ -1531,13 +1582,12 @@ assert.ok(
     const before = structuredClone(old);
     const plan = planUpgrade(sourceMigrations(), old.schemaVersion);
     assert.deepEqual(planChanges(plan), [
-      "heroes can keep their appearance, weapon choices and defeat rules when their role changes",
-      "characters can carry limited packs and collect gold, weapons and items during battle", "battles can offer a shop where heroes buy equipment with their earned gold"
+      "heroes can keep personal equipment and defeat rules, carry and collect items, and visit shops before battles"
     ]);
     const walked = upgradeProject(sourceMigrations(), old);
     assert.equal(walked.ok, true);
-    assert.deepEqual(walked.applied.map(({from, to}) => `${from}->${to}`), ["1.4.0->1.5.0", "1.5.0->1.6.0", "1.6.0->1.7.0"]);
-    assert.deepEqual(walked.project, {...before, schemaVersion: "1.7.0"},
+    assert.deepEqual(walked.applied.map(({from, to}) => `${from}->${to}`), ["1.4.0->1.5.0"]);
+    assert.deepEqual(walked.project, {...before, schemaVersion: "1.5.0"},
       "the migration retains authored personal rules and never materializes omissions");
     assert.deepEqual(old, before, "inspection and migration do not mutate the caller");
   }
@@ -1556,8 +1606,7 @@ assert.ok(
       "1.1.0->1.2.0",
       "1.2.0->1.3.0",
       "1.3.0->1.4.0",
-      "1.4.0->1.5.0",
-        "1.5.0->1.6.0", "1.6.0->1.7.0"
+      "1.4.0->1.5.0"
     ],
     "one version at a time, in order, and never in a leap"
   );
@@ -1587,8 +1636,7 @@ assert.ok(
       FOURTH_CHANGE,
       FIFTH_CHANGE,
       SIXTH_CHANGE,
-      SEVENTH_CHANGE,
-      "characters can carry limited packs and collect gold, weapons and items during battle", "battles can offer a shop where heroes buy equipment with their earned gold"
+      SEVENTH_CHANGE
     ],
     "what changed, in the order it changed, in words an author can read"
   );
@@ -1601,15 +1649,14 @@ assert.ok(
       FOURTH_CHANGE,
       FIFTH_CHANGE,
       SIXTH_CHANGE,
-      SEVENTH_CHANGE,
-      "characters can carry limited packs and collect gold, weapons and items during battle", "battles can offer a shop where heroes buy equipment with their earned gold"
+      SEVENTH_CHANGE
     ],
     "and the same list before anything has run, which is what the dialog asks "
       + "the author to agree to"
   );
   assert.deepEqual(
     planChanges(planUpgrade(exampleMigrations(), "0.9.0")),
-    [SECOND_CHANGE, THIRD_CHANGE, FOURTH_CHANGE, FIFTH_CHANGE, SIXTH_CHANGE, SEVENTH_CHANGE, "characters can carry limited packs and collect gold, weapons and items during battle", "battles can offer a shop where heroes buy equipment with their earned gold"],
+    [SECOND_CHANGE, THIRD_CHANGE, FOURTH_CHANGE, FIFTH_CHANGE, SIXTH_CHANGE, SEVENTH_CHANGE],
     "a project part of the way up is told only what is left to do to it"
   );
 
@@ -1781,6 +1828,13 @@ assert.ok(
   assert.deepEqual(nothing.changed, []);
   assert.deepEqual(nothing.project, current);
   assert.notEqual(nothing.project, current, "and is still a copy, never the original");
+  for (const version of ["1.6.0", "1.7.0"]) {
+    const later = { schemaVersion: version };
+    const refused = upgradeProject(sourceMigrations(), later);
+    assert.equal(refused.refusal, "downgrade_refused");
+    assert.equal(refused.project, undefined);
+    assert.equal(later.schemaVersion, version);
+  }
 }
 
 {
@@ -1794,6 +1848,7 @@ assert.ok(
   let verdict;
   try {
     verdict = upgradeMain(["--check", demo]);
+    assert.equal(upgradeMain([demo]), 0, "the current source needs no in-place migration");
   } finally {
     console.log = spoke;
   }
@@ -1817,6 +1872,34 @@ assert.ok(
     ),
     /no way up from 0\.9\.0.*Nothing was changed/s
   );
+}
+
+{
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-duplicate-source-"));
+  const filename = path.join(temporary, "project.json");
+  const report = [];
+  const logError = console.error;
+  try {
+    console.error = (line) => report.push(line);
+    for (const subject of [
+      '"title": "First",\n"title": "Second"',
+      String.raw`"nested": [{"title": "First",` + "\n" + String.raw`"t\u0069tle": "Second"}]`
+    ]) {
+      const source = `{\n"schemaVersion": "${CURRENT_SOURCE_VERSION}",\n${subject}\n}\n`;
+      fs.writeFileSync(filename, source);
+      const [diagnostic] = validateProject(filename);
+      assert.equal(diagnostic.code, "SOURCE_JSON_DUPLICATE_KEY");
+      assert.equal(diagnostic.line, 4);
+      assert.equal(diagnostic.column, 1);
+      assert.equal(upgradeMain(["--check", filename]), 2);
+      assert.equal(upgradeMain([filename]), 2);
+      assert.match(report.at(-1), /project\.json:4:1: duplicate object key "title"/);
+      assert.equal(fs.readFileSync(filename, "utf8"), source, "the rejected file stays intact");
+    }
+  } finally {
+    console.error = logError;
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 }
 
 console.log("source schema fixtures passed");

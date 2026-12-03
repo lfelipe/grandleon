@@ -190,4 +190,36 @@ int main() {
     assert(weapons.snapshot().units[2].health == 10);
     assert(weapons.snapshot().units[0].weapon_ids == held);
 
+    sim::EncounterDefinition night;
+    night.width = 8; night.height = 6;
+    night.terrain.assign(48, sim::Terrain::open);
+    night.terrain[19] = sim::Terrain::heights;
+    night.allied_sight_radius = 2;
+    auto scout = unit(1, sim::Side::first, {2, 2}, 1);
+    scout.action_points = 2;
+    auto guard = unit(3, sim::Side::second, {4, 2}, 0);
+    guard.maximum_reach = 2;
+    night.units = {scout, guard};
+    std::vector<std::uint64_t> terrain(48, 101);
+    terrain[20] = 102;
+    gp::GameplaySlice watch;
+    assert(watch.open(night, 1, &terrain));
+    assert(watch.snapshot().player_sight[20] == sim::SightTile::unseen);
+    assert(watch.snapshot().player_terrain[20] == 0 && watch.snapshot().units.size() == 1);
+    assert(watch.encounter().snapshot().units.size() == 2);
+    const auto opening_exploration = watch.sight()->explored();
+    assert(watch.apply({sim::CommandType::move, 1, {3, 1}}));
+    assert(watch.transition().sight_changed && watch.snapshot().player_sight[20] == sim::SightTile::visible);
+    assert(watch.snapshot().player_terrain[20] == 102 && watch.snapshot().units.size() == 2);
+    assert(watch.apply({sim::CommandType::wait, 1}));
+    assert(watch.apply({sim::CommandType::wait, 3}));
+    assert(watch.apply({sim::CommandType::move, 1, {2, 2}}));
+    assert(watch.transition().sight_changed && watch.snapshot().player_sight[20] == sim::SightTile::remembered);
+    assert(watch.snapshot().player_terrain[20] == 102 && watch.snapshot().units.size() == 1);
+    assert(watch.sight()->explored() != opening_exploration);
+    assert(watch.apply({sim::CommandType::wait, 1}));
+    assert(watch.apply({sim::CommandType::attack, 3, {}, 1}));
+    assert(watch.transition().events.front().type == sim::EventType::unit_damaged);
+    assert(watch.transition().events.front().related_unit_id == 0);
+    assert(watch.settlement_events().front().related_unit_id == 3);
 }

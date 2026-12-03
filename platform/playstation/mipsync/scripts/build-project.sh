@@ -56,10 +56,7 @@ case "$mode" in one|two|choice) ;; *) echo "invalid campaign plan" >&2; exit 1 ;
 
 git clone --quiet --no-checkout "$source" "$upstream"
 git -C "$upstream" checkout --quiet --detach "$UPSTREAM_REVISION"
-git -C "$upstream" config user.name "Grandleon Builder"
-git -C "$upstream" config user.email "builder@grandleon.invalid"
-"$repo_root/tools/upstream_patches/manage.sh" apply mipsync "$upstream"
-patched_revision=$(git -C "$upstream" rev-parse HEAD)
+patched_tree=$("$repo_root/tools/upstream_patches/manage.sh" stage mipsync "$upstream")
 
 mkdir -p "$normalized" "$stages" "$disc"
 psn_ar=$(command -v "${GRANDLEON_PSN00B_AR:-mipsel-linux-gnu-ar}")
@@ -169,6 +166,9 @@ compile_stage() {
         -DGRANDLEON_LIBSTDCXX_TREE="$libstdcxx" \
         -DPSN00BSDK_ROOT="$PSN00BSDK_ROOT" \
         -DGRANDLEON_PSN00B_ARCHIVE_ROOT="$normalized" \
+        -DGRANDLEON_MIPSYNC_HISTORY_TRIAL="${GRANDLEON_MIPSYNC_HISTORY_TRIAL:-OFF}" \
+        -DGRANDLEON_MIPSYNC_VISIBILITY_ENTRIES="${1:-32}" \
+        -DGRANDLEON_MIPSYNC_FAST_WORLD_VISIBILITY="${2:-OFF}" \
         -DGRANDLEON_MIPSYNC_CAMPAIGN=ON
     cmake --build "$stage/build" --target grandleon_mipsync --parallel
 }
@@ -267,6 +267,70 @@ PY
             *) exit "$budget_status" ;;
         esac
     fi
+    budget_status=0
+    measure_stage_budget "$stage/final-linked-budget.json" || budget_status=$?
+    case "$budget_status" in
+        0) ;;
+        3)
+            python3 - "$primary" "$stage/final-linked-budget.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+scene, memory = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+campaign = scene["campaign"]
+node = next(node for node in campaign["nodes"] if node["id"] == campaign["current_node_id"])
+name = " ".join(node["name"].split())[:70]
+message = (
+    f"{name} needs {memory['playable_slice_committed_bytes']:,} bytes of PlayStation RAM "
+    f"with a limit of {memory['main_ram_bytes']:,}. "
+    "Reuse unit appearances, shorten long dialogue or trim unused map edges, then rebuild."
+)
+print("GRANDLEON_CONSOLE_DIAGNOSTIC " + json.dumps(message), file=sys.stderr)
+raise SystemExit(message)
+PY
+            ;;
+        *) exit "$budget_status" ;;
+    esac
+    # Give large scrolling stages more visibility storage and faster projection
+    # after settling the stage's art and camera budgets.
+    visibility_options=$(python3 - "$metrics" "$stage/final-linked-budget.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+scene, memory = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+headroom = memory["main_ram_bytes"] - memory["playable_slice_committed_bytes"]
+large_scroll = scene["scroll_ground"]["mode"] == "baked" and scene["entities"] > 64
+# Each extra entry takes an 8-byte record and 29 bytes of batch storage.
+extra_cache = 16 * (8 + 29)
+if large_scroll and headroom >= extra_cache:
+    # The speed-optimized visibility function took 4 KiB more in Three Courts.
+    print("48:ON" if headroom >= extra_cache + 4096 else "48:OFF")
+else:
+    print("32:OFF")
+PY
+    )
+    visibility_entries=${visibility_options%:*}
+    fast_visibility=${visibility_options#*:}
+    if test "$visibility_entries" -eq 48; then
+        compile_stage "$visibility_entries" "$fast_visibility"
+        budget_status=0
+        measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
+        if test "$budget_status" = 3 && test "$fast_visibility" = ON; then
+            compile_stage "$visibility_entries"
+            budget_status=0
+            measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
+        fi
+        case "$budget_status" in
+            0) cp "$stage/expanded-visibility-budget.json" "$stage/final-linked-budget.json" ;;
+            3)
+                compile_stage
+                measure_stage_budget "$stage/final-linked-budget.json"
+                ;;
+            *) exit "$budget_status" ;;
+        esac
+    fi
 done < "$plan"
 
 boot_file=
@@ -322,7 +386,7 @@ while IFS="$tab" read -r kind index encounter; do
         --size-tool "$psn_size" \
         --nm-tool "$psn_nm" \
         --upstream-base "$UPSTREAM_REVISION" \
-        --upstream-patched "$patched_revision" \
+        --upstream-patched-tree "$patched_tree" \
         --output "$stage/build-manifest.json"
 done < "$plan"
 
@@ -337,20 +401,29 @@ names = {node["id"]: node.get("name") or node["id"]
          for node in project["campaigns"][0]["flow"]["nodes"]
          if isinstance(node, dict) and node.get("kind") == "encounter"}
 warnings = []
+def refuse(message):
+    print("GRANDLEON_CONSOLE_DIAGNOSTIC " + json.dumps(message), file=sys.stderr)
+    raise SystemExit(message)
+
 for line in stage_files.read_text().splitlines():
     index, _, encounter = line.split("\t")
     path = stages / index / "build-manifest.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     memory = document["main_ram"]
     vram = document["scene"]["vram"]
+    name = " ".join(names[encounter.split("/", 1)[1]].split())[:70]
     if document.get("identity") != "GRANDLEON_PS1_RENDERER=MIPSYNC":
         raise SystemExit(f"{path}: wrong renderer identity")
     if not memory.get("passes_playable_slice_budget"):
-        raise SystemExit(f"{path}: exceeds PlayStation main RAM")
+        refuse(
+            f"{name} needs {memory['playable_slice_committed_bytes']:,} bytes of PlayStation RAM "
+            f"with a limit of {memory['main_ram_bytes']:,}. "
+            "Reuse unit appearances or trim unused map edges, then rebuild."
+        )
     if memory["platform_audio_reserve_bytes"] < 65536:
         raise SystemExit(f"{path}: audio reserve is below 64 KiB")
     if vram["texture_bytes"] + vram["vram_reserved_bytes"] != 704 * 512 * 2:
-        raise SystemExit(f"{path}: texture atlas exceeds PlayStation VRAM")
+        raise SystemExit(f"{path}: invalid PlayStation VRAM accounting")
     print(
         f"MIPSYNC_PROJECT_BUDGET {path.parent.name} "
         f"ram={memory['playable_slice_committed_bytes']}/{memory['main_ram_bytes']} "
@@ -358,10 +431,10 @@ for line in stage_files.read_text().splitlines():
     )
     ground = document["scene"]["scroll_ground"]
     surface_reason = document["scene"]["surface_bake"].get("reason")
-    name = " ".join(names[encounter.split("/", 1)[1]].split())[:70]
     if surface_reason:
         limit = {"ram": "main RAM", "vram": "texture memory", "geometry": "the geometry budget"}[surface_reason]
-        message = f"{name} uses standard ground materials because the lighting bake exceeds {limit}."
+        material = "baked scrolling ground" if ground["mode"] == "baked" else "standard ground materials"
+        message = f"{name} uses {material} because the full lighting bake exceeds {limit}."
         warnings.append(message)
         print(f"PlayStation export warning. {message}")
     reason = ground.get("reason")

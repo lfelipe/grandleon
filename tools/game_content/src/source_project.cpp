@@ -868,6 +868,19 @@ CampaignMember read_member(
     member.states_starting_weapons =
         mapper.member(*object, "startingWeaponIds", path, false) != nullptr;
     member.starting_weapons = mapper.references(*object, "startingWeaponIds", path);
+    if (const auto* copies = mapper.array(*object, "startingWeaponCopies", path, false)) {
+        for (std::size_t i = 0; i < copies->size(); ++i) {
+            const auto copy_path = path + ".startingWeaponCopies[" + std::to_string(i) + "]";
+            if (const auto* copy = mapper.object((*copies)[i], copy_path)) {
+                const auto uses = mapper.integer(*copy, "uses", copy_path, 0, UINT16_MAX);
+                member.starting_weapon_copies.push_back({
+                    mapper.reference(*copy, "id", copy_path),
+                    mapper.reference(*copy, "weaponId", copy_path),
+                    static_cast<std::uint16_t>(uses.value_or(0))
+                });
+            }
+        }
+    }
     member.states_carry_capacity = mapper.member(*object, "carryCapacity", path, false) != nullptr;
     if (member.states_carry_capacity) {
         const auto capacity = mapper.integer(*object, "carryCapacity", path, 0, 64);
@@ -973,6 +986,37 @@ CampaignItemGrant read_grant(
 }
 
 bool valid_source_key(std::string_view value) noexcept;
+
+void read_battle_merchant(Mapper& mapper, const Json& value, const std::string& path,
+                          Encounter& encounter) {
+    if (encounter.inventory_mode != InventoryMode::carried) {
+        mapper.error(SourceDiagnosticCode::invalid_value, path,
+                     "a battle merchant needs a carried-inventory campaign");
+    }
+    const auto* record = mapper.object(value, path);
+    if (record == nullptr) return;
+    for (const auto& [field, unused] : *record) {
+        if (field != "id" && field != "itemId" && field != "x" && field != "y" &&
+            field != "price" && field != "stock") {
+            mapper.error(SourceDiagnosticCode::invalid_value, path + "." + field,
+                         "unknown battle merchant field");
+        }
+    }
+    core::BattleMerchant merchant;
+    if (const auto key = mapper.string(*record, "id", path)) {
+        if (!valid_source_key(*key)) {
+            mapper.error(SourceDiagnosticCode::invalid_value, path + ".id",
+                         "battle merchant offer needs a valid stable identity");
+        }
+        merchant.offer_id = core::stable_content_id_v1(*key);
+    }
+    merchant.item_id = mapper.reference(*record, "itemId", path);
+    merchant.x = static_cast<std::int16_t>(mapper.integer(*record, "x", path, 0, 32767).value_or(0));
+    merchant.y = static_cast<std::int16_t>(mapper.integer(*record, "y", path, 0, 32767).value_or(0));
+    merchant.price = static_cast<std::uint16_t>(mapper.integer(*record, "price", path, 1, 32767).value_or(0));
+    merchant.stock = static_cast<std::uint16_t>(mapper.integer(*record, "stock", path, 1, 65535).value_or(0));
+    encounter.battle_merchant = merchant;
+}
 
 void read_shop(Mapper& mapper, const Json& value, const std::string& path,
                CampaignNode& node, InventoryMode mode) {
@@ -2547,6 +2591,12 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     if (name) encounter.name = *name;
                     encounter.map_id =
                         mapper.reference(*node, "mapId", node_path);
+                    if (const auto* merchant = mapper.member(*node, "battleMerchant", node_path, false)) {
+                        read_battle_merchant(mapper, *merchant, node_path + ".battleMerchant", encounter);
+                    }
+                    encounter.allied_sight_radius = static_cast<std::uint8_t>(
+                        mapper.integer(*node, "alliedSightRadius", node_path, 1, 255, false).value_or(0)
+                    );
                     encounter.objective_ids = mapper.references(
                         *node, "objectiveIds", node_path
                     );
@@ -3162,6 +3212,16 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                 }
                 if (const auto* shop = mapper.member(*node, "shop", node_path, false)) {
                     read_shop(mapper, *shop, node_path + ".shop", output_node, campaign.inventory_mode);
+                }
+                if (output_node.kind != CampaignNodeKind::encounter &&
+                    mapper.member(*node, "battleMerchant", node_path, false) != nullptr) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, node_path + ".battleMerchant",
+                                 "only an encounter node can host a battle merchant");
+                }
+                if (output_node.kind != CampaignNodeKind::encounter &&
+                    mapper.member(*node, "alliedSightRadius", node_path, false) != nullptr) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, node_path + ".alliedSightRadius",
+                                 "only an encounter node can limit allied sight");
                 }
                 output_node.dialogue_ids = mapper.references(
                     *node, "dialogueIds", node_path

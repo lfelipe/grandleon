@@ -46,6 +46,31 @@ namespace {
 
 int failures = 0;
 
+class StoryCheckpointStorage final : public storage::SlotStorage {
+public:
+    bool refuse_next_write{};
+
+    storage::StorageError write(
+        std::string_view slot, const std::vector<std::uint8_t>& bytes
+    ) override {
+        if (refuse_next_write) {
+            refuse_next_write = false;
+            return storage::StorageError::io_failure;
+        }
+        return device_.write(slot, bytes);
+    }
+    storage::StorageRead read(std::string_view slot) const override {
+        return device_.read(slot);
+    }
+    bool contains(std::string_view slot) const override { return device_.contains(slot); }
+    storage::StorageError erase(std::string_view slot) override { return device_.erase(slot); }
+    std::vector<std::string> slots() const override { return device_.slots(); }
+    storage::StorageBudget budget() const noexcept override { return device_.budget(); }
+
+private:
+    storage::MemorySlotStorage device_;
+};
+
 void expect(bool condition, std::string_view message) {
     if (!condition) {
         std::cerr << "FAIL: " << message << '\n';
@@ -98,8 +123,8 @@ gc::GameSource road_source() {
     return value;
 }
 
-pf::LoadedPackage compile_and_load() {
-    const auto compiled = gc::compile(road_source());
+pf::LoadedPackage compile_and_load(const gc::GameSource& source = road_source()) {
+    const auto compiled = gc::compile(source);
     expect(static_cast<bool>(compiled), "the road compiles");
     for (const gc::Diagnostic& diagnostic : compiled.diagnostics) {
         std::cerr << "compiler diagnostic: "
@@ -517,6 +542,73 @@ void a_stocked_campaign_is_saved_and_resumed() {
     );
 }
 
+void a_failed_story_checkpoint_can_be_retried() {
+    auto source = road_source();
+    source.campaigns.front().roster.push_back({2001, "Abbey rider", rider_type, abbey_node});
+    const auto package = compile_and_load(source);
+    if (failures != 0) return;
+    const client::PackageBoards boards{package};
+    StoryCheckpointStorage device;
+    client::CampaignSessionOptions options;
+    options.slot = "story-retry";
+    client::CampaignSession session{package, road_campaign, boards, device, options};
+    client::SlotFailure failure;
+    bool refused = false;
+    bool resumed = false;
+    expect(session.begin(failure, refused, resumed) == client::CampaignSessionError::none,
+           "the campaign opens before the story checkpoint");
+    if (failures != 0) return;
+    expect(session.save() == storage::StorageError::none, "the original story is saved");
+    const auto before = device.read(options.slot);
+
+    device.refuse_next_write = true;
+    std::vector<client::RosterEntry> joined;
+    expect(session.advance_story_and_save(joined) == client::CampaignSessionError::story_save_failed,
+           "the write failure is reported to the player");
+    expect(session.standing().node.stable_id == abbey_node &&
+           session.roster().size() == 1U && session.save_bytes() == before.bytes && joined.empty(),
+           "a refused checkpoint rolls back the story, rewards, and join notifications");
+    expect(device.read(options.slot).bytes == before.bytes, "the previous save stays intact");
+
+    expect(session.advance_story_and_save(joined) == client::CampaignSessionError::none,
+           "confirming the same story after the write recovers succeeds");
+    const auto store = session.store();
+    expect(session.standing().node.stable_id == crossroads_node &&
+           !store.empty() && store.front().quantity == 5U && session.roster().size() == 2U &&
+           joined.size() == 1U && joined.front().name == "Abbey rider",
+           "the retry advances the story once and grants its reward once");
+    expect(device.read(options.slot).bytes == session.save_bytes(),
+           "the updated checkpoint and live story agree");
+}
+
+void a_failed_rename_preserves_the_saved_name() {
+    auto source = road_source();
+    source.campaigns.front().roster.front().player_nameable = true;
+    const auto package = compile_and_load(source);
+    if (failures != 0) return;
+    const client::PackageBoards boards{package};
+    StoryCheckpointStorage device;
+    client::CampaignSessionOptions options;
+    options.slot = "rename";
+    client::CampaignSession session{package, road_campaign, boards, device, options};
+    client::SlotFailure failure;
+    bool refused = false;
+    bool resumed = false;
+    expect(session.begin(failure, refused, resumed) == client::CampaignSessionError::none &&
+           session.save() == storage::StorageError::none, "the authored name is saved");
+    const auto before = device.read(options.slot).bytes;
+    device.refuse_next_write = true;
+    const auto rejected = session.set_player_name({1}, "Robin");
+    expect(!rejected && !rejected.saved && rejected.error == client::ManagementError::save_failed &&
+           rejected.save == storage::StorageError::io_failure &&
+           session.roster().front().name == "Rider" && device.read(options.slot).bytes == before,
+           "failed rename keeps the original in memory and in the slot");
+    const auto retried = session.set_player_name({1}, "Robin");
+    expect(retried && retried.saved && session.roster().front().name == "Robin" &&
+           device.read(options.slot).bytes == session.save_bytes(),
+           "a retry publishes the new name and writes its checkpoint");
+}
+
 }  // namespace
 
 int main() {
@@ -524,5 +616,7 @@ int main() {
     a_road_that_loops_past_the_abbey_is_given_twice();
     a_completing_nodes_batch_recomputed_is_recognised_as_a_retry();
     a_stocked_campaign_is_saved_and_resumed();
+    a_failed_story_checkpoint_can_be_retried();
+    a_failed_rename_preserves_the_saved_name();
     return failures == 0 ? 0 : 1;
 }

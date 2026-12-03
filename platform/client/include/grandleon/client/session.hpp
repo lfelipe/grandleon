@@ -5,8 +5,11 @@
 #include <grandleon/package_format/package.hpp>
 #include <grandleon/package_runtime/encounter_loader.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace grandleon::client {
@@ -17,6 +20,8 @@ enum class SessionError : std::uint8_t {
     campaign_rejected,
     encounter_rejected,
     flow_stalled,
+    checkpoint_rejected,
+    checkpoint_failed,
 };
 
 [[nodiscard]] std::string_view error_name(SessionError error) noexcept;
@@ -49,6 +54,8 @@ struct BattleReport final {
     // a campaign hands it to `CampaignSession::jump_to_stage`; one that does not
     // ignores it, exactly as it ignores the rest of a quit.
     std::uint64_t jump_to_stage{};
+    // Packed row-major explored cells for a battle with allied sight.
+    std::vector<std::uint8_t> explored_sight;
 };
 
 struct SessionOptions final {
@@ -56,6 +63,75 @@ struct SessionOptions final {
     // placement scaling while never changing a unit's rules or stats.
     std::uint8_t local_players{1};
 };
+
+struct BattleAction final {
+    simulation::Command command;
+    std::uint8_t buying_player{};
+};
+
+struct BattleCheckpoint final {
+    std::uint64_t opening_hash{};
+    std::uint64_t current_hash{};
+    std::vector<BattleAction> actions;
+};
+
+// The persistent campaign owns storage and money. The battle loop owns the
+// encounter, including the opponents' accepted commands and retry boundary.
+class BattleJournal {
+public:
+    virtual ~BattleJournal() = default;
+    [[nodiscard]] virtual bool read(std::optional<BattleCheckpoint>& checkpoint) const = 0;
+    [[nodiscard]] virtual bool write(const BattleCheckpoint& checkpoint) = 0;
+    [[nodiscard]] virtual std::optional<BattleMerchantStatus> merchant_status(std::size_t purchases) const = 0;
+    [[nodiscard]] virtual simulation::CommandError authorize_purchase(
+        const simulation::EncounterSnapshot& snapshot, const BattleAction& action, std::size_t purchases
+    ) const = 0;
+};
+
+// The durable command path shared by synchronous and frame-driven players.
+class JournaledBattle final {
+public:
+    explicit JournaledBattle(BattleJournal& journal) : journal_(journal) {}
+
+    [[nodiscard]] SessionError open(simulation::Encounter& encounter) { return open(encounter, {}); }
+
+    // Stage observer output until open verifies the complete replay.
+    template<class Before, class After>
+    [[nodiscard]] SessionError open(simulation::Encounter& encounter, const Before& before, const After& after) {
+        const auto observers = std::pair{&before, &after};
+        using Observers = decltype(observers);
+        return open(encounter, {&observers,
+            [](const void* context, const simulation::Encounter& updated, const BattleAction& action) {
+                (*static_cast<const Observers*>(context)->first)(updated, action);
+            },
+            [](const void* context, const simulation::Encounter& updated, const simulation::CommandResult& result) {
+                (*static_cast<const Observers*>(context)->second)(updated, result);
+            }});
+    }
+    [[nodiscard]] simulation::CommandResult apply(simulation::Encounter& encounter, const BattleAction& action);
+    [[nodiscard]] bool rewind(const simulation::Encounter& opening);
+    [[nodiscard]] std::size_t action_count() const noexcept { return checkpoint_.actions.size(); }
+    [[nodiscard]] bool restored() const noexcept { return restored_; }
+    [[nodiscard]] std::optional<BattleMerchantStatus> merchant_status() const;
+
+private:
+    struct ReplayObserver final {
+        const void* context{};
+        void (*before)(const void*, const simulation::Encounter&, const BattleAction&){};
+        void (*after)(const void*, const simulation::Encounter&, const simulation::CommandResult&){};
+    };
+    [[nodiscard]] SessionError open(simulation::Encounter& encounter, ReplayObserver observer);
+
+    BattleJournal& journal_;
+    BattleCheckpoint checkpoint_{};
+    std::optional<std::uint64_t> deployment_hash_;
+    std::size_t deployment_actions_{};
+    std::size_t purchases_{};
+    bool ready_{};
+    bool restored_{};
+};
+
+[[nodiscard]] bool verify_battle_checkpoint(const package_runtime::EncounterLoadResult& board, const BattleJournal& journal);
 
 // Play one already-loaded board to its end through a presenter.
 //
@@ -70,7 +146,9 @@ struct SessionOptions final {
     simulation::Side player_side,
     Presenter& presenter,
     BattleReport& report,
-    bool allow_retry = false
+    bool allow_retry = false,
+    BattleJournal* journal = nullptr,
+    const std::vector<std::uint8_t>& remembered_sight = {}
 );
 
 // Present a flow node's whole dialogue sequence, in authored order. A cutscene

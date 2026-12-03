@@ -16,7 +16,7 @@ reason.
 ```sh
 npm run --prefix tools/source_schema validate -- path/to/project.json
 ./build/grandleon_content_compile path/to/project.json output.gpk
-./build/grandleon_package_check output.gpk
+./build/grandleon_package_check --campaign output.gpk
 ```
 
 It reads exactly one source version and migrates nothing. That version is

@@ -51,6 +51,27 @@ Semantic schemas will define record payloads and cross-references. For example, 
 unit type will reference class, weapon, and item definitions by stable ID rather
 than directory position or pointer.
 
+## Allied sight
+
+Required feature bit 20 enables allied sight. A package with this bit carries
+required section 43. Each record is keyed by an encounter's stable ID and
+contains one unsigned byte for its nonzero Manhattan sight radius. An encounter
+with no record keeps unrestricted sight. The radius defines shared sight from
+standing first-side units, with heights blocking rays beyond their own tile.
+The simulation derives current sight from the native battle state. Explored
+terrain belongs to the player's ongoing battle and is absent from this section.
+
+## Tracked starting weapons
+
+Required feature bit 21 enables weapon condition. Required section 44 contains
+one record per campaign that declares tracked starting weapons. Its payload is
+a little-endian unsigned 16-bit count followed by fixed 26-byte entries with
+the stable member ID, copy ID and weapon definition ID as unsigned 64-bit
+integers and the starting uses as an unsigned 16-bit integer. There may be up
+to 1,024 copies per campaign, with unique copy IDs. Zero and the largest
+unsigned 64-bit integer are reserved selectors. The starting kit adds these
+physical copies at recruitment. Current ownership and wear live in the save.
+
 ## The presentation section
 
 The presentation section is the first one whose payload this document defines,

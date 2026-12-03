@@ -19,6 +19,11 @@ the same real-world speed. The recovered rendering budget enables the filtered
 terrain atlas, denser scenery, and stronger silhouettes used by the production
 ROM.
 
+Release verification covers NTSC at approximately 60 retraces per second.
+Fifty-hertz PAL needs separate timing, audio, controller and framing checks.
+A retrace-paced effect that uses 60 authored ticks would take about 1.2 seconds
+at 50 Hz with the current two-tick update, compared with one second at 60 Hz.
+
 Raised terrain, trees, elevation faces, and castle masonry use filtered
 surface detail while retaining their authored colours. Close combat loads the
 compatible Godot panorama for each stage, keeping just one plate in memory.
@@ -90,6 +95,28 @@ pins, and leaves the ROM at:
 Set `GRANDLEON_PYRITE_N64_INST` to a previously exported toolchain directory to
 skip the container build. The directory is accepted only when its two commit
 marker files match `versions.env`.
+
+### Twin Gate regression replay
+
+Build the Steel and Cedar review ROM with `GRANDLEON_N64_REVIEW_DRIVER=1`.
+Keep a copy of the 32 KiB solo SRAM from after Gate Village on the seven-battle
+route, before winning Twin Gate. Use that same file for the reference and
+candidate.
+
+```sh
+twin_gate=platform/nintendo64/pyrite/tests/twin_gate_metrics.py
+python3 "$twin_gate" record reference.z64 pre-twin-gate.ram /tmp/twin-gate-reference
+python3 "$twin_gate" record candidate.z64 pre-twin-gate.ram /tmp/twin-gate-candidate \
+  --baseline /tmp/twin-gate-reference/twin-gate-metrics.json
+```
+
+Each run copies the starting SRAM, pins the resolved ares image, and checks the
+camera sweep, room reveal and campaign ending in 4 MiB. The comparison checks
+matched settled and moving-camera samples. A mean update interval or CPU
+submission time that grows by more than 3% fails the comparison. The report also
+shows the longest update interval, counts above 40 ms, and heap free at board
+opening. Actual VI presentation intervals and full-route allocation high-water
+measurements have separate probes.
 
 ## Boundary
 

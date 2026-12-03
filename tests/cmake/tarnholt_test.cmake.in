@@ -61,6 +61,18 @@ if(NOT check_result EQUAL 0)
 endif()
 
 execute_process(
+    COMMAND
+        ${test_run_prefix} "${install_prefix}/@CMAKE_INSTALL_BINDIR@/grandleon_package_check${test_exe_suffix}"
+        --campaign "${package_path}"
+    RESULT_VARIABLE campaign_check_result
+    OUTPUT_VARIABLE campaign_check_output
+)
+if(NOT campaign_check_result EQUAL 0 OR
+   NOT campaign_check_output MATCHES "^valid campaign content: campaigns=1 battles=6 player-configurations=6")
+    message(FATAL_ERROR "Installed package checker did not validate all Tarnholt battles: ${campaign_check_output}")
+endif()
+
+execute_process(
     COMMAND ${test_run_prefix} "${demo_build}${test_runtime_subdir}/grandleon_tarnholt_playthrough${test_exe_suffix}" "${package_path}"
     RESULT_VARIABLE playthrough_result
     OUTPUT_VARIABLE playthrough_output

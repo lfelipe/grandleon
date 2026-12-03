@@ -176,6 +176,21 @@ CampaignLoadResult load_campaign(
     if (record == nullptr) return fail(CampaignError::missing_record);
 
     if (!validate_inventory_sections(package)) return fail(CampaignError::malformed_payload);
+#ifdef GRANDLEON_WEAPON_CONDITION
+    const auto* condition = package.find(package_format::SectionType::weapon_condition);
+    if ((condition != nullptr) != ((package.required_features & package_format::feature_weapon_condition) != 0))
+        return fail(CampaignError::malformed_payload);
+    if (condition != nullptr) {
+        if (condition->flags != package_format::section_flag_required || condition->records.empty())
+            return fail(CampaignError::malformed_payload);
+        for (const auto& entry : condition->records) {
+            if (!package.find(package_format::SectionType::campaigns, entry.stable_id) ||
+                inventory_mode(package, package_format::SectionType::campaign_inventory, entry.stable_id)
+                    != simulation::InventoryMode::carried)
+                return fail(CampaignError::malformed_payload);
+        }
+    }
+#endif
     if (const auto* shops = package.find(package_format::SectionType::campaign_shops)) {
         if (shops->flags != package_format::section_flag_required || shops->records.empty())
             return fail(CampaignError::malformed_payload);
@@ -686,6 +701,29 @@ CampaignLoadResult load_campaign(
         }
     }
 
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (const auto* encoded = package.find(package_format::SectionType::weapon_condition, campaign_id)) {
+        Reader copies(package, *encoded);
+        std::uint16_t count{};
+        if (!copies.u16(count) || count == 0 || count > core::maximum_weapon_copies ||
+            copies.remaining() != 26U * count) return fail(CampaignError::malformed_payload);
+        std::set<std::uint64_t> ids;
+        for (std::uint16_t i = 0; i < count; ++i) {
+            std::uint64_t owner{};
+            core::WeaponCondition copy;
+            if (!copies.u64(owner) || !copies.u64(copy.copy_id) || copy.copy_id == 0 ||
+                copy.copy_id == UINT64_MAX || !ids.insert(copy.copy_id).second ||
+                !copies.u64(copy.weapon_id) || !copies.u16(copy.uses) ||
+                !package.find(package_format::SectionType::weapons, copy.weapon_id))
+                return fail(CampaignError::malformed_payload);
+            const auto member = std::find_if(result.definition.members.begin(), result.definition.members.end(),
+                [owner](const auto& value) { return value.id == owner; });
+            if (member == result.definition.members.end()) return fail(CampaignError::missing_reference);
+            member->rules.member_id = owner;
+            member->rules.starting_weapon_copies.push_back(copy);
+        }
+    }
+#endif
     const auto find_node = [&result](std::uint64_t id) {
         return std::find_if(
             result.definition.nodes.begin(),
@@ -751,6 +789,14 @@ CampaignLoadResult load_campaign(
             if (node == result.definition.nodes.end() || node->kind != CampaignNodeKind::encounter)
                 return fail(CampaignError::malformed_payload);
             std::set<std::uint64_t> ids;
+            if (const auto* merchant = package.find(package_format::SectionType::battle_merchants, node->encounter_id)) {
+                Reader merchant_reader(package, *merchant);
+                std::uint64_t merchant_offer_id{};
+                if (!merchant_reader.u64(merchant_offer_id) || merchant_offer_id == 0) {
+                    return fail(CampaignError::malformed_payload);
+                }
+                ids.insert(merchant_offer_id);
+            }
             for (std::uint16_t row = 0; row < offer_count; ++row) {
                 ShopOffer offer;
                 std::uint32_t category{};

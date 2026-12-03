@@ -5,8 +5,59 @@
 #include <grandleon/core/currency.hpp>
 #include <grandleon/package_runtime/campaign.hpp>
 #include <grandleon/simulation/encounter.hpp>
+#include <algorithm>
 
 namespace grandleon::campaign_runtime {
+
+#ifdef GRANDLEON_WEAPON_CONDITION
+// The ordinary inventory transactions already account for quantities. The
+// final packs also capture condition changes on misses and counterattacks.
+template<class OwnerOf>
+[[nodiscard]] inline bool append_weapon_copy_consequences(
+    std::vector<campaign::CampaignOutcomeOperation>& operations,
+    const campaign::CampaignState& state,
+    const core::PackageId& package,
+    const simulation::EncounterSnapshot& board,
+    OwnerOf owner_of
+) {
+    if (state.weapon_copies.empty()) return true;
+    std::vector<campaign::PersistentEntityId> participants;
+    std::vector<campaign::InventoryWeaponCopy> worn;
+    for (const auto& unit : board.units) {
+        const auto owner = owner_of(unit.id);
+        if (!owner.value) continue;
+        participants.push_back(owner);
+        for (const auto& copy : unit.weapon_condition) {
+            worn.push_back({copy.copy_id, owner,
+                {package, core::ContentCategory::weapon, copy.weapon_id}, copy.uses});
+        }
+    }
+    std::sort(participants.begin(), participants.end());
+    const auto took_part = [&](campaign::PersistentEntityId owner) {
+        return owner.value && std::binary_search(participants.begin(), participants.end(), owner);
+    };
+    const auto less_id = [](const auto& copy, auto id) { return copy.id < id; };
+    std::sort(worn.begin(), worn.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    const auto& opening = state.weapon_copies;
+    std::uint64_t previous{};
+    for (const auto& copy : worn) {
+        const auto original = std::lower_bound(opening.begin(), opening.end(), copy.id, less_id);
+        if (copy.id <= previous || original == opening.end() || original->id != copy.id ||
+            !(original->weapon == copy.weapon) || copy.uses > original->uses || !took_part(original->owner))
+            return false;
+        previous = copy.id;
+    }
+    for (const auto& copy : opening) {
+        if (!took_part(copy.owner)) continue;
+        const auto final = std::lower_bound(worn.begin(), worn.end(), copy.id, less_id);
+        if (final == worn.end() || final->id != copy.id)
+            operations.push_back(campaign::remove_weapon_copy(copy.id));
+        else if (!(copy == *final))
+            operations.push_back(campaign::set_weapon_copy(*final));
+    }
+    return true;
+}
+#endif
 
 inline void append_item_grants(
     std::vector<campaign::CampaignOutcomeOperation>& operations,
@@ -31,6 +82,7 @@ inline void append_item_grants(
     return type == simulation::EventType::item_used ||
         type == simulation::EventType::item_dropped ||
         type == simulation::EventType::inventory_picked_up ||
+        type == simulation::EventType::inventory_purchased ||
         type == simulation::EventType::inventory_dropped ||
         type == simulation::EventType::gold_gained;
 }
@@ -62,9 +114,10 @@ inline void append_inventory_consequences(
         // equipment to the shared store or to a distant ally.
         for (const simulation::Event& event : events) {
             const bool used = event.type == simulation::EventType::item_used;
-            const bool picked_up = event.type == simulation::EventType::inventory_picked_up;
+            const bool acquired = event.type == simulation::EventType::inventory_picked_up ||
+                event.type == simulation::EventType::inventory_purchased;
             const bool dropped = event.type == simulation::EventType::inventory_dropped;
-            if (!used && !picked_up && !dropped) continue;
+            if (!used && !acquired && !dropped) continue;
             const auto owner = claimed_by_a_member(event.unit_id);
             if (owner.value == 0U || event.content_id == 0U) continue;
             if (!used && event.amount <= 0) continue;
@@ -72,7 +125,7 @@ inline void append_inventory_consequences(
             if (category != core::ContentCategory::item &&
                 category != core::ContentCategory::weapon) continue;
             const campaign::DefinitionRef equipment{package, category, event.content_id};
-            operations.push_back(picked_up
+            operations.push_back(acquired
                 ? campaign::add_item(owner, equipment, static_cast<std::uint32_t>(event.amount))
                 : campaign::consume_item(owner, equipment, used ? 1U : static_cast<std::uint32_t>(event.amount)));
         }

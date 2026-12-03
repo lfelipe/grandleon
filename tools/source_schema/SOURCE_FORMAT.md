@@ -7,17 +7,11 @@ cannot state: identities, cross-field rules, the diagnostics that enforce them,
 and the handful of places where a rule lives in the compiler rather than in the
 schema.
 
-The current schema version is `1.7.0`. Projects from `1.0.0` through `1.6.0`
-have registered, non-destructive migrations. The `1.3.0` to `1.4.0` step makes
-the historical English source language explicit and invents no translations.
-The `1.4.0` to `1.5.0` step enables stable character appearance and personal
-weapon and defeat choices. It changes only the version: existing choices stay
-intact, and omitted choices stay omitted.
-The `1.5.0` to `1.6.0` step adds optional physical inventories and enemy loot.
-It also changes only the version: it never enables carried inventories or
-assigns capacities or drops. Existing legacy projects keep their prior behavior.
-The `1.6.0` to `1.7.0` step allows optional shops before battles and adds no
-shops, goods or prices to an existing project.
+Release 0.6.0 uses schema `1.5.0`. The schema shipped with 0.5.0 upgrades
+directly from `1.4.0` to `1.5.0`, preserving authored choices and omissions.
+Older projects first follow their existing upgrade path through `1.4.0`, which
+records English as the source language for projects that predate language
+metadata.
 Authors normally use the editor; the public files exist so projects stay
 portable, scriptable, source-controlled, and buildable headlessly.
 
@@ -423,5 +417,15 @@ capacity and remaining stock are checked together; a refused purchase changes
 none of them. Weapon affinities govern use, not possession. Healing potions
 are ordinary items with `kind: "restore"` and an authored `power`.
 
-The 1.6.0 → 1.7.0 upgrade adds no shops, stock, prices or inventory defaults.
-It preserves existing omissions and already-authored development shops.
+The 0.6 schema upgrade preserves any authored shops, stock, prices and
+inventory settings, including when those fields are absent.
+
+### Tracked starting weapons
+
+A member in a carried-inventory campaign can declare `startingWeaponCopies`.
+Each entry names a campaign-unique copy `id`, a `weaponId` and remaining
+`uses` from 0 to 65535. These copies join the ordinary starting weapons when
+the member is recruited and count toward the same pack capacity. They keep
+their identities when transferred between members and can remain in a pack
+after reaching zero uses. Packages with tracked weapons require a player
+with support for weapon condition.

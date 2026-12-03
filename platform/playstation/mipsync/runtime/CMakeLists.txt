@@ -46,8 +46,53 @@ add_executable(grandleon_mipsync
     generated/simulation_data.cpp
 )
 set_target_properties(grandleon_mipsync PROPERTIES OUTPUT_NAME grandleon_mipsync SUFFIX ".elf")
+option(GRANDLEON_MIPSYNC_HISTORY_TRIAL "Enable the battle history reader trial" OFF)
+if(GRANDLEON_MIPSYNC_HISTORY_TRIAL)
+    if(NOT GRANDLEON_MIPSYNC_CAMPAIGN)
+        message(FATAL_ERROR "The battle history trial requires the PlayStation campaign runtime.")
+    endif()
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_MIPSYNC_HISTORY_TRIAL=1)
+endif()
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/simulation_data.cpp"
+    GRANDLEON_STAGE_MERCHANT REGEX "definition[.]battle_merchant=" LIMIT_COUNT 1)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/simulation_data.cpp"
+    GRANDLEON_STAGE_SIGHT REGEX "definition[.]allied_sight_radius=" LIMIT_COUNT 1)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/grandleon_simulation.hpp"
+    GRANDLEON_CAMPAIGN_SIGHT REGEX "grandleon_generated_sight_fingerprint =" LIMIT_COUNT 1)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/grandleon_simulation.hpp"
+    GRANDLEON_CAMPAIGN_WORN REGEX "grandleon_generated_worn_fingerprint =" LIMIT_COUNT 1)
+if(GRANDLEON_CAMPAIGN_WORN)
+    if(NOT GRANDLEON_MIPSYNC_CAMPAIGN)
+        message(FATAL_ERROR "PlayStation weapon condition requires the campaign runtime.")
+    endif()
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_WEAPON_CONDITION=1)
+endif()
+if(GRANDLEON_CAMPAIGN_SIGHT AND GRANDLEON_MIPSYNC_CAMPAIGN)
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_MIPSYNC_SIGHT_SAVE=1)
+endif()
+if((GRANDLEON_STAGE_MERCHANT OR GRANDLEON_CAMPAIGN_SIGHT OR GRANDLEON_CAMPAIGN_WORN) AND GRANDLEON_MIPSYNC_CAMPAIGN)
+    target_sources(grandleon_mipsync PRIVATE "${GRANDLEON_SOURCE_ROOT}/platform/client/src/merchant_journal.cpp")
+endif()
+if((GRANDLEON_STAGE_MERCHANT OR GRANDLEON_STAGE_SIGHT OR GRANDLEON_CAMPAIGN_WORN) AND GRANDLEON_MIPSYNC_CAMPAIGN)
+    target_sources(grandleon_mipsync PRIVATE "${GRANDLEON_SOURCE_ROOT}/platform/client/src/battle_journal.cpp")
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_MIPSYNC_BATTLE_JOURNAL=1)
+endif()
+if(GRANDLEON_STAGE_MERCHANT AND GRANDLEON_MIPSYNC_CAMPAIGN)
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_MIPSYNC_MERCHANT=1)
+endif()
+if(GRANDLEON_STAGE_SIGHT)
+    if(NOT GRANDLEON_MIPSYNC_CAMPAIGN)
+        message(FATAL_ERROR "PlayStation allied sight requires the campaign runtime.")
+    endif()
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_MIPSYNC_SIGHT=1)
+else()
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT=1)
+endif()
 target_compile_features(grandleon_mipsync PRIVATE cxx_std_17)
 target_compile_options(grandleon_mipsync PRIVATE -Os -flto)
+if(GRANDLEON_MIPSYNC_FAST_WORLD_VISIBILITY)
+    target_compile_definitions(grandleon_mipsync PRIVATE PS1_RENDER_FAST_WORLD_VISIBILITY=1)
+endif()
 # Optimize the complete stage together without changing its rendered detail.
 target_link_options(grandleon_mipsync PRIVATE -flto)
 # Backend-generated MIPS-I arithmetic calls appear after LTO's reachability
@@ -80,15 +125,34 @@ target_include_directories(grandleon_mipsync PRIVATE
     "${GRANDLEON_SOURCE_ROOT}/platform/playstation/src"
 )
 if(GRANDLEON_MIPSYNC_CAMPAIGN)
+    # The generator emits immutable mesh descriptors, vertices, triangle indices and aliases.
     target_compile_definitions(grandleon_mipsync PRIVATE
-        GRANDLEON_MIPSYNC_CAMPAIGN=1)
+        GRANDLEON_MIPSYNC_CAMPAIGN=1
+        PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY=1
+        PS1_RENDER_REUSE_DISABLED_ENTITY_CACHE=1)
 endif()
 if(GRANDLEON_MIPSYNC_CAMPAIGN_PROBE)
     target_compile_definitions(grandleon_mipsync PRIVATE
         GRANDLEON_MIPSYNC_CAMPAIGN_PROBE=1)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene-metrics.json")
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene-metrics.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/grandleon_scene.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/grandleon_simulation.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/simulation_data.cpp")
+# Campaign labels come from the generated entity table and stay fixed during play.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/grandleon_scene.h"
+    GRANDLEON_STAGE_FIXED_NAMES REGEX "^#define GRANDLEON_STATIC_NAMES_WITHOUT_SHELLS 1$")
+if(GRANDLEON_MIPSYNC_CAMPAIGN AND GRANDLEON_STAGE_FIXED_NAMES)
+    target_compile_definitions(grandleon_mipsync PRIVATE PS1_RENDER_NAMED_SHELL_OT_BIAS=0)
+endif()
+# The exporter assembles both supported player modes into this stage. Keep
+# patrol storage and code out of stages where neither mode authors a route.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated/simulation_data.cpp"
+    GRANDLEON_STAGE_PATROL REGEX "value[.]patrol_route=" LIMIT_COUNT 1)
+if(NOT GRANDLEON_STAGE_PATROL)
+    target_compile_definitions(grandleon_mipsync PRIVATE GRANDLEON_SIMULATION_WITHOUT_PATROLS=1)
+endif()
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene-metrics.json" GRANDLEON_SCENE_METRICS)
 string(JSON GRANDLEON_STATIC_VERTEX_POOL GET "${GRANDLEON_SCENE_METRICS}" cache vertex_limit)
 string(JSON GRANDLEON_STATIC_TRI_POOL GET "${GRANDLEON_SCENE_METRICS}" cache triangle_limit)
@@ -108,6 +172,14 @@ if(GRANDLEON_STATIC_VERTEX_POOL LESS 1280 OR GRANDLEON_STATIC_VERTEX_POOL GREATE
    OR GRANDLEON_STATIC_TRI_POOL LESS 1280 OR GRANDLEON_STATIC_TRI_POOL GREATER 4096
    OR NOT GRANDLEON_STATIC_MESH_POOL MATCHES "^1024$")
     message(FATAL_ERROR "Generated static geometry pools exceed their bounds")
+endif()
+set(GRANDLEON_MIPSYNC_VISIBILITY_ENTRIES 32 CACHE STRING "Mesh visibility topology entries")
+if(NOT GRANDLEON_MIPSYNC_VISIBILITY_ENTRIES MATCHES "^(32|48)$")
+    message(FATAL_ERROR "Unsupported PlayStation visibility table size")
+endif()
+if(GRANDLEON_MIPSYNC_VISIBILITY_ENTRIES EQUAL 48)
+    set_property(SOURCE runtime/render.c APPEND PROPERTY COMPILE_DEFINITIONS
+        PS1_VISIBILITY_TOPOLOGY_CACHE_MAX=48)
 endif()
 target_compile_definitions(grandleon_mipsync PRIVATE
     GRANDLEON_BOARD_CELL_CAPACITY=${GRANDLEON_BOARD_CELL_CAPACITY}

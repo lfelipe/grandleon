@@ -14,10 +14,12 @@ docker run --rm --volume "$build:/disc:ro" "$toolchain" \
     mipsel-linux-gnu-nm -n /disc/grandleon_mipsync.elf > "$out/symbols.txt"
 address() { awk -v symbol="$1" '$3 == symbol {print "0x" $1; found=1} END {if (!found) exit 1}' "$out/symbols.txt"; }
 update=$(address grandleon_runtime_update)
+ui=$(address grandleon_game_ui_state)
 pad=$(address s_pad_buffers)
 cursor=$(awk '$3 ~ /s_cursorE([.]lto_priv[.][0-9]+)?$/ {print "0x" $1; found=1} END {if (!found) exit 1}' "$out/symbols.txt")
 timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" \
     --env HOME=/tmp --env "GRANDLEON_UPDATE_ADDRESS=$update" \
+    --env "GRANDLEON_UI_ADDRESS=$ui" \
     --env "GRANDLEON_PAD_BUFFER_ADDRESS=$pad" --env "GRANDLEON_CURSOR_ADDRESS=$cursor" \
     --volume "$build:/disc:ro" --volume "$scripts:/probe:ro" --volume "$out:/out" \
     --workdir /tmp "$emulator" stdbuf -oL -eL pcsx-redux -no-ui -run -softgpu \
@@ -25,6 +27,6 @@ timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" \
     -memcard1 /out/controls.mcd -dofile /probe/raw_controller_probe.lua \
     -iso /disc/grandleon-mipsync.cue > "$out/emulator.log" 2>&1
 rg -q 'MIPSYNC_SIM_READY width=14 height=9 units=11' "$out/emulator.log"
-rg -q 'MIPSYNC_PHYSICAL_CONTROLLER_PASS digital=2 analog=4' "$out/emulator.log"
-[[ "$(rg -c 'MIPSYNC_PHYSICAL_CONTROL_PASS ' "$out/emulator.log")" == 6 ]]
-echo "PS1 physical digital/analog controller mapping and held-stick edges passed."
+rg -q 'MIPSYNC_PHYSICAL_CONTROLLER_PASS digital=2 analog=4 reconnect=2' "$out/emulator.log"
+[[ "$(rg -c 'MIPSYNC_PHYSICAL_CONTROL_PASS ' "$out/emulator.log")" == 10 ]]
+echo "PS1 physical controller mapping, input edges and digital/analog reconnection passed."

@@ -86,15 +86,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--size-tool", type=Path, required=True)
     parser.add_argument("--nm-tool", type=Path, required=True)
     parser.add_argument("--upstream-base")
-    parser.add_argument("--upstream-patched")
+    upstream = parser.add_mutually_exclusive_group()
+    upstream.add_argument("--upstream-patched")
+    upstream.add_argument("--upstream-patched-tree")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--budget-only", action="store_true",
                         help="Write the linked RAM budget before disc packing. Exit 3 if it exceeds RAM.")
     args = parser.parse_args()
     if not args.budget_only:
-        for name in ("exe", "cue", "bin", "scene_metrics", "upstream_base", "upstream_patched"):
+        for name in ("exe", "cue", "bin", "scene_metrics", "upstream_base"):
             if getattr(args, name) is None:
                 parser.error("--" + name.replace("_", "-") + " is required to verify a disc")
+        if args.upstream_patched is None and args.upstream_patched_tree is None:
+            parser.error("a patched upstream revision or tree is required to verify a disc")
     return args
 
 
@@ -192,14 +196,16 @@ def main() -> int:
         raise ValueError("Mipsync renderer identity is absent from the executable")
     if not disc_contains_executable(args.bin, executable):
         raise ValueError("Mipsync disc does not contain the linked executable")
+    upstream = {"base_revision": args.upstream_base}
+    if args.upstream_patched_tree is not None:
+        upstream["patched_tree"] = args.upstream_patched_tree
+    else:
+        upstream["patched_revision"] = args.upstream_patched
     result = {
         "schema": "grandleon.mipsync.build.v1",
         "renderer": "mipsync",
         "identity": marker.decode("ascii"),
-        "upstream": {
-            "base_revision": args.upstream_base,
-            "patched_revision": args.upstream_patched,
-        },
+        "upstream": upstream,
         "artifacts": {
             path.name: {"bytes": path.stat().st_size, "sha256": digest(path)}
             for path in artifacts

@@ -14,6 +14,47 @@ using simulation::EncounterSnapshot;
 using simulation::Position;
 using simulation::UnitSnapshot;
 
+bool inside(const EncounterSnapshot& snapshot, Position tile) noexcept {
+    return tile.x >= 0 && tile.y >= 0 &&
+           static_cast<std::uint16_t>(tile.x) < snapshot.width &&
+           static_cast<std::uint16_t>(tile.y) < snapshot.height;
+}
+
+std::size_t index_of(const EncounterSnapshot& snapshot, Position tile) noexcept {
+    return static_cast<std::size_t>(tile.y) * snapshot.width +
+           static_cast<std::size_t>(tile.x);
+}
+
+constexpr std::pair<std::int16_t, std::int16_t> steps[] = {
+    {0, -1}, {1, 0}, {0, 1}, {-1, 0}
+};
+
+Position offset(Position tile, std::int16_t dx, std::int16_t dy) noexcept {
+    return {static_cast<std::int16_t>(tile.x + dx),
+            static_cast<std::int16_t>(tile.y + dy)};
+}
+
+constexpr std::uint32_t no_way_round = 0xFFFFFFFFU;
+
+bool approachable(
+    const EncounterSnapshot& snapshot, Position goal,
+    const std::vector<std::uint32_t>& ground
+) {
+    if (ground.empty()) return true;
+    if (inside(snapshot, goal) && ground[index_of(snapshot, goal)] != no_way_round) {
+        return true;
+    }
+    // An opponent can stand on ground the pursuer cannot enter. Reaching
+    // a neighboring tile is still an approach, as in the reverse search.
+    for (const auto& [dx, dy] : steps) {
+        const Position adjacent = offset(goal, dx, dy);
+        if (inside(snapshot, adjacent) && ground[index_of(snapshot, adjacent)] != no_way_round) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::uint32_t distance(Position lhs, Position rhs) noexcept {
     const auto dx = static_cast<std::int32_t>(lhs.x) - rhs.x;
     const auto dy = static_cast<std::int32_t>(lhs.y) - rhs.y;
@@ -42,13 +83,15 @@ const UnitSnapshot* find(
 // authored landing is not a place it is.
 const UnitSnapshot* nearest_enemy(
     const EncounterSnapshot& snapshot,
-    const UnitSnapshot& actor
+    const UnitSnapshot& actor,
+    const std::vector<std::uint32_t>& ground = {}
 ) noexcept {
     const UnitSnapshot* best = nullptr;
     std::uint32_t best_distance = 0;
     for (const UnitSnapshot& candidate : snapshot.units) {
         if (!simulation::on_board(candidate) ||
-            candidate.side == actor.side) {
+            candidate.side == actor.side ||
+            !approachable(snapshot, candidate.position, ground)) {
             continue;
         }
         const std::uint32_t away = distance(actor.position, candidate.position);
@@ -60,9 +103,6 @@ const UnitSnapshot* nearest_enemy(
     }
     return best;
 }
-
-// Cannot be reached from the goal through ground this character crosses.
-constexpr std::uint32_t no_way_round = 0xFFFFFFFFU;
 
 // How far every cell is from `goal`, counted in tiles through ground this
 // character can actually cross.
@@ -94,35 +134,19 @@ void terrain_distance_from(
     const std::size_t cells =
         static_cast<std::size_t>(snapshot.width) * snapshot.height;
     field.assign(cells, no_way_round);
-    if (cells == 0) return;
-    const auto index_of = [&snapshot](Position position) {
-        return static_cast<std::size_t>(position.y) * snapshot.width +
-               static_cast<std::size_t>(position.x);
-    };
-    const auto inside = [&snapshot](Position position) {
-        return position.x >= 0 && position.y >= 0 &&
-               static_cast<std::uint16_t>(position.x) < snapshot.width &&
-               static_cast<std::uint16_t>(position.y) < snapshot.height;
-    };
-    if (!inside(goal)) return;
+    if (!inside(snapshot, goal)) return;
     // The goal itself is entered whatever stands on it: it is where the march
     // is going, and a character is standing there by definition.
-    field[index_of(goal)] = 0U;
+    field[index_of(snapshot, goal)] = 0U;
     std::vector<Position> frontier{goal};
     std::vector<Position> next_frontier;
-    constexpr std::pair<std::int16_t, std::int16_t> steps[] = {
-        {0, -1}, {1, 0}, {0, 1}, {-1, 0}
-    };
     for (std::uint32_t away = 1; !frontier.empty(); ++away) {
         next_frontier.clear();
         for (const Position position : frontier) {
             for (const auto& [dx, dy] : steps) {
-                const Position neighbour{
-                    static_cast<std::int16_t>(position.x + dx),
-                    static_cast<std::int16_t>(position.y + dy)
-                };
-                if (!inside(neighbour)) continue;
-                const std::size_t slot = index_of(neighbour);
+                const Position neighbour = offset(position, dx, dy);
+                if (!inside(snapshot, neighbour)) continue;
+                const std::size_t slot = index_of(snapshot, neighbour);
                 if (field[slot] != no_way_round) continue;
                 const std::size_t terrain_slot = slot;
                 if (!snapshot.terrain.empty() &&
@@ -167,10 +191,9 @@ void terrain_distance_from(
 // the greedy step honest: a tile that is nearer through the ground really is
 // progress, so a character walks to the gap, through it, and on.
 //
-// The straight line is still the answer where there is genuinely no way round.
-// A goal walled off entirely leaves every cell unreachable in the field, and
-// then closing the distance as far as the ground allows is the most sensible
-// thing left to do, which is exactly what the old rule did everywhere.
+// A pursuer with an isolated target checks the ground from its own position
+// for another opponent it can approach. If there is no alternative, it closes
+// the distance to the original goal as far as the ground allows.
 //
 // It still does not weigh price against progress: a tile one nearer is taken
 // whether the ground charged one to reach it or four, because the allowance is
@@ -182,7 +205,8 @@ bool step_toward(
     const EncounterSnapshot& snapshot,
     const UnitSnapshot& actor,
     Position goal,
-    Position& chosen
+    Position& chosen,
+    bool retarget = false
 ) {
     if (actor.movement == 0) return false;
     const std::size_t cells =
@@ -193,19 +217,24 @@ bool step_toward(
     );
     std::vector<std::uint32_t> round_the_ground;
     terrain_distance_from(snapshot, goal, actor.crossings, round_the_ground);
-    const auto index_of = [&snapshot](Position position) {
-        return static_cast<std::size_t>(position.y) * snapshot.width +
-               static_cast<std::size_t>(position.x);
-    };
-    // Where the character stands now, measured the same way the candidates are,
-    // so "nearer" compares like with like. A character standing somewhere the
-    // goal cannot be reached from at all falls back to the straight line.
-    const std::uint32_t standing = round_the_ground[index_of(actor.position)];
-    const bool through_the_ground = standing != no_way_round;
+    const auto actor_cell = index_of(snapshot, actor.position);
+    bool through_the_ground = round_the_ground[actor_cell] != no_way_round;
+    if (retarget && !through_the_ground &&
+        std::any_of(snapshot.units.begin(), snapshot.units.end(), [&](const auto& unit) {
+            return unit.side != actor.side && !(unit.position == goal) && simulation::on_board(unit);
+        })) {
+        terrain_distance_from(snapshot, actor.position, actor.crossings, round_the_ground);
+        const UnitSnapshot* alternative = nearest_enemy(snapshot, actor, round_the_ground);
+        if (alternative != nullptr && !(alternative->position == goal)) {
+            goal = alternative->position;
+            terrain_distance_from(snapshot, goal, actor.crossings, round_the_ground);
+            through_the_ground = round_the_ground[actor_cell] != no_way_round;
+        }
+    }
 
     bool found = false;
     std::uint32_t best_distance =
-        through_the_ground ? standing : distance(actor.position, goal);
+        through_the_ground ? round_the_ground[actor_cell] : distance(actor.position, goal);
     for (std::uint16_t y = 0; y < snapshot.height; ++y) {
         for (std::uint16_t x = 0; x < snapshot.width; ++x) {
             const std::size_t slot =
@@ -573,24 +602,25 @@ Plan decide(
         case Behavior::pursue: {
             const UnitSnapshot* enemy = nearest_enemy(snapshot, *actor);
             if (enemy != nullptr &&
-                step_toward(snapshot, *actor, enemy->position, destination)) {
+                step_toward(snapshot, *actor, enemy->position, destination, true)) {
                 return move(*actor, destination);
             }
             break;
         }
         case Behavior::patrol: {
+#ifdef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+            (void)patrol_points;
+#else
             if (patrol_points.empty()) break;
-            // The leg is chosen from the activation count rather than from
-            // stored progress, so the behaviour needs no mutable state and
-            // replays identically.
-            const std::size_t leg = static_cast<std::size_t>(
-                snapshot.activation_count % patrol_points.size()
+            const std::size_t leg = simulation::next_patrol_waypoint(
+                patrol_points, actor->position, actor->patrol_waypoint
             );
             const Position goal = patrol_points[leg];
             if (actor->position == goal) break;
             if (step_toward(snapshot, *actor, goal, destination)) {
                 return move(*actor, destination);
             }
+#endif
             break;
         }
     }

@@ -20,11 +20,13 @@ builders. Leaves and branches use deliberately smaller meshes; their native
 colours include a baked ambient lift while retaining their leaf and bark hues.
 The bell and low walls remain passable:
 the bell spans two adjacent cells, and low walls stay along cell edges.
-Both console generators check the scenery, board and natural-scenery hashes and reject
-stale geometry. Regenerate with `platform/godot/tests/export_settlement_scenery.gd`
-using a real rendering server (`xvfb-run` and `--rendering-method gl_compatibility`
-work locally). The headless dummy renderer discards instance transforms and is
-refused by this exporter.
+Both console generators check the scenery and natural-scenery sources and the
+board's geometry and placement code. Regenerate with
+`platform/godot/tests/export_settlement_scenery.gd` using a real rendering
+server (`xvfb-run` and `--rendering-method gl_compatibility` work locally).
+Run `python3 platform/console_art/settlement_scenery.py <exported-json>` before
+installing the generated file. It verifies the exact Godot inputs and stamps
+the geometry dependency fingerprint consumed by the console exporters.
 PS1 stores each model once and places it separately from terrain pages; its
 build audit still enforces main RAM and texture limits. Console prop animation
 and the busier village's frame budget remain open work.

@@ -61,6 +61,73 @@ std::uint32_t distance(Position lhs, Position rhs) noexcept {
     );
 }
 
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+bool sight_rules_active(const EncounterSnapshot& snapshot) noexcept {
+    return snapshot.allied_sight_radius != 0U;
+}
+
+std::size_t sight_index(const EncounterSnapshot& snapshot, Position tile) noexcept {
+    return static_cast<std::size_t>(tile.y) * snapshot.width + static_cast<std::size_t>(tile.x);
+}
+
+bool sight_ray_reaches(const EncounterSnapshot& snapshot, Position from, Position to) noexcept {
+    if (snapshot.terrain.empty()) return true;
+    const int delta_x = static_cast<int>(to.x) - from.x;
+    const int delta_y = static_cast<int>(to.y) - from.y;
+    const int dx = delta_x < 0 ? -delta_x : delta_x;
+    const int dy = delta_y < 0 ? -delta_y : delta_y;
+    const int step_x = delta_x < 0 ? -1 : 1;
+    const int step_y = delta_y < 0 ? -1 : 1;
+    int crossed_x = 0;
+    int crossed_y = 0;
+    while (crossed_x < dx || crossed_y < dy) {
+        const int next_x = (2 * crossed_x + 1) * dy;
+        const int next_y = (2 * crossed_y + 1) * dx;
+        if (next_x <= next_y && crossed_x < dx) {
+            from.x = static_cast<std::int16_t>(from.x + step_x);
+            ++crossed_x;
+        }
+        if (next_y <= next_x && crossed_y < dy) {
+            from.y = static_cast<std::int16_t>(from.y + step_y);
+            ++crossed_y;
+        }
+        if (from == to) return true;
+        const auto index = sight_index(snapshot, from);
+        if (index < snapshot.terrain.size() && snapshot.terrain[index] == Terrain::heights)
+            return false;
+    }
+    return true;
+}
+
+bool provides_allied_sight(const EncounterSnapshot& snapshot, const UnitSnapshot& unit) noexcept {
+    return unit.side == Side::first && on_board(unit) &&
+        in_bounds(unit.position, snapshot.width, snapshot.height);
+}
+
+bool can_see_tile(const EncounterSnapshot& snapshot, Side viewer, Position tile) noexcept {
+    if (viewer != Side::first || !sight_rules_active(snapshot)) return true;
+    if (!in_bounds(tile, snapshot.width, snapshot.height)) return false;
+    if (!snapshot.player_sight.empty()) {
+        const auto index = sight_index(snapshot, tile);
+        return index < snapshot.player_sight.size() && snapshot.player_sight[index] == SightTile::visible;
+    }
+    return std::any_of(snapshot.units.begin(), snapshot.units.end(), [&](const auto& ally) {
+        return provides_allied_sight(snapshot, ally) &&
+            distance(ally.position, tile) <= snapshot.allied_sight_radius &&
+            sight_ray_reaches(snapshot, ally.position, tile);
+    });
+}
+
+bool can_see_unit(const EncounterSnapshot& snapshot, Side viewer, const UnitSnapshot& unit) noexcept {
+    return viewer != Side::first || !sight_rules_active(snapshot) || unit.side == viewer ||
+        (on_board(unit) && can_see_tile(snapshot, viewer, unit.position));
+}
+#else
+constexpr bool sight_rules_active(const EncounterSnapshot&) noexcept { return false; }
+constexpr bool can_see_tile(const EncounterSnapshot&, Side, Position) noexcept { return true; }
+constexpr bool can_see_unit(const EncounterSnapshot&, Side, const UnitSnapshot&) noexcept { return true; }
+#endif
+
 template <typename Units>
 auto* find_unit(Units& units, UnitId id) {
     const auto found = std::lower_bound(
@@ -264,6 +331,9 @@ struct StrikeProfile final {
     // kind in hand: a character may strike with any weapon they carry, and the
     // triangle reads the one they chose.
     ContentId weapon_type{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    WeaponCondition condition{};
+#endif
 };
 
 // The bound every hit chance is rolled against. Chances are authored as whole
@@ -473,6 +543,7 @@ void take_damage(
     std::int16_t damage,
     CommandResult& result
 ) {
+    const std::int16_t health_before = struck.health;
     const std::int16_t floor = floor_of(struck);
     const std::int32_t unclamped =
         static_cast<std::int32_t>(struck.health) - damage;
@@ -488,6 +559,9 @@ void take_damage(
             damage,
             Outcome::ongoing
         }
+    );
+    result.events.back().excess_damage = static_cast<std::int16_t>(
+        damage - (health_before - struck.health)
     );
     if (floor > 0 && unclamped <= 0) {
         result.events.push_back(
@@ -575,38 +649,6 @@ StrikeProfile equipped_strike(const UnitSnapshot& unit) noexcept {
     };
 }
 
-// Whether a defender strikes back at an attacker `separation` tiles away.
-//
-// The gate is the defender's own reach band and nothing else, which is Fire
-// Emblem's rule and Final Fantasy Tactics' verbatim one. Three consequences are
-// deliberate and each is a decision rather than a fallout:
-//
-//   * A felled defender does not answer. It is dead, and a killing blow being
-//     safe is what makes "can I finish it this turn" the question a player
-//     asks.
-//   * The minimum of the band refuses as loudly as the maximum. An archer
-//     whose band starts at two, struck from an adjacent tile, cannot shoot
-//     back. It earns the same `target_out_of_range` too far earns, which every
-//     client prints as OUT OF RANGE.
-//   * Nothing about the defender's turn is consulted. A counter is free (see
-//     the call site), so having acted, or being out of action points, does not
-//     stop a unit defending itself.
-//
-// `health_after` is the defender's health once the provoking strike has landed,
-// passed rather than read so the forecast can ask about a blow it has not
-// struck without copying a unit: the query is noexcept and a snapshot owns
-// vectors.
-bool counters(
-    const UnitSnapshot& defender,
-    std::int16_t health_after,
-    std::uint32_t separation
-) noexcept {
-    if (health_after <= 0) return false;
-    return within_reach(
-        separation, defender.minimum_reach, defender.maximum_reach
-    );
-}
-
 const WeaponDefinition* find_weapon(
     const std::vector<WeaponDefinition>& weapons,
     ContentId id
@@ -624,6 +666,60 @@ bool carries_weapon(const UnitSnapshot& unit, ContentId id) noexcept {
            unit.weapon_ids.end();
 }
 
+#ifdef GRANDLEON_WEAPON_CONDITION
+const WeaponCondition* usable_copy(
+    const UnitSnapshot& unit, ContentId weapon_id, std::uint64_t copy_id
+) noexcept {
+    const auto copy = std::find_if(unit.weapon_condition.begin(), unit.weapon_condition.end(),
+        [&](const auto& entry) {
+            return entry.uses != 0 && (weapon_id == 0 || entry.weapon_id == weapon_id) &&
+                   (copy_id == 0 || entry.copy_id == copy_id) && carries_weapon(unit, entry.weapon_id);
+        });
+    return copy != unit.weapon_condition.end() ? &*copy : nullptr;
+}
+
+bool carries_untracked_weapon(const UnitSnapshot& unit, ContentId id) noexcept {
+    const auto stack = std::find_if(unit.carried_inventory.begin(), unit.carried_inventory.end(),
+        [id](const auto& entry) { return entry.category == core::ContentCategory::weapon && entry.content_id == id; });
+    if (stack == unit.carried_inventory.end()) return false;
+    const auto tracked = std::count_if(unit.weapon_condition.begin(), unit.weapon_condition.end(),
+        [id](const auto& entry) { return entry.weapon_id == id; });
+    return tracked < stack->quantity;
+}
+
+ContentId usable_untracked_weapon(const UnitSnapshot& unit, ContentId requested) noexcept {
+    for (const auto id : unit.weapon_ids) {
+        if ((requested == 0 || requested == id) && carries_untracked_weapon(unit, id)) return id;
+    }
+    return 0;
+}
+
+void refresh_worn_weapon(UnitSnapshot& unit, const std::vector<WeaponDefinition>& weapons) noexcept {
+    if (unit.weapon_condition.empty()) return;
+    const auto* copy = usable_copy(unit, 0, 0);
+    const auto* weapon = find_weapon(weapons, copy != nullptr ? copy->weapon_id : usable_untracked_weapon(unit, 0));
+    unit.power = weapon != nullptr ? weapon->power : 0;
+    unit.minimum_reach = weapon != nullptr ? weapon->minimum_reach : 1;
+    unit.maximum_reach = weapon != nullptr ? widened_reach(weapon->maximum_reach, unit.reach_bonus) : 0;
+    unit.accuracy = weapon != nullptr ? weapon->accuracy : 0;
+    unit.weapon_type = weapon != nullptr ? weapon->weapon_type : 0;
+}
+
+void spend_weapon_use(UnitSnapshot& unit, const StrikeProfile& strike) noexcept {
+    if (strike.condition.copy_id == 0) return;
+    const auto copy = std::find_if(unit.weapon_condition.begin(), unit.weapon_condition.end(),
+        [&strike](const auto& entry) { return entry.copy_id == strike.condition.copy_id; });
+    --copy->uses;
+}
+#endif
+
+void refresh_carried_equipment(UnitSnapshot& unit, const std::vector<WeaponDefinition>& weapons) {
+    refresh_usable_inventory(unit, weapons);
+#ifdef GRANDLEON_WEAPON_CONDITION
+    refresh_worn_weapon(unit, weapons);
+#endif
+}
+
 // Resolves the weapon an attack names into the profile the rules read. A zero
 // identity is the weapon in hand, which is exactly what the unit's own power
 // and band already describe, so an attack that names nothing resolves to that.
@@ -634,7 +730,32 @@ CommandError resolve_strike(
     const std::vector<WeaponDefinition>& weapons,
     ContentId weapon_id,
     StrikeProfile& strike
+#ifdef GRANDLEON_WEAPON_CONDITION
+    , std::uint64_t weapon_copy_id = 0
+#endif
 ) noexcept {
+#ifdef GRANDLEON_WEAPON_CONDITION
+    const WeaponCondition* copy = nullptr;
+    if (weapon_copy_id == ordinary_weapon_copy) {
+        if (weapon_id == 0 || !carries_weapon(unit, weapon_id) || !carries_untracked_weapon(unit, weapon_id))
+            return CommandError::unavailable_weapon;
+    } else if (!unit.weapon_condition.empty() || weapon_copy_id != 0) {
+        const bool use_equipped = weapons.empty() && weapon_id == 0 && weapon_copy_id == 0;
+        copy = usable_copy(unit, weapon_id, weapon_copy_id);
+        if (copy != nullptr) {
+            weapon_id = copy->weapon_id;
+        } else {
+            if (weapon_copy_id != 0) return CommandError::unavailable_weapon;
+            weapon_id = usable_untracked_weapon(unit, weapon_id);
+            if (weapon_id == 0) return CommandError::unavailable_weapon;
+        }
+        if (use_equipped) {
+            strike = equipped_strike(unit);
+            if (copy != nullptr) strike.condition = *copy;
+            return CommandError::none;
+        }
+    }
+#endif
     if (weapon_id == 0) {
         strike = equipped_strike(unit);
         return CommandError::none;
@@ -654,7 +775,28 @@ CommandError resolve_strike(
         weapon->accuracy,
         weapon->weapon_type
     };
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (copy != nullptr) strike.condition = *copy;
+#endif
     return CommandError::none;
+}
+
+// A counter requires a surviving defender and an equipped weapon in range.
+// Action points are irrelevant. The forecast supplies projected health, and
+// apply supplies actual health after the first blow.
+bool counters(
+    const UnitSnapshot& defender, std::int16_t health_after, std::uint32_t separation,
+    [[maybe_unused]] const std::vector<WeaponDefinition>& weapons, StrikeProfile& answer
+) noexcept {
+    if (health_after <= 0) return false;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    return resolve_strike(defender, weapons, 0, answer) == CommandError::none &&
+        within_reach(separation, answer.minimum_reach, answer.maximum_reach);
+#else
+    if (!within_reach(separation, defender.minimum_reach, defender.maximum_reach)) return false;
+    answer = equipped_strike(defender);
+    return true;
+#endif
 }
 
 // What holding the better weapon is worth in this blow: nothing, the game's
@@ -857,6 +999,17 @@ std::uint8_t authored_cost(
 // and a field computed through a new one are the same field, and the canonical
 // hash never sees either.
 struct MovementScratch final {
+    explicit MovementScratch(const EncounterSnapshot& snapshot, bool limit_to_sight = true)
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+        : sight(limit_to_sight ? allied_sight(snapshot) : std::vector<std::uint8_t>{}) {}
+    bool permits(std::size_t slot) const noexcept {
+        return sight.empty() || (slot < sight.size() && sight[slot] != 0U);
+    }
+    std::vector<std::uint8_t> sight;
+#else
+    { (void)snapshot; (void)limit_to_sight; }
+    constexpr bool permits(std::size_t) const noexcept { return true; }
+#endif
     std::vector<std::uint32_t> spent;
     std::vector<std::vector<Position>> buckets;
 };
@@ -873,7 +1026,8 @@ void fill_movement_field(
     std::uint8_t allowance,
     std::uint8_t crossings,
     Side mover,
-    MovementScratch& scratch
+    MovementScratch& scratch,
+    bool keep_occupied = false
 ) {
     const std::size_t cells =
         static_cast<std::size_t>(snapshot.width) * snapshot.height;
@@ -885,6 +1039,7 @@ void fill_movement_field(
         return static_cast<std::size_t>(position.y) * snapshot.width +
                static_cast<std::size_t>(position.x);
     };
+    if (!scratch.permits(index_of(origin))) return;
     spent[index_of(origin)] = 0U;
 
     // One bucket per payable total, swept in ascending order. Every entry costs
@@ -930,6 +1085,7 @@ void fill_movement_field(
                 };
                 if (!in_bounds(next, snapshot.width, snapshot.height)) continue;
                 const std::size_t slot = index_of(next);
+                if (!scratch.permits(slot)) continue;
                 // An opponent is a wall. An ally is walked through and priced
                 // like any other cell, so a path may cross it. It is struck out
                 // of the result below, so no walk may stop on it.
@@ -959,6 +1115,7 @@ void fill_movement_field(
     // shorter list on every board this engine runs and because the tiles held
     // are exactly the tiles it names. `origin` is exempt: the moving character
     // is standing there and has always been in its own result.
+    if (keep_occupied) return;
     for (const UnitSnapshot& unit : snapshot.units) {
         if (!on_board(unit)) continue;
         if (unit.position == origin) continue;
@@ -971,6 +1128,37 @@ void fill_movement_field(
 
 }  // namespace
 
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+std::vector<std::uint8_t> allied_sight(const EncounterSnapshot& snapshot) {
+    if (!sight_rules_active(snapshot)) return {};
+    std::vector<std::uint8_t> mask(static_cast<std::size_t>(snapshot.width) * snapshot.height);
+    if (!snapshot.player_sight.empty()) {
+        const auto count = std::min(mask.size(), snapshot.player_sight.size());
+        for (std::size_t index = 0; index < count; ++index)
+            mask[index] = snapshot.player_sight[index] == SightTile::visible;
+        return mask;
+    }
+    const int radius = snapshot.allied_sight_radius;
+    for (const UnitSnapshot& ally : snapshot.units) {
+        if (!provides_allied_sight(snapshot, ally)) continue;
+        const int top = std::max(0, ally.position.y - radius);
+        const int bottom = std::min(static_cast<int>(snapshot.height) - 1, ally.position.y + radius);
+        for (int y = top; y <= bottom; ++y) {
+            const int dy = y - ally.position.y;
+            const int x_radius = radius - (dy < 0 ? -dy : dy);
+            const int left = std::max(0, ally.position.x - x_radius);
+            const int right = std::min(static_cast<int>(snapshot.width) - 1, ally.position.x + x_radius);
+            for (int x = left; x <= right; ++x) {
+                const Position tile{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)};
+                auto& seen = mask[sight_index(snapshot, tile)];
+                if (!seen && sight_ray_reaches(snapshot, ally.position, tile)) seen = 1U;
+            }
+        }
+    }
+    return mask;
+}
+#endif
+
 std::vector<std::uint32_t> movement_field(
     const EncounterSnapshot& snapshot,
     Position origin,
@@ -978,7 +1166,7 @@ std::vector<std::uint32_t> movement_field(
     std::uint8_t crossings,
     Side mover
 ) {
-    MovementScratch scratch;
+    MovementScratch scratch(snapshot, mover == Side::first);
     fill_movement_field(
         snapshot, origin, allowance, crossings, mover, scratch
     );
@@ -1080,7 +1268,7 @@ void record_defeat(
         }
     );
     if (state.inventory_mode == InventoryMode::carried && fallen.drop_inventory_on_defeat) {
-        for (const auto& stack : fallen.carried_inventory) {
+        const auto drop_stack = [&](const CarriedStack& stack) {
             const auto identity = state.next_ground_item_id++;
             state.ground_items.push_back({identity, fallen.position, stack});
             // Event quantities are signed16; split a large unlimited pack's
@@ -1099,11 +1287,30 @@ void record_defeat(
                 result.events.push_back(dropped);
                 remaining -= static_cast<std::uint32_t>(quantity);
             }
+        };
+        for (const auto& stack : fallen.carried_inventory) {
+#ifdef GRANDLEON_WEAPON_CONDITION
+            auto remainder = stack;
+            if (stack.category == core::ContentCategory::weapon) {
+                for (const auto& copy : fallen.weapon_condition) {
+                    if (copy.weapon_id != stack.content_id || remainder.quantity == 0) continue;
+                    drop_stack({stack.category, stack.content_id, 1});
+                    state.ground_items.back().condition = copy;
+                    --remainder.quantity;
+                }
+            }
+            if (remainder.quantity != 0) drop_stack(remainder);
+#else
+            drop_stack(stack);
+#endif
         }
         fallen.carried_inventory.clear();
         fallen.weapon_ids.clear();
         fallen.item_ids.clear();
         fallen.item_counts.clear();
+#ifdef GRANDLEON_WEAPON_CONDITION
+        fallen.weapon_condition.clear();
+#endif
     }
     if (state.inventory_mode == InventoryMode::carried) {
         const auto leave = [&](core::ContentCategory category, ContentId content) {
@@ -1395,6 +1602,7 @@ std::string_view error_name(CreateError error) noexcept {
         case CreateError::invalid_arrival: return "invalid_arrival";
         case CreateError::invalid_weapon_type: return "invalid_weapon_type";
         case CreateError::invalid_role_matchups: return "invalid_role_matchups";
+        case CreateError::unsupported_sight_rules: return "unsupported_sight_rules";
     }
     return "unknown";
 }
@@ -1413,6 +1621,10 @@ std::string_view error_name(CommandError error) noexcept {
         case CommandError::ground_out_of_reach: return "ground_out_of_reach";
         case CommandError::unavailable_inventory: return "unavailable_inventory";
         case CommandError::invalid_inventory: return "invalid_inventory";
+        case CommandError::purchase_wrong_seat: return "purchase_wrong_seat";
+        case CommandError::purchase_sold_out: return "purchase_sold_out";
+        case CommandError::purchase_insufficient_gold: return "purchase_insufficient_gold";
+        case CommandError::checkpoint_failed: return "checkpoint_failed";
         case CommandError::invalid_destination: return "invalid_destination";
         case CommandError::occupied_destination:
             return "occupied_destination";
@@ -1447,12 +1659,41 @@ std::string_view error_name(CommandError error) noexcept {
 
 Encounter::Encounter(EncounterSnapshot state) : state_(std::move(state)) {}
 
-Encounter::CreateResult create_encounter(
-    const EncounterDefinition& definition
-) {
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+std::size_t next_patrol_waypoint(
+    const std::vector<Position>& route, Position current, std::size_t waypoint
+) noexcept {
+    if (waypoint >= route.size()) waypoint = 0;
+    for (std::size_t checked = 0; checked < route.size(); ++checked) {
+        if (!(route[waypoint] == current)) break;
+        if (++waypoint == route.size()) waypoint = 0;
+    }
+    return waypoint;
+}
+#endif
+
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+bool valid_allied_sight_rules(const EncounterDefinition& definition) noexcept {
+    return definition.allied_sight_radius == 0U ||
+        (definition.inventory_mode == InventoryMode::legacy && !definition.battle_merchant &&
+         definition.deployment_tiles.empty() && definition.hidden_items.empty() &&
+         definition.entry_areas.empty() && definition.talk_replies.empty() &&
+         std::none_of(definition.units.begin(), definition.units.end(), [](const auto& unit) {
+             return !unit.ability_ids.empty() || !unit.item_ids.empty() ||
+                 unit.talk_record_id != 0U || unit.arrival_round != 0U;
+         }));
+}
+#endif
+
+Encounter::CreateResult create_encounter(const EncounterDefinition& definition) {
     EncounterSnapshot state;
     if(static_cast<unsigned>(definition.inventory_mode)>1U)
         return {CreateError::invalid_inventory,Encounter(std::move(state))};
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+    if (!valid_allied_sight_rules(definition))
+        return {CreateError::unsupported_sight_rules, Encounter(std::move(state))};
+    state.allied_sight_radius = definition.allied_sight_radius;
+#endif
     state.inventory_mode=definition.inventory_mode;
     state.width = definition.width;
     state.height = definition.height;
@@ -1614,6 +1855,20 @@ Encounter::CreateResult create_encounter(
             return {CreateError::invalid_item, Encounter(std::move(state))};
         }
     }
+    if (definition.battle_merchant) {
+        const auto& merchant = *definition.battle_merchant;
+        if (state.inventory_mode != InventoryMode::carried ||
+            !core::valid_battle_merchant(merchant, state.width, state.height) ||
+            item_ids.find(merchant.item_id) == item_ids.end()) {
+            return {CreateError::invalid_inventory, Encounter(std::move(state))};
+        }
+        if (state.terrain.empty()) {
+            state.terrain.resize(static_cast<std::size_t>(state.width) * state.height, Terrain::open);
+        }
+        const auto tile = static_cast<std::size_t>(merchant.y) * state.width + static_cast<std::size_t>(merchant.x);
+        state.terrain[tile] = Terrain::merchant;
+        state.battle_merchant = merchant;
+    }
     std::set<ContentId> discovery_flags;
     std::set<std::pair<std::int16_t, std::int16_t>> discovery_cells;
     if (definition.hidden_items.size() > core::maximum_hidden_items) {
@@ -1670,9 +1925,36 @@ Encounter::CreateResult create_encounter(
     state.entry_areas = definition.entry_areas;
 
     std::set<UnitId> ids;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::set<std::uint64_t> copy_ids;
+#endif
     bool first = false;
     bool second = false;
     for (UnitDefinition& unit : units) {
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (!unit.weapon_condition.empty()) {
+            if (definition.inventory_mode != InventoryMode::carried) {
+                return {CreateError::invalid_inventory, Encounter(std::move(state))};
+            }
+            std::size_t authored_copies = 0;
+            for (const auto& stack : unit.carried_inventory) {
+                if (stack.category != core::ContentCategory::weapon) continue;
+                const auto tracked = std::count_if(unit.weapon_condition.begin(), unit.weapon_condition.end(),
+                    [&stack](const auto& entry) { return entry.weapon_id == stack.content_id; });
+                if (tracked > stack.quantity) {
+                    return {CreateError::invalid_inventory, Encounter(std::move(state))};
+                }
+                authored_copies += static_cast<std::size_t>(tracked);
+            }
+            if (authored_copies != unit.weapon_condition.size() ||
+                std::any_of(unit.weapon_condition.begin(), unit.weapon_condition.end(), [&copy_ids](const auto& entry) {
+                    return entry.copy_id == 0 || entry.copy_id == ordinary_weapon_copy ||
+                        !copy_ids.insert(entry.copy_id).second;
+                })) {
+                return {CreateError::invalid_inventory, Encounter(std::move(state))};
+            }
+        }
+#endif
         if (std::any_of(unit.enemy_stat_ranges.begin(), unit.enemy_stat_ranges.end(),
             [](const auto& range) { return range.authored(); })) {
             if (unit.side != Side::second || std::any_of(unit.enemy_stat_ranges.begin(), unit.enemy_stat_ranges.end(),
@@ -1694,6 +1976,9 @@ Encounter::CreateResult create_encounter(
             unit.evasion < 0 || !bounded_stat(unit.magic) ||
             unit.action_points == 0 || unit.minimum_reach == 0 ||
             unit.minimum_reach > unit.maximum_reach ||
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+            unit.patrol_route.size() > std::numeric_limits<std::uint16_t>::max() ||
+#endif
             !in_bounds(unit.position, definition.width, definition.height)) {
             return {CreateError::invalid_unit, Encounter(std::move(state))};
         }
@@ -1915,6 +2200,10 @@ Encounter::CreateResult create_encounter(
                 unit.drop_inventory_on_defeat
             }
         );
+#ifdef GRANDLEON_WEAPON_CONDITION
+        state.units.back().weapon_condition = unit.weapon_condition;
+        refresh_worn_weapon(state.units.back(), definition.weapons);
+#endif
     }
     if (!first || !second) {
         return {CreateError::missing_side, Encounter(std::move(state))};
@@ -1983,6 +2272,13 @@ Encounter::CreateResult create_encounter(
     );
 
     Encounter encounter(std::move(state));
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+    for (auto& unit : units) {
+        if (!unit.patrol_route.empty()) {
+            encounter.patrol_routes_.emplace_back(unit.id, std::move(unit.patrol_route));
+        }
+    }
+#endif
     encounter.state_.turn_order = definition.turn_order;
     // Whether this battle gives the round count consequence. Under an ordered
     // turn order the count is kept regardless; under alternating order this is
@@ -2479,7 +2775,7 @@ void Encounter::discover_hidden_item(UnitSnapshot& actor, CommandResult& result)
     state_.hidden_items.erase(hidden);
     result.events.push_back(found);
     if (packed) {
-        refresh_usable_inventory(actor, weapons_);
+        refresh_carried_equipment(actor, weapons_);
         found.type = EventType::inventory_picked_up;
         found.world_flag = 0;
         result.events.push_back(found);
@@ -2508,6 +2804,19 @@ void Encounter::start_collection_if_available(CommandResult& result) {
 
 CommandResult Encounter::apply(const Command& command) {
     CommandResult result;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (command.weapon_copy_id != 0 && command.type != CommandType::attack &&
+        !((command.type == CommandType::drop_carried || command.type == CommandType::exchange_carried) &&
+          command.carried_category == core::ContentCategory::weapon)) {
+        result.error = CommandError::invalid_command;
+        return result;
+    }
+#endif
+    if (sight_rules_active(state_) && command.type != CommandType::move &&
+        command.type != CommandType::attack && command.type != CommandType::wait) {
+        result.error = CommandError::invalid_command;
+        return result;
+    }
     if (command.type == CommandType::finish_collection) {
         if (!state_.collecting_loot) {
             result.error = CommandError::wrong_phase;
@@ -2626,7 +2935,7 @@ CommandResult Encounter::apply(const Command& command) {
         return result;
     }
     UnitSnapshot* unit = find_unit(state_.units, command.unit_id);
-    if (unit == nullptr) {
+    if (unit == nullptr || !can_see_unit(state_, state_.active_side, *unit)) {
         result.error = CommandError::unknown_unit;
         return result;
     }
@@ -2715,7 +3024,8 @@ CommandResult Encounter::apply(const Command& command) {
             result.error = CommandError::already_moved;
             return result;
         }
-        if (!in_bounds(command.destination, state_.width, state_.height)) {
+        if (!in_bounds(command.destination, state_.width, state_.height) ||
+            !can_see_tile(state_, unit->side, command.destination)) {
             result.error = CommandError::invalid_destination;
             return result;
         }
@@ -2734,6 +3044,17 @@ CommandResult Encounter::apply(const Command& command) {
             result.error = CommandError::invalid_destination;
             return result;
         }
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+        for (const auto& [id, route] : patrol_routes_) {
+            if (id != unit->id) continue;
+            auto waypoint = next_patrol_waypoint(route, unit->position, unit->patrol_waypoint);
+            if (route[waypoint] == command.destination) {
+                waypoint = waypoint + 1U == route.size() ? 0U : waypoint + 1U;
+            }
+            unit->patrol_waypoint = static_cast<std::uint16_t>(waypoint);
+            break;
+        }
+#endif
         unit->position = command.destination;
         unit->has_moved = true;
         result.events.push_back(
@@ -2750,14 +3071,17 @@ CommandResult Encounter::apply(const Command& command) {
         enter_areas(*unit, result);
     } else if (command.type == CommandType::attack) {
         StrikeProfile strike;
-        const CommandError weapon_error =
-            resolve_strike(*unit, weapons_, command.weapon_id, strike);
+        const CommandError weapon_error = resolve_strike(*unit, weapons_, command.weapon_id, strike
+#ifdef GRANDLEON_WEAPON_CONDITION
+            , command.weapon_copy_id
+#endif
+        );
         if (weapon_error != CommandError::none) {
             result.error = weapon_error;
             return result;
         }
         UnitSnapshot* target = find_unit(state_.units, command.target_id);
-        if (target == nullptr) {
+        if (target == nullptr || !can_see_unit(state_, unit->side, *target)) {
             result.error = CommandError::unknown_target;
             return result;
         }
@@ -2795,6 +3119,9 @@ CommandResult Encounter::apply(const Command& command) {
         // out, because both of them read it: the blow this makes and the
         // chance of its landing are the same weapon against the same weapon.
         const Advantage swung = strike_advantage(state_, *unit, *target, strike);
+#ifdef GRANDLEON_WEAPON_CONDITION
+        spend_weapon_use(*unit, strike);
+#endif
         // The one roll this strike gets, taken here: after every refusal, so
         // an attack the engine would not accept never moves the stream, and
         // before any damage, so the roll cannot depend on its own outcome. The
@@ -2830,7 +3157,9 @@ CommandResult Encounter::apply(const Command& command) {
         // silent. Its own roll comes second, always, and only from here: a
         // counter that cannot happen never reaches this line and so never
         // moves the stream.
-        if (counters(*target, target->health, separation)) {
+        StrikeProfile answer;
+        if (can_see_unit(state_, target->side, *unit) &&
+            counters(*target, target->health, separation, weapons_, answer)) {
             // The counter, resolved inside the same command that provoked it.
             //
             // It is the same arithmetic struck the other way, so it can kill:
@@ -2852,11 +3181,13 @@ CommandResult Encounter::apply(const Command& command) {
             // weapon the defender has in hand, the same weapon the rule
             // already says it answers with, folded the other way round, with
             // the defender now the striker and the attacker now the struck.
-            const StrikeProfile answer = equipped_strike(*target);
             // The same pair the other way round, worked out again rather than
             // negated: the defender answers with whatever is in their hand,
             // which is not always the weapon the attack was made against.
             const Advantage answered = strike_advantage(state_, *target, *unit, answer);
+#ifdef GRANDLEON_WEAPON_CONDITION
+            spend_weapon_use(*target, answer);
+#endif
             if (!roll_hit(
                     state_.random,
                     hit_chance_for(
@@ -2882,6 +3213,11 @@ CommandResult Encounter::apply(const Command& command) {
                 }
             }
         }
+#ifdef GRANDLEON_WEAPON_CONDITION
+        // Keep the pairing used for both blows stable until the exchange ends.
+        refresh_worn_weapon(*unit, weapons_);
+        refresh_worn_weapon(*target, weapons_);
+#endif
     } else if (command.type == CommandType::ability) {
         // An ability provokes no counterattack, deliberately. Final Fantasy
         // Tactics' gate is "the unit which attacked you", and an ability is not
@@ -3096,19 +3432,94 @@ CommandResult Encounter::apply(const Command& command) {
                 );
             }
         }
-        if(state_.inventory_mode==InventoryMode::carried) refresh_usable_inventory(*unit,weapons_);
+        if (state_.inventory_mode == InventoryMode::carried) refresh_carried_equipment(*unit, weapons_);
+    } else if (command.type == CommandType::receive_purchase) {
+        if (state_.inventory_mode != InventoryMode::carried) {
+            result.error = CommandError::inventory_disabled;
+            return result;
+        }
+        ContentId item_id{};
+        if (state_.battle_merchant) {
+            const auto& merchant = *state_.battle_merchant;
+            if (command.offer_id != merchant.offer_id || command.item_id != 0) {
+                result.error = CommandError::invalid_command;
+                return result;
+            }
+            if (unit->side != Side::first) {
+                result.error = CommandError::wrong_side;
+                return result;
+            }
+            if (distance(unit->position, {merchant.x, merchant.y}) != 1) {
+                result.error = CommandError::target_out_of_range;
+                return result;
+            }
+            item_id = merchant.item_id;
+        }
+#ifdef GRANDLEON_MARKET_FORD_TRIAL
+        else {
+            // Historical standalone trial journals supply the item directly.
+            item_id = command.item_id;
+        }
+#endif
+        if (item_id == 0) {
+            result.error = CommandError::invalid_command;
+            return result;
+        }
+        const auto* item = find_item(items_, item_id);
+        if (item == nullptr) {
+            result.error = CommandError::unknown_item;
+            return result;
+        }
+        const CarriedStack bought{core::ContentCategory::item, item->id, 1};
+        const auto error = add_carried(unit->carried_inventory, bought,
+                                      unit->states_carry_capacity, unit->carry_capacity);
+        if (error != InventoryError::none) {
+            result.error = error == InventoryError::over_capacity
+                ? CommandError::inventory_full : CommandError::invalid_inventory;
+            return result;
+        }
+        refresh_carried_equipment(*unit, weapons_);
+        result.events.push_back({EventType::inventory_purchased, unit->id, 0, unit->position, 1,
+                                 Outcome::ongoing, item_id, core::ContentCategory::item});
     } else if(command.type==CommandType::pick_up || command.type==CommandType::drop_carried ||
               command.type==CommandType::exchange_carried) {
         if(state_.inventory_mode!=InventoryMode::carried){result.error=CommandError::inventory_disabled;return result;}
         CarriedStack incoming;
+#ifdef GRANDLEON_WEAPON_CONDITION
+        WeaponCondition incoming_condition;
+#endif
         if(command.type!=CommandType::drop_carried){
             const auto ground=std::find_if(state_.ground_items.begin(),state_.ground_items.end(),[&](const auto& entry){
                 return entry.id==command.ground_item_id;
             });
             if(ground==state_.ground_items.end()){result.error=CommandError::unknown_ground_item;return result;}
             incoming=ground->stack;
+#ifdef GRANDLEON_WEAPON_CONDITION
+            incoming_condition = ground->condition;
+#endif
         }
         const CarriedStack outgoing{command.carried_category,command.carried_content_id,1};
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (command.weapon_copy_id == ordinary_weapon_copy &&
+            !carries_untracked_weapon(*unit, outgoing.content_id)) {
+            result.error = CommandError::unavailable_weapon;
+            return result;
+        }
+        auto outgoing_copy = unit->weapon_condition.end();
+        if (command.type != CommandType::pick_up && outgoing.category == core::ContentCategory::weapon &&
+            command.weapon_copy_id != ordinary_weapon_copy &&
+            (command.weapon_copy_id != 0 || (!unit->weapon_condition.empty() &&
+             !carries_untracked_weapon(*unit, outgoing.content_id)))) {
+            outgoing_copy = std::find_if(unit->weapon_condition.begin(), unit->weapon_condition.end(),
+                [&command, &outgoing](const auto& entry) {
+                    return entry.copy_id == command.weapon_copy_id && entry.weapon_id == outgoing.content_id;
+                });
+            if (outgoing_copy == unit->weapon_condition.end()) {
+                result.error = CommandError::unavailable_weapon;
+                return result;
+            }
+        }
+#endif
         InventoryError inventory_error;
         if(command.type==CommandType::pick_up) inventory_error=collect_ground_item(*unit,state_.ground_items,command.ground_item_id);
         else if(command.type==CommandType::drop_carried) inventory_error=drop_carried_item(*unit,state_.ground_items,state_.next_ground_item_id,outgoing);
@@ -3120,7 +3531,14 @@ CommandResult Encounter::apply(const Command& command) {
                 inventory_error==InventoryError::unavailable?CommandError::unavailable_inventory:CommandError::invalid_inventory;
             return result;
         }
-        refresh_usable_inventory(*unit,weapons_);
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (outgoing_copy != unit->weapon_condition.end()) {
+            state_.ground_items.back().condition = *outgoing_copy;
+            unit->weapon_condition.erase(outgoing_copy);
+        }
+        if (incoming_condition.copy_id != 0) unit->weapon_condition.push_back(incoming_condition);
+#endif
+        refresh_carried_equipment(*unit, weapons_);
         const auto stack=command.type==CommandType::drop_carried?outgoing:incoming;
         Event event;
         event.type=command.type==CommandType::drop_carried?EventType::inventory_dropped:EventType::inventory_picked_up;
@@ -3234,6 +3652,7 @@ CommandResult Encounter::apply(const Command& command) {
     const bool struck = command.type == CommandType::attack ||
                         command.type == CommandType::ability ||
                         command.type == CommandType::use_item ||
+                        command.type == CommandType::receive_purchase ||
                         command.type == CommandType::talk;
     const bool closes_the_turn = command.type == CommandType::wait ||
                                  (struck && !unit->acts_after_attacking) ||
@@ -3363,6 +3782,9 @@ AttackForecast forecast_attack(
     UnitId target_id,
     const std::vector<WeaponDefinition>& weapons,
     ContentId weapon_id
+#ifdef GRANDLEON_WEAPON_CONDITION
+    , std::uint64_t weapon_copy_id
+#endif
 ) noexcept {
     AttackForecast forecast;
     if (snapshot.outcome != Outcome::ongoing) {
@@ -3377,7 +3799,7 @@ AttackForecast forecast_attack(
         return forecast;
     }
     const UnitSnapshot* attacker = find_unit(snapshot.units, attacker_id);
-    if (attacker == nullptr) {
+    if (attacker == nullptr || !can_see_unit(snapshot, snapshot.active_side, *attacker)) {
         forecast.error = CommandError::unknown_unit;
         return forecast;
     }
@@ -3420,14 +3842,17 @@ AttackForecast forecast_attack(
         return forecast;
     }
     StrikeProfile strike;
-    const CommandError weapon_error =
-        resolve_strike(*attacker, weapons, weapon_id, strike);
+    const CommandError weapon_error = resolve_strike(*attacker, weapons, weapon_id, strike
+#ifdef GRANDLEON_WEAPON_CONDITION
+        , weapon_copy_id
+#endif
+    );
     if (weapon_error != CommandError::none) {
         forecast.error = weapon_error;
         return forecast;
     }
     const UnitSnapshot* target = find_unit(snapshot.units, target_id);
-    if (target == nullptr) {
+    if (target == nullptr || !can_see_unit(snapshot, attacker->side, *target)) {
         forecast.error = CommandError::unknown_target;
         return forecast;
     }
@@ -3484,6 +3909,9 @@ AttackForecast forecast_attack(
         std::max<std::int32_t>(floor_of(*target), target->health - forecast.damage)
     );
     forecast.lethal = forecast.target_health_after == 0;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    forecast.strike_condition = strike.condition;
+#endif
 
     // The half a player is buying, not just the half they are selling. apply()
     // resolves the counter inside the same command, so a forecast that stopped
@@ -3502,9 +3930,13 @@ AttackForecast forecast_attack(
         forecast.hit_chance >= hit_chance_bound
             ? forecast.target_health_after
             : target->health;
-    if (counters(*target, survivor_health, separation)) {
+    StrikeProfile answer;
+    if (can_see_unit(snapshot, target->side, *attacker) &&
+        counters(*target, survivor_health, separation, weapons, answer)) {
         forecast.counter = true;
-        const StrikeProfile answer = equipped_strike(*target);
+#ifdef GRANDLEON_WEAPON_CONDITION
+        forecast.counter_condition = answer.condition;
+#endif
         // The same pair the other way round, worked out again rather than
         // negated, exactly as `apply` works it out: the defender answers with
         // whatever is in their hand, which is not always the weapon the attack
@@ -3545,6 +3977,10 @@ AbilityForecast forecast_ability(
     const std::vector<AbilityDefinition>& abilities
 ) noexcept {
     AbilityForecast forecast;
+    if (sight_rules_active(snapshot)) {
+        forecast.error = CommandError::invalid_command;
+        return forecast;
+    }
     if (snapshot.outcome != Outcome::ongoing) {
         forecast.error = CommandError::encounter_complete;
         return forecast;
@@ -3670,6 +4106,10 @@ ItemForecast forecast_item(
     ContentId item_id
 ) noexcept {
     ItemForecast forecast;
+    if (sight_rules_active(snapshot)) {
+        forecast.error = CommandError::invalid_command;
+        return forecast;
+    }
     if (snapshot.outcome != Outcome::ongoing) {
         forecast.error = CommandError::encounter_complete;
         return forecast;
@@ -3754,6 +4194,10 @@ TalkForecast forecast_talk(
     UnitId target_id
 ) noexcept {
     TalkForecast forecast;
+    if (sight_rules_active(snapshot)) {
+        forecast.error = CommandError::invalid_command;
+        return forecast;
+    }
     if (snapshot.outcome != Outcome::ongoing) {
         forecast.error = CommandError::encounter_complete;
         return forecast;
@@ -3838,34 +4282,24 @@ std::uint8_t action_points_left(
     return points_left(snapshot, *unit);
 }
 
+static const UnitSnapshot* walking_unit(const EncounterSnapshot& snapshot, UnitId unit_id) {
+    // Deployment has its own query. During collection the first side can
+    // walk again regardless of action flags or remaining activation points.
+    if (snapshot.deploying || (snapshot.outcome != Outcome::ongoing && !snapshot.collecting_loot))
+        return nullptr;
+    const auto* unit = find_unit(snapshot.units, unit_id);
+    if (!unit || !on_board(*unit) || !can_see_unit(snapshot, snapshot.active_side, *unit)) return nullptr;
+    if (snapshot.collecting_loot) return unit->side == Side::first ? unit : nullptr;
+    return !unit->has_moved && !unit->has_acted && points_left(snapshot, *unit) ? unit : nullptr;
+}
+
 std::vector<Position> reachable_tiles(
     const EncounterSnapshot& snapshot,
     UnitId unit_id
 ) {
     std::vector<Position> tiles;
-    if (snapshot.width == 0 || snapshot.height == 0) return tiles;
-    // Nothing is reachable before the battle begins, because every move command
-    // is refused for its phase and this query's whole contract is that a tile
-    // is in it exactly when a move to it would not be refused. The rule that
-    // *is* in force has its own query.
-    if (snapshot.deploying) return tiles;
-    // Nor by somebody who is not on the board. `on_board` rather than
-    // `health > 0`, because `apply`'s actor gate is `on_board`: a character
-    // talked off the board and a character whose wave has not landed each have
-    // every move command refused by name, so painting a range for either would
-    // offer a walk the board will not take.
-    const UnitSnapshot* unit = find_unit(snapshot.units, unit_id);
-    if (unit == nullptr || !on_board(*unit)) return tiles;
-    // Nor is anything reachable by somebody who has already walked this turn,
-    // who has already had their whole turn, or who has no point left to spend
-    // on a walk, for the same reason: this query's contract is that a tile is
-    // in it exactly when a move to it would not be refused, and every one of
-    // those moves is refused by name. A client painting a range here would be
-    // offering a walk the board will not take.
-    if (snapshot.outcome != Outcome::ongoing && !snapshot.collecting_loot) return tiles;
-    if (snapshot.collecting_loot && unit->side != Side::first) return tiles;
-    if (!snapshot.collecting_loot && (unit->has_moved || unit->has_acted)) return tiles;
-    if (!snapshot.collecting_loot && points_left(snapshot, *unit) == 0) return tiles;
+    const auto* unit = walking_unit(snapshot, unit_id);
+    if (!unit) return tiles;
 
     const std::vector<std::uint32_t> spent = movement_field(
         snapshot, unit->position, unit->movement, unit->crossings, unit->side
@@ -3883,6 +4317,46 @@ std::vector<Position> reachable_tiles(
         }
     }
     return tiles;
+}
+
+MovementRoute movement_route(
+    const EncounterSnapshot& snapshot, UnitId unit_id, Position destination
+) {
+    const auto* unit = walking_unit(snapshot, unit_id);
+    if (!unit || !in_bounds(destination, snapshot.width, snapshot.height) ||
+        occupied(snapshot.units, destination)) return {};
+
+    MovementScratch scratch(snapshot, unit->side == Side::first);
+    fill_movement_field(snapshot, unit->position, unit->movement, unit->crossings,
+                        unit->side, scratch, true);
+    const auto index_of = [&snapshot](Position tile) {
+        return static_cast<std::size_t>(tile.y) * snapshot.width +
+            static_cast<std::size_t>(tile.x);
+    };
+    auto tile = destination;
+    auto total = scratch.spent[index_of(tile)];
+    if (total == unreachable_cost) return {};
+    MovementRoute route;
+    route.cost = static_cast<std::uint8_t>(total);
+    constexpr int dx[] = {0, 1, 0, -1};
+    constexpr int dy[] = {-1, 0, 1, 0};
+    while (total != 0) {
+        route.tiles.push_back(tile);
+        total -= entry_cost(authored_cost(snapshot.movement_cost, index_of(tile)), unit->crossings);
+        bool found = false;
+        for (unsigned i = 0; i < 4; ++i) {
+            const Position previous{static_cast<std::int16_t>(tile.x + dx[i]),
+                                    static_cast<std::int16_t>(tile.y + dy[i])};
+            if (!in_bounds(previous, snapshot.width, snapshot.height) ||
+                scratch.spent[index_of(previous)] != total) continue;
+            tile = previous;
+            found = true;
+            break;
+        }
+        if (!found) return {};
+    }
+    std::reverse(route.tiles.begin(), route.tiles.end());
+    return route;
 }
 
 bool is_deployable(
@@ -4136,14 +4610,15 @@ void sweep_threat(
 
 std::vector<Position> collect_threatened(
     const EncounterSnapshot& snapshot,
-    const std::vector<std::uint8_t>& threatened
+    const std::vector<std::uint8_t>& threatened,
+    const MovementScratch& scratch
 ) {
     std::vector<Position> tiles;
     for (std::uint16_t y = 0; y < snapshot.height; ++y) {
         for (std::uint16_t x = 0; x < snapshot.width; ++x) {
             const std::size_t slot =
                 static_cast<std::size_t>(y) * snapshot.width + x;
-            if (threatened[slot] != 0U) {
+            if (threatened[slot] != 0U && scratch.permits(slot)) {
                 tiles.push_back(
                     {
                         static_cast<std::int16_t>(x),
@@ -4169,7 +4644,7 @@ std::vector<Position> danger_tiles(
     // One scratch for every character on the side rather than one each. On a
     // crowded board this is the difference between a warning that costs a few
     // hundred trips through the heap and one that costs a few.
-    MovementScratch scratch;
+    MovementScratch scratch(snapshot);
 
     for (const UnitSnapshot& unit : snapshot.units) {
         // `on_board` rather than a health test, because a warning is about
@@ -4197,7 +4672,7 @@ std::vector<Position> danger_tiles(
             threatened
         );
     }
-    return collect_threatened(snapshot, threatened);
+    return collect_threatened(snapshot, threatened, scratch);
 }
 
 std::vector<Position> danger_tiles(
@@ -4213,7 +4688,7 @@ std::vector<Position> danger_tiles(
     // One scratch for every character on the side rather than one each. On a
     // crowded board this is the difference between a warning that costs a few
     // hundred trips through the heap and one that costs a few.
-    MovementScratch scratch;
+    MovementScratch scratch(snapshot);
 
     for (const UnitSnapshot& unit : snapshot.units) {
         // `on_board` rather than a health test, because a warning is about
@@ -4231,7 +4706,7 @@ std::vector<Position> danger_tiles(
             scratch, threatened
         );
     }
-    return collect_threatened(snapshot, threatened);
+    return collect_threatened(snapshot, threatened, scratch);
 }
 
 std::vector<Position> unit_threat_tiles(
@@ -4243,17 +4718,17 @@ std::vector<Position> unit_threat_tiles(
     if (snapshot.width == 0 || snapshot.height == 0 ||
         snapshot.outcome != Outcome::ongoing) return {};
     const UnitSnapshot* unit = find_unit(snapshot.units, unit_id);
-    if (unit == nullptr || !on_board(*unit)) return {};
+    if (unit == nullptr || !on_board(*unit) || !can_see_unit(snapshot, Side::first, *unit)) return {};
     const std::uint8_t points = coming_action_points(snapshot, *unit);
     if (points == 0U) return {};
 
     std::vector<std::uint8_t> threatened(
         static_cast<std::size_t>(snapshot.width) * snapshot.height, 0U
     );
-    MovementScratch scratch;
+    MovementScratch scratch(snapshot);
     sweep_threat(snapshot, *unit, stance_allowance(*unit, points), weapons, abilities,
                  scratch, threatened);
-    return collect_threatened(snapshot, threatened);
+    return collect_threatened(snapshot, threatened, scratch);
 }
 
 // The same warning, asked only about the tiles a caller has in hand.
@@ -4293,7 +4768,7 @@ std::vector<Position> danger_tiles(
                static_cast<std::size_t>(tile.x)] = 1U;
     }
     std::vector<std::uint8_t> threatened(cells, 0U);
-    MovementScratch scratch;
+    MovementScratch scratch(snapshot);
 
     for (const UnitSnapshot& unit : snapshot.units) {
         if (unit.side != side || !on_board(unit)) continue;
@@ -4313,7 +4788,7 @@ std::vector<Position> danger_tiles(
     for (std::size_t slot = 0; slot < cells; ++slot) {
         if (wanted[slot] == 0U) threatened[slot] = 0U;
     }
-    return collect_threatened(snapshot, threatened);
+    return collect_threatened(snapshot, threatened, scratch);
 }
 
 namespace {
@@ -4411,6 +4886,8 @@ bool gesture_available(
     const std::vector<WeaponDefinition>& weapons,
     const std::vector<AbilityDefinition>& abilities
 ) noexcept {
+    if (sight_rules_active(snapshot) && gesture.kind != Gesture::walk && gesture.kind != Gesture::strike)
+        return false;
     const UnitSnapshot* unit = aiming_unit(snapshot, unit_id);
     if (unit == nullptr) return false;
     if (snapshot.collecting_loot && gesture.kind != Gesture::walk) return false;
@@ -4423,7 +4900,11 @@ bool gesture_available(
             return !unit->has_moved;
         case Gesture::strike: {
             StrikeProfile strike;
-            return resolve_strike(*unit, weapons, gesture.weapon_id, strike) ==
+            return resolve_strike(*unit, weapons, gesture.weapon_id, strike
+#ifdef GRANDLEON_WEAPON_CONDITION
+                , gesture.weapon_copy_id
+#endif
+            ) ==
                    CommandError::none;
         }
         case Gesture::cast:
@@ -4462,7 +4943,11 @@ std::vector<Position> aimable_tiles(
             return reachable_tiles(snapshot, unit_id);
         case Gesture::strike: {
             StrikeProfile strike;
-            if (resolve_strike(*unit, weapons, gesture.weapon_id, strike) !=
+            if (resolve_strike(*unit, weapons, gesture.weapon_id, strike
+#ifdef GRANDLEON_WEAPON_CONDITION
+                    , gesture.weapon_copy_id
+#endif
+                ) !=
                 CommandError::none) {
                 return {};
             }
@@ -4470,6 +4955,7 @@ std::vector<Position> aimable_tiles(
                 snapshot, unit->position, strike.minimum_reach,
                 strike.maximum_reach,
                 [&](Position tile) {
+                    if (!can_see_tile(snapshot, unit->side, tile)) return false;
                     const UnitSnapshot* target = occupant_of(snapshot, tile);
                     // Only an opponent, and only one still standing. A strike
                     // names a character rather than a tile, so empty ground is
@@ -4517,6 +5003,7 @@ std::vector<Position> area_tiles(
     Position centre,
     const std::vector<AbilityDefinition>& abilities
 ) {
+    if (sight_rules_active(snapshot)) return {};
     const AbilityDefinition* ability = find_ability(abilities, ability_id);
     if (ability == nullptr) return {};
     if (ability->area == AreaShape::single) return {};
@@ -4568,6 +5055,12 @@ std::uint64_t canonical_hash(const EncounterSnapshot& state) noexcept {
         hash_integer(hash, static_cast<std::uint8_t>(unit.side));
         hash_integer(hash, unit.position.x);
         hash_integer(hash, unit.position.y);
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+        if (unit.patrol_waypoint != 0U) {
+            hash_integer(hash, std::uint32_t{0x50415452U}); // PATR
+            hash_integer(hash, unit.patrol_waypoint);
+        }
+#endif
         hash_integer(hash, unit.health);
         hash_integer(hash, unit.maximum_health);
         hash_integer(hash, unit.strength);
@@ -4871,6 +5364,33 @@ std::uint64_t canonical_hash(const EncounterSnapshot& state) noexcept {
             hash_integer(hash,ground.stack.content_id);hash_integer(hash,ground.stack.quantity);
         }
     }
+#ifdef GRANDLEON_WEAPON_CONDITION
+    const auto held = std::count_if(state.units.begin(), state.units.end(),
+        [](const auto& unit) { return !unit.weapon_condition.empty(); });
+    const auto on_ground = std::count_if(state.ground_items.begin(), state.ground_items.end(),
+        [](const auto& pile) { return pile.condition.copy_id != 0; });
+    if (held != 0 || on_ground != 0) {
+        hash_integer(hash, std::uint32_t{0x57454152U});
+        const auto hash_copy = [&](const WeaponCondition& copy) {
+            hash_integer(hash, copy.copy_id);
+            hash_integer(hash, copy.weapon_id);
+            hash_integer(hash, copy.uses);
+        };
+        hash_integer(hash, static_cast<std::uint32_t>(held));
+        for (const auto& unit : state.units) {
+            if (unit.weapon_condition.empty()) continue;
+            hash_integer(hash, unit.id);
+            hash_integer(hash, static_cast<std::uint32_t>(unit.weapon_condition.size()));
+            for (const auto& copy : unit.weapon_condition) hash_copy(copy);
+        }
+        hash_integer(hash, static_cast<std::uint32_t>(on_ground));
+        for (const auto& pile : state.ground_items) {
+            if (pile.condition.copy_id == 0) continue;
+            hash_integer(hash, pile.id);
+            hash_copy(pile.condition);
+        }
+    }
+#endif
     if (!state.hidden_items.empty()) {
         hash_integer(hash, std::uint32_t{0x4849444eU});
         hash_integer(hash, static_cast<std::uint32_t>(state.hidden_items.size()));
@@ -4897,6 +5417,22 @@ std::uint64_t canonical_hash(const EncounterSnapshot& state) noexcept {
             for (const auto id : area.arrivals) hash_integer(hash, id);
         }
     }
+    if (state.battle_merchant) {
+        const auto& merchant = *state.battle_merchant;
+        hash_integer(hash, std::uint32_t{0x53484f50U});
+        hash_integer(hash, merchant.offer_id);
+        hash_integer(hash, merchant.item_id);
+        hash_integer(hash, merchant.x);
+        hash_integer(hash, merchant.y);
+        hash_integer(hash, merchant.price);
+        hash_integer(hash, merchant.stock);
+    }
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+    if (state.allied_sight_radius != 0U) {
+        hash_integer(hash, std::uint32_t{0x53494748U}); // SIGH
+        hash_integer(hash, state.allied_sight_radius);
+    }
+#endif
     return hash;
 }
 

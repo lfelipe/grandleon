@@ -71,6 +71,12 @@ def emit_definition(
         ) + "};",
     ]
     role_matchups = simulation.get("role_matchups")
+    if sight := simulation.get("allied_sight"):
+        lines.append(f"    definition.allied_sight_radius={int(sight['radius'])}U;")
+    if merchant := simulation.get("battle_merchant"):
+        lines.append("    definition.battle_merchant=grandleon::core::BattleMerchant{"
+                     f"{int(merchant['offer'])}ULL,{int(merchant['item'])}ULL,"
+                     f"{int(merchant['x'])},{int(merchant['y'])},{int(merchant['price'])},{int(merchant['stock'])}}};")
     if role_matchups:
         lines.append(f"    definition.role_matchups.damage={int(role_matchups['damage'])};")
         for strong, weak in role_matchups["pairs"]:
@@ -95,6 +101,8 @@ def emit_definition(
             f"    definition.talk_replies.push_back({{{int(reply['target'])}ULL,"
             f"{int(reply['flag'])}ULL,{nums(reply['answers'])}}});"
         )
+    patrols = {int(entry["unit_id"]): entry["patrol"]
+               for entry in simulation.get("behaviors", []) if int(entry["behavior"]) == 1}
     for source in simulation["units"]:
         lines += [
             "    { sim::UnitDefinition value{};",
@@ -123,6 +131,9 @@ def emit_definition(
             lines.append(f"      value.{field}={'true' if source.get(field, 0) else 'false'};")
         lines.append(f"      value.drop_weapon_id={int(source.get('drop_weapon_id', 0))}ULL;")
         lines.append(f"      value.weapon_affinities={ids(source.get('weapon_affinities', []))};")
+        if route := patrols.get(int(source["id"])):
+            points = ",".join(f"{{{int(x)},{int(y)}}}" for x, y in route)
+            lines.append(f"      value.patrol_route={{{points}}};")
         for category, identity, quantity in source.get("carried_inventory", []):
             lines.append("      value.carried_inventory.push_back({static_cast<grandleon::core::ContentCategory>("
                          f"{int(category)}),{int(identity)}ULL,{int(quantity)}}});")
@@ -311,7 +322,8 @@ def node_dialogue_lines(node: dict[str, object]) -> list[dict[str, object]]:
 def emit_dialogue_lines(values: list[dict[str, object]]) -> str:
     return "{" + ",".join(
         "{" + cpp_string(line.get("speaker", "")) + "," + cpp_string(line.get("text", "")) +
-        "," + str(int(line.get("unit_type_id", 0))) + "ULL}"
+        "," + str(int(line.get("unit_type_id", 0))) + "ULL,"
+        + str(int(line.get("backdrop", 0))) + "}"
         for line in values
     ) + "}"
 
@@ -467,14 +479,7 @@ def emit_localizations(
         moment_values = ",".join(
             "{" + ",".join((
                 f"{int(moment['dialogue_id'])}ULL",
-                "{" + ",".join(
-                    "{" + ",".join((
-                        cpp_string(line.get("speaker", "")),
-                        cpp_string(line.get("text", "")),
-                        str(int(line.get("unit_type_id", 0))) + "ULL",
-                    )) + "}"
-                    for line in moment.get("lines", [])
-                ) + "}",
+                emit_dialogue_lines(moment.get("lines", [])),
             )) + "}"
             for moment in moments
         )
@@ -663,6 +668,13 @@ def main() -> int:
         one_player_simulation = one_player.get("simulation")
         if not isinstance(one_player_simulation, dict):
             raise ValueError("one-player manifest has no simulation definition")
+        if one_player_simulation.get("battle_merchant") != simulation.get("battle_merchant"):
+            raise ValueError("the two player modes disagree on the authored battle merchant")
+        if (one_player_simulation.get("allied_sight") != simulation.get("allied_sight") or
+                one_player.get("sight_package_fingerprint") != document.get("sight_package_fingerprint")):
+            raise ValueError("the two player modes disagree on allied sight")
+        if one_player.get("weapon_condition_fingerprint") != document.get("weapon_condition_fingerprint"):
+            raise ValueError("the two player modes disagree on weapon condition")
         lines += emit_definition(
             "grandleon_generated_one_player_definition",
             one_player,
@@ -670,6 +682,13 @@ def main() -> int:
         )
     else:
         one_player_simulation = simulation
+    if simulation.get("allied_sight"):
+        lines += [
+            "const std::vector<std::uint64_t>& grandleon_generated_sight_terrain() {",
+            f"    static const std::vector<std::uint64_t> terrain={ids(document['terrain_ids'])};",
+            "    return terrain;",
+            "}", "",
+        ]
     lines += [
         "sim::EncounterDefinition grandleon_generated_definition(unsigned local_players) {",
         "    return local_players > 1",
@@ -802,6 +821,12 @@ def main() -> int:
     ]
     for member in campaign.get("members", []):
         ranges = stat_ranges(member.get("starting_ranges", []))
+        copies = ""
+        if "weapon_condition_fingerprint" in document:
+            copies = ", {" + ", ".join(
+                f"{{{int(copy_id)}ULL, {int(weapon_id)}ULL, {int(uses)}}}"
+                for copy_id, weapon_id, uses in member.get("starting_weapon_copies", [])
+            ) + "}"
         lines.append(
             "        {"
             f"{int(member['persistent_id'])}ULL, "
@@ -817,7 +842,7 @@ def main() -> int:
             f"{'true' if member.get('states_starting_weapons', 0) else 'false'}, " +
             f"static_cast<grandleon::package_runtime::DefeatPolicy>({int(member.get('defeat_policy', 0))}), " +
             f"{int(member.get('carry_capacity', 0))}, " +
-            f"{'true' if member.get('states_carry_capacity', 0) else 'false'}" + "}, " +
+            f"{'true' if member.get('states_carry_capacity', 0) else 'false'}" + copies + "}, " +
             ids(member.get("starting_items", [])) + ", " + ids(member.get("recruited_weapons", [])) + ", " +
             str(int(member.get("shop_carry_capacity", 0))) + ", " +
             ("true" if member.get("shop_states_capacity", 0) else "false") + ", " +
@@ -901,6 +926,22 @@ def main() -> int:
     lines += ["    };", "    return grants;", "}", ""]
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "simulation_data.cpp").write_text("\n".join(lines), encoding="utf-8")
+    sight_api = ""
+    if "sight_package_fingerprint" in document:
+        sight_api += (
+            "inline constexpr std::uint64_t grandleon_generated_sight_fingerprint = "
+            f"{int(document['sight_package_fingerprint'])}ULL;\n"
+        )
+    if simulation.get("allied_sight"):
+        if not sight_api:
+            raise ValueError("allied sight requires the package fingerprint")
+        sight_api += "const std::vector<std::uint64_t>& grandleon_generated_sight_terrain();\n"
+    worn_api = ""
+    if "weapon_condition_fingerprint" in document:
+        worn_api = (
+            "inline constexpr std::uint64_t grandleon_generated_worn_fingerprint = "
+            f"{int(document['weapon_condition_fingerprint'])}ULL;\n"
+        )
     header = f"""/* Generated from a real Grandleon package. Do not edit. */
 #pragma once
 #include <grandleon/campaign/graph.hpp>
@@ -962,6 +1003,7 @@ struct grandleon_generated_dialogue_line final {{
     const char* speaker{{}};
     const char* text{{}};
     std::uint64_t unit_type_id{{}};
+    std::uint8_t backdrop{{}};
 }};
 {dialogue_span_declaration()}
 grandleon::simulation::EncounterDefinition grandleon_generated_definition(unsigned local_players = 2);
@@ -1003,7 +1045,9 @@ inline constexpr std::uint64_t grandleon_generated_canonical_hash(unsigned local
 inline constexpr char grandleon_generated_card_filename[] = {cpp_string(card_filename)};
 inline constexpr unsigned char grandleon_generated_game_id[16] = {{{','.join(map(str, package_id))}}};
 inline constexpr unsigned grandleon_generated_content_revision = {int(document.get('content_revision', 0))}U;
-inline constexpr unsigned grandleon_generated_local_players = {int(document.get('local_players', 2))}U;
+inline constexpr std::uint64_t grandleon_generated_merchant_fingerprint = {int(simulation.get('battle_merchant', {}).get('package_fingerprint', 0))}ULL;
+{sight_api}{worn_api}inline constexpr unsigned grandleon_generated_local_players = {int(document.get('local_players', 2))}U;
+inline constexpr bool grandleon_generated_battle_closeups = {"true" if document.get("battle_closeups", True) else "false"};
 inline constexpr unsigned grandleon_generated_player_mode = {player_mode}U;
 inline constexpr const char* grandleon_generated_project_title = {cpp_string(document.get('project_title', 'Grandleon'))};
 inline constexpr std::uint64_t grandleon_generated_current_node_id = {current_node_id}ULL;

@@ -235,6 +235,52 @@ int main() {
         );
     }
 
+    {
+        sim::EncounterDefinition definition;
+        definition.width = 6;
+        definition.height = 4;
+        definition.inventory_mode = sim::InventoryMode::carried;
+        definition.items = items;
+        sim::UnitDefinition actor;
+        actor.id = 1;
+        actor.unit_type_id = 21;
+        actor.health = 8;
+        actor.movement = 1;
+        const auto tonic = items.front().id;
+        actor.item_ids = {tonic};
+        actor.carried_inventory.push_back({core::ContentCategory::item, tonic, 2});
+        for (sim::ContentId extra = tonic + 1; extra <= tonic + 6; ++extra) {
+            auto item = items.front();
+            item.id = extra;
+            definition.items.push_back(item);
+            actor.carried_inventory.push_back({core::ContentCategory::item, extra, 1});
+        }
+        sim::UnitDefinition opponent = actor;
+        opponent.id = 2;
+        opponent.side = sim::Side::second;
+        opponent.position = {5, 3};
+        opponent.carried_inventory.clear();
+        definition.units = {actor, opponent};
+        definition.hidden_items = {{31, tonic, 1, 0, false, false}};
+        auto made = sim::create_encounter(definition);
+        expect(static_cast<bool>(made), "a legal loadout can exceed the sheet's item cap");
+        if (made) {
+            expect(static_cast<bool>(made.encounter.apply({sim::CommandType::move, actor.id, {1, 0}})),
+                   "stepping onto the hidden tonic picks it up");
+            const auto& snapshot = made.encounter.snapshot();
+            const auto built = sheet::build(snapshot, snapshot.units.front(), "Álvaro",
+                weapons, abilities, definition.items, nullptr, nullptr,
+                "pt-BR", sheet::TextEncoding::latin_utf8);
+            bool picked_up = false;
+            for (int row = 0; row < built.count; ++row) {
+                picked_up = picked_up || std::string_view(built.line(row)).find("x3") != std::string_view::npos;
+            }
+            expect(picked_up, "the sheet reads the picked-up tonic count from the live pack");
+            expect_line(built, built.count - 1, "+3 MAIS", "the sheet shows a localized remainder");
+            expect(built.count <= sheet::unit_sheet_capacity, "the remainder shares the existing sheet capacity");
+        }
+    }
+
     // The action points are the snapshot's remaining count for the unit
     // part-way through an activation, and the class's allowance for anyone
     // else. A sheet that always showed the allowance would tell a player they

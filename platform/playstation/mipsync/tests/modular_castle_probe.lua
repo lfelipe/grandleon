@@ -17,6 +17,10 @@ local camera_max_x = pointer('GRANDLEON_CAMERA_MAX_X', 'int32_t*')
 local camera_min_z = pointer('GRANDLEON_CAMERA_MIN_Z', 'int32_t*')
 local camera_max_z = pointer('GRANDLEON_CAMERA_MAX_Z', 'int32_t*')
 local players = tonumber(os.getenv('GRANDLEON_ROOM_PLAYERS'))
+local update_address = assert(tonumber(os.getenv('GRANDLEON_UPDATE_ADDRESS')))
+local update_code = pointer('GRANDLEON_UPDATE_ADDRESS', 'const uint32_t*')
+local update_opcode = assert(tonumber(os.getenv('GRANDLEON_UPDATE_OPCODE')))
+local update_next_opcode = assert(tonumber(os.getenv('GRANDLEON_UPDATE_NEXT_OPCODE')))
 local frame, start = 0, nil
 local capture, motion_due, motion_index = nil, false, 0
 local initial_x=assert(tonumber(os.getenv('GRANDLEON_INITIAL_X')))
@@ -42,21 +46,36 @@ for i=0,23 do actions[move_at+480+i*6]=0x0040 end
 -- Optional emulated CPU-cycle samples at the game's display-buffer swaps.
 -- Keep this outside the input callback so frame holds are measured directly.
 local display_address = tonumber(os.getenv('GRANDLEON_DISPLAY_ADDRESS'))
+local phases = {
+  {'room', move_at + 70, move_at + 220},
+  {'horizontal', move_at + 270, move_at + 462},
+  {'vertical', move_at + 480, move_at + 624},
+}
 local swaps
+local swap_index = 0
 if display_address then
   assert(PCSX.getCPUCycles, 'native cycle counter required to measure swaps')
   swaps = assert(io.open('/out/scroll-swaps.csv', 'wb'))
-  swaps:write('phase,cycle,update\n')
+  swaps:write('index,phase,cycle,update\n')
+  local windows = assert(io.open('/out/scroll-windows.csv', 'wb'))
+  windows:write('phase,first_update,end_update\n')
+  for _, phase in ipairs(phases) do
+    windows:write(string.format('%s,%d,%d\n', phase[1], phase[2], phase[3]))
+  end
+  windows:close()
   grandleon_display_timing = PCSX.addBreakpoint(display_address, 'Exec', 4,
     'Observe display swaps', function()
       if start then
         local elapsed = frame - start
-        local phase = elapsed >= move_at + 480 and elapsed < move_at + 624 and 'vertical' or
-          elapsed >= move_at + 270 and elapsed < move_at + 462 and 'horizontal' or
-          elapsed >= move_at + 70 and elapsed < move_at + 220 and 'room' or nil
-        if phase then
-          swaps:write(string.format('%s,%.0f,%d\n', phase, tonumber(PCSX.getCPUCycles()), elapsed))
+        local label = 'outside'
+        for _, phase in ipairs(phases) do
+          if elapsed >= phase[2] and elapsed < phase[3] then
+            label = phase[1]
+            break
+          end
         end
+        swaps:write(string.format('%d,%s,%.0f,%d\n', swap_index, label, tonumber(PCSX.getCPUCycles()), elapsed))
+        swap_index = swap_index + 1
       end
       return true
     end)
@@ -138,8 +157,10 @@ local function update()
   PCSX.getRegisters().GPR.n.a1=0
   return true
 end
-grandleon_room_update=PCSX.addBreakpoint(assert(tonumber(os.getenv('GRANDLEON_UPDATE_ADDRESS'))),
+grandleon_room_update=PCSX.addBreakpoint(update_address,
   'Exec',4,'Authored larger castle entry',function()
+    -- OpenBIOS may execute here before loading the stage.
+    if update_code[0] ~= update_opcode or update_code[1] ~= update_next_opcode then return true end
     local ok,message=xpcall(update,debug.traceback)
     if not ok then print('MIPSYNC_MODULAR_CASTLE_FAIL '..message);PCSX.quit(1) end
     return true

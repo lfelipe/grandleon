@@ -386,7 +386,7 @@ void the_company_is_managed_between_battles() {
     bool fixed_resumed = false;
     expect(
         fixed_resume.begin(fixed_failure, fixed_refused, fixed_resumed) ==
-                client::CampaignSessionError::none &&
+                client::CampaignSessionError::resume_refused &&
             fixed_refused && !fixed_resumed &&
             fixed_failure.state ==
                 campaign::StateError::unauthorized_player_name &&
@@ -420,7 +420,7 @@ void the_company_is_managed_between_battles() {
     expect(
         unknown_resume.begin(
             unknown_failure, unknown_refused, unknown_resumed
-        ) == client::CampaignSessionError::none &&
+        ) == client::CampaignSessionError::resume_refused &&
             unknown_refused && !unknown_resumed &&
             unknown_failure.state == campaign::StateError::orphaned_player_name,
         "resume fails closed when a structurally valid save names a member the "

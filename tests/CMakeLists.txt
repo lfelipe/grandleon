@@ -1382,6 +1382,14 @@ add_test(NAME grandleon.ps1_memory_budget
     COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/memory_budget_test.py"
 )
+add_test(NAME grandleon.ps1_castle_metrics
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/castle_metrics_test.py"
+)
+add_test(NAME grandleon.ps1_capture_seams
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tools/renderer_comparison/test_playstation_project_combat.py"
+)
 add_test(NAME grandleon.ps1_text_paging
     COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/text_paging_test.py"
@@ -1435,9 +1443,27 @@ target_compile_definitions(grandleon_personal_characters_tests PRIVATE GRANDLEON
 add_test(NAME grandleon.personal_characters COMMAND grandleon_personal_characters_tests)
 
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME grandleon.market_ford_recovery
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/desktop/market_ford_recovery_test.py"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --compiler "$<TARGET_FILE:grandleon_content_compile>")
+    add_test(NAME grandleon.night_watch_recovery
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/desktop/night_watch_campaign_test.py"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --compiler "$<TARGET_FILE:grandleon_content_compile>")
+    add_test(NAME grandleon.worn_blade_recovery
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/desktop/worn_blade_recovery_test.py"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --compiler "$<TARGET_FILE:grandleon_content_compile>")
     add_test(NAME grandleon.n64_runner_status
         COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/platform/nintendo64/ares/runner_status_test.py")
+    add_test(NAME grandleon.n64_twin_gate_metrics
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/platform/nintendo64/pyrite/tests/twin_gate_metrics_test.py")
 endif()
 
 if(NOT CMAKE_CROSSCOMPILING)
@@ -1450,6 +1476,26 @@ if(NOT CMAKE_CROSSCOMPILING)
             "${PROJECT_SOURCE_DIR}/tests/console_supplies_export_test.py"
             --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
             --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+    )
+    add_test(NAME grandleon.console_backdrop_export
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/console_backdrop_export_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+    )
+    add_test(NAME grandleon.target_selection
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/target_selection_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --package-check "$<TARGET_FILE:grandleon_package_check>"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+    )
+    add_test(NAME grandleon.campaign_measure
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/campaign_measure_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --measure "$<TARGET_FILE:grandleon_campaign_measure>"
     )
     add_test(NAME grandleon.ps1_personal_character_rules
         COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"

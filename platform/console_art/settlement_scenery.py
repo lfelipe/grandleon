@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 from stone_keep import face_normal, lit_colour
 from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES
 from landscape_paint import shade_model
@@ -12,17 +13,74 @@ CASTLE_KINDS = ("castle_wall_horizontal", "castle_wall_vertical", "castle_wall_j
 
 KINDS = SETTLEMENT_KINDS + ("orchard_bell",) + tuple(f"signal_beacon_{v}" for v in range(6)) + tuple(f"watch_ruin_{edge}_{v}" for edge in range(4) for v in range(2)) + tuple(f"orchard_tree_{v}" for v in range(4)) + CASTLE_KINDS
 
+BOARD_GEOMETRY_ROOTS = (
+    "_detect_cluster_landmarks", "_build_cluster_landmarks",
+    "_build_natural_tile", "_configure_visual_visibility",
+)
+SCRIPTS = Path("platform/godot/project/scripts")
+BOARD_SOURCE = SCRIPTS / "board_view_3d.gd"
+SETTLEMENT_SOURCE = SCRIPTS / "settlement_scenery.gd"
+NATURE_SOURCE = SCRIPTS / "natural_scenery.gd"
+GEOMETRY_FILES = tuple(SCRIPTS / name for name in (
+    "stone_keep.gd", "scenery_style.gd", "terrain_scene_selector.gd",
+)) + (Path("platform/godot/project/content/scenery_style.json"),)
+
+
+def source_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest()
+
+
+def board_geometry_hash(text: str) -> str:
+    declarations = list(re.finditer(r"(?m)^(?:func|static func|const|var) ([A-Za-z_][A-Za-z0-9_]*)\b", text))
+    code = {
+        entry[1]: text[entry.start():declarations[index + 1].start() if index + 1 < len(declarations) else len(text)].strip()
+        for index, entry in enumerate(declarations)
+    }
+    pending = set(BOARD_GEOMETRY_ROOTS)
+    if not pending <= code.keys():
+        raise ValueError("settlement board geometry or placement entry point is missing")
+    visited = set()
+    while pending:
+        name = pending.pop()
+        visited.add(name)
+        references = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", code[name]))
+        pending.update((references & code.keys()) - visited)
+    rules = "\n".join(code[name] for name in sorted(visited))
+    return hashlib.sha256(rules.encode()).hexdigest()
+
+
+def geometry_fingerprint(repo: Path) -> str:
+    # These scripts supply placement, primitive dimensions and transforms to
+    # the board builders while settlement and orchard meshes are stamped below.
+    inputs = [board_geometry_hash((repo / BOARD_SOURCE).read_text(encoding="utf-8"))]
+    inputs.extend(source_hash(repo / dependency) for dependency in GEOMETRY_FILES)
+    return hashlib.sha256("".join(inputs).encode()).hexdigest()
+
+
+def stamp_generated_models(repo: Path, path: Path) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    godot_root = Path("platform/godot/project")
+    geometry_sources = {dependency.relative_to(godot_root).as_posix(): source_hash(repo / dependency)
+                        for dependency in GEOMETRY_FILES}
+    if (data.get("schema") != "grandleon.settlement.v1"
+            or data.get("board_sha256") != source_hash(repo / BOARD_SOURCE)
+            or data.get("source_sha256") != source_hash(repo / SETTLEMENT_SOURCE)
+            or data.get("nature_sha256") != source_hash(repo / NATURE_SOURCE)
+            or data.get("geometry_sources") != geometry_sources):
+        raise ValueError("exported models do not match the source tree")
+    del data["board_sha256"]
+    del data["geometry_sources"]
+    data["geometry_sha256"] = geometry_fingerprint(repo)
+    path.write_text(json.dumps(data, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
+
 
 def load_models(repo: Path, theme: int = 0) -> dict:
     data = json.loads((repo / "platform/console_art/settlement_scenery.json").read_text())
-    source = repo / "platform/godot/project/scripts/settlement_scenery.gd"
-    if data.get("schema") != "grandleon.settlement.v1" or data.get("source_sha256") != hashlib.sha256(source.read_text(encoding="utf-8").encode()).hexdigest():
+    if data.get("schema") != "grandleon.settlement.v1" or data.get("source_sha256") != source_hash(repo / SETTLEMENT_SOURCE):
         raise ValueError("settlement models are stale; regenerate with export_settlement_scenery.gd")
-    board = repo / "platform/godot/project/scripts/board_view_3d.gd"
-    if data.get("board_sha256") != hashlib.sha256(board.read_text(encoding="utf-8").encode()).hexdigest():
-        raise ValueError("campaign landmarks are stale; regenerate with export_settlement_scenery.gd")
-    nature = repo / "platform/godot/project/scripts/natural_scenery.gd"
-    if data.get("nature_sha256") != hashlib.sha256(nature.read_text(encoding="utf-8").encode()).hexdigest():
+    if data.get("geometry_sha256") != geometry_fingerprint(repo):
+        raise ValueError("campaign landmarks are stale; regenerate and stamp the Godot geometry export")
+    if data.get("nature_sha256") != source_hash(repo / NATURE_SOURCE):
         raise ValueError("orchard models are stale; regenerate with export_settlement_scenery.gd")
     models = data["models"]
     if theme:
@@ -194,3 +252,12 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0) -> None:
     lines += [f"inline constexpr std::uint8_t model_{kind} = {index}U;" for index, kind in enumerate(KINDS)]
     lines += ["}", ""]
     output.write_text("\n".join(lines))
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Stamp settlement models exported from the current Godot source tree.")
+    parser.add_argument("export", type=Path, help="JSON produced by export_settlement_scenery.gd")
+    args = parser.parse_args()
+    stamp_generated_models(Path(__file__).resolve().parents[2], args.export)

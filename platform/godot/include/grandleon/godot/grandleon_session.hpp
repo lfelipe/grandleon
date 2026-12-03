@@ -52,6 +52,7 @@ struct FrontendEvent final {
         management_committed,
         session_finished,
         session_failed,
+        battle_merchant,
     };
 
     Kind kind{Kind::snapshot};
@@ -59,6 +60,7 @@ struct FrontendEvent final {
     std::vector<std::uint64_t> terrain;
     package_runtime::MapSurroundings surroundings;
     package_runtime::MapVisualVisibility visual_visibility;
+    std::vector<simulation::Position> recovered_positions;
     std::vector<simulation::Position> zone;
     std::vector<simulation::WeaponDefinition> weapons;
     std::vector<simulation::AbilityDefinition> abilities;
@@ -73,6 +75,7 @@ struct FrontendEvent final {
     // between-map scenes and board-wide opening moments.
     simulation::UnitId dialogue_subject_id{};
     client::CompanyManagement company;
+    client::BattleMerchantStatus merchant;
     std::optional<simulation::CampaignStatistics> campaign_statistics;
     std::vector<campaign_runtime::ExperienceReward> battle_rewards;
     // Campaign presentation context captured when the event is queued. A
@@ -118,6 +121,8 @@ public:
     void battle_visual_visibility(
         const package_runtime::MapVisualVisibility& visibility
     ) override;
+    void battle_merchant(const client::BattleMerchantStatus& merchant) override;
+    void battle_recovered(const std::vector<simulation::Position>& positions) override;
     void battle_definitions(
         const std::vector<simulation::WeaponDefinition>& weapons,
         const std::vector<simulation::AbilityDefinition>& abilities,
@@ -230,6 +235,8 @@ private:
     std::vector<package_runtime::PlacementIdentity> moment_placements_;
     bool battle_active_{false};
     bool opening_moments_played_{false};
+    bool recovering_battle_{false};
+    std::vector<simulation::Position> recovered_positions_;
     bool awaiting_management_{false};
     bool stopping_{false};
 };
@@ -278,6 +285,8 @@ public:
         std::int64_t dialogue_id
     ) const;
     [[nodiscard]] bool has_progress() const;
+    [[nodiscard]] bool started_from_battle_checkpoint() const noexcept { return started_from_battle_checkpoint_; }
+    [[nodiscard]] bool is_battle_checkpoint(const ::godot::PackedByteArray& bytes) const;
     [[nodiscard]] ::godot::Array checkpoint_slots() const;
     [[nodiscard]] bool checkpoint_save_ready() const;
     [[nodiscard]] bool save_checkpoint(std::int64_t slot);
@@ -286,7 +295,9 @@ public:
     [[nodiscard]] ::godot::PackedByteArray campaign_checkpoint_bytes(
         std::int64_t slot = -1
     ) const;
-    [[nodiscard]] bool restore_campaign_checkpoint(const ::godot::PackedByteArray& bytes);
+    [[nodiscard]] bool restore_campaign_checkpoint(
+        const ::godot::PackedByteArray& bytes, bool replace_existing = true
+    );
     [[nodiscard]] bool reset_progress();
     void stop();
     [[nodiscard]] bool running() const;
@@ -295,10 +306,23 @@ public:
     [[nodiscard]] ::godot::Array query_tiles(
         const ::godot::String& kind,
         std::int64_t unit_id,
-        std::int64_t content_id = 0
+        std::int64_t content_id = 0, std::int64_t weapon_copy_id = 0
     ) const;
     [[nodiscard]] ::godot::Dictionary forecast_attack(
-        std::int64_t unit_id, std::int64_t target_id, std::int64_t weapon_id = 0
+        std::int64_t unit_id, std::int64_t target_id, std::int64_t weapon_id = 0, std::int64_t weapon_copy_id = 0
+    ) const;
+    [[nodiscard]] ::godot::Array movement_route(
+        std::int64_t unit_id, std::int64_t x, std::int64_t y
+    ) const;
+    [[nodiscard]] ::godot::Dictionary movement_plan(
+        std::int64_t unit_id, std::int64_t x, std::int64_t y
+    ) const;
+    [[nodiscard]] ::godot::Dictionary forecast_item(std::int64_t unit_id, std::int64_t item_id) const;
+    [[nodiscard]] ::godot::Dictionary forecast_ability(
+        std::int64_t unit_id, std::int64_t ability_id, std::int64_t x, std::int64_t y
+    ) const;
+    [[nodiscard]] ::godot::Dictionary ability_plan(
+        std::int64_t unit_id, std::int64_t ability_id, std::int64_t x, std::int64_t y
     ) const;
     void submit_intent(
         const ::godot::String& kind,
@@ -310,8 +334,10 @@ public:
         std::int64_t request_id = 0,
         std::int64_t ground_item_id = 0,
         const ::godot::String& carried_category = "item",
-        std::int64_t carried_content_id = 0
+        std::int64_t carried_content_id = 0,
+        std::int64_t weapon_copy_id = 0
     );
+    void submit_battle_purchase(std::int64_t unit, std::int64_t offer, std::int64_t player, std::int64_t request);
     [[nodiscard]] bool submit_management(
         const ::godot::String& kind,
         std::int64_t member_id = 0,
@@ -371,6 +397,7 @@ private:
     simulation::EncounterSnapshot latest_snapshot_;
     std::vector<simulation::WeaponDefinition> latest_weapons_;
     std::vector<simulation::AbilityDefinition> latest_abilities_;
+    std::vector<simulation::ItemDefinition> latest_items_;
     std::optional<FrontendEvent> latest_snapshot_event_;
     std::optional<FrontendEvent> latest_definitions_event_;
     std::optional<FrontendEvent> latest_campaign_event_;
@@ -379,6 +406,7 @@ private:
     bool has_snapshot_{false};
     std::uint8_t local_players_{1};
     bool progress_available_{false};
+    bool started_from_battle_checkpoint_{false};
     bool running_{false};
 };
 

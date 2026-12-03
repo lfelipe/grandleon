@@ -3,8 +3,12 @@
 #include <grandleon/package_runtime/inventory.hpp>
 #include <grandleon/package_runtime/manifest.hpp>
 #include <grandleon/campaign_runtime/shop.hpp>
+#include <grandleon/campaign_runtime/character_rules.hpp>
 #include <grandleon/campaign_runtime/statistics.hpp>
+#include <grandleon/campaign_runtime/inventory_consequences.hpp>
 #include <grandleon/client/member_name_tokens.hpp>
+#include <grandleon/client/merchant_journal.hpp>
+#include <grandleon/core/random.hpp>
 
 #include <grandleon/client/session.hpp>
 #include <grandleon/package_runtime/campaign.hpp>
@@ -38,6 +42,12 @@ campaign::SavePackageRequirement requirement_of(
     return requirement;
 }
 
+MerchantMembers merchant_members(const campaign::BattleBinding& binding) {
+    return {&binding, [](const void* context, sim::UnitId unit) {
+        return static_cast<const campaign::BattleBinding*>(context)->persistent_of({unit});
+    }};
+}
+
 // A jump, said to the front end on both channels it has.
 //
 // `stage_jumped` carries what the campaign made of it, and is the only place a
@@ -56,7 +66,9 @@ void narrate_jump(
     std::string_view slot
 ) {
     narrator.stage_jumped(jump);
-    if (jump.saved) narrator.campaign_saved(slot, jump.save);
+    if (jump.saved || jump.save != storage::StorageError::none) {
+        narrator.campaign_saved(slot, jump.save);
+    }
 }
 
 campaign::MountedContent mounted_content(
@@ -121,6 +133,10 @@ std::string_view campaign_session_error_name(
         case CampaignSessionError::progression_rejected:
             return "progression_rejected";
         case CampaignSessionError::flow_stalled: return "flow_stalled";
+        case CampaignSessionError::story_save_failed: return "story_save_failed";
+        case CampaignSessionError::resume_refused: return "resume_refused";
+        case CampaignSessionError::stage_save_failed: return "stage_save_failed";
+        case CampaignSessionError::battle_save_failed: return "battle_save_failed";
     }
     return "unknown";
 }
@@ -176,6 +192,9 @@ CampaignSessionError CampaignSession::begin(
 ) {
     refused = false;
     resumed = false;
+    loaded_ = false;
+    prepared_ready_ = false;
+    ++prepared_generation_;
     if (!storage::is_valid_slot_name(options_.slot)) {
         return CampaignSessionError::invalid_slot;
     }
@@ -282,9 +301,6 @@ CampaignSessionError CampaignSession::begin(
             return CampaignSessionError::roster_rejected;
         }
     }
-    loaded_ = true;
-
-    // Resume, or say why not and keep playing what was just founded.
     if (options_.resume) {
         failure = SlotFailure{};
         failure.slot = options_.slot;
@@ -351,7 +367,18 @@ CampaignSessionError CampaignSession::begin(
                         break;
                     }
                 }
-                if (!names_allowed) {
+                const bool has_sight = (package_->required_features & package_format::feature_allied_sight) != 0U;
+#ifdef GRANDLEON_WEAPON_CONDITION
+                if (!cr::valid_saved_weapon_copies(restored.save.state, package_->game_id, authored_.members)) {
+                    failure.state = campaign::StateError::invalid_weapon_copy;
+                    refused = true;
+                } else
+#endif
+                if (has_sight && !valid_battle_exploration(restored.save,
+                        core::fnv1a64_bytes(package_->byte_data(), package_->byte_size()))) {
+                    failure.save = campaign::SaveError::invalid_section;
+                    refused = true;
+                } else if (!names_allowed) {
                     refused = true;
                 } else {
                     live_ = restored.save;
@@ -360,6 +387,10 @@ CampaignSessionError CampaignSession::begin(
             }
         }
     }
+    if (refused && failure.storage != storage::StorageError::not_found) {
+        return CampaignSessionError::resume_refused;
+    }
+    loaded_ = true;
     return CampaignSessionError::none;
 }
 
@@ -583,6 +614,25 @@ CampaignSessionError CampaignSession::advance_story(
     return CampaignSessionError::none;
 }
 
+CampaignSessionError CampaignSession::advance_story_and_save(
+    std::vector<RosterEntry>& joined
+) {
+    auto previous = live_.state;
+    const auto advanced = advance_story(joined);
+    if (advanced != CampaignSessionError::none) {
+        live_.state = std::move(previous);
+        return advanced;
+    }
+    const auto bytes = save_bytes();
+    if (!bytes.empty() &&
+        device_->write(options_.slot, bytes) == storage::StorageError::none) {
+        return CampaignSessionError::none;
+    }
+    live_.state = std::move(previous);
+    joined.clear();
+    return CampaignSessionError::story_save_failed;
+}
+
 CampaignSession::PreparedBoard CampaignSession::prepare_board() {
     PreparedBoard prepared;
     const Standing where = standing();
@@ -591,6 +641,7 @@ CampaignSession::PreparedBoard CampaignSession::prepare_board() {
         return prepared;
     }
     prepared_ready_ = false;
+    ++prepared_generation_;
     // Which completion this is within the campaign. `OutcomeSource`'s third
     // field is what separates fighting the same node twice, to the same end,
     // from fighting it once. A cycle in a campaign graph makes that ordinary
@@ -646,6 +697,19 @@ CampaignSession::PreparedBoard CampaignSession::prepare_board() {
     prepared_binding_ = board.binding;
     prepared_unit_types_ =
         cr::board_unit_types(board.encounter.definition);
+    prepared_merchant_ = board.encounter.definition.battle_merchant;
+    prepared_sight_.reset();
+    if (board.encounter.definition.allied_sight_radius != 0U) {
+        const auto& definition = board.encounter.definition;
+        std::vector<std::uint8_t> remembered;
+        if (options_.player_side != sim::Side::first ||
+            !read_battle_exploration(live_, core::fnv1a64_bytes(package_->byte_data(), package_->byte_size()),
+                                     prepared_encounter_, definition.width, definition.height, remembered)) {
+            prepared.error = CampaignSessionError::board_rejected;
+            return prepared;
+        }
+        prepared_sight_ = std::move(remembered);
+    }
     prepared_ready_ = true;
     // The board goes to whoever is going to fight it. The session keeps the
     // binding and the unit-type table above, which is all a commit reads of it,
@@ -810,6 +874,7 @@ StageJump CampaignSession::jump_to_stage(std::uint64_t node_id) {
     };
     const campaign::CampaignOutcomeBatch batch =
         campaign::make_outcome_batch(source, {});
+    auto previous = live_.state;
     jump.completion = campaign::jump_to_node(
         live_.state, graph_, batch, found->node
     );
@@ -820,16 +885,75 @@ StageJump CampaignSession::jump_to_stage(std::uint64_t node_id) {
     // The board the session was holding was the one at the node it has just
     // left. Dropping it here is what stops a commit arriving afterwards and
     // being charged to a Stage the player is no longer standing on.
-    prepared_ready_ = false;
+    auto previous_sections = live_.retained;
+    remove_active_battle_journal(live_);
     jump.save = save();
-    jump.saved = true;
+    jump.saved = jump.save == storage::StorageError::none;
+    if (jump.saved) {
+        prepared_ready_ = false;
+        ++prepared_generation_;
+    } else {
+        live_.state = std::move(previous);
+        live_.retained = std::move(previous_sections);
+        jump.completion.advanced = false;
+        jump.error = CampaignSessionError::stage_save_failed;
+    }
     return jump;
+}
+
+bool CampaignSession::has_battle_checkpoint() const noexcept {
+    return has_active_battle_journal(live_);
+}
+
+bool CampaignSession::has_battle_checkpoint(const std::vector<std::uint8_t>& bytes) {
+    const auto envelope = campaign::decode_save_envelope(bytes, {});
+    return envelope && std::any_of(envelope.decoded.sections.begin(), envelope.decoded.sections.end(),
+        [](const auto& section) { return active_battle_section(section.type); });
+}
+
+bool CampaignSession::validate_restored_battle() {
+    if (!has_battle_checkpoint()) return true;
+    const auto prepared = prepare_board();
+    if (prepared.error != CampaignSessionError::none) return false;
+    const auto journal = make_battle_journal();
+    return journal && verify_battle_checkpoint(prepared.encounter.encounter, *journal);
+}
+
+std::unique_ptr<BattleJournal> CampaignSession::make_battle_journal() {
+    if (!prepared_ready_ || !uses_battle_journal()) return {};
+    const BattleSlotWriter writer{this, [](void* context, const std::vector<std::uint8_t>& bytes) {
+        auto& session = *static_cast<CampaignSession*>(context);
+        return session.device_->write(session.options_.slot, bytes);
+    }};
+    const auto package_fingerprint = core::fnv1a64_bytes(package_->byte_data(), package_->byte_size());
+    return std::make_unique<CampaignBattleJournal>(live_, requirement_of(*package_), prepared_merchant_,
+        package_fingerprint, options_.local_players, merchant_members(prepared_binding_), writer, prepared_generation_
+#ifdef GRANDLEON_WEAPON_CONDITION
+        , tracks_weapon_copies()
+#endif
+    );
+}
+
+SessionError CampaignSession::play_prepared_battle(
+    const pr::EncounterLoadResult& board, Presenter& presenter, BattleReport& report
+) {
+    if (!prepared_ready_) return SessionError::encounter_rejected;
+    const bool retry = pr::allow_battle_retry(*package_);
+    if (!uses_battle_journal()) {
+        if (has_battle_checkpoint()) return SessionError::checkpoint_rejected;
+        return play_battle(board, options_.player_side, presenter, report, retry);
+    }
+    auto journal = make_battle_journal();
+    if (prepared_sight_) return play_battle(board, options_.player_side, presenter, report, retry,
+                                            journal.get(), *prepared_sight_);
+    return play_battle(board, options_.player_side, presenter, report, retry, journal.get());
 }
 
 CampaignSessionError CampaignSession::commit_battle(
     const BattleReport& battle,
     BattleAftermath& aftermath
 ) {
+    aftermath = BattleAftermath{};
     if (!prepared_ready_ || battle.final_snapshot.collecting_loot)
         return CampaignSessionError::board_rejected;
 
@@ -856,8 +980,18 @@ CampaignSessionError CampaignSession::commit_battle(
     // to be charged for it while they are still alive, or the batch refuses
     // itself. It is also the true sequence: the draught was drunk before the
     // blow landed.
-    std::vector<campaign::CampaignOutcomeOperation> operations =
-        progression.operations;
+    std::vector<campaign::CampaignOutcomeOperation> operations;
+    const auto* merchant = prepared_merchant_ ? &*prepared_merchant_ : nullptr;
+    if (!append_merchant_charges(live_.state, merchant, merchant_members(prepared_binding_), battle.events, operations))
+        return CampaignSessionError::progression_rejected;
+    // Acquisitions and later uses, drops or transfers run in battle order.
+    operations.insert(operations.end(), progression.operations.begin(), progression.operations.end());
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (!cr::append_weapon_copy_consequences(operations, live_.state, package_->game_id, battle.final_snapshot,
+        [&](sim::UnitId unit) { return prepared_binding_.persistent_of({unit}); })) {
+        return CampaignSessionError::progression_rejected;
+    }
+#endif
 
     // Then who did not get up.
     //
@@ -936,11 +1070,29 @@ CampaignSessionError CampaignSession::commit_battle(
     } else {
         cr::append_defeat_marker(operations, live_.state, battle.outcome);
     }
-    const campaign::NodeCompletion completion = campaign::complete_node(
-        live_.state, graph_, campaign::make_outcome_batch(source, operations)
-    );
-
-    aftermath = BattleAftermath{};
+    const auto batch = campaign::make_outcome_batch(source, std::move(operations));
+    campaign::NodeCompletion completion;
+    if (uses_battle_journal()) {
+        auto candidate = live_;
+        remove_active_battle_journal(candidate);
+        if (prepared_sight_ && !store_battle_exploration(candidate,
+                core::fnv1a64_bytes(package_->byte_data(), package_->byte_size()), prepared_encounter_,
+                battle.final_snapshot.width, battle.final_snapshot.height, battle.explored_sight)) {
+            return CampaignSessionError::board_rejected;
+        }
+        completion = campaign::complete_node(candidate.state, graph_, batch);
+        if (!completion && !(completion.error == campaign::ProgressionError::blocked &&
+                            battle.outcome == sim::Outcome::second_side_won)) {
+            return CampaignSessionError::progression_rejected;
+        }
+        candidate.packages = {requirement_of(*package_)};
+        const auto bytes = campaign::save_campaign(candidate);
+        aftermath.save_error = bytes.empty() ? storage::StorageError::too_large : device_->write(options_.slot, bytes);
+        if (aftermath.save_error != storage::StorageError::none) return CampaignSessionError::battle_save_failed;
+        live_ = std::move(candidate);
+    } else {
+        completion = campaign::complete_node(live_.state, graph_, batch);
+    }
     aftermath.node = prepared_node_;
     aftermath.encounter_id = prepared_encounter_;
     aftermath.outcome = battle.outcome;
@@ -960,6 +1112,7 @@ CampaignSessionError CampaignSession::commit_battle(
     // for, a free followed by an allocation of the same size is a worse trade
     // than reusing the capacity.
     prepared_ready_ = false;
+    ++prepared_generation_;
 
     if (completion.error == campaign::ProgressionError::blocked &&
         battle.outcome == sim::Outcome::second_side_won) return CampaignSessionError::none;
@@ -1066,7 +1219,8 @@ ManagementCommit CampaignSession::commit_management(
     std::vector<campaign::CampaignOutcomeOperation> operations
 ) {
     ManagementCommit result;
-    if (!loaded_ || !live_.state.progress.active) {
+    if (!loaded_ || !live_.state.progress.active || has_battle_checkpoint() ||
+        (prepared_ready_ && (prepared_merchant_ || prepared_sight_))) {
         result.error = ManagementError::not_managing;
         return result;
     }
@@ -1103,7 +1257,7 @@ ManagementCommit CampaignSession::buy_shop_offer(
     campaign::PersistentEntityId member, std::uint64_t offer_id, std::uint8_t player
 ) {
     ManagementCommit result;
-    if (!loaded_ || !live_.state.progress.active || prepared_ready_ ||
+    if (!loaded_ || !live_.state.progress.active || prepared_ready_ || has_battle_checkpoint() ||
         authored_.inventory_mode != sim::InventoryMode::carried) {
         result.error = ManagementError::not_managing;
         return result;
@@ -1236,7 +1390,8 @@ ManagementCommit CampaignSession::set_player_name(
 ) {
     std::string name{requested_name.data(), requested_name.size()};
     ManagementCommit result;
-    if (!loaded_ || !live_.state.progress.active) {
+    if (!loaded_ || !live_.state.progress.active || has_battle_checkpoint() ||
+        (prepared_ready_ && (prepared_merchant_ || prepared_sight_))) {
         result.error = ManagementError::not_managing;
         return result;
     }
@@ -1289,19 +1444,27 @@ ManagementCommit CampaignSession::set_player_name(
         result.error = ManagementError::invalid_name;
         return result;
     }
+    auto previous = std::move(live_.state);
     live_.state = std::move(candidate);
     result.save = save();
-    result.saved = true;
+    result.saved = result.save == storage::StorageError::none;
+    if (!result.saved) {
+        live_.state = std::move(previous);
+        result.error = ManagementError::save_failed;
+    }
     return result;
 }
 
 std::vector<std::uint8_t> CampaignSession::save_bytes() {
+    if (!loaded_) return {};
     live_.packages = {requirement_of(*package_)};
     return campaign::save_campaign(live_);
 }
 
 storage::StorageError CampaignSession::save() {
-    return device_->write(options_.slot, save_bytes());
+    const auto bytes = save_bytes();
+    if (bytes.empty()) return storage::StorageError::io_failure;
+    return device_->write(options_.slot, bytes);
 }
 
 // ---------------------------------------------------------------------------
@@ -1323,8 +1486,11 @@ CampaignSessionError run_persistent_campaign(
     bool refused = false;
     bool resumed = false;
     const CampaignSessionError begun = session.begin(failure, refused, resumed);
+    if (refused && (begun == CampaignSessionError::none ||
+                    begun == CampaignSessionError::resume_refused)) {
+        narrator.slot_refused(failure);
+    }
     if (begun != CampaignSessionError::none) return begun;
-    if (refused) narrator.slot_refused(failure);
 
     narrator.campaign_begun(
         session.roster(), session.store(), options.slot, resumed
@@ -1340,7 +1506,11 @@ CampaignSessionError run_persistent_campaign(
         const CampaignSession::Standing where = session.standing();
         if (where.error != CampaignSessionError::none) return where.error;
 
-        present_dialogue_sequence(package, where.dialogue_ids, presenter);
+        const bool resuming_battle = session.has_battle_checkpoint();
+        if (resuming_battle && where.kind != pr::CampaignNodeKind::encounter) {
+            return CampaignSessionError::resume_refused;
+        }
+        if (!resuming_battle) present_dialogue_sequence(package, where.dialogue_ids, presenter);
 
         if (where.kind == pr::CampaignNodeKind::terminal) {
             if (pr::show_end_statistics(package)) presenter.campaign_ended(session.statistics());
@@ -1371,6 +1541,11 @@ CampaignSessionError run_persistent_campaign(
         CampaignSession::PreparedBoard prepared;
         bool published = false;
         bool jumped = false;
+        if (resuming_battle) {
+            prepared = session.prepare_board();
+            if (prepared.error != CampaignSessionError::none) return prepared.error;
+            published = true;
+        }
         for (int attempts = 0; attempts < 64 && !published && !jumped; ++attempts) {
             bool proceeding = false;
             bool leaving = false;
@@ -1393,19 +1568,18 @@ CampaignSessionError run_persistent_campaign(
                     case ManagementVerb::proceed:
                         proceeding = true;
                         continue;
-                    case ManagementVerb::jump:
+                    case ManagementVerb::jump: {
                         // The campaign moves, so this stage is over whatever it
                         // said about the company. Both flags are set: the inner
                         // loop stops asking about a company that is about to be
                         // standing somewhere else, and the outer one stops
                         // trying to publish the board it could not publish.
-                        narrate_jump(
-                            narrator, session.jump_to_stage(intent.stage),
-                            options.slot
-                        );
-                        jumped = true;
-                        proceeding = true;
+                        const auto jump = session.jump_to_stage(intent.stage);
+                        narrate_jump(narrator, jump, options.slot);
+                        jumped = static_cast<bool>(jump);
+                        proceeding = jumped;
                         continue;
+                    }
                     case ManagementVerb::buy:
                         narrator.management_committed(session.buy_shop_offer(intent.member, intent.shop_offer, intent.shop_player));
                         continue;
@@ -1458,7 +1632,7 @@ CampaignSessionError run_persistent_campaign(
             continue;
         }
         if (!published) return prepared.error;
-        if (options.checkpoint_before_battle) {
+        if (options.checkpoint_before_battle && !resuming_battle) {
             narrator.campaign_saved(options.slot, session.save());
         }
         narrator.board_prepared(prepared.board);
@@ -1469,12 +1643,10 @@ CampaignSessionError run_persistent_campaign(
         );
 
         BattleReport battle;
-        if (play_battle(
-                prepared.encounter.encounter, options.player_side, presenter,
-                battle, pr::allow_battle_retry(package)
-            ) != SessionError::none) {
-            return CampaignSessionError::board_rejected;
-        }
+        const auto played = session.play_prepared_battle(prepared.encounter.encounter, presenter, battle);
+        if (played == SessionError::checkpoint_rejected) return CampaignSessionError::resume_refused;
+        if (played == SessionError::checkpoint_failed) return CampaignSessionError::battle_save_failed;
+        if (played != SessionError::none) return CampaignSessionError::board_rejected;
         // A player who left for another Stage left this battle too, so the
         // paragraph below applies to them in full: this fight committed
         // nothing. What is different is that they said where they were going,
@@ -1502,6 +1674,10 @@ CampaignSessionError run_persistent_campaign(
         BattleAftermath aftermath;
         const CampaignSessionError committed =
             session.commit_battle(battle, aftermath);
+        if (committed == CampaignSessionError::battle_save_failed) {
+            narrator.campaign_saved(options.slot, aftermath.save_error);
+            return committed;
+        }
         if (committed == CampaignSessionError::board_rejected) return committed;
         // The aftermath is narrated and the campaign is saved whether or not
         // the campaign moved. A node the graph has no route out of still buried
@@ -1514,7 +1690,10 @@ CampaignSessionError run_persistent_campaign(
             if (!aftermath.recruited.empty()) {
                 narrator.members_joined(aftermath.recruited);
             }
-            narrator.campaign_saved(options.slot, session.save());
+            const auto& definition = prepared.encounter.encounter.definition;
+            const auto saved = (definition.battle_merchant || definition.allied_sight_radius != 0U)
+                ? aftermath.save_error : session.save();
+            narrator.campaign_saved(options.slot, saved);
         }
         if (committed != CampaignSessionError::none) return committed;
     }

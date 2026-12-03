@@ -4,6 +4,7 @@
 #include <grandleon/campaign/save.hpp>
 #include <grandleon/core/currency.hpp>
 #include <grandleon/campaign_runtime/campaign_runtime.hpp>
+#include <grandleon/campaign_runtime/content_validation.hpp>
 #include <grandleon/game_content/compiler.hpp>
 
 #include <grandleon/simulation/encounter.hpp>
@@ -185,6 +186,46 @@ pf::LoadedPackage compile_and_load(const gc::GameSource& authored) {
     );
     expect(static_cast<bool>(loaded), "and its package loads");
     return loaded.package;
+}
+
+void campaign_validation_checks_optional_boards_in_each_player_mode() {
+    auto source = game_source();
+    source.campaigns.front().player_mode = gc::LocalPlayerMode::choice;
+    const auto package = compile_and_load(source);
+    const auto checked = cr::check_campaign_content(package, tarnholt_campaign);
+    expect(static_cast<bool>(checked) && checked.encounters_checked == 2 &&
+           checked.player_configurations_checked == 4,
+           "campaign validation builds both battles for both player counts");
+
+    pf::PackageSource corrupt;
+    corrupt.game_id = package.game_id;
+    corrupt.content_revision = package.content_revision;
+    corrupt.required_engine = package.required_engine;
+    corrupt.target = package.target;
+    corrupt.required_features = package.required_features;
+    for (const auto& section : package.sections) {
+        pf::SectionSource copy{section.type, section.schema_major, section.schema_minor,
+                              section.flags, {}};
+        for (const auto& record : section.records) {
+            const auto* payload = package.byte_data() + record.payload_offset;
+            copy.records.push_back({record.stable_id, {payload, payload + record.payload_size}});
+            if (section.type == pf::SectionType::encounters &&
+                record.stable_id == watch_encounter) {
+                copy.records.back().payload.resize(1);
+            }
+        }
+        corrupt.sections.push_back(std::move(copy));
+    }
+    const auto loaded = pf::load_mock_package(
+        pf::write_mock_package(corrupt), {{0, 1, 0}, pf::TargetProfile::desktop}
+    );
+    expect(static_cast<bool>(loaded), "rewritten package still passes the envelope check");
+    if (!loaded) return;
+    const auto rejected = cr::check_campaign_content(loaded.package, tarnholt_campaign);
+    expect(!rejected && rejected.error == "encounter_invalid" &&
+           rejected.detail == "malformed_payload" && rejected.node_id == watch_node &&
+           rejected.record_id == watch_encounter && rejected.players == 1,
+           "deep validation locates a malformed encounter on the optional branch");
 }
 
 // The fixture with a capacity written onto one of its boards, as a
@@ -1551,6 +1592,62 @@ void healing_pays_once_per_activation_to_the_caster() {
                     left.selector == right.selector && left.amount == right.amount;
             }),
         "kill and healing XP match with full or compact battle histories");
+
+    auto definition = board.encounter.definition;
+    definition.turn_order = sim::TurnOrder::side_blocks;
+    sim::AbilityDefinition restore;
+    restore.id = 700;
+    restore.kind = sim::AbilityKind::restore;
+    restore.area = sim::AreaShape::cross;
+    restore.radius = 1;
+    restore.power = 40;
+    definition.abilities.push_back(restore);
+    for (auto& unit : definition.units) {
+        if (unit.id == 1000) {
+            unit.position = {0, 0};
+            unit.ability_ids.push_back(restore.id);
+        } else if (unit.id == 1001) {
+            unit.position = {1, 0};
+            unit.health = 40;
+        } else if (unit.id == 1002) {
+            unit.position = {2, 0};
+            unit.health = 40;
+            unit.strength = 4;
+            unit.weapon_ids.clear();
+            unit.accuracy = 100;
+        }
+    }
+    auto battle = sim::create_encounter(definition);
+    expect(static_cast<bool>(battle), "heal forecast and progression fixture opens");
+    if (!battle) return;
+    expect(battle.encounter.apply({sim::CommandType::wait, 1000}) &&
+               battle.encounter.apply({sim::CommandType::wait, 1001}) &&
+               battle.encounter.apply({sim::CommandType::attack, 1002, {}, 1001}),
+           "the opposing attack wounds the ally before the heal");
+    const auto before_heal = battle.encounter.snapshot();
+    const auto forecast = sim::forecast_ability(
+        before_heal, 1000, restore.id, {1, 0}, 1001, battle.encounter.abilities()
+    );
+    const auto cast = battle.encounter.apply(
+        {sim::CommandType::ability, 1000, {1, 0}, 0, restore.id}
+    );
+    const auto healed = std::find_if(cast.events.begin(), cast.events.end(),
+        [](const sim::Event& event) {
+            return event.type == sim::EventType::unit_restored && event.unit_id == 1001;
+        });
+    expect(forecast && forecast.restored > 0 && cast && healed != cast.events.end() &&
+               healed->amount == forecast.restored &&
+               battle.encounter.snapshot().random.positions == before_heal.random.positions,
+           "a real healing action reports the forecast amount without drawing randomness");
+    const auto healing_only = cr::derive_battle_progression(
+        package, state, definition, board.binding,
+        cast.events, battle_source(package, 0x1234ULL, 0U)
+    );
+    expect(healing_only && healing_only.operations.size() == 1 &&
+               healing_only.operations.front().kind == campaign::OutcomeOperationKind::grant_experience &&
+               healing_only.operations.front().subject == kestrel &&
+               healing_only.operations.front().amount == 25,
+           "the real healing events award exactly one activation's XP to the healer");
 }
 
 // A member the battle buried earns nothing. Not a policy detail: the batch that
@@ -2763,6 +2860,7 @@ void physical_casualty_and_rewards_settle_without_shared_equipment() {
 }
 
 int main() {
+    campaign_validation_checks_optional_boards_in_each_player_mode();
     physical_casualty_and_rewards_settle_without_shared_equipment();
     physical_equipment_survives_a_real_battle_and_reload();
     an_authored_flow_becomes_a_graph();

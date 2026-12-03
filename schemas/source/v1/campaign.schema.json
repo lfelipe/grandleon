@@ -259,6 +259,15 @@
         },
         "shop": {
           "$ref": "#/$defs/campaignShop"
+        },
+        "battleMerchant": {
+          "$ref": "#/$defs/battleMerchant"
+        },
+        "alliedSightRadius": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255,
+          "description": "Shared first-side sight in Manhattan steps. Heights block sight beyond their own tile. This mode supports movement, attacks and waiting on an ordinary legacy-inventory board. It requires a player with allied sight support."
         }
       },
       "required": [
@@ -284,7 +293,9 @@
               },
               "deployment": false,
               "enemyLevel": false,
-              "enemyLevel2P": false
+              "enemyLevel2P": false,
+              "battleMerchant": false,
+              "alliedSightRadius": false
             }
           }
         },
@@ -432,7 +443,22 @@
           "items": {
             "$ref": "common.schema.json#/$defs/stableId"
           },
-          "description": "Personal starting weapons in equipped-first order. Omitted inherits the role kit; empty starts unarmed."
+          "description": "Ordinary personal starting weapons in equipped-first order. Omitted inherits the role kit; an empty list adds no ordinary weapons."
+        },
+        "startingWeaponCopies": {
+          "type": "array",
+          "maxItems": 1024,
+          "description": "Individually tracked copies added to the starting pack at recruitment. Requires carried inventory. A copy ID is unique within the campaign.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"$ref": "common.schema.json#/$defs/stableId"},
+              "weaponId": {"$ref": "common.schema.json#/$defs/stableId"},
+              "uses": {"type": "integer", "minimum": 0, "maximum": 65535}
+            },
+            "required": ["id", "weaponId", "uses"],
+            "additionalProperties": false
+          }
         },
         "startingLevel": {
           "type": "integer", "minimum": 1, "maximum": 99, "default": 1,
@@ -932,6 +958,20 @@
           "description": "Plays this scene only when two local players participate. Omitted means the moment belongs to both variants. This keeps one campaign graph while allowing a second army's story beats to appear only in co-op."
         }
       }
+    },
+    "battleMerchant": {
+      "type": "object",
+      "description": "Optional on-map merchant for a carried-inventory encounter. The merchant's tile must be inside the map and clear of placements and deployment cells. The fixed offer sells one copy per purchase to an adjacent hero for shared gold. Its identity must be distinct from preparation shop offers on this node.",
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/stableId"},
+        "itemId": {"$ref": "common.schema.json#/$defs/stableId"},
+        "x": {"type": "integer", "minimum": 0, "maximum": 32767},
+        "y": {"type": "integer", "minimum": 0, "maximum": 32767},
+        "price": {"type": "integer", "minimum": 1, "maximum": 32767},
+        "stock": {"type": "integer", "minimum": 1, "maximum": 65535}
+      },
+      "required": ["id", "itemId", "x", "y", "price", "stock"],
+      "additionalProperties": false
     },
     "campaignShop": {
       "type": "object",

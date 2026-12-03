@@ -42,6 +42,11 @@ static uint16_t s_gpu_ready_tick;
 static int s_frame_pending, s_last_present_vblank;
 static uint8_t s_pad_buffers[2][34];
 static uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
+static uint8_t s_pads_waiting_for_neutral;
+
+int grandleon_platform_fast_held(unsigned players) {
+    return ((s_last_buttons[0] & (players == 2 ? s_last_buttons[1] : 0xffffu)) & PAD_R1) == 0;
+}
 
 /* Observe normal updates through an exported seam. Stage-specific code may
  * change its address; native probes resolve each executable independently. */
@@ -56,11 +61,15 @@ __attribute__((noinline)) int grandleon_runtime_update(
  * entity snapshots (not a hash) invalidate camera, pose and material changes.
  * Templates remain in the same retained command arena. */
 _Static_assert(sizeof(ps1_entity) % sizeof(uint32_t) == 0, "entity snapshots need whole words");
+_Static_assert(_Alignof(ps1_entity) >= 4, "entity snapshots need aligned words");
 static uint32_t s_world_entities[GRANDLEON_WORLD_ENTITY_CAPACITY * sizeof(ps1_entity) / sizeof(uint32_t)];
 static struct grandleon_exact_snapshot s_world_key;
 static uint32_t s_world_key_generation;
 #define WORLD_CACHE_HEAD_CAPACITY 512
-static struct { uint32_t tag; uint16_t bucket; } s_world_heads[WORLD_CACHE_HEAD_CAPACITY];
+// Ordering-table entries are zero-length DMA tags pointing into this same arena.
+_Static_assert(PACKET_BYTES_PER_FRAME <= UINT16_MAX, "cached packet offsets fit");
+static uint16_t s_world_head_offsets[WORLD_CACHE_HEAD_CAPACITY];
+static uint16_t s_world_head_buckets[WORLD_CACHE_HEAD_CAPACITY];
 static unsigned s_world_head_count;
 static char* s_world_pending_start;
 static uint32_t s_world_bytes;
@@ -69,6 +78,7 @@ static uint32_t s_world_free_min = MAX_PACKET_BYTES_PER_FRAME;
 static uint32_t s_world_near_limit_frames;
 static int s_world_ready, s_world_recording, s_world_replaying;
 static uint16_t s_world_render_started, s_world_ui_started, s_world_ui_ticks;
+static int s_scene_cache_supported;
 
 /* Generated meshes and draw-state descriptors are immutable. Texture pixels
  * may refresh in their fixed VRAM slots after GPU retirement. Mutable mesh data must
@@ -91,7 +101,8 @@ static int scene_cache_supported(void) {
  * Constant-size copies become word loads instead of the CRT's byte loop. */
 static int world_entities_match(void) {
     return grandleon_snapshot_matches(&s_world_key, s_world_entities,
-        g_ps1_scene.entities, g_ps1_scene.entity_count, sizeof(ps1_entity) / 4u);
+        __builtin_assume_aligned(g_ps1_scene.entities, 4),
+        g_ps1_scene.entity_count, sizeof(ps1_entity) / 4u);
 }
 
 static void static_group_before_world_snapshot(void);
@@ -132,8 +143,10 @@ struct static_fragment {
     uint32_t bytes, packet_dma;
     int added, ready;
 };
-static struct static_fragment s_static_fragments[3];
-static const ps1_entity* s_static_targets[3];
+// A separate retained fragment is useful only for stages with a single cover mesh.
+enum { static_fragment_count = 2 + GRANDLEON_HAS_STATIC_COVER };
+static struct static_fragment s_static_fragments[static_fragment_count];
+static const ps1_entity* s_static_targets[static_fragment_count];
 static uint32_t s_static_packet_hits, s_static_packet_misses, s_static_packet_rejects;
 static int s_static_packets_supported;
 static uint32_t s_static_packet_marks[MAX_PACKET_BYTES_PER_FRAME / 4u / 32u];
@@ -155,13 +168,13 @@ static void static_packets_begin_frame(int supported) {
             break;
         }
     }
-    s_static_targets[2] = !g_grandleon_visibility_per_cell && g_grandleon_visibility_cell_count
-        ? &g_ps1_scene.entities[g_grandleon_visibility_entity_index] : 0;
-    if (s_static_targets[2] && !s_static_targets[2]->mesh_enabled)
-        s_static_targets[2] = 0;
+#if GRANDLEON_HAS_STATIC_COVER
+    const ps1_entity* cover = &g_ps1_scene.entities[g_grandleon_visibility_entity_index];
+    s_static_targets[2] = cover->mesh_enabled ? cover : 0;
+#endif
     if (!s_static_targets[0] || !s_static_targets[0]->mesh_enabled)
         s_static_packets_supported = 0;
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < static_fragment_count; ++i) {
         if (!s_static_packets_supported || !s_static_targets[i])
             s_static_fragments[i].ready = 0;
     }
@@ -169,7 +182,7 @@ static void static_packets_begin_frame(int supported) {
 }
 
 static struct static_fragment* static_packet_fragment_for(const ps1_entity* entity) {
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < static_fragment_count; ++i) {
         if (entity == s_static_targets[i] && entity->mesh_enabled &&
             entity->render_unlit && entity->parent_entity_index < 0)
             return &s_static_fragments[i];
@@ -267,7 +280,8 @@ static const char* s_group_begin;
 
 static int group_keys_match(void) {
     return grandleon_snapshot_matches(&s_world_key, s_world_entities,
-        g_ps1_scene.entities, s_group_count, sizeof(ps1_entity) / 4u);
+        __builtin_assume_aligned(g_ps1_scene.entities, 4),
+        s_group_count, sizeof(ps1_entity) / 4u);
 }
 
 static void static_group_invalidate(void) {
@@ -275,53 +289,53 @@ static void static_group_invalidate(void) {
 }
 
 static void static_group_before_world_snapshot(void) {
-    if (s_group_active && s_static_fragments[0].ready && !group_keys_match())
+    /* A successful group replay already checked the same prefix keys during
+     * this draw. Render code leaves the entities and shared keys untouched
+     * until the whole-world snapshot takes ownership below. */
+    if (s_group_active && s_static_fragments[0].ready && !s_group_skip && !group_keys_match())
         s_static_fragments[0].ready = 0;
 }
 
-static void static_group_begin_frame(void) {
-    unsigned count = 0, last = 0;
-    int active = s_static_packets_supported;
-    const int previous = s_group_active;
-    if (active) {
-        for (unsigned i = 0; i < g_grandleon_tree_count; ++i) {
-            // The reduced-only meshes are all disabled when packets are reusable.
-            if (g_grandleon_scenery_detail[i] == GRANDLEON_SCENERY_DURING_SCROLL) continue;
-            const unsigned next = g_grandleon_tree_entity_indices[i] + 1u;
-            if (next > count) count = next;
-        }
-        for (unsigned i = 0; i < g_grandleon_terrain_chunk_count; ++i) {
-            const unsigned next = g_grandleon_terrain_entity_indices[i] + 1u;
-            if (next > count) count = next;
-        }
-        for (unsigned i = 0; i < g_grandleon_board_surface_count; ++i) {
-            const unsigned next = g_grandleon_board_surface_entity_indices[i] + 1u;
-            if (next > count) count = next;
-        }
+static void static_group_init(void) {
+    unsigned count = 0;
+    for (unsigned i = 0; i < g_grandleon_tree_count; ++i) {
+        // The reduced-only meshes are all disabled when packets are reusable.
+        if (g_grandleon_scenery_detail[i] == GRANDLEON_SCENERY_DURING_SCROLL) continue;
+        const unsigned next = g_grandleon_tree_entity_indices[i] + 1u;
+        if (next > count) count = next;
     }
-    if (!count || count > g_ps1_scene.entity_count)
-        active = 0;
-    if (active) {
-        for (unsigned i = 0; i < count; ++i) {
-            const ps1_entity* entity = &g_ps1_scene.entities[i];
-            /* Generated prefix contains only static floors/landmarks.
-             * Character-preset houses are submitted earlier, never skipped. */
-            if (entity->mesh != PS1_MESH_CUSTOM || !entity->render_unlit ||
-                entity->parent_entity_index >= 0 ||
-                (entity->render_preset != PS1_RENDER_PRESET_FLOOR &&
-                 entity->render_preset != PS1_RENDER_PRESET_CHARACTER)) {
-                active = 0;
-                break;
-            }
-            if (entity->mesh_enabled && entity->render_preset == PS1_RENDER_PRESET_FLOOR)
-                last = i;
-        }
+    for (unsigned i = 0; i < g_grandleon_terrain_chunk_count; ++i) {
+        const unsigned next = g_grandleon_terrain_entity_indices[i] + 1u;
+        if (next > count) count = next;
     }
-    if (active && (!g_ps1_scene.entities[0].mesh_enabled ||
-                  g_ps1_scene.entities[0].render_preset != PS1_RENDER_PRESET_FLOOR))
-        active = 0;
+    for (unsigned i = 0; i < g_grandleon_board_surface_count; ++i) {
+        const unsigned next = g_grandleon_board_surface_entity_indices[i] + 1u;
+        if (next > count) count = next;
+    }
+    if (!count || count > g_ps1_scene.entity_count ||
+        g_ps1_scene.entities[0].render_preset != PS1_RENDER_PRESET_FLOOR) return;
+    for (unsigned i = 0; i < count; ++i) {
+        const ps1_entity* entity = &g_ps1_scene.entities[i];
+        /* Generated prefix contains only static floors/landmarks.
+         * Character-preset houses are submitted earlier. */
+        if (entity->mesh != PS1_MESH_CUSTOM || !entity->render_unlit ||
+            entity->parent_entity_index >= 0 ||
+            (entity->render_preset != PS1_RENDER_PRESET_FLOOR &&
+             entity->render_preset != PS1_RENDER_PRESET_CHARACTER)) return;
+    }
     s_group_count = count;
-    s_group_last = last;
+}
+
+static void static_group_begin_frame(void) {
+    const int previous = s_group_active;
+    const int active = s_static_packets_supported && s_group_count &&
+        g_ps1_scene.entities[0].mesh_enabled;
+    if (active) {
+        unsigned last = s_group_count - 1u;
+        while (!g_ps1_scene.entities[last].mesh_enabled ||
+               g_ps1_scene.entities[last].render_preset != PS1_RENDER_PRESET_FLOOR) --last;
+        s_group_last = last;
+    }
     s_group_active = active;
     s_group_skip = s_group_record = 0;
     if (previous != active) s_static_fragments[0].ready = 0;
@@ -335,9 +349,9 @@ static void static_group_begin_frame(void) {
  * the command arena. Actors and UI are never retained. Exact prefix/camera
  * keys reject changed reveals, scenery and camera positions on return.
  * Borrow the existing exact-key storage while it remains untouched during
- * close combat. A new key writer invalidates that loan. Command storage is
- * bounded by the existing world arena budget; GPU reads retire before copies. */
-#define COMBAT_BOARD_STORAGE_BYTES (PACKET_BYTES_PER_FRAME - PS1_UI_PACKET_RESERVE)
+ * close combat. A new key writer invalidates that loan. Leave room for the
+ * baked ground on scrolling maps. Fragments above the backup cap rebuild. */
+#define COMBAT_BOARD_STORAGE_BYTES ((GRANDLEON_SCROLL_FLOOR_INDEX == UINT32_MAX ? 48u : 40u) * 1024u)
 static struct {
     uint32_t storage[COMBAT_BOARD_STORAGE_BYTES / 4u];
     struct static_fragment fragment;
@@ -447,9 +461,8 @@ static void capture_world_packets(uint32_t* ot, char** next_packet) {
     if (s_world_replaying || !s_world_recording) return;
     s_world_recording = 0;
     s_world_ready = 0;
-    /* Avoid adding cache construction to an already full frame. The normal
-     * renderer warms its own projection caches first; retry on a cheap frame.
-     * Allow for the previous UI cost and an estimated snapshot/link-scan cost. */
+    /* Let projection and static fragments warm first. Allow for the
+     * previous UI cost and the snapshot and link scan. */
     {
         const unsigned world_ticks = (uint16_t)((uint16_t)TIMER_VALUE(1) - s_world_render_started);
         const unsigned ui_budget = s_world_ui_ticks > 64u ? s_world_ui_ticks : 64u;
@@ -473,11 +486,11 @@ static void capture_world_packets(uint32_t* ot, char** next_packet) {
         const uint32_t empty = i ? ranges.source_ot + (i - 1u) * 4u : 0xffffffu;
         const uint32_t address = ot[i] & 0xffffffu;
         if (ot[i] == empty) continue;
-        if ((address & 3u) || address < ranges.source_packets ||
+        if (address != ot[i] || (address & 3u) || address < ranges.source_packets ||
             address - ranges.source_packets >= ranges.packet_bytes ||
             s_world_head_count == WORLD_CACHE_HEAD_CAPACITY) return;
-        s_world_heads[s_world_head_count].tag = ot[i];
-        s_world_heads[s_world_head_count++].bucket = (uint16_t)i;
+        s_world_head_offsets[s_world_head_count] = (uint16_t)(address - ranges.source_packets);
+        s_world_head_buckets[s_world_head_count++] = (uint16_t)i;
     }
     if (!world_entities_capture()) return;
     s_world_bytes = ranges.packet_bytes;
@@ -495,8 +508,7 @@ void grandleon_world_packet_cache_capture(uint32_t* ot, char** next_packet) {
 }
 
 static void render_world_and_ui(uint32_t* ot, char** next_packet, const char* end) {
-    const int scene_supported = grandleon_game_static_packets_stable() &&
-        scene_cache_supported();
+    const int scene_supported = s_scene_cache_supported && grandleon_game_static_packets_stable();
     preserve_combat_board(grandleon_game_combat_view_active());
     /* Moving actors invalidate a whole-world template. Static fragments have
      * independent exact entity/camera keys and can survive those movements. */
@@ -507,7 +519,7 @@ static void render_world_and_ui(uint32_t* ot, char** next_packet, const char* en
          * UI commands append beyond it. Restore the validated world heads;
          * previous conversation and menu commands are never retained. */
         for (unsigned i = 0; i < s_world_head_count; ++i)
-            ot[s_world_heads[i].bucket] = s_world_heads[i].tag;
+            ot[s_world_head_buckets[i]] = dma_address(grandleon_packet_arena) + s_world_head_offsets[i];
         *next_packet += s_world_bytes;
         ++s_world_hits;
         s_world_replaying = 1;
@@ -643,6 +655,8 @@ int main(void) {
     if (!grandleon_game_init()) {
         grandleon_game_log_boot(0);
     }
+    s_scene_cache_supported = scene_cache_supported();
+    if (s_scene_cache_supported) static_group_init();
     grandleon_audio_init();
     next_update_vblank = VSync(-1) + 1;
     s_last_present_vblank = next_update_vblank - 1;
@@ -701,6 +715,7 @@ int main(void) {
 
         for (pad_index = 0; pad_index < 2; ++pad_index) {
             PADTYPE* pad = (PADTYPE*)s_pad_buffers[pad_index];
+            const uint8_t port = (uint8_t)(1u << pad_index);
             if (!pad->stat && (
                     pad->type == PAD_ID_DIGITAL ||
                     pad->type == PAD_ID_ANALOG_STICK ||
@@ -712,12 +727,18 @@ int main(void) {
                     if (pad->ls_y < 80) buttons &= (uint16_t)~PAD_UP;
                     if (pad->ls_y > 176) buttons &= (uint16_t)~PAD_DOWN;
                 }
+                if (s_pads_waiting_for_neutral & port) {
+                    /* Reconnecting with a held button must not issue a command. */
+                    if (buttons == 0xffffu) s_pads_waiting_for_neutral &= (uint8_t)~port;
+                    continue;
+                }
                 pressed[pad_index] = grandleon_game_map_controller((uint16_t)(
                     s_last_buttons[pad_index] & (uint16_t)~buttons
                 ));
                 s_last_buttons[pad_index] = buttons;
             } else {
                 s_last_buttons[pad_index] = 0xffffu;
+                s_pads_waiting_for_neutral |= port;
             }
         }
         deferred = grandleon_runtime_update(pressed[0], pressed[1]);
@@ -793,11 +814,15 @@ int main(void) {
 
 report_metrics:
         if (measured_frames == 600) {
+            unsigned fragment_bytes = 0, fragment_heads = 0;
+            for (unsigned i = 0; i < static_fragment_count; ++i) {
+                fragment_bytes += s_static_fragments[i].bytes;
+                fragment_heads += s_static_fragments[i].head_count;
+            }
             grandleon_game_log_world_packets(s_world_hits, s_world_misses, s_world_bytes);
             grandleon_game_log_static_packets(
                 s_static_packet_hits, s_static_packet_misses,
-                s_static_fragments[0].bytes + s_static_fragments[1].bytes + s_static_fragments[2].bytes,
-                (unsigned)(s_static_fragments[0].head_count + s_static_fragments[1].head_count + s_static_fragments[2].head_count),
+                fragment_bytes, fragment_heads,
                 s_static_packet_rejects, s_world_free_min, s_world_near_limit_frames);
             grandleon_game_log_metrics(
                 measured_frames, rendered_frames, scheduled_frames,

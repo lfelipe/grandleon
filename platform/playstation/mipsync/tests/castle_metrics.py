@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Report and compare PS1 Three Courts display submissions and memory use."""
+import argparse
+import csv
+from fractions import Fraction
+import hashlib
+import json
+from pathlib import Path
+import re
+
+CPU_HZ = 33_868_800
+RETRACE_CYCLES = CPU_HZ // 60
+MAIN_RAM_CAPACITY = 2 * 1024 * 1024
+TEXTURE_CAPACITY = 704 * 512 * 2
+PHASES = ("room", "horizontal", "vertical")
+SCHEMA = "grandleon.ps1-castle-metrics.v1"
+RATE_TOLERANCE = Fraction(3, 100)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def read_rows(path, fields):
+    with path.open(newline="") as file:
+        rows = csv.DictReader(file)
+        require(rows.fieldnames == fields, f"{path.name} has an unexpected header")
+        for row in rows:
+            require(set(row) == set(fields) and all(value for value in row.values()),
+                    f"{path.name} has a missing or extra field")
+            yield row
+
+
+def read_timing(capture):
+    windows = {}
+    previous_end = 0
+    for row in read_rows(capture / "scroll-windows.csv", ["phase", "first_update", "end_update"]):
+        phase = row["phase"]
+        first, end = int(row["first_update"]), int(row["end_update"])
+        require(phase in PHASES and phase not in windows and previous_end <= first < end,
+                "invalid or overlapping timing windows")
+        windows[phase] = (first, end)
+        previous_end = end
+    require(tuple(windows) == PHASES, "trace must declare all three timing windows in order")
+
+    samples = {phase: [] for phase in PHASES}
+    events = []
+    previous_cycle, previous_update = -1, -1
+    rows = read_rows(capture / "scroll-swaps.csv", ["index", "phase", "cycle", "update"])
+    for index, row in enumerate(rows):
+        require(int(row["index"]) == index, "missing or reordered display sample")
+        phase, cycle, update = row["phase"], int(row["cycle"]), int(row["update"])
+        expected = next((tag for tag, (first, end) in windows.items() if first <= update < end), "outside")
+        require(phase == expected, "display sample lies outside its phase")
+        require(cycle > previous_cycle and update >= previous_update,
+                "display sample clocks or updates are out of order")
+        events.append((cycle, update))
+        if phase != "outside":
+            samples[phase].append(index)
+        previous_cycle, previous_update = cycle, update
+
+    measured = {}
+    for phase, indexes in samples.items():
+        require(len(indexes) >= 3, f"{phase} needs at least two complete display holds")
+        first, end = windows[phase]
+        low, high = indexes[0], indexes[-1]
+        require(low > 0 and high + 1 < len(events) and events[low - 1][1] < first and events[high + 1][1] >= end,
+                f"{phase} needs a recorded display sample before and after its update window")
+        observed = events[low:high + 1]
+        holds = [b[0] - a[0] for a, b in zip(observed, observed[1:])]
+        span = observed[-1][0] - observed[0][0]
+        longest = max(holds)
+        longest_index = holds.index(longest)
+        measured[phase] = {
+            "window": [first, end], "first_sample_update": observed[0][1],
+            "last_sample_update": observed[-1][1], "intervals": len(holds),
+            "span_cycles": span, "longest_hold_cycles": longest,
+            "mean_fps": round(len(holds) * CPU_HZ / span, 4),
+            "longest_hold_ms": round(longest * 1000 / CPU_HZ, 4),
+            "longest_hold_updates": [observed[longest_index][1], observed[longest_index + 1][1]],
+            # Round to nominal retraces so clock drift does not drop a four-retrace hold.
+            "holds_at_least_four_retraces": sum(2 * hold >= 7 * RETRACE_CYCLES for hold in holds),
+        }
+    return measured
+
+
+def measure(capture, build, scene, emulator):
+    source = json.loads(scene.read_text())
+    players = source["local_players"]
+    require((source["width"], source["height"]) == (32, 24) and players in (1, 2),
+            "comparison uses a 32×24 Three Courts scene for one or two seats")
+    stage = build / "stages/01"
+    manifest_path = stage / "build-manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    disc = json.loads((capture / "disc-verification.txt").read_text())
+    require(disc["boot_stage"] == "STG01.EXE", "the verified disc must boot the measured stage")
+    scene_hash = digest(scene)
+    require(scene_hash == digest(stage / ("one.json" if players == 1 else "two.json")),
+            "scene bytes do not match the measured stage")
+    cue = build / "game.cue"
+    require(re.findall(r'(?im)^\s*FILE\s+"([^"]+)"\s+BINARY\s*$', cue.read_text()) == ["game.bin"],
+            "CUE does not reference the verified campaign BIN")
+    identities = {
+        "game.bin": digest(build / "game.bin"),
+        "game.cue": digest(cue),
+        "grandleon_mipsync.elf": digest(stage / "build/grandleon_mipsync.elf"),
+        "grandleon_mipsync.exe": disc["verified_stages"]["STG01.EXE"],
+    }
+    require(identities["game.bin"] == disc["campaign_bin_sha256"], "campaign BIN changed after disc verification")
+    for artifact, expected in identities.items():
+        require(manifest["artifacts"][artifact]["sha256"] == expected,
+                f"build manifest does not match the measured {artifact}")
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", emulator), "record the exact Docker image ID")
+
+    log = (capture / "emulator.log").read_text()
+    messages = {line.rstrip() for line in log.splitlines()}
+    require(f"MIPSYNC_MODULAR_CASTLE_PASS explored=9 total=170 players={players}" in messages
+            and f"MIPSYNC_MODULAR_SCROLL_PASS cursor=31,23 explored=9 players={players}" in messages,
+            "capture did not complete the controller route")
+    watermark = re.findall(r"(?m)^MIPSYNC_PACKET_WATERMARK players=(\d+) peak=(\d+) capacity=(\d+) draws=(\d+)\s*$", log)
+    require(len(watermark) == 1, "capture must contain one packet watermark")
+    observed_players, peak, capacity, draws = map(int, watermark[0])
+    ram, vram = manifest["main_ram"], manifest["scene"]["vram"]
+    require(observed_players == players and capacity == ram["packet_bytes_per_frame"] and draws > 0,
+            "packet measurement does not match the linked stage")
+    require(vram["texture_bytes"] + vram["vram_reserved_bytes"] == TEXTURE_CAPACITY,
+            "texture bookkeeping does not match the stage VRAM budget")
+    memory = {
+        "ram": {"bytes": ram["playable_slice_committed_bytes"], "capacity": ram["main_ram_bytes"]},
+        "texture_vram": {"bytes": vram["texture_bytes"], "capacity": TEXTURE_CAPACITY},
+        "packets": {"bytes": peak, "capacity": capacity, "draws": draws},
+    }
+    validate_memory(memory)
+    frames = {}
+    for name in ("closed", "entry", "far-corner"):
+        still = capture / f"castle-{name}.bin"
+        require(still.stat().st_size == 320 * 240 * 2, f"incomplete {name} checkpoint framebuffer")
+        frames[name] = digest(still)
+    return {
+        "schema": SCHEMA, "players": players, "cpu_hz": CPU_HZ,
+        "observer": "PutDispEnv execution, emulated CPU cycles",
+        "scene_sha256": scene_hash, "probe_sha256": digest(Path(__file__).with_name("modular_castle_probe.lua")),
+        "emulator_image_id": emulator, "identities": identities, "stills": frames,
+        "trace_sha256": digest(capture / "scroll-swaps.csv"),
+        "windows_sha256": digest(capture / "scroll-windows.csv"),
+        "memory": memory, "phases": read_timing(capture),
+    }
+
+
+def validate_memory(memory):
+    require(memory["ram"]["capacity"] == MAIN_RAM_CAPACITY and memory["texture_vram"]["capacity"] == TEXTURE_CAPACITY,
+            "report RAM or texture VRAM capacity differs from the PS1 budget")
+    for name in ("ram", "texture_vram", "packets"):
+        usage = memory[name]
+        require(0 < usage["bytes"] <= usage["capacity"], f"{name} exceeds its budget or has no measurement")
+
+
+def compare(baseline, candidate):
+    for field in ("schema", "players", "cpu_hz", "observer", "scene_sha256", "probe_sha256", "emulator_image_id"):
+        require(baseline[field] == candidate[field], f"comparison needs a matched {field}")
+    require(candidate["schema"] == SCHEMA and candidate["cpu_hz"] == CPU_HZ, "unknown timing report schema")
+    validate_memory(baseline["memory"])
+    validate_memory(candidate["memory"])
+    failures, warnings, phases, memory = [], [], {}, {}
+    for phase in PHASES:
+        old, new = (report["phases"][phase] for report in (baseline, candidate))
+        require(old["window"] == new["window"], f"{phase} window differs from the baseline")
+        for stats in (old, new):
+            require(stats["intervals"] >= 2 and 0 < stats["longest_hold_cycles"] <= stats["span_cycles"],
+                    f"{phase} has invalid hold or interval counts")
+        relative_rate = Fraction(new["intervals"] * old["span_cycles"], old["intervals"] * new["span_cycles"])
+        hold_delta = new["longest_hold_cycles"] - old["longest_hold_cycles"]
+        hold_steps = round(Fraction(hold_delta, RETRACE_CYCLES))
+        phases[phase] = {
+            "fps_delta_percent": round(float((relative_rate - 1) * 100), 3),
+            "interval_delta": new["intervals"] - old["intervals"],
+            "hold_delta_ms": round(hold_delta * 1000 / CPU_HZ, 4),
+            "approximate_hold_delta_retraces": hold_steps,
+        }
+        long_holds = "holds_at_least_four_retraces"
+        if long_holds in old and long_holds in new:
+            phases[phase]["long_hold_count_delta"] = new[long_holds] - old[long_holds]
+        if relative_rate < 1 - RATE_TOLERANCE:
+            failures.append(f"{phase}: observed cadence fell by more than 3%")
+        if hold_steps >= 2:
+            failures.append(f"{phase}: longest hold grew by at least two nominal retraces")
+        elif hold_steps == 1:
+            warnings.append(f"{phase}: longest hold grew by one nominal retrace; repeat the matched run")
+    for name in ("ram", "texture_vram", "packets"):
+        old, new = (report["memory"][name] for report in (baseline, candidate))
+        memory[name] = {
+            "used_delta_bytes": new["bytes"] - old["bytes"],
+            "headroom_bytes": new["capacity"] - new["bytes"],
+            "capacity_delta_bytes": new["capacity"] - old["capacity"],
+        }
+    return {
+        "players": candidate["players"], "baseline_bin": baseline["identities"]["game.bin"],
+        "candidate_bin": candidate["identities"]["game.bin"],
+        "passed": not failures, "failures": failures, "warnings": warnings,
+        "phases": phases, "memory": memory,
+        "changed_stills": [name for name, value in baseline["stills"].items() if candidate["stills"][name] != value],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    report = commands.add_parser("measure")
+    report.add_argument("capture", type=Path)
+    report.add_argument("build", type=Path)
+    report.add_argument("scene", type=Path)
+    report.add_argument("image_id")
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("baseline", type=Path)
+    comparison.add_argument("candidate", type=Path)
+    args = parser.parse_args()
+    result = (measure(args.capture, args.build, args.scene, args.image_id) if args.action == "measure"
+              else compare(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text())))
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("passed", True) else 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise SystemExit(f"castle_metrics: {error}") from error

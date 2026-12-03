@@ -179,6 +179,10 @@ std::string_view state_error_name(StateError error) noexcept {
             return "unauthorized_player_name";
         case StateError::carried_currency:
             return "carried_currency";
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case StateError::invalid_weapon_copy:
+            return "invalid_weapon_copy";
+#endif
     }
     return "unknown";
 }
@@ -401,6 +405,21 @@ StateError validate(const CampaignState& state) noexcept {
     if (store != StateError::none) {
         return store;
     }
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (state.weapon_copies.size() > maximum_weapon_copies) return StateError::invalid_weapon_copy;
+    std::uint64_t previous_copy{};
+    for (const auto& copy : state.weapon_copies) {
+        if (copy.id <= previous_copy || copy.id == UINT64_MAX ||
+            copy.weapon.category != core::ContentCategory::weapon || copy.weapon.stable_id == 0) {
+            return StateError::invalid_weapon_copy;
+        }
+        previous_copy = copy.id;
+        const auto count = std::count_if(state.weapon_copies.begin(), state.weapon_copies.end(),
+            [&](const auto& entry) { return entry.owner == copy.owner && entry.weapon == copy.weapon; });
+        if (static_cast<std::uint32_t>(count) > item_quantity(state, copy.owner, copy.weapon))
+            return StateError::invalid_weapon_copy;
+    }
+#endif
 
     for (std::size_t index = 0; index < state.player_names.size(); ++index) {
         const PlayerName& name = state.player_names[index];
@@ -481,6 +500,18 @@ std::uint64_t canonical_hash(const CampaignState& state) noexcept {
     }
 
     hash = hash_stacks(hash, state.store);
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (!state.weapon_copies.empty()) {
+        hash = hash_integer(hash, std::uint32_t{0x57454152U});
+        hash = hash_integer(hash, static_cast<std::uint32_t>(state.weapon_copies.size()));
+        for (const auto& copy : state.weapon_copies) {
+            hash = hash_integer(hash, copy.id);
+            hash = hash_integer(hash, copy.owner.value);
+            hash = hash_definition_ref(hash, copy.weapon);
+            hash = hash_integer(hash, copy.uses);
+        }
+    }
+#endif
 
     // Empty is every state authored before player names existed. It folds
     // nothing so those campaigns keep their historical hash; once present,

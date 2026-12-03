@@ -296,7 +296,9 @@ bool read_unit_type(
     // halves), so a package carrying one of them is a package this build does
     // not understand rather than a unit type that half-drops. The chance is a
     // whole percentage for the same reason a weapon's accuracy is.
-    return reader.finished() && faction_id != 0 && drop_chance <= 100U &&
+    // Faction is optional presentation metadata. A zero ID lets the player
+    // draw the unit with its side's default colour.
+    return reader.finished() && drop_chance <= 100U &&
            (drop_item_id == 0) == (drop_chance == 0);
 }
 
@@ -692,6 +694,24 @@ EncounterLoadResult load_encounter(
     }
 
     if(!validate_inventory_sections(package)) return fail(EncounterLoadError::malformed_payload);
+    const auto* merchants = package.find(SectionType::battle_merchants);
+    if ((merchants != nullptr) != ((package.required_features & package_format::feature_battle_merchants) != 0) ||
+        (merchants != nullptr && (merchants->flags != package_format::section_flag_required ||
+            merchants->records.empty() || std::any_of(merchants->records.begin(), merchants->records.end(),
+                [&](const auto& record) { return package.find(SectionType::encounters, record.stable_id) == nullptr; })))) {
+        return fail(EncounterLoadError::malformed_payload);
+    }
+    const auto* sight = package.find(SectionType::allied_sight);
+    if ((sight != nullptr) != ((package.required_features & package_format::feature_allied_sight) != 0) ||
+        (sight != nullptr && (sight->flags != package_format::section_flag_required || sight->records.empty() ||
+            std::any_of(sight->records.begin(), sight->records.end(), [&](const auto& record) {
+                Reader radius_reader(package, record);
+                std::uint8_t radius{};
+                return package.find(SectionType::encounters, record.stable_id) == nullptr ||
+                    !radius_reader.u8(radius) || radius == 0U || !radius_reader.finished();
+            })))) {
+        return fail(EncounterLoadError::malformed_payload);
+    }
     const auto carrying = inventory_mode(package,SectionType::encounter_inventory,encounter_id);
     Reader reader(package, *encounter);
     std::uint64_t map_id = 0;
@@ -1133,6 +1153,9 @@ EncounterLoadResult load_encounter(
             }
         );
         auto& loaded_unit = result.definition.units.back();
+        if (result.behaviors.back().behavior == tactics::Behavior::patrol) {
+            loaded_unit.patrol_route = result.behaviors.back().patrol;
+        }
         if (starting_stats.vary_enemies) loaded_unit.enemy_stat_ranges = starting_stats.ranges;
         const auto inventory = unit_inventory_rules(package,unit_type_id);
         loaded_unit.drop_gold = inventory.drop_gold;
@@ -1476,6 +1499,36 @@ EncounterLoadResult load_encounter(
 
     if (!reader.finished()) {
         return fail(EncounterLoadError::malformed_payload);
+    }
+
+    if (const auto* record = package.find(SectionType::battle_merchants, encounter_id)) {
+        Reader merchant_reader(package, *record);
+        core::BattleMerchant merchant;
+        if (carrying != simulation::InventoryMode::carried || !merchant_reader.u64(merchant.offer_id) ||
+            !merchant_reader.u64(merchant.item_id) || !merchant_reader.i16(merchant.x) ||
+            !merchant_reader.i16(merchant.y) || !merchant_reader.u16(merchant.price) ||
+            !merchant_reader.u16(merchant.stock) || !merchant_reader.finished() ||
+            !core::valid_battle_merchant(merchant, result.definition.width, result.definition.height)) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        const simulation::Position position{merchant.x, merchant.y};
+        if (std::any_of(result.definition.units.begin(), result.definition.units.end(),
+                        [&](const auto& unit) { return unit.position == position; }) ||
+            std::find(result.definition.deployment_tiles.begin(), result.definition.deployment_tiles.end(), position) !=
+                result.definition.deployment_tiles.end()) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        if (!read_carried_items(package, {merchant.item_id}, result.definition.items, registered_items)) {
+            return fail(EncounterLoadError::missing_reference);
+        }
+        result.definition.battle_merchant = merchant;
+    }
+    if (const auto* record = package.find(SectionType::allied_sight, encounter_id)) {
+        Reader radius_reader(package, *record);
+        if (!radius_reader.u8(result.definition.allied_sight_radius) ||
+            result.deployment_capacity != 0U || !simulation::valid_allied_sight_rules(result.definition)) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
     }
 
     // The kinds of every weapon this board can produce, and what one kind

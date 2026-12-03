@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <grandleon/client/battle_sight.hpp>
 #include <grandleon/simulation/encounter.hpp>
 
 #include <cstddef>
@@ -17,6 +18,10 @@ namespace grandleon::nintendo64::pyrite {
 // movement or turn rule here.
 class GameplaySlice final {
 public:
+    using CommandApplier = simulation::CommandResult (*)(
+        simulation::Encounter&, const simulation::Command&, std::uint8_t player
+    );
+
     enum class Action : std::uint8_t {
         left,
         right,
@@ -30,6 +35,7 @@ public:
     struct Transition final {
         bool attempted{};
         bool accepted{};
+        bool sight_changed{};
         simulation::Command command{};
         simulation::CommandError error{simulation::CommandError::none};
         simulation::Position from{};
@@ -41,8 +47,19 @@ public:
 
     [[nodiscard]] bool open(
         const simulation::EncounterDefinition& definition,
-        std::uint8_t local_players = 1U
+        std::uint8_t local_players = 1U,
+        const std::vector<std::uint64_t>* authored_terrain = nullptr,
+        std::vector<std::uint8_t> remembered = {}
     );
+    void set_command_applier(CommandApplier applier) noexcept { command_applier_ = applier; }
+    void resume_from_checkpoint(std::size_t accepted_commands);
+    void observe_checkpoint_sight(const simulation::Encounter& encounter);
+    [[nodiscard]] const client::BattleSight* sight() const noexcept {
+        return sight_enabled_ ? &sight_ : nullptr;
+    }
+    [[nodiscard]] const std::vector<simulation::Event>& settlement_events() const noexcept {
+        return sight_enabled_ ? settlement_events_ : transition_.events;
+    }
 
     // Handles one edge-triggered controller gesture. Selection is local input
     // state; accepted move/wait gestures go through Encounter::apply.
@@ -93,7 +110,13 @@ private:
     ) const;
 
     std::optional<simulation::Encounter> encounter_;
+    CommandApplier command_applier_{};
     simulation::EncounterSnapshot snapshot_{};
+    client::BattleSight sight_{{}};
+    bool sight_enabled_{};
+    const std::vector<std::uint64_t>* authored_terrain_{};
+    std::vector<simulation::Event> settlement_events_;
+    void refresh_snapshot();
     void sanitise_local_inputs();
 
     std::array<LocalInput, 2> players_{};

@@ -14,12 +14,15 @@ namespace grandleon::godot_frontend {
 // The authoring boundary exposed to Godot.
 //
 // Source projects remain portable JSON and packages remain the engine's
-// portable bytes.  No path crosses this boundary, so a project created on one
-// PC can be opened on another without retaining anything about the first.
+// portable bytes. Local paths used for project publication are never stored
+// in those documents.
 class GrandleonProjectCompiler final : public ::godot::RefCounted {
     GDCLASS(GrandleonProjectCompiler, ::godot::RefCounted)
 
 public:
+    [[nodiscard]] bool replace_project_file(
+        const ::godot::String& source, const ::godot::String& destination
+    ) const;
     [[nodiscard]] ::godot::Dictionary compile_source_json(
         const ::godot::String& source_json
     ) const;

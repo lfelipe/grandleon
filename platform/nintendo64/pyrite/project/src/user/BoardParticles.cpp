@@ -55,7 +55,7 @@ bool BoardParticles::open(sprite_t* soft_orb) {
     return vertices_ != nullptr && texture_ != nullptr;
 }
 
-void BoardParticles::clear(int min_x, int max_x, int min_z, int max_z, AmbientStyle style) {
+void BoardParticles::configure_ambient(int min_x, int max_x, int min_z, int max_z, AmbientStyle style) {
     min_x_ = min_x;
     max_x_ = std::max(min_x + 32, max_x);
     min_z_ = min_z;
@@ -63,6 +63,9 @@ void BoardParticles::clear(int min_x, int max_x, int min_z, int max_z, AmbientSt
     style_ = style;
     fire_emitter_count_ = 0U;
     water_emitter_count_ = 0U;
+}
+
+void BoardParticles::clear_effects() {
     for (auto& b : bursts_) b.life = 0U;
     for (auto& pr : projectiles_) pr.active = false;
     next_burst_ = 0U;
@@ -219,7 +222,7 @@ void BoardParticles::push(
 }
 
 void BoardParticles::update(
-    std::uint32_t tick, bool animate,
+    std::uint32_t tick, bool animate, int water_axis,
     float eye_x, float eye_y, float eye_z,
     float target_x, float target_y, float target_z
 ) {
@@ -280,8 +283,10 @@ void BoardParticles::update(
             const std::uint32_t seed = hash_u32(static_cast<std::uint32_t>(i * 71U + 7U));
             const int pulse = view::ambient_wave_q12(t * 2U + (seed & 63U), seed);
             if (pulse < 1200) continue;
-            const int dx = static_cast<int>((seed >> 8U) % 29U) - 14;
-            const int dz = static_cast<int>(((t + (seed >> 16U)) % 36U)) - 18;
+            const int across = static_cast<int>((seed >> 8U) % 29U) - 14;
+            const int along = static_cast<int>((t + (seed >> 16U)) % 36U) - 18;
+            const int dx = water_axis == 2 ? along : across;
+            const int dz = water_axis == 2 ? across : along;
             const auto a = static_cast<std::uint8_t>(std::clamp((pulse - 1200) * 190 / 2896, 35, 190));
             push(static_cast<std::int16_t>(em.x + dx), static_cast<std::int16_t>(em.y + 3),
                  static_cast<std::int16_t>(em.z + dz), 4.5F, 224U, 250U, 246U, a);

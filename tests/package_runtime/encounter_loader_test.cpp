@@ -2532,6 +2532,213 @@ void a_triangle_reaches_the_blow() {
     }
 }
 
+void carries_an_authored_battle_merchant_only_on_feature_aware_loaders() {
+    std::ifstream file(std::string(GRANDLEON_SOURCE_DIR) + "/tests/fixtures/campaign_projects/market_ford.json");
+    const std::string json{std::istreambuf_iterator<char>(file), {}};
+    auto parsed = gc::parse_source_project_json(json);
+    expect(bool(parsed), "Market Ford source parses with its authored merchant");
+    if (!parsed) return;
+
+    const auto compiled = gc::compile(parsed.source);
+    expect(bool(compiled), "Market Ford compiles into a portable package");
+    if (!compiled) return;
+    pf::LoadOptions options{pf::current_engine_version(), pf::TargetProfile::desktop, pf::desktop_campaign_features};
+    expect(pf::load_mock_package(compiled.package, options).error == pf::Error::unsupported_feature,
+           "an ordinary player must explicitly opt in to battle merchant packages");
+    options.supported_features |= pf::feature_battle_merchants;
+    auto loaded = pf::load_mock_package(compiled.package, options);
+    expect(bool(loaded), "a loader supporting the required feature accepts the package");
+    if (!loaded) return;
+
+    using grandleon::core::stable_content_id_v1;
+    const auto battle = stable_content_id_v1("market_ford/market");
+    const auto toll = stable_content_id_v1("market_ford/collect_toll");
+    const auto tonic = stable_content_id_v1("tonic");
+    const auto offer = stable_content_id_v1("ford_tonic");
+    const auto opening = pr::load_encounter(loaded.package, toll);
+    expect(opening && !opening.definition.battle_merchant && opening.definition.items.empty(),
+           "the opening battle gains neither a merchant nor the offered item");
+    for (const auto players : {1, 2}) {
+        const auto board = pr::load_encounter(loaded.package, battle, {static_cast<std::uint8_t>(players)});
+        const auto& merchant = board.definition.battle_merchant;
+        expect(board && merchant && merchant->offer_id == offer && merchant->item_id == tonic && merchant->x == 2 &&
+                merchant->y == 1 && merchant->price == 6 && merchant->stock == 1,
+               "both player modes decode the exact authored merchant, location and offer");
+        expect(board && board.definition.items.size() == 1 && board.definition.items.front().id == tonic,
+               "the tonic is available to the encounter without being in anyone's starting pack");
+        if (!board || !merchant) continue;
+        auto created = sim::create_encounter(board.definition);
+        expect(bool(created), "the authored merchant board starts through the normal encounter factory");
+        if (!created) continue;
+        auto& encounter = created.encounter;
+        const auto initial = encounter.snapshot();
+        const auto buyer = std::find_if(initial.units.begin(), initial.units.end(), [players](const auto& unit) {
+            return unit.side == sim::Side::first && unit.local_player == players &&
+                   unit.position.x == (players == 1 ? 0 : 4);
+        });
+        expect(buyer != initial.units.end(), "the authored buyer initially stands two tiles away");
+        if (buyer == initial.units.end()) continue;
+        sim::Command purchase{sim::CommandType::receive_purchase, buyer->id};
+        purchase.offer_id = offer;
+        const auto initial_hash = encounter.canonical_hash();
+        expect(encounter.apply(purchase).error == sim::CommandError::target_out_of_range &&
+                   encounter.canonical_hash() == initial_hash,
+               "a distant request cannot change the native encounter");
+        expect(!sim::can_enter(initial.terrain[7], sim::crossing_every) &&
+                   !encounter.apply({sim::CommandType::move, buyer->id, {2, 1}}) &&
+                   encounter.canonical_hash() == initial_hash,
+               "movement queries and accepted commands both reserve the merchant tile");
+        const auto adjacent_x = static_cast<std::int16_t>(players == 1 ? 1 : 3);
+        expect(bool(encounter.apply({sim::CommandType::move, buyer->id, {adjacent_x, 1}})),
+               "the actual buyer can move into purchase range");
+        const auto moved_hash = encounter.canonical_hash();
+        purchase.item_id = tonic;
+        expect(encounter.apply(purchase).error == sim::CommandError::invalid_command &&
+                   encounter.canonical_hash() == moved_hash,
+               "the command cannot substitute a caller-supplied item ID");
+        purchase.item_id = 0;
+        purchase.offer_id = 0;
+        expect(encounter.apply(purchase).error == sim::CommandError::invalid_command &&
+                   encounter.canonical_hash() == moved_hash,
+               "the buyer must name the actual authored offer");
+        purchase.offer_id = offer;
+        expect(sim::action_points_left(encounter.snapshot(), buyer->id) == 1,
+               "the move leaves one action point available");
+        const auto bought = encounter.apply(purchase);
+        const auto settled = encounter.snapshot();
+        const auto recipient = std::find_if(settled.units.begin(), settled.units.end(),
+            [buyer](const auto& unit) { return unit.id == buyer->id; });
+        expect(bought && !bought.events.empty() && bought.events.front().type == sim::EventType::inventory_purchased &&
+                   bought.events.front().unit_id == buyer->id && bought.events.front().content_id == tonic &&
+                   bought.events.front().amount == 1 && recipient != settled.units.end() &&
+                   recipient->carried_inventory.size() == 2 && sim::action_points_left(settled, buyer->id) == 0,
+               "the native receipt names the buyer and tonic, and the same command delivers it and spends the point");
+    }
+    const auto campaign = pr::load_campaign(loaded.package, stable_content_id_v1("market_ford"));
+    expect(campaign && std::all_of(campaign.definition.nodes.begin(), campaign.definition.nodes.end(),
+                                  [](const auto& node) { return node.shop_offers.empty(); }),
+           "the battle-only offer does not appear in the preparation shop");
+
+    const auto battle_source = std::find_if(parsed.source.encounters.begin(), parsed.source.encounters.end(),
+                                            [battle](const auto& encounter) { return encounter.id == battle; });
+    expect(battle_source != parsed.source.encounters.end() && battle_source->battle_merchant.has_value(),
+           "the source model retains the merchant on its encounter");
+    if (battle_source == parsed.source.encounters.end() || !battle_source->battle_merchant) return;
+    auto& encounter = *battle_source;
+    const auto merchant = *encounter.battle_merchant;
+    encounter.battle_merchant->x = 5;
+    expect(!gc::compile(parsed.source), "an off-map merchant is refused");
+    encounter.battle_merchant->x = 0;
+    expect(!gc::compile(parsed.source), "a merchant cannot replace a unit placement");
+    encounter.battle_merchant = merchant;
+    encounter.battle_merchant->item_id = 99999;
+    expect(!gc::compile(parsed.source), "a merchant selling an unknown item is refused");
+    encounter.battle_merchant = merchant;
+    encounter.battle_merchant->stock = 0;
+    expect(!gc::compile(parsed.source), "a merchant needs finite positive authored stock");
+    encounter.battle_merchant = merchant;
+    auto& placement = encounter.placements[1];
+    placement.states_two_player_position = true;
+    placement.two_player_x = merchant.x;
+    placement.two_player_y = merchant.y;
+    expect(!gc::compile(parsed.source), "a merchant cannot replace an alternate two-player placement");
+    placement.states_two_player_position = false;
+    auto& node = parsed.source.campaigns.front().nodes[1];
+    node.states_shop = true;
+    node.shop_offers.push_back({offer, tonic, 0, 6, 1, true});
+    expect(!gc::compile(parsed.source), "the two shops cannot use the same persistent offer identity");
+    const auto preparation_offer = stable_content_id_v1("preparation_tonic");
+    node.shop_offers.front().id = preparation_offer;
+    const auto with_preparation = gc::compile(parsed.source);
+    expect(bool(with_preparation), "separate merchant and preparation offers can coexist");
+    auto with_preparation_loaded = pf::load_mock_package(with_preparation.package, options);
+    const auto* merchant_record = with_preparation_loaded.package.find(pf::SectionType::battle_merchants, battle);
+    expect(merchant_record != nullptr, "the independent shop fixture retains its merchant record");
+    if (merchant_record != nullptr) {
+        for (unsigned byte = 0; byte < 8; ++byte) {
+            with_preparation_loaded.package.bytes[merchant_record->payload_offset + byte] =
+                static_cast<std::uint8_t>(preparation_offer >> (byte * 8U));
+        }
+        expect(pr::load_campaign(with_preparation_loaded.package, stable_content_id_v1("market_ford")).error ==
+                   pr::CampaignError::malformed_payload,
+               "the runtime refuses a packaged collision between the two persistent stock keys");
+    }
+
+    loaded.package.required_features &= ~pf::feature_battle_merchants;
+    expect(pr::load_encounter(loaded.package, battle).error == pr::EncounterLoadError::malformed_payload,
+           "the encounter reader refuses merchant metadata without its package feature declaration");
+}
+
+void carries_authored_sight_only_on_feature_aware_loaders() {
+    std::ifstream file(std::string(GRANDLEON_SOURCE_DIR) + "/tests/fixtures/campaign_projects/night_watch.json");
+    const std::string json{std::istreambuf_iterator<char>(file), {}};
+    auto parsed = gc::parse_source_project_json(json);
+    expect(bool(parsed), "Night Watch parses with two authored sight encounters");
+    if (!parsed) return;
+    const auto compiled = gc::compile(parsed.source);
+    expect(bool(compiled), "Night Watch compiles as a portable sight package");
+    if (!compiled) return;
+
+    pf::LoadOptions options{pf::current_engine_version(), pf::TargetProfile::desktop, pf::desktop_campaign_features};
+    expect(pf::load_mock_package(compiled.package, options).error == pf::Error::unsupported_feature,
+           "a player without allied sight refuses the whole package");
+    options.supported_features |= pf::feature_allied_sight;
+    auto opened = pf::load_mock_package(compiled.package, options);
+    expect(bool(opened), "an explicitly sight-capable reader opens the package");
+    if (!opened) return;
+
+    using grandleon::core::stable_content_id_v1;
+    const auto yard = stable_content_id_v1("night_watch/courtyard");
+    const auto gate = stable_content_id_v1("night_watch/gate");
+    for (const auto players : {1U, 2U}) {
+        const auto board = pr::load_encounter(opened.package, yard, {static_cast<std::uint8_t>(players)});
+        const auto later = pr::load_encounter(opened.package, gate, {static_cast<std::uint8_t>(players)});
+        expect(board && later && board.definition.allied_sight_radius == 2U &&
+               later.definition.allied_sight_radius == 2U &&
+               board.definition.units.size() == players + 1U && later.definition.units.size() == players + 1U,
+               "both authored encounters load the radius and their solo or co-op roster");
+        if (!board) continue;
+        auto created = sim::create_encounter(board.definition);
+        expect(bool(created), "the package opens in the native encounter");
+        if (!created) continue;
+        const auto snapshot = created.encounter.snapshot();
+        const auto mask = sim::allied_sight(snapshot);
+        const auto scout = std::find_if(snapshot.units.begin(), snapshot.units.end(),
+            [](const auto& unit) { return unit.position == sim::Position{2, 2}; });
+        const auto guard = std::find_if(snapshot.units.begin(), snapshot.units.end(),
+            [](const auto& unit) { return unit.side == sim::Side::second; });
+        expect(mask.size() == 48U && mask[19] && !mask[20] &&
+               scout != snapshot.units.end() && guard != snapshot.units.end(),
+               "the authored wall hides the guard in both modes");
+        if (scout == snapshot.units.end() || guard == snapshot.units.end()) continue;
+        expect(created.encounter.apply({sim::CommandType::attack, scout->id, {}, guard->id}).error ==
+                   sim::CommandError::unknown_target,
+               "the package-authored sight rule applies to native strikes");
+        expect(bool(created.encounter.apply({sim::CommandType::move, scout->id, {3, 1}})) &&
+               bool(sim::forecast_attack(created.encounter.snapshot(), scout->id, guard->id,
+                                         board.definition.weapons, 0U)),
+               "walking around the authored wall restores the legal forecast");
+    }
+
+    const auto* record = opened.package.find(pf::SectionType::allied_sight, yard);
+    expect(record != nullptr, "the tactical radius is a required encounter record");
+    if (record) {
+        opened.package.bytes[record->payload_offset] = 0U;
+        expect(pr::load_encounter(opened.package, yard).error == pr::EncounterLoadError::malformed_payload &&
+               pr::load_encounter(opened.package, gate).error == pr::EncounterLoadError::malformed_payload,
+               "a zero radius invalidates the required section even when loading another encounter");
+        opened.package.bytes[record->payload_offset] = 2U;
+    }
+    opened.package.required_features &= ~pf::feature_allied_sight;
+    expect(pr::load_encounter(opened.package, yard).error == pr::EncounterLoadError::malformed_payload,
+           "the runtime rejects a sight record with no required feature bit");
+    parsed.source.encounters.front().deployment.tiles = {{2, 2}};
+    const auto invalid = gc::compile(parsed.source);
+    expect(!invalid && std::any_of(invalid.diagnostics.begin(), invalid.diagnostics.end(), [](const auto& error) {
+               return error.path.find(".alliedSightRadius") != std::string::npos;
+           }), "the compiler identifies a sight encounter that also asks for deployment");
+}
+
 int main() {
     decodes_compiled_encounter();
     carries_map_surroundings_beside_the_tactical_board();
@@ -2543,6 +2750,8 @@ int main() {
     refuses_a_placement_on_ground_it_cannot_enter();
     carries_authored_accuracy_into_the_rules();
     carries_every_item_a_unit_type_lists();
+    carries_an_authored_battle_merchant_only_on_feature_aware_loaders();
+    carries_authored_sight_only_on_feature_aware_loaders();
     reads_a_unit_types_starting_items_without_a_board();
     carries_authored_growth_beside_the_board();
     carries_an_authored_drop_onto_the_board();

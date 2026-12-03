@@ -146,7 +146,8 @@ void every_field_of_a_battle_is_folded() {
         round, activation_count, outcome, turn_order, units, objectives,
         terrain, movement_cost, drops, random, deployment_tiles, weapon_types,
         deploying, inventory_mode, ground_items, next_ground_item_id,
-        collecting_loot, hidden_items, entry_areas, role_matchups
+        collecting_loot, hidden_items, entry_areas, role_matchups,
+        battle_merchant, allied_sight_radius, player_sight, player_terrain
     ] = battle;
 
     // Mutate one field, ask whether the hash noticed, put it back.
@@ -161,6 +162,15 @@ void every_field_of_a_battle_is_folded() {
 
     entry_areas = {{123U, {{1, 1}}, 456U, {}}};
     folded("a pending entry area");
+
+    battle_merchant = grandleon::core::BattleMerchant{123U, 456U, 1, 1, 6, 1};
+    folded("an offered battle purchase");
+    allied_sight_radius = 2U;
+    folded("the allied sight radius");
+    player_sight = {sim::SightTile::remembered};
+    player_terrain = {123U};
+    expect(sim::canonical_hash(battle) == named, "the player sight projection is presentation data");
+    battle = baseline;
 
     role_matchups = {2, {{100, 200}}};
     expect(sim::canonical_hash(battle) == named, "the authored role table is content, like weapon families");
@@ -286,8 +296,7 @@ void every_field_of_a_battle_is_folded() {
     battle = baseline;
 }
 
-// The thirty-nine fields of `UnitSnapshot`: thirty-seven folded, and two that
-// are deliberately not.
+// Snapshot fields are either folded into the hash or explicitly exempted.
 void every_field_of_a_character_is_folded() {
     const sim::EncounterSnapshot board = open_battle();
     const std::uint64_t named = sim::canonical_hash(board);
@@ -307,7 +316,10 @@ void every_field_of_a_character_is_folded() {
         arrived, endures, weapon_type, local_player, defeat_ends_battle,
         carried_inventory, carry_capacity, states_carry_capacity,
         weapon_affinities, states_weapon_affinities, drop_gold, drop_weapon_id,
-        drop_weapon_chance, drop_inventory_on_defeat
+        drop_weapon_chance, drop_inventory_on_defeat, patrol_waypoint
+#ifdef GRANDLEON_WEAPON_CONDITION
+        , weapon_condition
+#endif
     ] = character;
 
     const auto folded = [&](std::string_view field) {
@@ -321,6 +333,11 @@ void every_field_of_a_character_is_folded() {
         character = baseline;
     };
 
+#ifdef GRANDLEON_WEAPON_CONDITION
+    weapon_condition = {{UINT64_C(0xaf483011810ecafe), 7, 1}};
+    folded("which physical weapon it carries");
+#endif
+
     id = 11;
     folded("which character this is");
     unit_type_id = 101;
@@ -331,6 +348,8 @@ void every_field_of_a_character_is_folded() {
     folded("what its own turn has spent");
     position = {2, 2};
     folded("where it stands");
+    patrol_waypoint = 1;
+    folded("its next patrol waypoint");
     health = 8;
     folded("its health");
     maximum_health = 13;
@@ -677,7 +696,7 @@ void every_field_of_a_definition_reaches_the_snapshot() {
         width, height, units, abilities, objectives, turn_order, weapons,
         weapon_types, items, terrain, movement_cost, random_seed,
         deployment_tiles, inventory_mode, talk_replies, hidden_items, entry_areas, role_matchups,
-        starting_stat_seed
+        starting_stat_seed, battle_merchant, allied_sight_radius
     ] = definition;
 
     expect(battle.inventory_mode == inventory_mode, "inventory mode reaches snapshot");
@@ -687,6 +706,9 @@ void every_field_of_a_definition_reaches_the_snapshot() {
     expect(battle.role_matchups.damage == role_matchups.damage,
         "role damage settings reach the snapshot");
     expect(starting_stat_seed == 0U, "the ordinary encounter does not author a starting stat seed");
+    expect(!battle.battle_merchant && !battle_merchant, "the ordinary encounter has no merchant");
+    expect(battle.allied_sight_radius == allied_sight_radius && allied_sight_radius == 0U,
+           "the ordinary encounter has unrestricted sight");
     expect(battle.width == width, "the width reaches the snapshot");
     expect(battle.height == height, "the height reaches the snapshot");
     expect(
@@ -865,7 +887,10 @@ void every_field_of_a_character_definition_reaches_the_snapshot() {
         arrival_times, endures, local_player, defeat_ends_battle,
         carried_inventory, carry_capacity, states_carry_capacity,
         weapon_affinities, states_weapon_affinities, drop_gold, drop_weapon_id,
-        drop_weapon_chance, drop_inventory_on_defeat, enemy_stat_ranges
+        drop_weapon_chance, drop_inventory_on_defeat, enemy_stat_ranges, patrol_route
+#ifdef GRANDLEON_WEAPON_CONDITION
+        , weapon_condition
+#endif
     ] = described;
 
     const auto carried = [&](std::string_view field, bool held) {
@@ -874,6 +899,8 @@ void every_field_of_a_character_definition_reaches_the_snapshot() {
     };
 
     expect(enemy_stat_ranges == core::StartingStatRanges{}, "ordinary units have no starting stat variation");
+    expect(patrol_route.empty() && character.patrol_waypoint == 0U,
+           "ordinary units begin without a patrol route");
     carried("owned copies", character.carried_inventory == carried_inventory);
     carried("capacity", character.carry_capacity == carry_capacity);
     carried("explicit capacity", character.states_carry_capacity == states_carry_capacity);

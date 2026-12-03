@@ -398,6 +398,19 @@ std::vector<std::uint8_t> encode_section(
         case SaveSectionType::outcome_history: return encode_outcomes(state);
         case SaveSectionType::progression: return encode_progression(state);
         case SaveSectionType::player_names: return encode_player_names(state);
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case SaveSectionType::weapon_copies: {
+            std::vector<std::uint8_t> bytes;
+            put_u32(bytes, static_cast<std::uint32_t>(state.weapon_copies.size()));
+            for (const auto& copy : state.weapon_copies) {
+                put_u64(bytes, copy.id);
+                put_u64(bytes, copy.owner.value);
+                put_definition_ref(bytes, copy.weapon);
+                put_u16(bytes, copy.uses);
+            }
+            return bytes;
+        }
+#endif
         case SaveSectionType::currency_inventory: {
             std::vector<std::uint8_t> bytes;
             put_u32(bytes, static_cast<std::uint32_t>(core::ContentCategory::currency));
@@ -423,6 +436,9 @@ std::vector<std::uint8_t> encode_section(
     if (type == SaveSectionType::player_names) {
         return !state.player_names.empty();
     }
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (type == SaveSectionType::weapon_copies) return !state.weapon_copies.empty();
+#endif
     return true;
 }
 
@@ -638,6 +654,19 @@ std::vector<std::uint8_t> encode_section(
             return decode_progression(reader, limits, state);
         case SaveSectionType::player_names:
             return decode_player_names(reader, limits, state);
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case SaveSectionType::weapon_copies: {
+            std::uint32_t count{};
+            if (!reader.u32(count) || count == 0 || count > maximum_weapon_copies) return false;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                InventoryWeaponCopy copy;
+                if (!reader.u64(copy.id) || !reader.u64(copy.owner.value) ||
+                    !reader.definition_ref(copy.weapon) || !reader.u16(copy.uses)) return false;
+                state.weapon_copies.push_back(copy);
+            }
+            return true;
+        }
+#endif
         case SaveSectionType::currency_inventory: {
             std::uint32_t category{};
             return reader.u32(category) &&
@@ -647,7 +676,7 @@ std::vector<std::uint8_t> encode_section(
     return false;
 }
 
-constexpr std::array<SaveSectionType, 9> known_sections{
+constexpr std::array known_sections{
     SaveSectionType::roster,
     SaveSectionType::store,
     SaveSectionType::objectives,
@@ -657,6 +686,9 @@ constexpr std::array<SaveSectionType, 9> known_sections{
     SaveSectionType::player_names,
     SaveSectionType::currency_inventory,
     SaveSectionType::carried_inventory,
+#ifdef GRANDLEON_WEAPON_CONDITION
+    SaveSectionType::weapon_copies,
+#endif
 };
 
 // Field-by-field campaign equality.
@@ -686,6 +718,9 @@ constexpr std::array<SaveSectionType, 9> known_sections{
     const CampaignState& lhs,
     const CampaignState& rhs
 ) noexcept {
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (lhs.weapon_copies != rhs.weapon_copies) return false;
+#endif
     return lhs.units.size() == rhs.units.size() &&
            std::equal(
                lhs.units.begin(),
@@ -771,6 +806,9 @@ std::string_view save_section_name(std::uint32_t type) noexcept {
         case SaveSectionType::player_names: return "player_names";
         case SaveSectionType::currency_inventory: return "currency_inventory";
         case SaveSectionType::carried_inventory: return "carried_inventory";
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case SaveSectionType::weapon_copies: return "weapon_copies";
+#endif
     }
     return "unknown";
 }
@@ -799,6 +837,9 @@ SaveSectionSchema save_section_schema(SaveSectionType type) noexcept {
         case SaveSectionType::player_names: return {1, 0};
         case SaveSectionType::currency_inventory: return {1, 0};
         case SaveSectionType::carried_inventory: return {1, 0};
+#ifdef GRANDLEON_WEAPON_CONDITION
+        case SaveSectionType::weapon_copies: return {1, 0};
+#endif
     }
     return {1, 0};
 }
@@ -880,6 +921,10 @@ CampaignSave make_campaign_save(
 }
 
 std::vector<std::uint8_t> save_campaign(const CampaignSave& save) {
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (!save.state.weapon_copies.empty() &&
+        (!save.carried_inventory || validate(save.state) != StateError::none)) return {};
+#endif
     // One entry per section that will be written, in ascending type. Known
     // sections come from the campaign; retained ones come through untouched.
     struct Pending final {
@@ -1229,7 +1274,11 @@ SaveLoadResult interpret_save(DecodedSave decoded, const SaveLoadOptions& option
             return load_failure(SaveError::unsupported_schema, view.type);
         }
         if ((type == SaveSectionType::currency_inventory ||
-             type == SaveSectionType::carried_inventory) && !view.required()) {
+             type == SaveSectionType::carried_inventory
+#ifdef GRANDLEON_WEAPON_CONDITION
+             || type == SaveSectionType::weapon_copies
+#endif
+             ) && !view.required()) {
             return load_failure(SaveError::invalid_section, view.type);
         }
         Reader reader(decoded.bytes.data() + view.offset, view.size);
@@ -1252,6 +1301,13 @@ SaveLoadResult interpret_save(DecodedSave decoded, const SaveLoadOptions& option
             !result.save.carried_inventory) continue;
         if (known_sections[index] == SaveSectionType::currency_inventory &&
             !has_currency(result.save.state)) continue;
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (known_sections[index] == SaveSectionType::weapon_copies) {
+            if (seen[index] && !result.save.carried_inventory)
+                return load_failure(SaveError::invalid_section, static_cast<std::uint32_t>(known_sections[index]));
+            continue;
+        }
+#endif
         if (!seen[index] && save_section_required(known_sections[index])) {
             return load_failure(
                 SaveError::missing_required_section,

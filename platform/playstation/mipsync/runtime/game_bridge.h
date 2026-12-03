@@ -7,6 +7,7 @@ extern "C" {
 #endif
 
 int grandleon_game_world_packets_stable(void);
+int grandleon_platform_fast_held(unsigned players);
 int grandleon_game_static_packets_stable(void);
 int grandleon_game_combat_view_active(void);
 void grandleon_world_packet_cache_capture(uint32_t* ot, char** next_packet);
@@ -48,9 +49,31 @@ enum grandleon_ui_mode {
     GRANDLEON_UI_COMPANY_DEPLOYMENT,
     GRANDLEON_UI_BATTLE_REWARDS,
     GRANDLEON_UI_SHARED_SUPPLIES,
-    GRANDLEON_UI_RETRY
+    GRANDLEON_UI_RETRY,
+    GRANDLEON_UI_MERCHANT,
+    GRANDLEON_UI_BATTLE_JOURNAL_NOTICE
+#ifdef GRANDLEON_MIPSYNC_HISTORY_TRIAL
+    , GRANDLEON_UI_HISTORY
+#endif
 };
+#ifdef GRANDLEON_MIPSYNC_HISTORY_TRIAL
+enum { GRANDLEON_HISTORY_PAGE_ROWS = 3 };
+enum grandleon_history_kind {
+    GRANDLEON_HISTORY_STRIKE, GRANDLEON_HISTORY_RESTORED, GRANDLEON_HISTORY_MISS
+};
+typedef struct grandleon_history_row {
+    const char* source;
+    const char* target;
+    int16_t amount;
+    int16_t hp_change;
+    uint8_t kind;
+} grandleon_history_row;
+int grandleon_game_history(unsigned row, grandleon_history_row* output);
+#endif
 const char* grandleon_game_reward_line(uint8_t index);
+#ifdef GRANDLEON_MIPSYNC_SIGHT
+uint8_t grandleon_game_overview_ink(unsigned column, unsigned row);
+#endif
 const char* grandleon_game_supply_text(uint16_t row, uint8_t field);
 const char* grandleon_game_conversation_line(uint8_t index);
 const char* grandleon_game_conversation_answer(uint8_t index);
@@ -85,6 +108,7 @@ enum grandleon_ui_text_id {
     GRANDLEON_TEXT_CROSS_CONFIRM,
     GRANDLEON_TEXT_CIRCLE_BACK,
     GRANDLEON_TEXT_START_MENU,
+    GRANDLEON_TEXT_COMBAT_PLAYBACK,
     GRANDLEON_TEXT_CROSS_CIRCLE_RETURN,
     GRANDLEON_TEXT_ENCOUNTER_CLEAR,
     GRANDLEON_TEXT_ATTACK,
@@ -115,13 +139,22 @@ enum grandleon_ui_text_id {
     GRANDLEON_TEXT_GIVE, GRANDLEON_TEXT_TAKE, GRANDLEON_TEXT_PACK, GRANDLEON_TEXT_ROLE_MODIFIER,
     GRANDLEON_TEXT_BOARD_ZOOM, GRANDLEON_TEXT_ZOOM_CLOSE, GRANDLEON_TEXT_ZOOM_NORMAL,
     GRANDLEON_TEXT_ZOOM_WIDE, GRANDLEON_TEXT_PIN_THREAT, GRANDLEON_TEXT_UNPIN_THREAT,
-    GRANDLEON_TEXT_SCOUT, GRANDLEON_TEXT_RETRY, GRANDLEON_TEXT_ACCEPT_DEFEAT
+    GRANDLEON_TEXT_SCOUT, GRANDLEON_TEXT_RETRY, GRANDLEON_TEXT_ACCEPT_DEFEAT,
+    GRANDLEON_TEXT_YOUR_TURN, GRANDLEON_TEXT_AREA_UNITS, GRANDLEON_TEXT_STEPS,
+    GRANDLEON_TEXT_COST, GRANDLEON_TEXT_NO_TALK_TARGET
+#ifdef GRANDLEON_WEAPON_CONDITION
+    , GRANDLEON_TEXT_WEAPON_USES, GRANDLEON_TEXT_WEAPON_COUNTER
+#endif
+#ifdef GRANDLEON_MIPSYNC_HISTORY_TRIAL
+    , GRANDLEON_TEXT_HISTORY, GRANDLEON_TEXT_NO_HISTORY, GRANDLEON_TEXT_HP_LOST
+#endif
 };
 
 enum grandleon_board_zoom { GRANDLEON_ZOOM_CLOSE, GRANDLEON_ZOOM_NORMAL, GRANDLEON_ZOOM_WIDE };
 
 typedef struct grandleon_ui_state {
     uint8_t mode;
+    uint8_t merchant_can_buy;
     uint16_t menu_index;
     uint16_t menu_count;
     uint8_t ability_count;
@@ -136,10 +169,13 @@ typedef struct grandleon_ui_state {
     uint8_t camera_settled;
     uint8_t forecast_valid;
     uint8_t result_missed;
+    uint8_t forecast_heals;
     int16_t actor_health;
     int16_t actor_maximum;
+    int16_t actor_health_after;
     int16_t target_health;
     int16_t target_maximum;
+    int16_t target_health_after;
     int16_t damage;
     int16_t counter_damage;
     int16_t restored;
@@ -170,6 +206,7 @@ typedef struct grandleon_ui_state {
     uint16_t movement_tile_count;
     uint16_t threat_tile_count;
     uint8_t threat_hint; /* 0 hidden, 1 pin, 2 unpin */
+    uint8_t dialogue_backdrop;
     uint16_t portrait_texture;
     uint8_t talking_phase;
     uint8_t deployment_selected;
@@ -190,7 +227,37 @@ typedef struct grandleon_ui_state {
     uint8_t scouting;
     uint8_t retry_votes;
     const char* initiative; /* Decoded Latin-1, like wrapped rows. */
+    const char* inspector;
+    int16_t inspector_x, inspector_y;
+    uint16_t route_count;
+    uint16_t area_tile_count;
+    uint8_t area_target_count;
+    uint8_t inspector_kind, turn_banner, motion_tick;
+    uint16_t legal_tile_count;
+    uint8_t route_cost, item_preview;
+    uint8_t wear_kind;
+    uint16_t weapon_uses, counter_uses;
 } grandleon_ui_state;
+
+typedef struct grandleon_health_preview {
+    int16_t health, maximum, after;
+} grandleon_health_preview;
+
+typedef struct grandleon_close_fighter {
+    const char* name;
+    grandleon_health_preview hp;
+    int8_t impact_age;
+} grandleon_close_fighter;
+
+enum grandleon_projectile { GRANDLEON_PROJECTILE_NONE, GRANDLEON_PROJECTILE_ARROW,
+                           GRANDLEON_PROJECTILE_MAGIC, GRANDLEON_PROJECTILE_HEAL };
+
+typedef struct grandleon_battle_impact {
+    int32_t from[3], to[3];
+    int16_t health, maximum, before, amount;
+    int8_t age;
+    uint8_t missed, projectile;
+} grandleon_battle_impact;
 
 enum grandleon_action_kind {
     GRANDLEON_ACTION_ATTACK = 0,
@@ -207,12 +274,22 @@ int grandleon_game_update(
     uint16_t player_one_buttons, uint16_t player_two_buttons
 );
 int grandleon_game_focus_point(uint8_t index, int32_t* x, int32_t* y, int32_t* z);
+int grandleon_game_battle_impact(grandleon_battle_impact* impact);
+int grandleon_game_close_fighter(uint8_t side, grandleon_close_fighter* fighter);
 uint8_t grandleon_game_movement_edges(uint16_t index);
 int grandleon_game_movement_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
+int grandleon_game_route_point(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
+int grandleon_game_legal_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
+uint8_t grandleon_game_area_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
+int grandleon_game_area_target(uint8_t index, int32_t point[3], grandleon_health_preview* hp);
 uint8_t grandleon_game_threat_edges(uint16_t index);
 int grandleon_game_threat_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
 uint16_t grandleon_game_ground_count(void);
 int grandleon_game_ground_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
+#ifdef GRANDLEON_MIPSYNC_MERCHANT
+int grandleon_game_merchant_tile(int32_t* x, int32_t* y, int32_t* z);
+const char* grandleon_game_merchant_line(uint8_t field);
+#endif
 uint16_t grandleon_game_glint_count(void);
 int grandleon_game_glint_tile(uint16_t index, int32_t* x, int32_t* y, int32_t* z);
 const char* grandleon_game_discovery_notice(void);

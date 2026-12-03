@@ -5,6 +5,39 @@
 #include <limits>
 
 namespace grandleon::simulation {
+#ifdef GRANDLEON_WEAPON_CONDITION
+struct CarriedEntry final {
+    CarriedStack stack;
+    WeaponCondition condition;
+    std::uint64_t copy_selector{};
+};
+
+// Preserve ordinary stack counts while giving each tracked weapon its own row.
+template <typename Visitor>
+void visit_carried_entries(const UnitSnapshot& unit, Visitor visit) {
+    for (const auto& stack : unit.carried_inventory) {
+        auto ordinary = stack;
+        if (stack.category == core::ContentCategory::weapon) {
+            for (const auto& copy : unit.weapon_condition) {
+                if (copy.weapon_id != stack.content_id || ordinary.quantity == 0) continue;
+                visit(CarriedEntry{{stack.category, stack.content_id, 1}, copy, copy.copy_id});
+                --ordinary.quantity;
+            }
+        }
+        if (ordinary.quantity != 0) {
+            visit(CarriedEntry{ordinary, {}, ordinary.quantity == stack.quantity ? 0 : ordinary_weapon_copy});
+        }
+    }
+}
+
+[[nodiscard]] inline std::vector<CarriedEntry> carried_entries(const UnitSnapshot& unit) {
+    std::vector<CarriedEntry> rows;
+    rows.reserve(unit.carried_inventory.size() + unit.weapon_condition.size());
+    visit_carried_entries(unit, [&rows](const auto& entry) { rows.push_back(entry); });
+    return rows;
+}
+#endif
+
 [[nodiscard]] inline std::uint8_t widened_reach(
     std::uint8_t maximum, std::uint8_t bonus
 ) noexcept {

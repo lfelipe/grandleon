@@ -304,7 +304,12 @@ void apply_roster_join(
                                   result.encounter.company_permanent_loss);
         unit.defeat_ends_battle = rules != nullptr &&
             rules->defeat_policy == package_runtime::DefeatPolicy::lose_battle;
-        if(!apply_member_kit(unit,*record,rules,result.encounter.definition.inventory_mode==simulation::InventoryMode::carried)){
+        if (!apply_member_kit(unit, *record, rules,
+                result.encounter.definition.inventory_mode == simulation::InventoryMode::carried
+#ifdef GRANDLEON_WEAPON_CONDITION
+                , &state.weapon_copies
+#endif
+            )) {
             result.error=RosterError::encounter_rejected;
             result.load_error=package_runtime::EncounterLoadError::malformed_payload;
             return;
@@ -656,6 +661,15 @@ StartingKit starting_kit(
         for(const auto weapon:weapons.weapons) result.operations.push_back(campaign::add_item(member,
             {package.game_id,core::ContentCategory::weapon,weapon},1U));
     }
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (rules != nullptr && inventory_mode == simulation::InventoryMode::carried) {
+        for (const auto& copy : rules->starting_weapon_copies) {
+            const campaign::DefinitionRef weapon{package.game_id, core::ContentCategory::weapon, copy.weapon_id};
+            result.operations.push_back(campaign::add_item(member, weapon, 1U));
+            result.operations.push_back(campaign::set_weapon_copy({copy.copy_id, member, weapon, copy.uses}));
+        }
+    }
+#endif
     for (const std::uint64_t item : authored.items) {
         if (item == 0U) continue;
         result.operations.push_back(campaign::add_item(

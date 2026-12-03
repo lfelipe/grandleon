@@ -240,7 +240,11 @@ const char* refusal_text(sim::CommandError error) noexcept {
         case sim::CommandError::encounter_complete: return "THE BATTLE IS OVER";
         case sim::CommandError::unknown_unit: return "NO SUCH UNIT";
         case sim::CommandError::defeated_unit: return "THAT UNIT IS DOWN";
-        case sim::CommandError::wrong_side: return "NOT YOUR UNIT";
+        case sim::CommandError::wrong_side:
+        case sim::CommandError::purchase_wrong_seat: return "NOT YOUR UNIT";
+        case sim::CommandError::purchase_sold_out: return "SOLD OUT";
+        case sim::CommandError::purchase_insufficient_gold: return "NOT ENOUGH GOLD";
+        case sim::CommandError::checkpoint_failed: return "COULD NOT SAVE THE BATTLE";
         case sim::CommandError::invalid_command: return "CANNOT DO THAT";
         case sim::CommandError::invalid_destination: return "CANNOT MOVE THERE";
         case sim::CommandError::occupied_destination: return "THAT TILE IS TAKEN";
@@ -4653,7 +4657,9 @@ void TurnClient::stage_jumped(const client::StageJump& jump) {
         .text(" moved ")
         .number(jump.completion.advanced ? 1 : 0)
         .text(" error ")
-        .text(campaign::progression_error_name(jump.completion.error).data());
+        .text(jump.error == client::CampaignSessionError::none
+            ? campaign::progression_error_name(jump.completion.error).data()
+            : client::campaign_session_error_name(jump.error).data());
     note(line.c_str());
     if (static_cast<bool>(jump)) return;
     // Whichever layer refused it, in that layer's own word. The campaign has

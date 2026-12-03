@@ -18,6 +18,15 @@ else
     cue=grandleon-mipsync.cue
 fi
 players=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert (s["width"],s["height"])==(32,24); print(s["local_players"])' "$scene")
+baseline=${GRANDLEON_PS1_CASTLE_BASELINE:-}
+if [[ -n $baseline && $cue != game.cue ]]; then
+    echo "the castle regression comparison requires a campaign export" >&2
+    exit 2
+fi
+if [[ -n $baseline && ! -r $baseline ]]; then
+    echo "the castle regression baseline is not readable: $baseline" >&2
+    exit 2
+fi
 if [[ "$cue" == game.cue ]]; then
     variant=one
     if [[ "$players" == 2 ]]; then variant=two; fi
@@ -40,19 +49,31 @@ PYINITIAL
 nm=${PSN00BSDK_ROOT:?}/bin/mipsel-none-elf-nm
 "$nm" -n "$elf" > "$output/symbols.txt"
 symbol() { awk -v p="$1" '$3 ~ p { print "0x" substr($1,length($1)-7); found=1; exit } END {if (!found) exit 1}' "$output/symbols.txt"; }
+update_address=$(symbol '^grandleon_game_update$')
+read -r update_opcode update_next_opcode < <(python3 - "${elf%.elf}.exe" "$update_address" <<'PYOPCODE'
+from pathlib import Path
+import struct
+import sys
+
+image = Path(sys.argv[1]).read_bytes()
+load = struct.unpack_from('<I', image, 0x18)[0]
+offset = 0x800 + int(sys.argv[2], 16) - load
+print(*(hex(word) for word in struct.unpack_from('<II', image, offset)))
+PYOPCODE
+)
 # LTO can fold the count and policy constants. The linked array gives the
 # actual number of uint16_t cell indices, and the replay tests local reveals.
 cover_bytes=$("$nm" -S "$elf" | awk '$4 == "g_grandleon_visibility_cell_indices" { print "0x" $2 }')
 [[ -n $cover_bytes && $((cover_bytes % 2)) == 0 ]]
 display_address=
-if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 ]]; then
+if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || -n $baseline ]]; then
     display_address=$(symbol '^PutDispEnv$')
 fi
 submit_address=
 packet_arena=
 packet_end_pointer=
 packet_capacity=
-if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 ]]; then
+if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || -n $baseline ]]; then
     submit_address=$(symbol '^DrawOTag$')
     packet_arena=$(symbol '^grandleon_packet_arena([.]lto_priv[.][0-9]+)?$')
     packet_end_pointer=$(symbol '^s_next_packet([.]lto_priv[.][0-9]+)?$')
@@ -60,13 +81,20 @@ if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 ]]; then
     [[ -n $packet_capacity && $((packet_capacity)) -gt 0 ]]
 fi
 image=${GRANDLEON_PLAYSTATION_EMULATOR_IMAGE:-grandleon/playstation-emulator:a415a98e6c347b41ca5a1d3f23bbc4eb26059687}
+image_id=
+if [[ -n $display_address && -n $submit_address && $cue == game.cue ]]; then
+    image_id=$(docker image inspect --format '{{.Id}}' "$image")
+    image=$image_id
+fi
 timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
     --env "GRANDLEON_DISPLAY_ADDRESS=$display_address" \
     --env "GRANDLEON_DRAW_OT_ADDRESS=$submit_address" \
     --env "GRANDLEON_PACKET_ARENA=$packet_arena" \
     --env "GRANDLEON_PACKET_END_POINTER=$packet_end_pointer" \
     --env "GRANDLEON_PACKET_CAPACITY=$packet_capacity" \
-    --env "GRANDLEON_UPDATE_ADDRESS=$(symbol '^grandleon_game_update$')" \
+    --env "GRANDLEON_UPDATE_ADDRESS=$update_address" \
+    --env "GRANDLEON_UPDATE_OPCODE=$update_opcode" \
+    --env "GRANDLEON_UPDATE_NEXT_OPCODE=$update_next_opcode" \
     --env "GRANDLEON_CAMPAIGN_MODE_ADDRESS=$(symbol 's_campaign_modeE([.]lto_priv[.][0-9]+)?$')" \
     --env "GRANDLEON_MENU_ADDRESS=$(symbol 's_campaign_menu_indexE([.]lto_priv[.][0-9]+)?$')" \
     --env "GRANDLEON_MOMENT_ADDRESS=$(symbol 's_battle_momentE([.]lto_priv[.][0-9]+)?$')" \
@@ -107,10 +135,19 @@ rg -q "MIPSYNC_MODULAR_SCROLL_PASS cursor=31,23 explored=9 players=$players" "$o
 [[ $(wc -c < "$output/castle-far-corner.bin") == 153600 ]]
 if [[ -n $display_address ]]; then
     for phase in room horizontal vertical; do
-        [[ $(rg -c "^$phase," "$output/scroll-swaps.csv") -ge 2 ]]
+        [[ $(rg -c "^[0-9]+,$phase," "$output/scroll-swaps.csv") -ge 2 ]]
     done
 fi
 if [[ -n $submit_address ]]; then
     rg 'MIPSYNC_PACKET_WATERMARK players='"$players"' peak=[1-9][0-9]* capacity=[1-9][0-9]* draws=[1-9][0-9]*' "$output/emulator.log"
+fi
+if [[ -n $image_id ]]; then
+    python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" > "$output/castle-metrics.json"
+    if [[ -n $baseline ]]; then
+        status=0
+        python3 "$script_dir/castle_metrics.py" compare "$baseline" "$output/castle-metrics.json" > "$output/castle-comparison.json" || status=$?
+        cat "$output/castle-comparison.json"
+        if [[ $status != 0 ]]; then exit "$status"; fi
+    fi
 fi
 echo "Actual PS1 $players-player larger castle entry, local room reveal and both scrolling axes pass."

@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -367,6 +369,8 @@ struct BattleAftermath final {
     // What `campaign::complete_node` said: whether the campaign moved, where
     // to, and why not when it did not.
     campaign::NodeCompletion completion;
+    // Merchant battle settlement publishes its own durable checkpoint.
+    storage::StorageError save_error{storage::StorageError::none};
 };
 
 enum class CampaignSessionError : std::uint8_t {
@@ -389,6 +393,10 @@ enum class CampaignSessionError : std::uint8_t {
     // hand the turn back is surfaced rather than spun on.
     flow_stalled,
     incompatible_inventory_save,
+    story_save_failed,
+    resume_refused,
+    stage_save_failed,
+    battle_save_failed,
 };
 
 [[nodiscard]] std::string_view campaign_session_error_name(
@@ -896,10 +904,8 @@ public:
     // Founds the roster from the content, enters the graph, and reads the slot
     // back over the top when the options ask for it. A slot that cannot
     // be honoured sets `refused` and fills `failure` in the vocabulary of
-    // whichever layer refused it; the freshly founded campaign is what stays
-    // standing, and playing continues. An inventory-mode mismatch instead
-    // returns incompatible_inventory_save, so play cannot overwrite a valid
-    // checkpoint under different ownership rules.
+    // whichever layer refused it. An empty slot starts a fresh game. An
+    // existing checkpoint must load before the session can write to its slot.
     [[nodiscard]] CampaignSessionError begin(
         SlotFailure& failure,
         bool& refused,
@@ -938,6 +944,11 @@ public:
     // A story node that recruits does it in that same batch, and `joined` is
     // who it brought in.
     [[nodiscard]] CampaignSessionError advance_story(
+        std::vector<RosterEntry>& joined
+    );
+
+    // Keep the current story and its rewards intact if its checkpoint fails.
+    [[nodiscard]] CampaignSessionError advance_story_and_save(
         std::vector<RosterEntry>& joined
     );
 
@@ -1068,6 +1079,24 @@ public:
         BattleAftermath& aftermath
     );
 
+    [[nodiscard]] bool has_battle_checkpoint() const noexcept;
+    [[nodiscard]] static bool has_battle_checkpoint(const std::vector<std::uint8_t>& bytes);
+    [[nodiscard]] bool validate_restored_battle();
+    // Open immediately after prepare_board. The journal borrows this session.
+    [[nodiscard]] std::unique_ptr<BattleJournal> make_battle_journal();
+    [[nodiscard]] bool uses_battle_journal() const noexcept {
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (tracks_weapon_copies()) return true;
+#endif
+        return prepared_merchant_.has_value() || prepared_sight_.has_value();
+    }
+    [[nodiscard]] const std::vector<std::uint8_t>* remembered_battle_sight() const noexcept {
+        return prepared_sight_ ? &*prepared_sight_ : nullptr;
+    }
+    [[nodiscard]] SessionError play_prepared_battle(
+        const package_runtime::EncounterLoadResult& board, Presenter& presenter, BattleReport& report
+    );
+
     // Writes the campaign to its slot. Called after every commit, whether or
     // not the campaign moved: a node with no route out of it still buried
     // somebody and still taught somebody something.
@@ -1190,6 +1219,15 @@ private:
     std::uint64_t prepared_encounter_{};
     std::uint64_t prepared_sequence_{};
     bool prepared_ready_{false};
+    std::uint64_t prepared_generation_{};
+    std::optional<core::BattleMerchant> prepared_merchant_{};
+    std::optional<std::vector<std::uint8_t>> prepared_sight_;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    [[nodiscard]] bool tracks_weapon_copies() const noexcept {
+        return package_ != nullptr &&
+            package_->find(package_format::SectionType::weapon_condition, graph_.campaign.stable_id) != nullptr;
+    }
+#endif
 
     // Which members the standing node's board has a placement for, and which
     // board that answer is about. A board's placements do not move when a

@@ -12,9 +12,12 @@ Set ARES_INPUT_SEQUENCE to comma-separated actions, for example:
 Supported actions include await (checkpoint name), advance (keysym/checkpoint;
 press until the observed checkpoint), wait (seconds), press (X11 keysym), keydown, keyup,
 shot (a filename written below ARES_OUT_DIR), view-shot (the actual 768x576
-emulator viewport, without window chrome), film-start (ffmpeg capture while later
+emulator viewport, without window chrome), native-shot (ares video output before
+host-window scaling), film-start (ffmpeg capture while later
 controller actions continue; requires ffmpeg in the capture image), and film (seconds with no input,
 timestamped screen captures below ARES_OUT_DIR/idle-film).
+Use CHECKPOINT_NAME#2 to wait for the second occurrence of a checkpoint.
+Append /2.5 to advance's checkpoint to wait 2.5 seconds between presses.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ import time
 DISPLAY = os.environ.get("DISPLAY", ":99").encode()
 SEQUENCE = os.environ.get("ARES_INPUT_SEQUENCE", "")
 OUT_DIR = Path(os.environ.get("ARES_OUT_DIR", "/out"))
+PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 
 
 def _libraries() -> tuple[ctypes.CDLL, ctypes.CDLL, ctypes.c_void_p]:
@@ -80,19 +85,28 @@ def main() -> None:
             if action == "wait":
                 time.sleep(float(value))
             elif action in ("await", "advance"):
-                key_name, marker = value.split("/", 1) if action == "advance" else ("", value)
+                key_name, checkpoint = value.split("/", 1) if action == "advance" else ("", value)
+                checkpoint, separator, repeat_seconds = checkpoint.partition("/")
+                interval = float(repeat_seconds) if separator else 0.5
+                if not math.isfinite(interval) or not 0.1 <= interval <= 5.0:
+                    raise ValueError(f"invalid checkpoint polling interval: {interval}")
+                marker, separator, count = checkpoint.partition("#")
+                occurrence = int(count) if separator else 1
+                if not marker or occurrence < 1:
+                    raise ValueError(f"invalid checkpoint: {checkpoint}")
                 deadline = time.monotonic() + 60
                 log_path = OUT_DIR / os.environ.get("ARES_LOG_NAME", "isviewer.log")
                 while True:
                     lines = log_path.read_text(errors="replace").splitlines() if log_path.exists() else []
-                    if any(line.split()[:2] == ["CHECKPOINT", marker] for line in lines): break
+                    if sum(line.split()[:2] == ["CHECKPOINT", marker] for line in lines) >= occurrence:
+                        break
                     if time.monotonic() >= deadline:
-                        raise RuntimeError(f"controller timed out awaiting {marker}")
+                        raise RuntimeError(f"controller timed out awaiting {checkpoint}")
                     if key_name:
                         key(key_name, True)
                         time.sleep(0.12)
                         key(key_name, False)
-                    time.sleep(0.5)
+                    time.sleep(interval)
             elif action == "press":
                 name, separator, duration = value.partition("/")
                 seconds = float(duration) if separator else 0.12
@@ -118,6 +132,18 @@ def main() -> None:
                      "-crop", "768x576+108+81", "+repage", str(path)],
                     check=True,
                 )
+            elif action == "native-shot":
+                filename = Path(value)
+                if filename.name != value or filename.suffix != ".png":
+                    raise ValueError("native-shot needs a PNG filename")
+                directory = Path(os.environ["ARES_NATIVE_SHOTS_DIR"])
+                # Discard unused shots from an earlier F12 press in this run.
+                for screenshot in directory.rglob("*.png"):
+                    screenshot.unlink()
+                key("F12", True)
+                time.sleep(0.22)
+                key("F12", False)
+                save_native_shot(directory, OUT_DIR / filename)
             elif action == "film-start":
                 seconds = float(value)
                 if not math.isfinite(seconds) or not 0 < seconds <= 60:
@@ -165,6 +191,19 @@ def main() -> None:
             finally:
                 log.close()
         x11.XCloseDisplay(display)
+
+
+def save_native_shot(directory: Path, path: Path) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for screenshot in directory.rglob("*.png"):
+            data = screenshot.read_bytes()
+            if data.startswith(PNG_HEADER) and data.endswith(PNG_END):
+                path.write_bytes(data)
+                screenshot.unlink()
+                return
+        time.sleep(0.05)
+    raise RuntimeError(f"ares did not produce a complete screenshot for {path.name}")
 
 
 if __name__ == "__main__":

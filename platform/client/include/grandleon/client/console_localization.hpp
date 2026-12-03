@@ -129,6 +129,7 @@ enum class Message : std::uint8_t {
     progress_saved,
     start_campaign,
     no_save,
+    retry_save,
     menu,
     opponent_turn,
     character_actions,
@@ -164,9 +165,11 @@ enum class Message : std::uint8_t {
     company_regroup,
     memory_card,
     save_unavailable,
+    save_damaged,
     cross_confirm,
     circle_back,
     start_menu,
+    combat_playback_help,
     cross_circle_return,
     ready,
     out_of_range,
@@ -190,10 +193,15 @@ enum class Message : std::uint8_t {
     presentation_options,
     shop_navigation, shop_actions, shop_buy, shop_edit, shop_no_heroes, shop_reserve,
     shop, shop_footer, buy_one, price, stock, sold_out, unlimited_stock, choose_hero,
-    not_in_battle, insufficient_gold, shop_unavailable,
+    not_in_battle, insufficient_gold, shop_unavailable, purchase_complete,
     gold, collect_equipment, pack, pick_up, exchange, leave, drop, finish_collection,
     pack_full, pack_empty, pack_capacity, use_item, found_equipment,
     enemies_defeated, allies_fallen, hidden_finds, conversations,
+    cost,
+    affected_units,
+    weapon_uses,
+    counter_short,
+    ordinary_weapon,
 };
 
 enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
@@ -274,6 +282,9 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
         case Message::shop_unavailable:
             return selected == Language::spanish ? "COMPRA NO DISPONIBLE"
                  : selected == Language::portuguese_brazil ? "COMPRA INDISPONÍVEL" : "PURCHASE UNAVAILABLE";
+        case Message::purchase_complete:
+            return selected == Language::spanish ? "COMPRADO"
+                 : selected == Language::portuguese_brazil ? "COMPRADO" : "PURCHASED";
         case Message::gold:
             return selected == Language::spanish ? "ORO"
                  : selected == Language::portuguese_brazil ? "OURO" : "GOLD";
@@ -310,6 +321,13 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
         case Message::pack_capacity:
             return selected == Language::spanish ? "BOLSA"
                  : selected == Language::portuguese_brazil ? "MOCHILA" : "PACK";
+        case Message::weapon_uses:
+            return selected == Language::english ? "USES" : "USOS";
+        case Message::counter_short:
+            return selected == Language::english ? "COUNTER" : "CONTRA";
+        case Message::ordinary_weapon:
+            return selected == Language::spanish ? "NORMAL"
+                 : selected == Language::portuguese_brazil ? "COMUM" : "STANDARD";
         case Message::use_item:
             return selected == Language::spanish ? "USAR"
                  : selected == Language::portuguese_brazil ? "USAR" : "USE";
@@ -782,6 +800,10 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "NO HAY PARTIDA GUARDADA"
                  : selected == Language::portuguese_brazil ? "NENHUM SAVE NO CARTUCHO"
                  : "NO SAVE ON CARTRIDGE";
+        case Message::retry_save:
+            return selected == Language::spanish ? "ERROR AL GUARDAR. A REINTENTAR"
+                 : selected == Language::portuguese_brazil ? "ERRO AO SALVAR. A TENTAR DE NOVO"
+                 : "SAVE FAILED. A RETRY";
         case Message::menu:
             return selected == Language::spanish ? "MENÚ"
                  : selected == Language::portuguese_brazil ? "MENU"
@@ -918,10 +940,22 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "TARJETA DE MEMORIA"
                  : selected == Language::portuguese_brazil ? "CARTÃO DE MEMORIA"
                  : "MEMORY CARD";
+        case Message::cost:
+            return selected == Language::spanish ? "COSTE"
+                 : selected == Language::portuguese_brazil ? "CUSTO"
+                 : "COST";
+        case Message::affected_units:
+            return selected == Language::spanish ? "AFECTADOS"
+                 : selected == Language::portuguese_brazil ? "AFETADOS"
+                 : "AFFECTED";
         case Message::save_unavailable:
             return selected == Language::spanish ? "PARTIDA NO DISPONIBLE"
                  : selected == Language::portuguese_brazil ? "SAVE INDISPONÍVEL"
                  : "SAVE DATA IS NOT AVAILABLE";
+        case Message::save_damaged:
+            return selected == Language::spanish ? "PARTIDA DAÑADA"
+                 : selected == Language::portuguese_brazil ? "SAVE DANIFICADO"
+                 : "SAVE DATA DAMAGED";
         case Message::cross_confirm:
             return selected == Language::spanish ? "CRUZ  CONFIRMAR"
                  : selected == Language::portuguese_brazil ? "X  CONFIRMAR"
@@ -934,6 +968,10 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "START  MENÚ"
                  : selected == Language::portuguese_brazil ? "START  MENU"
                  : "START  MENU";
+        case Message::combat_playback_help:
+            return selected == Language::spanish ? "R1 RÁPIDO / O SALTAR"
+                 : selected == Language::portuguese_brazil ? "R1 RÁPIDO / O PULAR"
+                 : "R1 FAST / O SKIP COMBAT";
         case Message::cross_circle_return:
             return selected == Language::spanish ? "CRUZ O CÍRCULO PARA VOLVER"
                  : selected == Language::portuguese_brazil ? "X OU CÍRCULO PARA VOLTAR"

@@ -52,6 +52,40 @@ if(NOT output MATCHES "canonical hash: [0-9a-f]+")
     message(FATAL_ERROR "Canonical hash was not reported:\n${output}")
 endif()
 
+if(NOT "@GRANDLEON_DESKTOP_SDL_ENABLED@" STREQUAL "ON")
+    foreach(window_option --sdl --probe)
+        execute_process(
+            COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_play${test_exe_suffix}" "${package}"
+                --campaign=tarnholt_line "${window_option}"
+            INPUT_FILE "${script}" RESULT_VARIABLE unavailable ERROR_VARIABLE window_error
+            OUTPUT_QUIET
+        )
+        if(NOT unavailable EQUAL 64 OR NOT window_error MATCHES "this build has no SDL presenter")
+            message(FATAL_ERROR "The terminal build must refuse ${window_option}: ${window_error}")
+        endif()
+    endforeach()
+endif()
+
+execute_process(
+    COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_play${test_exe_suffix}" "${package}"
+        --campaign=tarnholt_line --players=2
+    INPUT_FILE "${script}" RESULT_VARIABLE wrong_count ERROR_VARIABLE count_error
+    OUTPUT_QUIET
+)
+if(NOT wrong_count EQUAL 64 OR NOT count_error MATCHES "player mode is one")
+    message(FATAL_ERROR "A solo-only campaign must refuse two players: ${count_error}")
+endif()
+
+execute_process(
+    COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_play${test_exe_suffix}" "${package}"
+        --campaign=tarnholt_line --resuem
+    INPUT_FILE "${script}" RESULT_VARIABLE bad_option ERROR_VARIABLE option_error
+    OUTPUT_QUIET
+)
+if(NOT bad_option EQUAL 64 OR NOT option_error MATCHES "unexpected argument: --resuem")
+    message(FATAL_ERROR "The player silently accepted a misspelled option: ${option_error}")
+endif()
+
 execute_process(
     COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_content_compile${test_exe_suffix}"
         "@CMAKE_SOURCE_DIR@/games/demo/source/project.json" "${package}"
@@ -68,4 +102,46 @@ execute_process(
 )
 if(NOT play_result EQUAL 0 OR NOT output MATCHES "Weather front detected" OR output MATCHES "The warning array still works")
     message(FATAL_ERROR "Negotiating with Morrow without a save must select the negotiated ending:\n${output}")
+endif()
+
+file(READ "@CMAKE_SOURCE_DIR@/games/demo/source/project.json" choice_source)
+string(REPLACE [=[{ "flagId": "morrow_reconsidered" }]=]
+    [=[{
+      "flagId": "morrow_reconsidered", "replyFlagId": "morrow_reply", "nextReplyId": 5,
+      "questions": [
+        { "id": 1, "text": "Will you hear the relay terms?", "answers": [
+          { "id": 1, "text": "Tell me more.", "nextQuestionId": 2 },
+          { "id": 2, "text": "No." }
+        ] },
+        { "id": 2, "text": "Will you keep the new watch?", "answers": [
+          { "id": 3, "text": "Leave the watch." },
+          { "id": 4, "text": "Keep the watch." }
+        ] }
+      ]
+    }]=] choice_source "${choice_source}")
+string(REPLACE [=["flagId": "morrow_reconsidered",
+                  "value": true]=] [=["flagId": "morrow_reply",
+                  "value": 4]=] choice_source "${choice_source}")
+set(choice_project "@CMAKE_CURRENT_BINARY_DIR@/desktop-conversation.json")
+file(WRITE "${choice_project}" "${choice_source}")
+execute_process(
+    COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_content_compile${test_exe_suffix}"
+        "${choice_project}" "${package}"
+    RESULT_VARIABLE compile_result
+    OUTPUT_QUIET
+)
+if(NOT compile_result EQUAL 0)
+    message(FATAL_ERROR "The branching conversation fixture failed to compile")
+endif()
+file(WRITE "${script}" "move 3 4 2\nwait 3\nmove 4 4 4\nwait 4\nmove 3 6 2\ntalk 3 2\n0\ntalk 3 2\n1\n2\nattack 4 1\n")
+execute_process(
+    COMMAND ${test_run_prefix} "@CMAKE_BINARY_DIR@${test_runtime_subdir}/grandleon_play${test_exe_suffix}" "${package}"
+        --campaign=last_signal --no-colour
+    INPUT_FILE "${script}" OUTPUT_VARIABLE output RESULT_VARIABLE play_result
+)
+string(REGEX MATCHALL "Answer>" answer_prompts "${output}")
+list(LENGTH answer_prompts prompt_count)
+if(NOT play_result EQUAL 0 OR NOT prompt_count EQUAL 3 OR
+   NOT output MATCHES "Will you keep the new watch" OR NOT output MATCHES "Weather front detected")
+    message(FATAL_ERROR "Terminal conversation did not record the selected reply after cancellation:\n${output}")
 endif()

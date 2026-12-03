@@ -9,6 +9,7 @@ runtime know nothing about Mipsync's structs, texture layout or cache limits.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -26,6 +27,7 @@ from settlement_scenery import load_models as load_settlement_models, placements
 from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, keep_vertex_tint
 from landscape_paint import CUTOUT_BASE, ground_tint, model_tint, raised_tint, shade_model
 from surface_bake import bake_tiles, channel_axis, channel_water, material_tile
+from dialogue_backdrops import BACKDROP_NAMES, authored_plates
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -101,6 +103,10 @@ class BakedScrollGeometryLimit(ValueError):
 
 class SurfaceBakeGeometryLimit(ValueError):
     """Painted ground needs more projected vertices than the mesh can hold."""
+
+
+class TextureCapacityLimit(ValueError):
+    """The required texture atlas does not fit in the framebuffer-free strip."""
 
 
 # Colour and proportions for the tiny low-poly forms embedded into each
@@ -308,7 +314,7 @@ class TexturePacker:
                             self.used[yy][xx] = False
                     continue
                 return pixel_x, TEXTURE_Y + y * 32
-        raise ValueError("generated textures exceed the framebuffer-free VRAM strip")
+        raise TextureCapacityLimit("generated textures exceed the framebuffer-free VRAM strip")
 
 
 def opaque_psx_pixel(red: int, green: int, blue: int) -> int:
@@ -316,9 +322,42 @@ def opaque_psx_pixel(red: int, green: int, blue: int) -> int:
     return value or 1
 
 
+def material_palette(rgb: Image.Image) -> tuple[tuple[int, int, int], ...]:
+    """Pick and return actual opaque RGB555 colours for a 4-bit material."""
+    limit = 15
+    counts: Counter[int] = Counter()
+    for count, pixel in rgb.getcolors(rgb.width * rgb.height):
+        counts[opaque_psx_pixel(*pixel)] += count
+    native = {
+        word: tuple((value << 3) | (value >> 2)
+                    for value in ((word >> shift) & 31 for shift in (0, 5, 10)))
+        for word in sorted(counts)
+    }
+
+    def distance(a, b):
+        return sum((x - y) ** 2 for x, y in zip(a, b))
+
+    # Seed from median cut. Colliding centres share a slot, then the colours
+    # with the largest weighted representation errors take the spare slots.
+    centres = rgb.quantize(colors=limit, method=Image.Quantize.MEDIANCUT).getpalette()[:limit * 3]
+    selected = list(dict.fromkeys(
+        min(native, key=lambda word: distance(native[word], centres[i:i + 3]))
+        for i in range(0, len(centres), 3)
+    ))
+    while len(selected) < min(limit, len(native)):
+        selected.append(max(
+            (word for word in native if word not in selected),
+            key=lambda word: counts[word] * min(
+                distance(native[word], native[other]) for other in selected),
+        ))
+    colours = tuple(native[word] for word in selected)
+    return colours + (colours[-1],) * (limit - len(colours))
+
+
 def shared_stage_palette(
     images: list[Image.Image],
     accents: tuple[tuple[int, int, int], ...] = (),
+    *, native_environment: bool = False,
 ) -> tuple[tuple[tuple[int, int, int], ...], Image.Image]:
     """Build one deterministic 8-bpp palette for the complete stage.
 
@@ -354,11 +393,50 @@ def shared_stage_palette(
         (raw[index], raw[index + 1], raw[index + 2])
         for index in range(0, learned_count * 3, 3)
     ) + accents
+    if native_environment:
+        # The CLUT stores only five bits per channel. Keep the original median
+        # cut clusters and spend duplicate hardware entries on missing tones.
+        counts = Counter(opaque_psx_pixel(*pixel) for pixel in visible)
+        selected = list(dict.fromkeys(opaque_psx_pixel(*rgb) for rgb in colours))
+
+        def channels(word):
+            return word & 31, (word >> 5) & 31, (word >> 10) & 31
+
+        candidates = {word: channels(word) for word in sorted(counts) if word not in selected}
+        errors = dict.fromkeys(candidates, 3000)
+        fresh = selected
+        while candidates and len(selected) < learned_count:
+            for r, g, b in map(channels, fresh):
+                for word, (x, y, z) in candidates.items():
+                    distance = (r - x) ** 2 + (g - y) ** 2 + (b - z) ** 2
+                    errors[word] = min(errors[word], distance)
+            best = max(candidates, key=lambda word: counts[word] * errors[word])
+            selected.append(best)
+            del candidates[best]
+            fresh = [best]
+        selected.extend([selected[-1]] * (learned_count - len(selected)))
+        colours = tuple(tuple((v << 3) | (v >> 2) for v in channels(word))
+                        for word in selected)
     palette_image = Image.new("P", (1, 1))
     palette_image.putpalette(
         [channel for colour in colours for channel in colour] + list(colours[-1])
     )
     return colours, palette_image
+
+
+def sight_stage_palette(accents: tuple[tuple[int, int, int], ...]):
+    # Concealed art must leave visible colours unchanged when the stage loads.
+    levels = (0, 51, 102, 153, 204, 255)
+    cube = tuple((r, g, b) for r in levels for g in levels for b in levels)
+    grey_count = CLUT_COLOURS - 1 - len(cube) - len(accents)
+    greys = tuple((level,) * 3 for level in
+                  (round(i * 255 / (grey_count + 1)) for i in range(1, grey_count + 1)))
+    colours = cube + greys + accents
+    palette = Image.new("P", (1, 1))
+    palette.putpalette(
+        [channel for colour in colours for channel in colour] + list(colours[-1])
+    )
+    return colours, palette
 
 
 def tim_words(
@@ -382,10 +460,7 @@ def tim_words(
         palette_x, palette_y = CLUT_X, CLUT_Y - 3
         include_palette = True
     elif depth_bits == 4:
-        quantized = rgba.convert("RGB").quantize(colors=15, method=Image.Quantize.MEDIANCUT)
-        raw_palette = list(quantized.getpalette() or [])
-        raw_palette += [0] * max(0, 45 - len(raw_palette))
-        colours = tuple(tuple(raw_palette[i:i + 3]) for i in range(0, 45, 3))
+        colours = material_palette(rgba.convert("RGB"))
         palette_image = Image.new("P", (1, 1))
         palette_image.putpalette([c for colour in colours for c in colour] + list(colours[-1]) * 241)
         palette_size = 16
@@ -443,30 +518,41 @@ def c_words(words: list[int]) -> str:
     return "\n".join(lines)
 
 
+def pose_anchor(image: Image.Image):
+    alpha = image.getchannel("A").point(lambda value: 255 if value >= 40 else 0)
+    bounds = alpha.getbbox()
+    if bounds is None:
+        raise ValueError("character pose has no visible pixels")
+    left, top, right, bottom = bounds
+    height = bottom - top
+    torso = alpha.crop((left, top + height // 3, right, top + max(1, height * 2 // 3)))
+    columns = list(torso.resize((torso.width, 1), Image.Resampling.BOX).getdata())
+    half_mass = sum(columns) / 2
+    mass = 0
+    for x, coverage in enumerate(columns):
+        mass += coverage
+        if mass >= half_mass and coverage:
+            return bounds, left + x + 0.5
+    return bounds, (left + right) / 2
+
+
 def walk_registration(images: list[Image.Image], side: int):
-    anchors = []
-    for image in images:
-        alpha = image.getchannel("A").point(lambda value: 255 if value >= 40 else 0)
-        bounds = alpha.getbbox()
-        if bounds is None:
-            raise ValueError("walking pose has no visible pixels")
-        left, top, right, bottom = bounds
-        height = bottom - top
-        torso = alpha.crop((left, top + height // 3, right, top + height * 2 // 3))
-        columns = list(torso.resize((torso.width, 1), Image.Resampling.BOX).getdata())
-        half_mass = sum(columns) / 2
-        mass = 0
-        centre = (left + right) / 2
-        for x, coverage in enumerate(columns):
-            mass += coverage
-            if mass >= half_mass and coverage:
-                centre = left + x + 0.5
-                break
-        anchors.append((bounds, centre))
+    anchors = [pose_anchor(image) for image in images]
     max_half_width = max(max(centre - bounds[0], bounds[2] - centre) for bounds, centre in anchors)
     max_height = max(bounds[3] - bounds[1] for bounds, _ in anchors)
     scale = min((side - 4) / (2 * max_half_width), (side - 2) / max_height)
     return [(bounds, centre, scale) for bounds, centre in anchors]
+
+
+def combat_registration(image, side, idle_scale):
+    bounds, torso = pose_anchor(image)
+    left, top, right, bottom = bounds
+    scale = min(idle_scale, (side - 4) / (right - left), (side - 2) / (bottom - top))
+    # A fully extended weapon may cross the idle frame. Move the torso only
+    # as far as necessary to keep both silhouette edges inside the gutter.
+    half_span = (side / 2 - 2) / scale
+    anchor = min(max(torso, right - half_span), left + half_span)
+    return bounds, anchor, scale
 
 
 def fitted_cutout(image: Image.Image, side: int = 64, registration=None) -> Image.Image:
@@ -548,7 +634,7 @@ def terrain_colours(repo: Path, kind: int, theme: int = 0) -> tuple:
     return base, shifted_colour(base, 90), shifted_colour(base, 110)
 
 
-def terrain_image(repo: Path, kind: int, theme: int = 0) -> Image.Image:
+def terrain_image(repo: Path, kind: int, theme: int = 0, castle_paving: bool = False) -> Image.Image:
     source = ground_image(repo, kind, theme)
     image = Image.new("RGB", (128, 32))
     tile = source.resize((32, 32), Image.Resampling.LANCZOS)
@@ -557,11 +643,17 @@ def terrain_image(repo: Path, kind: int, theme: int = 0) -> Image.Image:
         rotated = tile.transpose((Image.Transpose.FLIP_LEFT_RIGHT,
                                   Image.Transpose.FLIP_TOP_BOTTOM,
                                   Image.Transpose.ROTATE_180)[variant - 1]) if variant else tile
+        if castle_paving and kind == 12:
+            # Keep the four reusable atlas tiles free of high-frequency detail.
+            tones = (239, 254, 273, 254)
+            left = (tones[variant],) * 3
+            right = (tones[(variant + 1) % 4],) * 3
+            rotated = paint_ground_tile(rotated, (left, right, left, right))
         image.paste(rotated, (variant * 32, 0))
     return image
 
 
-def bake_surface_patches(repo, floor_groups, tiles, theme, side, board_atlas=None):
+def bake_surface_patches(repo, floor_groups, tiles, theme, side, board_atlas=None, castle_paving=False):
     """Use the original floor quad spans so the terrain submits the same faces."""
     patches = []
     for _key, cells in floor_groups:
@@ -572,7 +664,10 @@ def bake_surface_patches(repo, floor_groups, tiles, theme, side, board_atlas=Non
             patch = Image.new("RGB", (width * side, height * side))
             original = material_tile(repo, kind, theme, side)
             for cx, cy in points:
-                patch.paste(tiles.get((cx, cy), original), ((cx - x) * side, (cy - y) * side))
+                tile = tiles.get((cx, cy), original)
+                if castle_paving and kind == 12:
+                    tile = paint_ground_tile(tile, castle_paving_colours(cx, cy))
+                patch.paste(tile, ((cx - x) * side, (cy - y) * side))
             patches.append(((x, y, width, height), patch))
     pages = []
     placements = {}
@@ -683,8 +778,22 @@ def terrain_mesh_flags(vertices) -> str:
     return flags
 
 
+def castle_paving_colours(x, y):
+    """Sample a broad stone tint at shared tile corners in board coordinates."""
+    def sample(cx, cy):
+        gx, u = divmod(cx, 3)
+        gy, v = divmod(cy, 3)
+        def tone(px, py):
+            return 236 + hash_cell(px, py, 7619) % 41
+        top = tone(gx, gy) * (3 - u) + tone(gx + 1, gy) * u
+        bottom = tone(gx, gy + 1) * (3 - u) + tone(gx + 1, gy + 1) * u
+        return ((top * (3 - v) + bottom * v + 4) // 9,) * 3
+
+    return sample(x, y), sample(x + 1, y), sample(x, y + 1), sample(x + 1, y + 1)
+
+
 def paint_ground_tile(tile, corners):
-    """Rasterize the corner colours once for the scrolling texture."""
+    """Rasterize the corner colours into a ground texture."""
     pixels = tile.load()
     width, height = tile.size
     scale = 4 * width * height
@@ -726,16 +835,22 @@ def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None, s
             image = Image.new("RGB", (u + (u & 1), v))
             for y in range(top, bottom):
                 for x in range(left, right):
+                    kind = terrain[x, y]
                     tiles = mirrored if hash_cell(x, y, 797) & 1 else materials
-                    tile = tiles[terrain[x, y]]
+                    tile = tiles[kind]
                     if surface_tiles and (x, y) in surface_tiles:
                         tile = surface_tiles[x, y].resize((pixels, pixels), Image.Resampling.BOX)
                         # Keep narrow banks and lane edges legible in motion
                         # without reintroducing fine material noise.
                         tile = tile.filter(ImageFilter.UnsharpMask(radius=0.7, percent=95, threshold=10))
-                    if paint:
-                        tile = paint_ground_tile(tile, tuple(paint[point] for point in
-                            ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1))))
+                    corners = tuple(paint[point] for point in
+                        ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1))) if paint else None
+                    if kind == 12:
+                        paving = castle_paving_colours(x, y)
+                        corners = tuple(tuple((value * tint + 128) // 256 for value, tint in zip(corner, shade))
+                                        for corner, shade in zip(corners, paving)) if corners else paving
+                    if corners:
+                        tile = paint_ground_tile(tile, corners)
                     image.paste(tile, ((x - left) * pixels, (y - top) * pixels))
             if u & 1:
                 image.paste(image.crop((u - 1, 0, u, v)), (u, 0))
@@ -788,6 +903,8 @@ def write_textures(
     baked_ground: tuple[ScrollGroundPage, ...] = (),
     surface_pages=(),
     river_channel=None,
+    dialogue_backdrops=(),
+    allied_sight: bool = False,
 ) -> tuple[
     dict[int, int], dict[tuple[int, int, int, int], UnitTextureIndices],
     int, dict[str, object], dict[int, int],
@@ -801,12 +918,27 @@ def write_textures(
         tuple[int, int, int, int], UnitTextureIndices
     ] = {}
 
+    stage_palette_samples = {}
     for kind in sorted(set(terrain_kinds)):
-        texture = terrain_image(repo, kind, theme)
+        texture = terrain_image(repo, kind, theme, castle_paving=castle)
         if kind == 0 and river_channel:
             water = channel_water(32)
-            for x in range(0, texture.width, water.width):
-                texture.paste(water, (x, 0))
+            for variant in range(4):
+                texture.paste(water, (variant * 32, 0))
+            # Water has a private CLUT. Keep its original colour weights when
+            # deriving the independent palette used for actors and props.
+            stage_palette_samples["terrain_water"] = texture
+            texture = texture.copy()
+            for variant in range(1, 4):
+                swatch = water.copy()
+                # Vary the interior wave phase while leaving the four edges
+                # and bank colours unchanged at every join.
+                for row in range(1, 31):
+                    for column in range(1, 31):
+                        envelope = math.sin(math.pi * row / 31) * math.sin(math.pi * column / 31)
+                        offset = round((0, -5, 4, 8)[variant] * envelope)
+                        swatch.putpixel((column, row), water.getpixel((column, (row + offset) % 32)))
+                texture.paste(swatch, (variant * 32, 0))
         textures.append((f"terrain_{TERRAIN_NAMES[kind]}", texture, False, 0, 0))
         terrain_indices[kind] = len(textures)
 
@@ -825,7 +957,11 @@ def write_textures(
                 if material == -1:
                     grain += -24 if (x + y // 9) % 9 == 0 else 0
                 elif material == -2:
-                    grain += 15 if (x // 3 + y // 4) % 3 == 0 else -7
+                    # Stagger rounded foliage clusters and light their upper edges.
+                    leaf_x = (x + (y // 8 & 1) * 4) % 8 - 4
+                    leaf_y = y % 8 - 4
+                    radius = 2 * leaf_x * leaf_x + leaf_y * leaf_y
+                    grain += (17 if leaf_y < 0 else 7) if radius < 23 else -12
                 else:
                     grain += -23 if y % 11 == 0 or (x + y // 11 * 7) % 17 == 0 else 0
                 pixels[x, y] = tuple(max(0, min(255, c + grain)) for c in base) + (255,)
@@ -863,11 +999,15 @@ def write_textures(
         cutouts = [unit_cutout(repo, unit, profiles, pose, directional)
                    for _name, pose, directional, _side in UNIT_POSES]
         # Board idle and the six directional walk poses share a body scale.
-        # Close portraits retain their individual fit.
         registrations = walk_registration(cutouts[:7], UNIT_POSES[0][3])
         for index, (pose_name, _pose, _directional, side) in enumerate(UNIT_POSES):
-            registration = registrations[index] if index < len(registrations) else None
+            registration = registrations[index] if index < len(registrations) else combat_registration(
+                cutouts[index], side, registrations[0][2])
             texture = fitted_cutout(cutouts[index], side, registration)
+            if index >= len(registrations):
+                # Sample colour at the pose's native fit. Its screen framing
+                # should not rebalance the shared palette of idle units or props.
+                stage_palette_samples[f"unit_{drawing}_{pose_name}"] = fitted_cutout(cutouts[index], side)
             textures.append((
                 f"unit_{drawing}_{pose_name}", texture, True, 0, 0,
             ))
@@ -905,16 +1045,24 @@ def write_textures(
     backdrop_root = repo / "platform/godot/project"
     backdrop_manifest = json.loads((backdrop_root / "art/combat_backdrops/manifest.json").read_text())
     map_hash = f"{int(map_id):016x}"
-    backdrop_pack = next((pack for pack in backdrop_manifest["packs"]
-                          if map_hash in pack.get("compatibility", {}).get("map_ids", [])), None)
-    if backdrop_pack is None and units and all(int(unit["style"]) == 0 for unit in units):
+    backdrop_pack = None if allied_sight else next(
+        (pack for pack in backdrop_manifest["packs"]
+         if map_hash in pack.get("compatibility", {}).get("map_ids", [])), None
+    )
+    if not allied_sight and backdrop_pack is None and units and all(int(unit["style"]) == 0 for unit in units):
         dominant = TERRAIN_NAMES[max(set(terrain_kinds), key=terrain_kinds.count)]
         backdrop_pack = next((pack for pack in backdrop_manifest["packs"]
                               if not pack.get("compatibility") and pack.get("dominant_terrain") == dominant), None)
     if backdrop_pack is not None:
-        source = backdrop_root / backdrop_pack["root"].removeprefix("res://") / backdrop_pack["filename_patterns"]["panorama"].format(variant=0)
-        with Image.open(source) as panorama:
-            plate = panorama.convert("RGBA").resize((320, 240), Image.Resampling.LANCZOS)
+        root = backdrop_root / backdrop_pack["root"].removeprefix("res://")
+        patterns = backdrop_pack["filename_patterns"]
+        # Flatten the Godot layers before downsampling to the four resident
+        # strips. Preserve the backdrop's proportions on the 4:3 viewport.
+        plate = Image.new("RGBA", tuple(backdrop_manifest["source_resolution"]))
+        for role in backdrop_manifest["layer_roles"]:
+            with Image.open(root / patterns[role].format(variant=0)) as layer:
+                plate.alpha_composite(layer.convert("RGBA"))
+        plate = ImageOps.fit(plate, (320, 240), Image.Resampling.LANCZOS)
         for strip in range(4):
             textures.append((f"combat_plate_{strip}", plate.crop((strip * 80, 0, (strip + 1) * 80, 240)), False, 0, 0))
             backdrop_indices.append(len(textures))
@@ -973,6 +1121,20 @@ def write_textures(
     for index, owner in residency_slots.items():
         placements[index] = placements[owner]
 
+    dialogue_indices = [0] * len(BACKDROP_NAMES)
+    for backdrop, plate in authored_plates(backdrop_root, dialogue_backdrops, (96, 72)):
+        if len(textures) >= 255 or len(material_palettes) >= 16:
+            break
+        try:
+            position = packer.place(plate.width, plate.height, 4)
+        except ValueError:
+            continue
+        index = len(textures)
+        placements[index] = position
+        material_palettes[index] = len(material_palettes)
+        textures.append((f"dialogue_plate_{backdrop}", plate, False, 0, 0))
+        dialogue_indices[backdrop] = index + 1
+
     surface_start = len(textures)
     if surface_pages and surface_start + len(surface_pages) <= 255:
         original_usage = [row.copy() for row in packer.used]
@@ -1008,25 +1170,28 @@ def write_textures(
         (name, image, cutout, *placements[index])
         for index, (name, image, cutout, _x, _y) in enumerate(textures)
     ]
+    teams = range(len(TEAM_COLOURS)) if allied_sight else sorted(
+        {key[3] for key in (*unit_indices, *portrait_variants)}
+    )
     team_accents = tuple(dict.fromkeys(
         tuple(channel * 3 // 4 if light == 0 else (3 * channel + 255) // 4
               for channel in TEAM_COLOURS[team])
-        for team in sorted({key[3] for key in (*unit_indices, *portrait_variants)})
+        for team in teams
         for light in range(2)
     ))
-    palette_colours, palette_image = shared_stage_palette(
-        [image.crop((0, 0, 64, 96)) if name == "compact_ui_font" else image
+    palette_colours, palette_image = sight_stage_palette(team_accents) if allied_sight else shared_stage_palette(
+        [image.crop((0, 0, 64, 96)) if name == "compact_ui_font" else stage_palette_samples.get(name, image)
          for name, image, _cutout, _x, _y in textures
-        if not name.startswith(("combat_plate_", "baked_scroll_ground_", "surface_bake_"))],
+        if not name.startswith(("combat_plate_", "dialogue_plate_", "baked_scroll_ground_", "surface_bake_"))],
         team_accents,
     )
     backdrop_palette = shared_stage_palette(
-        [textures[index - 1][1] for index in backdrop_indices]
+        [textures[index - 1][1] for index in backdrop_indices], native_environment=True
     ) if backdrop_indices else None
     baked_palette = shared_stage_palette(
-        [page.image for page in baked_ground]
+        [page.image for page in baked_ground], native_environment=True
     ) if baked_start < len(textures) else None
-    surface_palette = shared_stage_palette(surface_pages) if SURFACE_BAKE_MATERIAL in terrain_indices else None
+    surface_palette = shared_stage_palette(surface_pages, native_environment=True) if SURFACE_BAKE_MATERIAL in terrain_indices else None
 
     lines = ["/* Generated from a real Grandleon scene manifest. Do not edit. */", '#include "../runtime/textures.h"', ""]
     image_vram_bytes = 0
@@ -1064,7 +1229,7 @@ def write_textures(
             palette_column=TEXTURE_X if index == masonry_index else CLUT_X,
         )
         raw = struct.pack(f"<{len(words)}I", *words)
-        packed = encode_zero_runs(raw) if name.startswith(("unit_", "speaker_")) else raw
+        packed = encode_zero_runs(raw) if name.startswith(("unit_", "speaker_")) or name == "compact_ui_font" else raw
         encoded_bytes = 0
         stored_words = words
         if len(packed) + (-len(packed) % 4) < len(raw):
@@ -1102,6 +1267,8 @@ def write_textures(
         lines.extend(("void grandleon_textures_prepare(void) {",
                       "    ps1_textures_set_unpack_buffer(0, 0);", "}"))
     lines.append("const unsigned int g_grandleon_combat_plate_indices[4] = {" + ",".join(map(str, backdrop_indices or [0] * 4)) + "};")
+    if any(dialogue_indices):
+        lines.append("const uint8_t g_grandleon_dialogue_plate_indices[8] = {" + ",".join(map(str, dialogue_indices)) + "};")
     (output / "textures_data.c").write_text("\n".join(lines), encoding="utf-8")
     occupied_vram_bytes = image_vram_bytes + (CLUT_COLOURS * 2 if palette_owner is not None else 0) + len(material_palettes) * 32 + 32 + (512 if backdrop_indices else 0) + len(house_palettes) * 512
     if masonry_index >= 0:
@@ -1123,6 +1290,7 @@ def write_textures(
         "house_palette_count": len(house_palettes),
         "residency_strategy": "resident_idle_combat_paged_walk",
         "combat_plate": bool(backdrop_indices),
+        "dialogue_plates": [index for index, value in enumerate(dialogue_indices) if value],
         "texture_bytes": occupied_vram_bytes,
         "embedded_texture_bytes": embedded_texture_bytes,
         "unpacked_texture_bytes": unpacked_texture_bytes,
@@ -1179,8 +1347,11 @@ def append_river_bridge(vertices, uvs, triangles, x, y, axis, width, height, top
         left = -64 + step * 32
         first = len(vertices)
         vertices.extend(point(px, 0, pz) for px, pz in [(left, 23), (left + 30, 23), (left, -23), (left + 30, -23)])
-        uvs.extend([(0, 0), (31, 0), (0, 31), (31, 31)])
-        colour = (133 + step * 3, 92 + step * 2, 49)
+        # Stretch a narrow material band down the length of each board.
+        # Stagger the grain and value so the deck reads as four cut planks.
+        v = (step * 7 + x * 3 + y * 5) % 24
+        uvs.extend([(0, v), (31, v), (0, v + 6), (31, v + 6)])
+        colour = ((155, 116, 76), (129, 93, 62), (150, 110, 68), (137, 102, 68))[step]
         triangles.extend([(first, first+1, first+2, texture, 255, *colour),
                           (first+2, first+1, first+3, texture, 255, *colour)])
     # A pair of low timber rails gives the crossing volume without masking
@@ -1408,7 +1579,7 @@ def append_terrain_form(
 
     def box(
         x: int, z: int, radius_x: int, radius_z: int, height: int,
-        face_colour: tuple[int, int, int], bottom: int = 1,
+        face_colour: tuple[int, int, int], bottom: int = 1, lean: int = 0,
     ) -> None:
         base = floor + bottom
         top = base + height
@@ -1416,10 +1587,13 @@ def append_terrain_form(
         front_right = vertex(x + radius_x, base, z + radius_z)
         back_right = vertex(x + radius_x, base, z - radius_z)
         back_left = vertex(x - radius_x, base, z - radius_z)
-        top_front_left = vertex(x - radius_x, top, z + radius_z)
-        top_front_right = vertex(x + radius_x, top, z + radius_z)
-        top_back_right = vertex(x + radius_x, top, z - radius_z)
-        top_back_left = vertex(x - radius_x, top, z - radius_z)
+        head_x = x + lean
+        top_x = radius_x - (1 if lean else 0)
+        top_z = radius_z - (2 if lean else 0)
+        top_front_left = vertex(head_x - top_x, top, z + top_z)
+        top_front_right = vertex(head_x + top_x, top, z + top_z)
+        top_back_right = vertex(head_x + top_x, top, z - top_z)
+        top_back_left = vertex(head_x - top_x, top, z - top_z)
         material = -1 if face_colour == (102, 70, 42) else None
         front_colour = shifted_colour(face_colour, 114)
         face(front_left, front_right, top_front_right, front_colour, material)
@@ -1482,7 +1656,7 @@ def append_terrain_form(
         box(cx + 1, cz + 13, 3, 3, 91, shifted_colour(colour, 90))
     elif kind == 10:  # farmland: short crop rows with visible volume
         for offset, height in ((-22, 42), (0, 54), (22, 48)):
-            box(cx + offset, cz + offset // 6, 4, 5, height, colour)
+            box(cx + offset, cz + offset // 6, 4, 5, height, colour, lean=3 + (height - 42) // 4)
     elif kind in (0, 6):  # water/swamp: sparse native reed fans
         for offset, height in ((-11, 45), (12, 58)):
             pyramid(
@@ -1584,7 +1758,24 @@ def compact_flat_mesh(vertices: list, uvs: list, triangles: list) -> tuple[list,
     return points, coordinates, faces
 
 
-def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, settlement_models, terrain_indices):
+def castle_masonry_uv(point, normal, across, down, right=.499, front=-.499):
+    # The 128-square atlas repeats the same 32-square stone sample. A merged
+    # run must traverse another repeat for every extra board cell it covers.
+    x, y, z = point
+    def along(value, span):
+        coordinate = (value + 0.5 + (span - 1 if value > 0 else 0)) * 32
+        return max(0, min(span * 32 - 1, round(coordinate)))
+    u, v = along(x, across), along(z, down)
+    if abs(normal[1]) >= max(abs(normal[0]), abs(normal[2])):
+        return u, v
+    # Both upright faces begin at their shared front-right edge. Keeping that
+    # UV seam welded preserves the vertex budget of the authored box.
+    horizontal = v - along(front, down) if abs(normal[0]) > abs(normal[2]) else along(right, across) - u
+    return horizontal, round((2 - y) * 32)
+
+
+def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, settlement_models, terrain_indices,
+                            spans=(1, 1)):
     cx = cz = floor = 0
     if kind.startswith("house_cutout_") or kind == "grove_cutout":
         _prefix,_cutout,drawing,mirror = kind.split("_") if kind != "grove_cutout" else ("grove", "cutout", "4", "0")
@@ -1607,6 +1798,10 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
     for part in settlement_models[kind]:
         source_indices = part["indices"]
         remap = {}
+        masonry = part["masonry"] and (kind == "castle_roof" or kind.startswith("castle_wall_"))
+        if masonry:
+            right = max(point[0] for point in part["vertices"])
+            front = min(point[2] for point in part["vertices"])
         for offset in range(0, len(source_indices), 3):
             face = source_indices[offset:offset + 3]
             normal = face_normal(part["vertices"], face)
@@ -1617,14 +1812,16 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
             mapped = []
             for old in face:
                 point, uv = part["vertices"][old], part["uvs"][old]
-                key = (tuple(point), tuple(uv) if part["masonry"] else ())
+                texel = (castle_masonry_uv(point, normal, *spans, right, front) if masonry else
+                         tuple(max(0, min(31, round(value * 31))) for value in uv))
+                key = (tuple(point), texel if masonry else tuple(uv) if part["masonry"] else ())
                 if key not in remap:
                     px, py, pz = point
                     remap[key] = len(board_vertices)
                     paint = 0 if flat_paint else pack_vertex_tint(model_tint(kind, point))
                     board_vertices.append((cx + round(px * 128), floor + round(py * 128),
                                            cz - round(pz * 128), paint))
-                    board_uvs.append((max(0, min(31, round(uv[0] * 31))), max(0, min(31, round(uv[1] * 31)))))
+                    board_uvs.append(texel)
                 mapped.append(remap[key])
             colour = lit_colour(part["colour"], normal)
             if flat_paint:
@@ -1721,18 +1918,18 @@ def scroll_scenery_batches(instances, models, textures, cell_lifts, relief_mode)
         vertices, uvs, triangles = [], [], []
         roof_group = index + 1 if is_roof else 0
         for (kind, floor), cells in shapes.items():
-            local, local_uvs, local_faces = [], [], []
             stone = {kind: models[kind][:1]}
-            append_settlement_model(local, local_uvs, local_faces, kind, stone, textures)
             if is_roof:
-                top = max(vertex[1] for vertex in local)
-                local_faces = [face for face in local_faces
-                               if all(local[i][1] == top for i in face[:3])]
                 for cell in cells:
                     roof_groups[cell] = roof_group
             runs = scenery_rectangles(cells, is_roof or kind == "castle_wall_horizontal",
                                        is_roof or kind == "castle_wall_vertical")
             for x, y, across, down in runs:
+                local, local_uvs, local_faces = [], [], []
+                append_settlement_model(local, local_uvs, local_faces, kind, stone, textures, (across, down))
+                if is_roof:
+                    top = max(vertex[1] for vertex in local)
+                    local_faces = [face for face in local_faces if all(local[i][1] == top for i in face[:3])]
                 # Stretch the existing surface only over adjoining cells of
                 # the same model and height. Doors and roof holes stay open.
                 dx = ((x - ox) * 2 + across - size) * 64
@@ -1775,6 +1972,7 @@ def write_meshes(
     surface_patches=None,
     river_channel=None,
     wide_camera: bool = False,
+    allied_sight: bool = False,
 ) -> tuple[int, int, list[tuple[int, int, int, int, int, int, int]]]:
     ground_paint = ground_paint or {}
     surface_patches = surface_patches or {}
@@ -1797,6 +1995,7 @@ def write_meshes(
     ]] = []
     foliage_groups = []
     page_origins: list[tuple[int, int]] = []
+    sight_forms = {(x, y): (x, y, kind) for x, y, kind in terrain_form_cells} if allied_sight else {}
     for group_index, (key, group_cells) in enumerate(cell_groups):
         # The complete floor is drawn once. Near scenery remains paged.
         floor_cells = group_cells if not surface_count or group_index < surface_count else []
@@ -1850,7 +2049,8 @@ def write_meshes(
                         page, uv = patch
                         texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
                     else:
-                        uv = river_uv
+                        shift = ((x + 3 * y) & 3) * 32
+                        uv = tuple((u + shift, v) for u, v in river_uv)
                     first = len(board_vertices)
                     board_vertices.extend(board_vertices[index] for index in
                                           (top_left, top_right, bottom_left, bottom_right))
@@ -1889,7 +2089,8 @@ def write_meshes(
                     page, uv = patch
                     texture = terrain_indices[SURFACE_BAKE_MATERIAL] + page
                 elif kind == 0 and river_channel and authored:
-                    uv = river_uv
+                    shift = ((x + 3 * y) & 3) * 32
+                    uv = tuple((u + shift, v) for u, v in river_uv)
                 else:
                     uv = ((u0, 31), (u1, 31), (u0, 0), (u1, 0))
                 board_uvs.extend(uv)
@@ -1905,7 +2106,11 @@ def write_meshes(
                 append_river_bridge(board_vertices, board_uvs, board_triangles,
                                     bx, by, axis, width, height, top, terrain_indices[-1])
         foliage_triangles = []
-        for x, y, kind in ([] if surface_count and group_index < surface_count else terrain_form_cells):
+        if allied_sight:
+            forms = (sight_forms[key],) if key in sight_forms else ()
+        else:
+            forms = [] if surface_count and group_index < surface_count else terrain_form_cells
+        for x, y, kind in forms:
             if (x, y) in castle_cells or (x, y) in occupied:
                 continue
             if not (min_x <= x < max_x and min_y <= y < max_y):
@@ -1926,7 +2131,7 @@ def write_meshes(
                 kind, cx, floor, cz, roll,
                 terrain_indices, theme,
             )
-            if kind == 2:
+            if kind == 2 and not allied_sight:
                 # Keep trunks planted. Only the leaf material joins the small
                 # moving batch; mesh data itself stays immutable at runtime.
                 faces = board_triangles[first_face:]
@@ -1987,6 +2192,12 @@ def write_meshes(
     visibility_vertices: list[tuple[int, int, int, int]] = []
     visibility_uvs: list[tuple[int, int]] = []
     visibility_triangles: list[tuple] = []
+    if allied_sight:
+        visibility_vertices.extend(((-64, 0, 64, 0), (64, 0, 64, 0),
+                                    (-64, 0, -64, 0), (64, 0, -64, 0)))
+        visibility_uvs.extend(((0, 0),) * 4)
+        visibility_triangles.extend(((0, 1, 2, 0, 255, 31, 43, 61),
+                                     (2, 1, 3, 0, 255, 31, 43, 61)))
     for part in keep_parts:
         if part["upper"]:
             append_keep_part(visibility_vertices, visibility_uvs, visibility_triangles, part,
@@ -2054,7 +2265,7 @@ def write_meshes(
             -combat_floor_counts.get(terrain_id, 0), terrain_id
         ),
     )
-    combat_floor_texture = terrain_indices[combat_floor_id]
+    combat_floor_texture = terrain_indices[combat_floor_id] if not allied_sight else 0
 
     # Only one terrain page is enabled by the camera at a time. All pages stay
     # in executable data, but the renderer's transformed-geometry cache must
@@ -2115,6 +2326,7 @@ def write_meshes(
     # reads per-vertex normals from non-terrain meshes.
     chunk_descriptors: list[tuple[int, int, int, int, int, int, int]] = []
     chunk_mesh_lines: list[str] = []
+    remembered_mesh_lines: list[str] = []
     for chunk_index, (vertices, uvs, triangles, bounds) in enumerate(board_groups):
         name = f"k_board_{chunk_index}"
         lines += emit_vectors(f"{name}_vertices", vertices)
@@ -2131,6 +2343,14 @@ def write_meshes(
         chunk_mesh_lines.append(
             f"    {{ .verts={name}_vertices, .vert_count=sizeof({name}_vertices)/sizeof({name}_vertices[0]), .uvs={name}_uvs, .tris={name}_triangles, .tri_count=sizeof({name}_triangles)/sizeof({name}_triangles[0]), .scale_q12=4096, .bounds_center_x={centre_x}, .bounds_center_z={centre_z}, .bounds_radius={radius}, .flags={flags} }},"
         )
+        if allied_sight:
+            lines.append(f"static const ps1_mesh_tri {name}_remembered_triangles[] = {{")
+            for i0, i1, i2, texture, shade, red, green, blue in triangles:
+                lines.append(f"    {{ .i0={i0}, .i1={i1}, .i2={i2}, .ny=4096, .shade={shade * 3 // 5}, .color_r={red}, .color_g={green}, .color_b={blue}, .texture_index={texture} }},")
+            lines.extend(("};", ""))
+            remembered_mesh_lines.append(
+                chunk_mesh_lines[-1].replace(f"{name}_triangles", f"{name}_remembered_triangles")
+            )
         start_x, start_y = page_origins[chunk_index]
         end_x = min(width, start_x + CAMERA_VIEW_TILES_X)
         end_y = min(height, start_y + CAMERA_VIEW_TILES_Y)
@@ -2138,21 +2358,35 @@ def write_meshes(
         focus_z = height - start_y - end_y
         chunk_descriptors.append((chunk_index + 2, *bounds, focus_x, focus_z))
     scenery_mesh_lines = []
+    scenery_triangle_arrays = {}
     scenery_indices = {}
-    scenery_mesh_start = len(board_groups) + 7 + (1 if hidden_cells and not per_cell_roofs else 0)
+    scenery_mesh_start = len(board_groups) + 7 + int(allied_sight or (bool(hidden_cells) and not per_cell_roofs))
     for model_index, (kind, (verts, uvs, tris)) in enumerate(scenery_groups.items()):
         scenery_indices[kind] = scenery_mesh_start + model_index
         name = "k_scenery_" + kind
         lines += emit_vectors(name + "_vertices", verts)
         lines.append("static const ps1_uv8 " + name + "_uvs[] = {")
         lines += [f"    {{{u},{v}}}," for u,v in uvs]
-        lines += ["};", "static const ps1_mesh_tri " + name + "_triangles[] = {"]
-        for i0,i1,i2,texture,shade,r,g,b in tris:
-            lines.append(f"    {{.i0={i0},.i1={i1},.i2={i2},.ny=4096,.shade={shade},.color_r={r},.color_g={g},.color_b={b},.texture_index={texture}}},")
         lines.append("};")
+        # Meshes with identical ordered face data can share its read-only storage.
+        triangle_key = tuple(tris)
+        triangle_array = scenery_triangle_arrays.get(triangle_key)
+        if triangle_array is None:
+            triangle_array = f"{name}_triangles"
+            scenery_triangle_arrays[triangle_key] = triangle_array
+            lines.append(f"static const ps1_mesh_tri {triangle_array}[] = {{")
+            for i0, i1, i2, texture, shade, r, g, b in tris:
+                lines.append(f"    {{.i0={i0},.i1={i1},.i2={i2},.ny=4096,.shade={shade},.color_r={r},.color_g={g},.color_b={b},.texture_index={texture}}},")
+            lines.append("};")
         centre_y = (min(v[1] for v in verts)+max(v[1] for v in verts))//2
         radius = math.ceil(max(math.sqrt(v[0]**2+(v[1]-centre_y)**2+v[2]**2) for v in verts))
-        scenery_mesh_lines.append(f"    {{.verts={name}_vertices,.vert_count={len(verts)},.uvs={name}_uvs,.tris={name}_triangles,.tri_count={len(tris)},.scale_q12=4096,.bounds_center_y={centre_y},.bounds_radius={radius},.flags={terrain_mesh_flags(verts)}}},")
+        centre_x = centre_z = 0
+        scenery_mesh_lines.append(
+            f"    {{.verts={name}_vertices,.vert_count={len(verts)},.uvs={name}_uvs,"
+            f".tris={triangle_array},.tri_count={len(tris)},.scale_q12=4096,"
+            f".bounds_center_x={centre_x},.bounds_center_y={centre_y},.bounds_center_z={centre_z},"
+            f".bounds_radius={radius},.flags={terrain_mesh_flags(verts)}}},"
+        )
     if scenery_metadata is not None:
         for x,y,kind,size in settlement_instances:
             floor = max(surface_relief(x+dx,y+dy,cell_lifts) for dy in range(size) for dx in range(size)) if relief_mode == "smooth" else 0
@@ -2288,7 +2522,9 @@ def write_meshes(
         "    { .verts=k_billboard_vertices, .norms=k_billboard_normals, .vert_count=4, .uvs=k_billboard_uvs, .tris=k_billboard_triangles, .tri_count=2, .scale_q12=256, .bounds_center_y=512, .bounds_radius=724 },",
         *chunk_mesh_lines,
         "    { .verts=k_combat_floor_vertices, .vert_count=sizeof(k_combat_floor_vertices)/sizeof(k_combat_floor_vertices[0]), .uvs=k_combat_floor_uvs, .tris=k_combat_floor_triangles, .tri_count=sizeof(k_combat_floor_triangles)/sizeof(k_combat_floor_triangles[0]), .scale_q12=4096, .bounds_radius=860, .flags=PS1_MESH_FLAG_TERRAIN },",
-        "    { .verts=k_cursor_vertices, .vert_count=sizeof(k_cursor_vertices)/sizeof(k_cursor_vertices[0]), .uvs=k_cursor_uvs, .tris=k_cursor_triangles, .tri_count=sizeof(k_cursor_triangles)/sizeof(k_cursor_triangles[0]), .scale_q12=256, .bounds_radius=1360, .flags=PS1_MESH_FLAG_TERRAIN },",
+        # Cursor and deployment entities share this mesh and supply their own tint.
+        # The terrain flag would use the baked white face colors instead.
+        "    { .verts=k_cursor_vertices, .vert_count=sizeof(k_cursor_vertices)/sizeof(k_cursor_vertices[0]), .uvs=k_cursor_uvs, .tris=k_cursor_triangles, .tri_count=sizeof(k_cursor_triangles)/sizeof(k_cursor_triangles[0]), .scale_q12=256, .bounds_radius=1360 },",
         *([visibility_mesh_line] if visibility_mesh_line else []),
         "    { .verts=k_billboard_vertices, .norms=k_billboard_normals, .vert_count=4, .uvs=k_billboard_mirrored_uvs, .tris=k_billboard_triangles, .tri_count=2, .scale_q12=256, .bounds_center_y=512, .bounds_radius=724 },",
         "    { .verts=k_billboard_vertices, .norms=k_billboard_normals, .vert_count=4, .uvs=k_directional_billboard_uvs, .tris=k_billboard_triangles, .tri_count=2, .scale_q12=256, .bounds_center_y=512, .bounds_radius=724 },",
@@ -2296,6 +2532,7 @@ def write_meshes(
         *scenery_mesh_lines,
         *foliage_mesh_lines,
         *baked_mesh_lines,
+        *remembered_mesh_lines,
         "};", "const unsigned int g_ps1_mesh_count =", "    sizeof(g_ps1_meshes) / sizeof(g_ps1_meshes[0]);", ""))
     (output / "mesh_data.c").write_text("\n".join(lines), encoding="utf-8")
     if max(max(len(group[0]) for group in board_groups), len(visibility_vertices)) > mesh_vertex_limit:
@@ -2382,6 +2619,30 @@ def camera_focus(coordinate: int, extent: int, visible: int) -> int:
     return max(world_min + margin, min(world_max - margin, world))
 
 
+def overview_map(terrain, hidden, width, height):
+    # Use the same north-up coordinates as placement. Hidden cells contribute
+    # only the cover colour, including when several cells share one sample.
+    stride = max((width + 31) // 32, (height + 23) // 24)
+    columns = (width + stride - 1) // stride
+    rows = (height + stride - 1) // stride
+    terrain_ink = (0, 3, 1, 2, 5, 6, 1, 2, 3, 4, 5, 1, 3)
+    covered = set(hidden)
+    runs = []
+    for row in range(rows):
+        previous = -1
+        for column in range(columns):
+            cells = [y * width + x for y in range(row * stride, min(height, (row + 1) * stride))
+                     for x in range(column * stride, min(width, (column + 1) * stride))]
+            ink = 7 if any(cell in covered for cell in cells) else Counter(
+                terrain_ink[terrain[cell]] for cell in cells).most_common(1)[0][0]
+            if ink == previous:
+                runs[-1] += 1
+            else:
+                runs.append(ink << 5)
+                previous = ink
+    return columns, rows, runs
+
+
 def write_scene(
     output: Path, document: dict[str, object],
     unit_indices: dict[tuple[int, int, int, int], UnitTextureIndices],
@@ -2396,6 +2657,8 @@ def write_scene(
     per_cell_roofs: bool = False,
     baked_ground: bool = False,
     wide_camera: bool = False,
+    dialogue_plates: bool = False,
+    allied_sight: bool = False,
 ) -> int:
     foliage_metadata = foliage_metadata or [0] * len(terrain_chunks)
     if len(foliage_metadata) != len(terrain_chunks):
@@ -2407,9 +2670,12 @@ def write_scene(
     assert isinstance(units, list)
     visibility = document["visual_visibility"]
     assert isinstance(visibility, dict)
-    hidden_cells = [int(value) for value in visibility["hidden_cells"]]
+    hidden_cells = [] if allied_sight else [int(value) for value in visibility["hidden_cells"]]
+    map_covered = range(width * height) if allied_sight else hidden_cells
+    map_columns, map_rows, map_runs = overview_map(document["terrain"], map_covered, width, height)
     legacy_cover = bool(hidden_cells) and not per_cell_roofs
-    mirrored_billboard_mesh_index = len(terrain_chunks) + 4 + int(legacy_cover)
+    cover_mesh = allied_sight or legacy_cover
+    mirrored_billboard_mesh_index = len(terrain_chunks) + 4 + int(cover_mesh)
     directional_billboard_mesh_index = mirrored_billboard_mesh_index + 1
     directional_mirrored_billboard_mesh_index = mirrored_billboard_mesh_index + 2
     if len(units) > 64:
@@ -2423,8 +2689,9 @@ def write_scene(
     for chunk_index, (mesh_index, _min_x, _min_y, _max_x, _max_y, _focus_x, _focus_z) in enumerate(terrain_chunks):
         if not surface_count or chunk_index >= surface_count:
             terrain_entity_indices.append(entity_index)
+        enabled = int(not allied_sight and chunk_index < max(1, surface_count))
         lines.append(
-            f"    {{ .id={next_id}u, .name=\"terrain_apron_chunk\", .parent_entity_index=-1, .scale={{65536,65536,65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index={mesh_index}, .mesh_size=65536, .mesh_enabled={1 if chunk_index < max(1, surface_count) else 0}, .color_r=255, .color_g=255, .color_b=255, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_FLOOR, .seam_fill=1, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
+            f"    {{ .id={next_id}u, .name=\"terrain_apron_chunk\", .parent_entity_index=-1, .scale={{65536,65536,65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index={mesh_index}, .mesh_size=65536, .mesh_enabled={enabled}, .color_r=255, .color_g=255, .color_b=255, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_FLOOR, .seam_fill=1, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
         )
         next_id += 1
         entity_index += 1
@@ -2465,7 +2732,7 @@ def write_scene(
         world_z = (height / 2 - y - 0.5) * 2
         world_y = fixed((surface_lifts[y * width + x] + 3) / 64)
         lines.append(
-            f"    {{ .id={next_id}u, .name=\"unit\", .parent_entity_index=-1, .position={{{fixed(world_x)},{world_y},{fixed(world_z)}}}, .scale={{GRANDLEON_BOARD_UNIT_SCALE_X,GRANDLEON_BOARD_UNIT_SCALE_Y,65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index=1, .mesh_size=65536, .mesh_enabled=1, .color_r=255, .color_g=255, .color_b=255, .texture_index={texture}, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_CHARACTER, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
+            f"    {{ .id={next_id}u, .name=\"unit\", .parent_entity_index=-1, .position={{{fixed(world_x)},{world_y},{fixed(world_z)}}}, .scale={{GRANDLEON_BOARD_UNIT_SCALE_X,GRANDLEON_BOARD_UNIT_SCALE_Y,65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index=1, .mesh_size=65536, .mesh_enabled={int(not allied_sight)}, .color_r=255, .color_g=255, .color_b=255, .texture_index={texture}, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_CHARACTER, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
         )
         next_id += 1
         entity_index += 1
@@ -2512,8 +2779,11 @@ def write_scene(
     cursor_world_x = (cursor_x + 0.5 - width / 2) * 2
     cursor_world_z = (height / 2 - cursor_y - 0.5) * 2
     scenery_model_count = len({entry[0] for entry in scenery_metadata})
-    mesh_count = (cursor_mesh_index + int(legacy_cover) + 3 + scenery_model_count
+    mesh_count = (cursor_mesh_index + int(cover_mesh) + 3 + scenery_model_count
                   + sum(bool(mesh) for mesh in foliage_metadata))
+    remembered_mesh_start = mesh_count + 1
+    if allied_sight:
+        mesh_count += width * height
     camera_focus_x = camera_focus(cursor_x, width, CAMERA_VIEW_TILES_X)
     camera_focus_z = -camera_focus(cursor_y, height, CAMERA_VIEW_TILES_Y)
     cursor_world_y = fixed(surface_lifts[cursor_y * width + cursor_x] / 64)
@@ -2524,7 +2794,8 @@ def write_scene(
     next_id += 1
     entity_index += 1
     lines.append(
-        f"    {{ .id={next_id}u, .name=\"player_two_cursor\", .parent_entity_index=-1, .position={{{fixed(cursor_world_x)},{cursor_world_y},{fixed(cursor_world_z)}}}, .scale={{65536,65536,65536}}, .mesh=PS1_MESH_CUSTOM, .mesh_index={cursor_mesh_index}, .mesh_size=65536, .mesh_enabled=0, .color_r=72, .color_g=220, .color_b=255, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_FLOOR, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
+        # A smaller diagonal ring fits the full rotated cursor inside the cell.
+        f"    {{ .id={next_id}u, .name=\"player_two_cursor\", .parent_entity_index=-1, .position={{{fixed(cursor_world_x)},{cursor_world_y},{fixed(cursor_world_z)}}}, .rotation={{0,{fixed(45)},0}}, .scale={{{fixed(0.70)},65536,{fixed(0.70)}}}, .mesh=PS1_MESH_CUSTOM, .mesh_index={cursor_mesh_index}, .mesh_size=65536, .mesh_enabled=0, .color_r=72, .color_g=220, .color_b=255, .texture_tiling_u_q8=256, .texture_tiling_v_q8=256, .render_unlit=1, .render_preset=PS1_RENDER_PRESET_FLOOR, .rigid_root_entity_index=-1, .collider_shape=-1, .camera_shot_trigger_index=-1, .collider_camera_target_index=-1 }},"
     )
     next_id += 1
     entity_index += 1
@@ -2651,10 +2922,20 @@ def write_scene(
         f"const unsigned int g_grandleon_camera_view_tiles_y = {CAMERA_VIEW_TILES_Y}u;",
         f"const unsigned int g_grandleon_camera_wide_available = {int(wide_camera)}u;",
         f"const unsigned int g_grandleon_ui_texture_index = {ui_texture_index}u;",
+        "const uint8_t g_grandleon_overview_runs[] = {" + ",".join(map(str, map_runs)) + "};",
         "ps1_entity* grandleon_scene_mutable_entity(unsigned int index) {",
         "    return index < g_ps1_scene.entity_count ? &k_ps1_entities[index] : 0;",
         "}", ""))
     (output / "scene_data.c").write_text("\n".join(lines), encoding="utf-8")
+    # Mipsync biases named character shells within an ordering-table bucket.
+    # Skip that scan only when every generated entry has a safe literal name.
+    entity_rows = lines[4:lines.index("};")]
+    shell_tokens = ("hat", "helmet", "headwear", "headdress", "hair")
+    names = [re.findall(r'\.name\s*=\s*"([a-zA-Z0-9_]+)"\s*,', row) for row in entity_rows]
+    fixed_names_without_shells = len(names) == entity_index + 1 and all(
+        len(matches) == 1 and not any(token in matches[0].lower() for token in shell_tokens)
+        for matches in names
+    )
     header = """/* Generated from a real Grandleon scene manifest. Do not edit. */
 #ifndef GRANDLEON_GENERATED_SCENE_H
 #define GRANDLEON_GENERATED_SCENE_H
@@ -2664,6 +2945,7 @@ def write_scene(
 extern "C" {
 #endif
 extern const uint64_t g_grandleon_unit_ids[];
+extern const uint8_t g_grandleon_overview_runs[];
 extern const uint64_t g_grandleon_speaker_unit_type_ids[];
 extern const unsigned int g_grandleon_speaker_texture_indices[];
 extern const unsigned int g_grandleon_speaker_count;
@@ -2715,19 +2997,57 @@ extern const unsigned int g_grandleon_camera_view_tiles_y;
 extern const unsigned int g_grandleon_camera_wide_available;
 extern const unsigned int g_grandleon_ui_texture_index;
 extern const unsigned int g_grandleon_combat_plate_indices[4];
+extern const uint8_t g_grandleon_dialogue_plate_indices[8];
 ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
 #ifdef __cplusplus
 }
 #endif
 #endif
 """
+    sight_meshes = (
+        f"\n#define GRANDLEON_SIGHT_UNKNOWN_MESH {cursor_mesh_index + 1}u"
+        f"\n#define GRANDLEON_SIGHT_REMEMBERED_MESH_START {remembered_mesh_start}u"
+    ) if allied_sight else ""
     header = header.replace("#define GRANDLEON_GENERATED_SCENE_H",
         f"#define GRANDLEON_GENERATED_SCENE_H\n#define GRANDLEON_WATER_TEXTURE_INDEX {water_texture_index}u"
+        f"\n#define GRANDLEON_OVERVIEW_COLUMNS {map_columns}"
+        f"\n#define GRANDLEON_OVERVIEW_ROWS {map_rows}"
+        f"\n#define GRANDLEON_OVERVIEW_WIDTH {width}"
+        f"\n#define GRANDLEON_OVERVIEW_HEIGHT {height}"
+        f"\n#define GRANDLEON_VISIBILITY_FLAGS {max(1, len(hidden_cells))}u"
         f"\n#define GRANDLEON_SCROLL_FLOOR_INDEX {baked_floor_index}u"
+        f"\n#define GRANDLEON_HAS_STATIC_COVER {int(legacy_cover)}"
+        f"{sight_meshes}"
         f"\n#define GRANDLEON_BOARD_UNIT_SCALE_X {fixed(BOARD_UNIT_SCALE[0])}"
-        f"\n#define GRANDLEON_BOARD_UNIT_SCALE_Y {fixed(BOARD_UNIT_SCALE[1])}", 1)
+        f"\n#define GRANDLEON_BOARD_UNIT_SCALE_Y {fixed(BOARD_UNIT_SCALE[1])}"
+        f"\n#define GRANDLEON_HAS_DIALOGUE_PLATES {int(dialogue_plates)}"
+        f"\n#define GRANDLEON_STATIC_NAMES_WITHOUT_SHELLS {int(fixed_names_without_shells)}", 1)
     (output / "grandleon_scene.h").write_text(header, encoding="utf-8")
     return entity_index + 1  # plus the camera appended below the indexed entities
+
+
+def scene_dialogue_backdrops(document):
+    campaign = document.get("campaign", {})
+    nodes = {int(node["id"]): node for node in campaign.get("nodes", [])}
+    encounter = int(campaign.get("current_node_id", 0))
+    pending = [int(campaign.get("entry_node_id", 0)), encounter]
+    visited = set()
+    backdrops = set()
+    while pending:
+        current = pending.pop()
+        node = nodes.get(current)
+        if current in visited or node is None:
+            continue
+        visited.add(current)
+        if int(node.get("encounter_id", 0)) and current != encounter:
+            continue
+        backdrops.update(int(line.get("backdrop", 0)) for line in node.get("dialogue_lines", []))
+        pending.append(int(node.get("fallback", 0)))
+        pending.extend(int(branch["target"]) for branch in node.get("branches", []))
+    for localization in document.get("languages", []):
+        for moment in localization.get("moments", []):
+            backdrops.update(int(line.get("backdrop", 0)) for line in moment.get("lines", []))
+    return backdrops
 
 
 def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
@@ -2741,6 +3061,9 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
     width = int(document["width"])
     height = int(document["height"])
     terrain = [int(value) for value in document["terrain"]]
+    simulation = document["simulation"]
+    assert isinstance(simulation, dict)
+    allied_sight = bool(simulation.get("allied_sight"))
     surroundings = document["surroundings"]
     assert isinstance(surroundings, dict)
     mode = require_int(surroundings.get("mode"), "surroundings mode", 0, 3)
@@ -2748,12 +3071,17 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
     depth = min(requested_depth, 2) if args.apron_depth is None else require_int(args.apron_depth, "apron depth", 0, 8)
     if mode == 0 and args.apron_depth is None:
         depth = 0
+    if allied_sight:
+        # Meshes visible on opposite sides of a sight boundary share a flat
+        # edge. Their shape and colour depend only on the tile being drawn.
+        depth = 0
+        args.terrain_relief = "flat"
     policy = args.surroundings_policy or default_policy(mode)
     fixed_terrain = [int(value) for value in surroundings.get("terrain", [])]
     for index, kind in enumerate(fixed_terrain):
         require_int(kind, f"surroundings terrain[{index}]", 0, len(TERRAIN_NAMES) - 1)
 
-    bridges = river_crossings(terrain, width, height)
+    bridges = {} if allied_sight else river_crossings(terrain, width, height)
     def kind_at(x: int, y: int) -> int:
         if 0 <= x < width and 0 <= y < height:
             return 0 if (x, y) in bridges else terrain[y * width + x]
@@ -2768,7 +3096,10 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         for x in range(-depth, width + depth)
     }
     cells: list[tuple[int, int, int, bool, int, int]] = []
-    if args.terrain_relief == "smooth":
+    if allied_sight:
+        cells = [(x, y, terrain[y * width + x], True, 1, 1)
+                 for y in range(height) for x in range(width)]
+    elif args.terrain_relief == "smooth":
         # Coherent horizontal patches share globally-derived corner heights.
         # Runs stop at the four-cell relief anchors and when terrain changes;
         # this preserves authored materials while allowing the PS1 to submit
@@ -2827,20 +3158,24 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
     units = document["units"]
     assert isinstance(units, list)
     typed_units = [unit for unit in units if isinstance(unit, dict)]
+    terrain_ids = document["terrain_ids"]
+    castle_wall = content_id("mountain_castle_wall")
     castle_cells = [(index % width, index // width)
-                    for index, value in enumerate(document.get("terrain_ids", []))
-                    if int(value) == content_id("mountain_castle_wall")]
+                    for index, value in enumerate(terrain_ids)
+                    if int(value) == castle_wall]
     keep_parts = []
     modular_castle = bool(castle_cells) and not (len(castle_cells) == 18 and
         max(x for x, _ in castle_cells) - min(x for x, _ in castle_cells) == 5 and
         max(y for _, y in castle_cells) - min(y for _, y in castle_cells) == 5)
-    if castle_cells and not modular_castle:
+    if castle_cells and not modular_castle and not allied_sight:
         keep_parts = load_keep(repo, "ps1")
-    per_cell_roofs = not keep_parts and bool(document["visual_visibility"]["hidden_cells"])
-    settlement_instances = settlement_placements(document["terrain_ids"], width, height, content_id)
-    if modular_castle or per_cell_roofs:
-        settlement_instances += modular_castle_placements(document["terrain_ids"], width, height,
-            document["visual_visibility"]["hidden_cells"], content_id)
+    hidden_cells = [] if allied_sight else document["visual_visibility"]["hidden_cells"]
+    per_cell_roofs = not keep_parts and bool(hidden_cells)
+    castle_door = content_id("paved_castle_door")
+    has_door = any(int(identity) == castle_door for identity in terrain_ids)
+    settlement_instances = [] if allied_sight else settlement_placements(terrain_ids, width, height, content_id)
+    if not allied_sight and (modular_castle or per_cell_roofs or (has_door and not keep_parts)):
+        settlement_instances += modular_castle_placements(terrain_ids, width, height, hidden_cells, content_id)
     theme = int(document.get("theme", 0))
     settlement_models = load_settlement_models(repo, theme) if settlement_instances else {}
     house_instances = []
@@ -2858,13 +3193,18 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
                                          max(0, min(cx, width - 1))]
                                  for cy in (y - 1, y) for cx in (x - 1, x)))
 
-    corner_colours = {(x, y): painted_corner(x, y)
-                      for y in range(-depth, height + depth + 1)
-                      for x in range(-depth, width + depth + 1)}
+    corner_colours = {} if allied_sight else {
+        (x, y): painted_corner(x, y)
+        for y in range(-depth, height + depth + 1)
+        for x in range(-depth, width + depth + 1)
+    }
     all_kinds = [kind for _x, _y, kind, _authored, _span_x, _span_y in cells]
-    floor_groups = surface_strips(cells, width, height, depth, painted_uvs=not surface_budget_reason)
+    floor_groups = [((cell[0], cell[1]), [cell]) for cell in cells] if allied_sight else (
+        surface_strips(cells, width, height, depth, painted_uvs=not surface_budget_reason)
+    )
+    castle = bool(keep_parts) or any(kind.startswith("castle_") for _x, _y, kind, _size in settlement_instances)
     surface_pages, surface_patches, tiles, river_channel = (), {}, {}, None
-    if not surface_budget_reason:
+    if not surface_budget_reason and not allied_sight:
         river_channel = channel_axis(width, height, kind_at)
         has_well = any(int(tile) == content_id("mountain_village_well") for tile in document["terrain_ids"])
         spatial_side = min(9 if river_channel else 16, 128 // width, 256 // height)
@@ -2877,26 +3217,43 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         tiles = bake_tiles(repo, width, height, kind_at, document["terrain_ids"], content_id, theme, tile_side)
         board_atlas = (width * tile_side, height * tile_side) if spatial else None
         surface_pages, surface_patches = bake_surface_patches(
-            repo, floor_groups, tiles, theme, tile_side, board_atlas
+            repo, floor_groups, tiles, theme, tile_side, board_atlas, castle_paving=castle
         )
     baked_ground = ()
     scroll_ground = {"mode": "standard"}
-    if args.baked_scroll and modular_castle and max(width, height) >= 24:
+    if not allied_sight and args.baked_scroll and modular_castle and max(width, height) >= 24:
         # The normal floor owns the animated water and the raised crossing.
         if bridges or 0 in all_kinds:
             scroll_ground["reason"] = "water"
         else:
             ground_kinds = {(x, y): kind_at(x, y) for x, y in cell_lifts}
+            # The four scrolling pages can keep authored joins and contact
+            # shading even when the full surface mesh exceeded its budget.
+            scroll_tiles = tiles or bake_tiles(
+                repo, width, height, kind_at, document["terrain_ids"], content_id,
+                theme, max(8, args.scroll_texels_per_cell),
+            )
             baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds,
-                                              theme, corner_colours, tiles, args.scroll_texels_per_cell)
-    terrain_indices, unit_indices, ui_texture, texture_metrics, speaker_indices = write_textures(
-        output, repo, all_kinds, typed_units, str(document.get("map_id", "0")),
-        document.get("speakers", []),
-        castle=bool(keep_parts) or modular_castle, houses=any(k.startswith("house_cutout_") for _x,_y,k,_size in settlement_instances), theme=int(document.get("theme",0)), grove=any(k == "grove_cutout" for _x,_y,k,_size in settlement_instances),
-        house_drawings=tuple(sorted({int(k.split("_")[2]) for _x,_y,k,_size in settlement_instances if k.startswith("house_cutout_")})),
-        baked_ground=baked_ground, surface_pages=surface_pages,
-        river_channel=river_channel,
-    )
+                                              theme, corner_colours, scroll_tiles, args.scroll_texels_per_cell)
+    try:
+        terrain_indices, unit_indices, ui_texture, texture_metrics, speaker_indices = write_textures(
+            output, repo, all_kinds, typed_units, str(document.get("map_id", "0")),
+            document.get("speakers", []),
+            castle=castle, houses=any(k.startswith("house_cutout_") for _x,_y,k,_size in settlement_instances), theme=int(document.get("theme",0)), grove=any(k == "grove_cutout" for _x,_y,k,_size in settlement_instances),
+            house_drawings=tuple(sorted({int(k.split("_")[2]) for _x,_y,k,_size in settlement_instances if k.startswith("house_cutout_")})),
+            baked_ground=baked_ground, surface_pages=surface_pages,
+            river_channel=river_channel, dialogue_backdrops=scene_dialogue_backdrops(document),
+            allied_sight=allied_sight,
+        )
+    except TextureCapacityLimit as error:
+        campaign = document.get("campaign", {})
+        authored_name = next((node["name"] for node in campaign.get("nodes", [])
+                              if node["id"] == campaign.get("current_node_id")), "This stage")
+        name = " ".join(authored_name.split())[:70]
+        message = (f"{name} exceeds PlayStation texture memory. "
+                   "Reuse unit appearances or simplify large scenery, then rebuild.")
+        print("GRANDLEON_CONSOLE_DIAGNOSTIC " + json.dumps(message), file=sys.stderr)
+        raise SystemExit(message) from error
     if surface_pages and SURFACE_BAKE_MATERIAL not in terrain_indices:
         return main("vram", standard_camera_budget)
     if baked_ground and BAKED_SCROLL_MATERIAL not in terrain_indices:
@@ -2904,17 +3261,20 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         scroll_ground["reason"] = "vram"
     elif baked_ground:
         scroll_ground = {"mode": "baked", "texels_per_cell": baked_ground[0].pixels_per_cell}
-    terrain_form_cells = [cell for cell in select_terrain_form_cells(
-        terrain, width, height, args.surroundings_seed,
-    ) if (cell[0], cell[1]) not in bridges and (cell[0], cell[1]) not in castle_cells]
-    terrain_groups = floor_groups + page_cells(cells, width, height, depth)
+    if allied_sight:
+        terrain_form_cells = [(x, y, kind) for x, y, kind, _, _, _ in cells
+                              if kind in (2, 3, 4, 5, 6, 7, 8, 10, 11)
+                              and hash_cell(x, y, args.surroundings_seed) % 3 == 0]
+        terrain_groups = floor_groups
+    else:
+        terrain_form_cells = [cell for cell in select_terrain_form_cells(
+            terrain, width, height, args.surroundings_seed,
+        ) if (cell[0], cell[1]) not in bridges and (cell[0], cell[1]) not in castle_cells]
+        terrain_groups = floor_groups + page_cells(cells, width, height, depth)
     distant_kind = max(
         sorted({kind for kind in terrain if kind not in (1, 12)} or set(terrain)),
         key=terrain.count,
     )
-    visibility = document["visual_visibility"]
-    assert isinstance(visibility, dict)
-    hidden_cells = [int(value) for value in visibility["hidden_cells"]]
     surface_lifts = (
         [
             surface_relief(x, y, cell_lifts)
@@ -2940,6 +3300,7 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
             surface_patches=surface_patches,
             river_channel=river_channel,
             wide_camera=not standard_camera_budget,
+            allied_sight=allied_sight,
         )
     except SurfaceBakeGeometryLimit:
         return main("geometry", standard_camera_budget)
@@ -2947,20 +3308,21 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         output, document, unit_indices, terrain_chunks,
         ui_texture,
         surface_lifts,
+        (8, 16, 24) if allied_sight else
         shifted_colour(terrain_colours(repo, distant_kind, int(document.get("theme",0)))[0], 65),
         speaker_indices, scenery_metadata, surface_count=len(floor_groups),
         foliage_metadata=foliage_metadata,
         water_texture_index=terrain_indices.get(0, 0),
         per_cell_roofs=per_cell_roofs, baked_ground=bool(baked_ground),
         wide_camera=not standard_camera_budget,
+        dialogue_plates=bool(texture_metrics["dialogue_plates"]),
+        allied_sight=allied_sight,
     )
     # Both armies can converge after deployment, even on stages restricted to
     # normal framing. Starting positions are not a bound on visible actors.
     visible_units = len(typed_units)
     # Modular roofs are already included in the visible scenery instance budget.
     visible_covers = 0 if per_cell_roofs else len(hidden_cells)
-    simulation = document["simulation"]
-    assert isinstance(simulation, dict)
     deployment_tiles = simulation.get("deployment_tiles", [])
     if not isinstance(deployment_tiles, list):
         raise ValueError("simulation deployment tiles are not an array")

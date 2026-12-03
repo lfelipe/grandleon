@@ -25,6 +25,7 @@ host_cxx=${CXX:-c++}
 "$output_dir/board_camera_test"
 python3 "$package_root/scripts/generate-console-font.py" --repo "$repo_root" --check
 GRANDLEON_REPO="$repo_root" python3 "$package_root/tests/hardware_camera_projection_test.py"
+python3 "$package_root/tests/cartridge_recovery_test.py"
 
 . "$package_root/versions.env"
 if [ -n "${GRANDLEON_PYRITE_CLI:-}" ]; then
@@ -49,9 +50,10 @@ fi
 "$package_root/scripts/stage-inputs.sh" \
     "$package_root" "$repo_root" "$output_dir" "$project_source"
 
-"$host_cxx" -std=c++20 -Wall -Wextra -Werror -pedantic \
+"$host_cxx" -std=c++20 -Wall -Wextra -Werror -pedantic -DGRANDLEON_WEAPON_CONDITION \
     -I"$repo_root/engine/core/include" \
     -I"$repo_root/engine/simulation/include" \
+    -I"$repo_root/platform/client/include" \
     "$package_root/tests/gameplay_slice_test.cpp" \
     "$package_root/project/src/user/GameplaySlice.cpp" \
     "$output_dir/host-build/libgrandleon_simulation.a" \
@@ -60,11 +62,26 @@ fi
 "$output_dir/gameplay_slice_test"
 
 n64_build="$output_dir/grandleon-n64"
+# Use the compiler's package capability so both halves of the player use the
+# same C++ layout. The freshly written GLPK header stores the bits at byte 52.
+GRANDLEON_N64_WEAPON_CONDITION=$(python3 - "$output_dir/project/assets/game.gpk" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as package:
+    header = package.read(60)
+if len(header) != 60 or header[:4] != b"GLPK":
+    raise SystemExit("Nintendo 64 export could not read the compiled package header")
+print("ON" if struct.unpack_from("<Q", header, 52)[0] & (1 << 21) else "OFF")
+PY
+)
+export GRANDLEON_N64_WEAPON_CONDITION
 N64_INST="$n64_inst" cmake \
     -S "$repo_root" \
     -B "$n64_build" \
     -DCMAKE_TOOLCHAIN_FILE="$repo_root/cmake/toolchains/Nintendo64.cmake" \
     -DN64_INST="$n64_inst" \
+    -DGRANDLEON_N64_WEAPON_CONDITION="$GRANDLEON_N64_WEAPON_CONDITION" \
     -DGRANDLEON_BUILD_TESTS=OFF \
     -DGRANDLEON_CCACHE=OFF
 N64_INST="$n64_inst" cmake --build "$n64_build" --parallel \

@@ -67,6 +67,7 @@ enum class IntentKind : std::uint8_t {
     finish_collection,
     retry_battle,
     accept_defeat,
+    buy_battle_offer,
 };
 
 struct Intent final {
@@ -90,6 +91,11 @@ struct Intent final {
     std::uint64_t ground_item_id{};
     core::ContentCategory carried_category{core::ContentCategory::item};
     simulation::ContentId carried_content_id{};
+    std::uint64_t offer_id{};
+    std::uint8_t buying_player{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::uint64_t weapon_copy_id{};
+#endif
 };
 
 // Which of `side`'s characters still owes the board an activation, or zero
@@ -239,6 +245,7 @@ struct Intent final {
 class Roster final {
 public:
     void rebuild(const simulation::EncounterSnapshot& snapshot);
+    void remember_visible(const simulation::EncounterSnapshot& snapshot);
     [[nodiscard]] std::string label(simulation::UnitId id) const;
     [[nodiscard]] simulation::UnitId resolve(const std::string& token) const;
     [[nodiscard]] simulation::UnitId at(std::size_t index) const;
@@ -246,6 +253,12 @@ public:
 
 private:
     std::vector<simulation::UnitId> order_;
+};
+
+struct BattleMerchantStatus final {
+    core::BattleMerchant offer;
+    std::uint32_t gold{};
+    std::uint16_t remaining{};
 };
 
 // Everything a client has to provide. The session owns the rules; a presenter
@@ -288,6 +301,8 @@ public:
     ) {
         static_cast<void>(surroundings);
     }
+    virtual void battle_merchant(const BattleMerchantStatus&) {}
+    virtual void battle_recovered(const std::vector<simulation::Position>&) {}
     // Optional presentation-only cells that begin covered and reveal locally.
     // Default no-op preserves clients that have no fog surface; simulation and
     // input never consult this value.

@@ -77,6 +77,9 @@ enum class OutcomeOperationKind : std::uint8_t {
     // something did. It is also why a level-up survives a save with no new
     // rule: the gain is committed the same way a death is.
     grow_stat = 10,
+#ifdef GRANDLEON_WEAPON_CONDITION
+    set_weapon_copy = 11,
+#endif
 };
 
 [[nodiscard]] std::string_view outcome_operation_name(
@@ -103,10 +106,18 @@ struct CampaignOutcomeOperation final {
     // A quantity, an amount of experience, a count of levels, or a world
     // value; zero where the kind names no number.
     std::int64_t amount{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::uint64_t weapon_copy_id{};
+#endif
 };
 
 // The typed constructors. A caller writes what it means and the flat record
 // stays an encoding detail.
+
+#ifdef GRANDLEON_WEAPON_CONDITION
+[[nodiscard]] CampaignOutcomeOperation set_weapon_copy(InventoryWeaponCopy copy) noexcept;
+[[nodiscard]] CampaignOutcomeOperation remove_weapon_copy(std::uint64_t id) noexcept;
+#endif
 
 [[nodiscard]] CampaignOutcomeOperation recruit_unit(
     PersistentEntityId id,

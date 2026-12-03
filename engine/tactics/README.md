@@ -32,7 +32,7 @@ candidate.
 | | |
 |---|---|
 | `hold` | Never moves. Strikes anything that comes into reach. |
-| `patrol` | Walks its patrol points in order, striking anything in reach on the way. |
+| `patrol` | Walks its patrol points in order, striking anything in reach on the way. A waypoint stays pending while occupied or unreachable. |
 | `pursue` | Closes on the nearest opponent standing on the board and strikes when it can. |
 
 Movement toward a goal is chosen out of `simulation::movement_field`. That is

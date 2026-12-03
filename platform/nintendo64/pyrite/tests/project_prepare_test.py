@@ -19,7 +19,7 @@ ART = REPO / "platform/console_art/generate-character-art.py"
 PREPARE = PYRITE / "scripts/prepare-project.py"
 
 
-def run_project(project: Path, root: Path) -> tuple[str, Path]:
+def run_project(project: Path, root: Path, *, expected_status: int = 0) -> tuple[str, Path]:
     art = root / "console-art"
     staged = root / "project"
     (staged / "assets").mkdir(parents=True)
@@ -40,10 +40,10 @@ def run_project(project: Path, root: Path) -> tuple[str, Path]:
             "--art-manifest", str(art / "manifest.json"),
             "--project-root", str(staged),
         ],
-        check=True,
         capture_output=True,
         text=True,
     )
+    assert completed.returncode == expected_status, completed.stderr
     return completed.stderr, staged
 
 
@@ -69,7 +69,9 @@ def main() -> None:
         {"targetNodeId": "end"}]})
     chain.append({"id": "end", "kind": "terminal"})
     project = {"campaigns": [{"flow": {"entryNodeId": "0", "nodes": chain}}]}
-    assert [node["id"] for node in prepare.reachable_campaign(project)[1]] == ["1500"]
+    route = prepare.reachable_campaign(project)[1]
+    assert len(route) == 1502
+    assert [node["id"] for node in route if node["kind"] == "encounter"] == ["1500"]
     chain[-2]["transitions"][0]["targetNodeId"] = "0"
     try:
         prepare.reachable_campaign(project)
@@ -123,9 +125,31 @@ def main() -> None:
         renamed_pages = sorted(renamed.glob("surface_*.png"))
         assert [digest(path) for path in renamed_pages] == [digest(path) for path in original_pages]
         assert "6 drawings, 6 terrain kinds" in demo_log
-        assert "12 drawings, 9 terrain kinds" in steel_log
+        assert "13 drawings, 9 terrain kinds" in steel_log
         assert len(list((demo / "assets").glob("unit_*.png"))) == 66
-        assert len(list((steel / "assets").glob("unit_*.png"))) == 132
+        assert len(list((steel / "assets").glob("unit_*.png"))) == 143
+
+        # Match the Creator preflight: every factionless archetype produces
+        # two side colours. A legacy class match reuses a drawing and one
+        # explicitly coloured legacy unit exceeds the cache by a single row.
+        drawing_project = json.loads(demo_source.read_text())
+        drawing_project["factions"] = [{"id": "green", "color": "green"}]
+        drawing_project["classes"] = [{"id": "scout", "name": "Rogue"}]
+        drawing_project["unitTypes"] = [{"characterArchetypeId": name} for name in (
+            "knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast",
+        )]
+        drawing_project["unitTypes"].append({"classId": "scout", "name": "Mage scout"})
+        drawing_source = base / "drawing-limit.json"
+        drawing_source.write_text(json.dumps(drawing_project), encoding="utf-8")
+        drawing_log, _ = run_project(drawing_source, base / "drawing-limit")
+        assert "16 drawings" in drawing_log
+        drawing_project["unitTypes"].append({"factionId": "green", "name": "Mage scout"})
+        drawing_source.write_text(json.dumps(drawing_project), encoding="utf-8")
+        drawing_log, _ = run_project(
+            drawing_source, base / "excessive-drawings", expected_status=2)
+        assert "needs 17 character drawings" in drawing_log
+        assert "supports at most 16" in drawing_log
+        assert "Reuse a style, figure, archetype and faction colour" in drawing_log
         for staged in (demo, steel):
             for identity in ("00", "05"):
                 poses = [staged / f"assets/unit_{identity}_{pose}.png" for pose in (
@@ -144,6 +168,12 @@ def main() -> None:
         for staged in (demo, steel):
             with Image.open(staged / "assets/combat_backdrop.png") as plate:
                 assert plate.size == (320, 240)
+        assert not list((demo / "assets").glob("dialogue_*.png"))
+        for backdrop in (2, 3):
+            assert f'"rom:/dialogue_{backdrop}.sprite"' in steel_header
+            with Image.open(steel / f"assets/dialogue_{backdrop}.png") as plate:
+                assert plate.size == (160, 120) and plate.mode == "P"
+        assert digest(steel / "assets/dialogue_2.png") != digest(steel / "assets/dialogue_3.png")
         # Compatible stage art must actually replace the generic plate; a
         # generated path alone can otherwise conceal a selector mismatch.
         assert digest(steel / "assets/combat_stage_00.png") != digest(

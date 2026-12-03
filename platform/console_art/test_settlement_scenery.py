@@ -49,7 +49,25 @@ class SettlementTests(unittest.TestCase):
             board.write_bytes((REPO / "platform/godot/project/scripts/board_view_3d.gd").read_text().replace("\n", "\r\n").encode())
             nature = script.with_name("natural_scenery.gd")
             nature.write_bytes((REPO / "platform/godot/project/scripts/natural_scenery.gd").read_text().replace("\n", "\r\n").encode())
+            for dependency in ("stone_keep.gd", "scenery_style.gd", "terrain_scene_selector.gd"):
+                relative = Path("platform/godot/project/scripts") / dependency
+                (root / relative).write_bytes((REPO / relative).read_bytes())
+            style = Path("platform/godot/project/content/scenery_style.json")
+            (root / style).parent.mkdir(parents=True)
+            (root / style).write_bytes((REPO / style).read_bytes())
             self.assertEqual(load_models(root), load_models(REPO))
+            board_source = board.read_text()
+            board.write_text(board_source + "\nfunc _unrelated_hud_probe() -> void:\n\tpass\n")
+            self.assertEqual(load_models(root), load_models(REPO))
+            for before, after in [
+                ("Vector3(-0.20, 0, 0.14)", "Vector3(-0.21, 0, 0.14)"),
+                ("x * 17 + y * 31 + kind * 13", "x * 17 + y * 31 + kind * 11"),
+            ]:
+                self.assertIn(before, board_source)
+                board.write_text(board_source.replace(before, after))
+                with self.assertRaisesRegex(ValueError, "campaign landmarks are stale"):
+                    load_models(root)
+            board.write_text(board_source)
             script.write_text(original + "# A model changed.\n")
             with self.assertRaisesRegex(ValueError, "stale"):
                 load_models(root)

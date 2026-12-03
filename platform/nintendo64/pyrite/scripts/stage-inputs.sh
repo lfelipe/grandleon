@@ -14,6 +14,7 @@ project_source=${4:-"$repo_root/games/steel_and_cedar/source/project.json"}
 test -f "$repo_root/CMakeLists.txt"
 test -f "$project_source"
 test -x "$repo_root/platform/console_art/generate-character-art.py"
+python3 "$package_root/scripts/prepare-project.py" --project "$project_source" --check-features
 
 # The project is a generated stage, not user source. Recreate it so a renamed
 # or removed runtime file cannot survive an incremental export and be linked

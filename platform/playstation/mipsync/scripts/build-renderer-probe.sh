@@ -39,8 +39,7 @@ build=$output/build
 
 git clone --quiet --no-checkout "$source" "$upstream"
 git -C "$upstream" checkout --quiet --detach "$UPSTREAM_REVISION"
-"$repo_root/tools/upstream_patches/manage.sh" apply mipsync "$upstream"
-patched_revision=$(git -C "$upstream" rev-parse HEAD)
+patched_tree=$("$repo_root/tools/upstream_patches/manage.sh" stage mipsync "$upstream")
 
 mkdir -p "$stage"
 cp -R "$upstream/templates/ps1/starter/." "$stage/"
@@ -110,7 +109,7 @@ python3 "$mipsync_dir/tools/write_build_manifest.py" \
     --size-tool "$PSN00BSDK_ROOT/bin/mipsel-none-elf-size" \
     --nm-tool "$PSN00BSDK_ROOT/bin/mipsel-none-elf-nm" \
     --upstream-base "$UPSTREAM_REVISION" \
-    --upstream-patched "$patched_revision" \
+    --upstream-patched-tree "$patched_tree" \
     --output "$output/build-manifest.json"
 
 printf 'CUE=%s\nBIN=%s\nMANIFEST=%s\n' \

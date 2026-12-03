@@ -21,6 +21,8 @@ struct Version final {
     std::uint16_t patch{};
 };
 
+[[nodiscard]] Version current_engine_version() noexcept;
+
 [[nodiscard]] constexpr bool operator==(Version lhs, Version rhs) noexcept {
     return lhs.major == rhs.major && lhs.minor == rhs.minor &&
            lhs.patch == rhs.patch;
@@ -58,6 +60,11 @@ enum class TargetProfile : std::uint32_t {
 inline constexpr std::uint64_t feature_map_conversations = 1ULL << 16U;
 inline constexpr std::uint64_t feature_hidden_items = 1ULL << 17U;
 inline constexpr std::uint64_t feature_entry_areas = 1ULL << 18U;
+inline constexpr std::uint64_t feature_battle_merchants = 1ULL << 19U;
+inline constexpr std::uint64_t feature_allied_sight = 1ULL << 20U;
+inline constexpr std::uint64_t feature_weapon_condition = 1ULL << 21U;
+inline constexpr std::uint64_t desktop_campaign_features =
+    feature_map_conversations | feature_hidden_items | feature_entry_areas;
 
 // Values are serialized and therefore append-only.
 enum class SectionType : std::uint32_t {
@@ -178,6 +185,9 @@ enum class SectionType : std::uint32_t {
     starting_stat_ranges = 39,
     character_starts = 40,
     entry_areas = 41,
+    battle_merchants = 42,
+    allied_sight = 43,
+    weapon_condition = 44,
 };
 
 // The presentation section holds records about the whole game, the way the

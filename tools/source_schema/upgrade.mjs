@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { rejectDuplicateKeys, sourceLocation } from "./source_json.mjs";
 
 import {
   CURRENT_SOURCE_VERSION,
@@ -57,10 +58,18 @@ function main(argv) {
   }
 
   let project;
+  let source;
   try {
-    project = JSON.parse(fs.readFileSync(filename, "utf8"));
+    source = fs.readFileSync(filename, "utf8");
+    project = JSON.parse(source);
+    rejectDuplicateKeys(source);
   } catch (error) {
-    console.error(`${filename}: ${error instanceof Error ? error.message : error}`);
+    if (error.code === "SOURCE_JSON_DUPLICATE_KEY") {
+      const { line, column } = sourceLocation(source, error.position);
+      console.error(`${filename}:${line + 1}:${column + 1}: ${error.message}`);
+    } else {
+      console.error(`${filename}: ${error instanceof Error ? error.message : error}`);
+    }
     return 2;
   }
 
@@ -93,7 +102,27 @@ function main(argv) {
   // Written with the same shape the editor writes: two-space indent and a
   // trailing newline, so upgrading a file and saving it from the editor produce
   // the same bytes and a review shows the migration rather than the formatter.
-  fs.writeFileSync(filename, `${JSON.stringify(result.project, null, 2)}\n`);
+  let staging;
+  try {
+    const destination = fs.realpathSync(filename);
+    staging = fs.mkdtempSync(path.join(path.dirname(destination), ".grandleon-upgrade-"));
+    const output = path.join(staging, "project.json");
+    const mode = fs.statSync(destination).mode & 0o777;
+    fs.writeFileSync(output, `${JSON.stringify(result.project, null, 2)}\n`, { mode });
+    fs.chmodSync(output, mode);
+    fs.renameSync(output, destination);
+  } catch (error) {
+    console.error(`${filename}: could not publish upgraded project (${error.message})`);
+    return 2;
+  } finally {
+    if (staging !== undefined) {
+      try {
+        fs.rmSync(staging, { recursive: true, force: true });
+      } catch (error) {
+        console.error(`${filename}: could not remove temporary upgrade files (${error.message})`);
+      }
+    }
+  }
   console.log(`${filename}: brought up from ${result.from} to ${result.to}`);
   for (const sentence of result.changed) console.log(`  - ${sentence}`);
   return 0;

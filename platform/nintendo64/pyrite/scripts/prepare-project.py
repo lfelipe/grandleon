@@ -25,6 +25,7 @@ from settlement_scenery import write_n64_header as write_settlement_header
 from stone_keep import write_n64_header
 from keep_motion import write_n64_motion_header
 from surface_bake import bake_tiles, channel_axis
+from dialogue_backdrops import BACKDROP_NAMES, authored_plates
 
 # The pinned builder uses Pillow 9.0; filter values are unchanged across APIs.
 RESAMPLING = getattr(Image, "Resampling", Image)
@@ -46,9 +47,13 @@ TERRAIN_KINDS = (
     (("bamboo", "thicket"), "bamboo", (57, 119, 67), (110, 166, 79)),
     (("pave", "cobble"), "paved", (116, 121, 117), (188, 191, 177)),
 )
-MAX_BOARD_CELLS = 32 * 24  # Matches ProjectBoard.cpp; arenas grow with loaded maps.
-MAX_APRON_CELLS = 800  # Matches the fixed exterior vertex arena in ProjectBoard.cpp.
-MAX_DRAWINGS = 16
+LIMITS = json.loads(
+    (Path(__file__).resolve().parents[4] / "platform/godot/project/content/nintendo64_limits.json")
+    .read_text(encoding="utf-8")
+)
+MAX_BOARD_CELLS = LIMITS["mapCells"]
+MAX_APRON_CELLS = LIMITS["exteriorCells"]
+MAX_DRAWINGS = LIMITS["characterDrawings"]
 MAX_TERRAIN_KINDS = 9
 ATLAS_COLUMNS = 3
 # CI textures can use only TMEM's lower 2 KiB while the TLUT occupies the
@@ -138,10 +143,9 @@ def reachable_campaign(project: dict) -> tuple[dict, list[dict]]:
                     raise ProjectError(f"campaign node {identity!r} has an invalid transition")
                 pending.append((str(transition.get("targetNodeId") or ""), False))
 
-    encounters = [node for node in route if str(node.get("kind")) == "encounter"]
-    if not encounters:
+    if not any(node.get("kind") == "encounter" for node in route):
         raise ProjectError("the selected campaign contains no battles")
-    return campaign, encounters
+    return campaign, route
 
 
 def selected_maps(project: dict, encounters: list[dict]) -> list[dict]:
@@ -164,11 +168,12 @@ def selected_maps(project: dict, encounters: list[dict]) -> list[dict]:
     return result
 
 
-def draw_atlas(path: Path, kinds: list[int], theme: int = 0) -> None:
+def draw_atlas(path: Path, kinds: list[int], theme: int = 0, fixed_levels: bool = False) -> None:
     rows = 3
     inner = ATLAS_CELL - 2
     image = Image.new(
-        "RGB", (ATLAS_COLUMNS * ATLAS_CELL, rows * ATLAS_CELL), (237, 237, 237)
+        "RGB", (ATLAS_COLUMNS * ATLAS_CELL, rows * ATLAS_CELL), (241, 241, 241)
+        if fixed_levels else (237, 237, 237)
     )
     for slot, kind in enumerate(kinds):
         # Vertex colours carry terrain identity; a neutral detail atlas avoids
@@ -185,6 +190,10 @@ def draw_atlas(path: Path, kinds: list[int], theme: int = 0) -> None:
             for x in range(ATLAS_CELL):
                 sx = (x - 1) % inner
                 value = max(0, min(255, round(values[sy * inner + sx] * 238 / mean)))
+                if fixed_levels:
+                    # A concealed terrain type must not change the luminance
+                    # levels used to render the cells already known.
+                    value = 150 + 7 * round((max(150, value) - 150) / 7)
                 image.putpixel((x0 + x, y0 + y), (value, value, value))
     image.quantize(colors=16, method=QUANTIZE.MEDIANCUT).convert("RGBA").save(path)
 
@@ -398,10 +407,17 @@ def draw_surface_detail(path: Path) -> None:
     image.save(path)
 
 
+def check_supported_features(project: dict) -> None:
+    if not isinstance(project, dict):
+        raise ProjectError("the selected project must be a JSON object")
+
+
 def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             review_driver: bool = False) -> None:
     project = json.loads(project_path.read_text(encoding="utf-8"))
-    campaign, encounters = reachable_campaign(project)
+    check_supported_features(project)
+    campaign, route = reachable_campaign(project)
+    encounters = [node for node in route if node.get("kind") == "encounter"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     maps = selected_maps(project, encounters)
     max_map_cells = 0
@@ -447,7 +463,8 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         labels = ", ".join(TERRAIN_KINDS[index][1] for index in kinds)
         raise ProjectError(
             f"campaign uses {len(kinds)} terrain kinds ({labels}); the base-memory "
-            f"Nintendo 64 atlas supports at most {MAX_TERRAIN_KINDS}"
+            f"Nintendo 64 atlas supports at most {MAX_TERRAIN_KINDS}. "
+            "Reuse terrain kinds across the campaign's maps and surroundings."
         )
     drawings = manifest.get("drawings", [])
     if not isinstance(drawings, list) or not drawings:
@@ -455,7 +472,8 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     if len(drawings) > MAX_DRAWINGS:
         raise ProjectError(
             f"campaign needs {len(drawings)} character drawings; the base-memory "
-            f"Nintendo 64 cache supports at most {MAX_DRAWINGS}"
+            f"Nintendo 64 cache supports at most {MAX_DRAWINGS}. "
+            "Reuse a style, figure, archetype and faction colour across more units."
         )
 
     assets = project_root / "assets"
@@ -504,7 +522,8 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     for slot, kind in enumerate(kinds):
         slot_by_kind[kind] = slot
     theme = ["temperate", "autumn", "winter", "ashland"].index(project.get("themeId", "temperate"))
-    draw_atlas(assets / "material_atlas.png", kinds, theme)
+    draw_atlas(assets / "material_atlas.png", kinds, theme,
+               fixed_levels=any("alliedSightRadius" in encounter for encounter in encounters))
     write_asset_config(assets / "material_atlas.png.conf", "material_atlas", 4)
     write_surface_bakes(Path(__file__).resolve().parents[4], maps,
                        theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
@@ -545,7 +564,8 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         encounter_hash = f"{stable_id(str(encounter.get('mapId'))):016x}"
         pack = next((pack for pack in backdrop_manifest["packs"]
                      if encounter_hash in pack.get("compatibility", {}).get("stage_ids", [])), None)
-        if pack is None and int(manifest["defaultStyle"]) == 0:
+        sight = "alliedSightRadius" in encounter
+        if pack is None and not sight and int(manifest["defaultStyle"]) == 0:
             stage_map = next(value for value in maps if value.get("id") == encounter.get("mapId"))
             stage_kinds = [terrain_kind(str(cell)) for cell in stage_map.get("terrain", [])]
             dominant_name = TERRAIN_KINDS[max(set(stage_kinds), key=stage_kinds.count)][1]
@@ -559,10 +579,28 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
                 panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS).quantize(
                     colors=256, method=QUANTIZE.MEDIANCUT
                 ).convert("RGBA").save(assets / f"{name}.png")
+        elif sight:
+            draw_backdrop(assets / f"{name}.png", 9)
         else:
             shutil.copyfile(assets / "combat_backdrop.png", assets / f"{name}.png")
         write_asset_config(assets / f"{name}.png.conf", name, 3)
         backdrop_paths.append(f"rom:/{name}.sprite")
+
+    dialogue_ids = set(campaign.get("dialogueIds", []))
+    dialogue_ids.update(dialogue for node in route for dialogue in node.get("dialogueIds", []))
+    dialogue_ids.update(moment.get("dialogueId") for node in encounters
+                        for moment in node.get("moments", []))
+    dialogue_backgrounds = {
+        BACKDROP_NAMES.index(value["backgroundId"])
+        for value in project.get("dialogues", [])
+        if value.get("id") in dialogue_ids and value.get("backgroundId") in BACKDROP_NAMES
+    }
+    dialogue_plates = ["nullptr"] * len(BACKDROP_NAMES)
+    for index, plate in authored_plates(art_root, dialogue_backgrounds, (160, 120)):
+        name = f"dialogue_{index}"
+        save_ci8_opaque(plate.convert("RGB"), assets / f"{name}.png")
+        write_asset_config(assets / f"{name}.png.conf", name, 3)
+        dialogue_plates[index] = cpp_string(f"rom:/{name}.sprite")
 
     campaign_id = str(campaign.get("id") or "")
     title = str(project.get("title") or campaign.get("name") or "Grandleon")
@@ -595,6 +633,9 @@ inline constexpr std::array<std::uint64_t, {len(encounters)}> grandleon_project_
 }}}};
 inline constexpr std::array<const char*, {len(encounters)}> grandleon_project_backdrop_paths{{{{
     {','.join(cpp_string(path) for path in backdrop_paths)}
+}}}};
+inline constexpr std::array<const char*, {len(dialogue_plates)}> grandleon_project_dialogue_plates{{{{
+    {','.join(dialogue_plates)}
 }}}};
 inline constexpr bool grandleon_project_requires_scroll = {'true' if scroll else 'false'};
 inline constexpr int grandleon_project_atlas_columns = {ATLAS_COLUMNS};
@@ -631,14 +672,25 @@ inline constexpr std::array<GrandleonProjectDrawing, {len(drawings)}> grandleon_
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", type=Path, required=True)
-    parser.add_argument("--art-manifest", type=Path, required=True)
-    parser.add_argument("--project-root", type=Path, required=True)
+    parser.add_argument("--art-manifest", type=Path)
+    parser.add_argument("--project-root", type=Path)
+    parser.add_argument("--check-features", action="store_true",
+                        help="check required features before preparing a cartridge project")
     parser.add_argument("--review-driver", action="store_true",
                         help="enable automated input for emulator review builds only")
     args = parser.parse_args()
+    if not args.check_features and (args.art_manifest is None or args.project_root is None):
+        parser.error("--art-manifest and --project-root are required when preparing a project")
     try:
-        prepare(args.project, args.art_manifest, args.project_root, args.review_driver)
-    except (OSError, ValueError, KeyError, TypeError, ProjectError) as error:
+        if args.check_features:
+            check_supported_features(json.loads(args.project.read_text(encoding="utf-8")))
+        else:
+            prepare(args.project, args.art_manifest, args.project_root, args.review_driver)
+    except ProjectError as error:
+        print(f"Nintendo 64 Pyrite export refused: {error}", file=sys.stderr)
+        print("GRANDLEON_CONSOLE_DIAGNOSTIC " + json.dumps(str(error)), file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Nintendo 64 Pyrite export refused: {error}", file=sys.stderr)
         return 2
     return 0
