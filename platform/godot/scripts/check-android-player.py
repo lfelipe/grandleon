@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 
 from PIL import Image
@@ -24,7 +25,19 @@ def installed_digest(adb):
     lines = adb("shell", "pm", "path", PACKAGE).decode().splitlines()
     if len(lines) != 1 or not re.fullmatch(r"package:/[A-Za-z0-9/_~+=.@-]+\.apk", lines[0]):
         raise ValueError(f"Install the development preview as a single APK for {PACKAGE}")
-    checksum = adb("shell", "sha256sum", lines[0].removeprefix("package:")).decode()
+    package_path = lines[0].removeprefix("package:")
+    try:
+        adb("shell", "command -v sha256sum")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        # Android 7 ships without sha256sum. Hash the installed bytes without
+        # loading an entire APK into memory or writing to the device.
+        with tempfile.TemporaryFile() as installed:
+            adb("shell", "-T", "cat", package_path, timeout=120, stdout=installed)
+            installed.seek(0)
+            return hashlib.file_digest(installed, "sha256").hexdigest()
+    checksum = adb("shell", "sha256sum", package_path).decode()
     match = re.match(r"([0-9a-f]{64})\s", checksum)
     if not match:
         raise ValueError("Android did not return the installed APK's SHA-256 digest")
@@ -101,9 +114,9 @@ def main():
     if args.page_size is not None and args.page_size < 1:
         parser.error("--page-size must be positive")
 
-    def adb(*command, timeout=20):
+    def adb(*command, timeout=20, stdout=subprocess.PIPE):
         return subprocess.run([args.adb, "-s", args.serial, *command],
-                              capture_output=True, check=True, timeout=timeout).stdout
+                              stdout=stdout, stderr=subprocess.PIPE, check=True, timeout=timeout).stdout
 
     result = {"serial": args.serial, "apk": args.apk.name, "verdict": "failed", "passed": False}
     try:
