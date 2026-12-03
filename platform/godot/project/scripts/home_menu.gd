@@ -90,13 +90,15 @@ func _ready() -> void:
 		catalog.entries_ready.connect(_receive_catalog_entries)
 	_build_interface()
 	_build_player_choice()
-	_build_browser()
+	# Let Android draw Home before constructing the hidden campaign browser.
+	if not OS.has_feature("android") or home_smoke or DisplayServer.get_name() == "headless":
+		_build_browser()
 	_refresh_games()
 	_restore_game_focus([])
 	if home_smoke:
 		_run_smoke()
 	elif catalog != null:
-		browser.call_deferred("refresh_catalog")
+		_start_catalog_browser.call_deferred()
 
 
 func _process(_delta: float) -> void:
@@ -723,6 +725,7 @@ func _select_language(index: int) -> void:
 
 
 func _rebuild_localized_interface() -> void:
+	browser = null
 	for child: Node in get_children():
 		if child == catalog: continue
 		remove_child(child)
@@ -871,8 +874,15 @@ func _panel(fill: Color, radius: int, border: Color, padding: int) -> StyleBoxFl
 	return style
 
 
+func _start_catalog_browser() -> void:
+	if browser == null:
+		await RenderingServer.frame_post_draw
+		_build_browser()
+	browser.refresh_catalog()
+
+
 func _build_browser() -> void:
-	if catalog == null: return
+	if catalog == null or browser != null: return
 	browser = load("res://scripts/campaign_browser.gd").new()
 	browser.configure(catalog)
 	browser.hide()
@@ -887,15 +897,22 @@ func _build_browser() -> void:
 	)
 
 func _open_browser() -> void:
+	_build_browser()
 	home_frame.hide()
 	browser.open()
+
+
+func _catalog_error(result: Dictionary) -> String:
+	_build_browser()
+	return browser._error(result)
+
 
 func _play_catalog(entry: Dictionary) -> void:
 	var launch: Dictionary = catalog.read_launch(entry)
 	if launch.get("ok", false):
 		_launch_catalog(launch)
 	else:
-		_set_status(browser._error(launch), true)
+		_set_status(_catalog_error(launch), true)
 
 func _launch_catalog(launch: Dictionary) -> void:
 	_launch_package_for_mode(launch.package, str(launch.campaign), str(launch.playerMode), false, str(launch.save_scope))
@@ -936,7 +953,7 @@ func _open_campaign_file() -> void:
 func _import_campaign_file(path: String) -> Dictionary:
 	var imported: Dictionary = local_campaigns.import_file(path)
 	if not imported.get("ok", false):
-		_set_status(browser._error(imported), true)
+		_set_status(_catalog_error(imported), true)
 		return imported
 	_refresh_games()
 	_set_status(_t("home.import_game.ready", {"title": str(imported.title)}), false)
@@ -950,7 +967,7 @@ func _play_local(entry: Dictionary) -> void:
 		_launch_catalog(launch)
 	else:
 		_refresh_games()
-		_set_status(browser._error(launch), true)
+		_set_status(_catalog_error(launch), true)
 
 
 func _notification(what: int) -> void:
