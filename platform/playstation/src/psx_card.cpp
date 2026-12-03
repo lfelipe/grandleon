@@ -5,6 +5,7 @@
 
 #include "psx_runtime.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace grandleon::playstation::card {
@@ -309,6 +310,11 @@ void put_checksum(std::uint8_t* frame) noexcept {
     );
 }
 
+[[nodiscard]] std::size_t active_link(const std::uint8_t* entry) noexcept {
+    if (entry[0] == 0x51U || entry[0] == 0x52U) return entry_next(entry);
+    return directory_blocks;
+}
+
 // One directory entry for one of the file's blocks.
 void compose_directory_entry(
     std::uint8_t* frame, std::uint8_t state, std::uint32_t bytes,
@@ -446,9 +452,13 @@ bool MemoryCardWindow::claim_blocks() {
     // whose entry was the thing that got damaged. Either way the answer is to
     // leave it alone, which is what the whole of this section promises.
     bool intact[directory_blocks]{};
+    std::uint8_t incoming_links[directory_blocks]{};
     for (std::size_t block = 0; block < directory_blocks; ++block) {
         intact[block] = entry_checksum_holds(entries[block]);
-        if (intact[block] && entry_is_first(entries[block]) &&
+        if (!intact[block]) continue;
+        const std::size_t link = active_link(entries[block]);
+        if (link < directory_blocks) ++incoming_links[link];
+        if (entry_is_first(entries[block]) &&
             entry_has_name(entries[block], legacy_file_name)) has_legacy_file_ = true;
     }
 
@@ -469,7 +479,10 @@ bool MemoryCardWindow::claim_blocks() {
             // never to do. A block already taken by an earlier step is refused
             // on the same terms, so a chain that loops back on itself cannot
             // hand out one block twice.
-            if (!intact[at] || entries[at][0] != chain_state(step)) {
+            // Each later block already has its own predecessor's link. A
+            // second incoming link means a different chain claims it too.
+            if (!intact[at] || entries[at][0] != chain_state(step) ||
+                incoming_links[at] != (step == 0 ? 0U : 1U)) {
                 fault_ = Fault::foreign_file;
                 return false;
             }
@@ -510,7 +523,7 @@ bool MemoryCardWindow::claim_blocks() {
     std::size_t taken = 0;
     for (std::size_t block = 0; block < directory_blocks && taken < save_blocks;
          ++block) {
-        if (!intact[block] || !entry_is_free(entries[block])) continue;
+        if (!intact[block] || !entry_is_free(entries[block]) || incoming_links[block] != 0) continue;
         blocks_[taken++] = first_data_block + block;
     }
     if (taken < save_blocks) {
@@ -614,6 +627,25 @@ bool MemoryCardWindow::verify_mounted_file() {
     return true;
 }
 
+bool MemoryCardWindow::verify_exclusive_blocks() {
+    // Until a successful write clears the insertion flag, a replacement
+    // card can report the same flag as the card we originally mounted.
+    std::uint8_t frame[frame_bytes];
+    const auto end = blocks_ + save_blocks;
+    for (std::size_t block = first_data_block; block < first_data_block + directory_blocks; ++block) {
+        if (std::find(blocks_, end, block) != end) continue;
+        fault_ = read_frame(block, frame);
+        if (fault_ != Fault::none) return false;
+        ++frames_read_;
+        const std::size_t link = active_link(frame) + first_data_block;
+        if (entry_checksum_holds(frame) && std::find(blocks_, end, link) != end) {
+            fault_ = Fault::foreign_file;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool MemoryCardWindow::publish_directory() {
     std::uint8_t frame[frame_bytes];
     // The file's blocks, front to back: the first names the whole size and
@@ -663,7 +695,10 @@ bool MemoryCardWindow::commit() {
     if (!present_) return false;
     transfer_microseconds = 0;
     ++commits_;
-    if (!verify_mounted_file()) {
+    const bool first_write = frames_written_ == 0 &&
+        (!directory_written_ || std::memcmp(shadow_, landed_, sizeof shadow_) != 0);
+    // Check the owned entries and generation last, closest to the write.
+    if ((first_write && !verify_exclusive_blocks()) || !verify_mounted_file()) {
         microseconds_ += transfer_microseconds;
         return false;
     }

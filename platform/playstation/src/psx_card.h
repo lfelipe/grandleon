@@ -244,6 +244,7 @@ private:
     [[nodiscard]] bool claim_blocks();
     [[nodiscard]] bool fill();
     [[nodiscard]] bool verify_mounted_file();
+    [[nodiscard]] bool verify_exclusive_blocks();
     [[nodiscard]] bool publish_directory();
     [[nodiscard]] std::size_t frame_of(std::size_t index) const noexcept;
 

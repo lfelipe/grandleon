@@ -213,6 +213,9 @@ python3 platform/playstation/mipsync/tests/market_ford_test.py \
   /tmp/controller-handoff-disc /tmp/controller-handoff-evidence --controller-handoff
 ```
 
+To check card directory cross-links, build the unmodified Market Ford fixture
+and pass `--card-links` to `market_ford_test.py` with a fresh evidence directory.
+
 ## Battle history reader trial
 
 For a reader-trial disc, set `GRANDLEON_MIPSYNC_HISTORY_TRIAL=ON` when running

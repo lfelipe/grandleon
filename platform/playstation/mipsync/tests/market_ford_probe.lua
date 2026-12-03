@@ -59,9 +59,14 @@ end
 local function decide(stage)
   if not observed or observed.stage~=stage then return 0,1 end
   local ui=observed
+  if ui.mode==U.error and phase=='linked-file' then
+    assert(ui.body=='SAVE DATA IS NOT AVAILABLE','unexpected linked card message '..ui.body)
+    capture('linked-file-refused',true)
+    return 0,1
+  end
   if ui.mode==U.error then error('campaign save error '..ui.headline) end
   if ui.mode==U.title then
-    local row=(phase=='buy' or phase=='prepared' or phase=='formation' or phase=='handoff') and 0 or 1
+    local row=(phase=='buy' or phase=='prepared' or phase=='formation' or phase=='handoff' or phase=='linked-file') and 0 or 1
     return ui.campaign==row and B.cross or B.down,1
   end
   if ui.mode==U.players then return ui.campaign==players-1 and B.cross or B.down,1 end

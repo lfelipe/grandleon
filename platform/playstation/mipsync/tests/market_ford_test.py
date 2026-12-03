@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Exercise Market Ford on a two-stage production disc in PCSX-Redux."""
 import argparse
+from functools import reduce
 import importlib.util
 import json
 import os
+from operator import xor
 from pathlib import Path
 import re
 import struct
@@ -198,6 +200,46 @@ def verify_defeat_retry(build, work):
     print("PS1 Market Ford passed cold defeat recovery and exact deployment rewind.")
 
 
+def verify_card_links(build, work):
+    _, prepared = play(build, work, "prepared", 2)
+    _, head_offset, tail_offset = container(prepared)
+    head, tail = head_offset // BLOCK, tail_offset // BLOCK
+    foreign = 15
+    assert foreign not in (head, tail) and prepared[foreign * FRAME] == 0xA0
+    sentinel = bytes(range(256)) * (BLOCK // 256)
+
+    def add_foreign_link(card, target):
+        image = bytearray(card)
+        entry = bytearray(FRAME)
+        struct.pack_into("<IIH", entry, 0, 0x51, 2 * BLOCK, target - 1)
+        name = b"BASLUS-06000TRIAL15"
+        entry[10:10 + len(name)] = name
+        entry[-1] = reduce(xor, entry[:-1], 0)
+        image[foreign * FRAME:(foreign + 1) * FRAME] = entry
+        image[foreign * BLOCK:(foreign + 1) * BLOCK] = sentinel
+        return bytes(image)
+
+    shared_tail = add_foreign_link(prepared, tail)
+    refused, unchanged = play(build, work, "linked-file", 2, shared_tail)
+    assert "MIPSYNC_CAMPAIGN_READY card=0 continue=0" in refused
+    assert unchanged == shared_tail
+
+    deleted = bytearray(prepared)
+    for block in (head, tail):
+        start = block * FRAME
+        deleted[start] = 0xA0 | (deleted[start] & 0x0F)
+        deleted[start + FRAME - 1] = reduce(xor, deleted[start:start + FRAME - 1], 0)
+    linked_free = add_foreign_link(deleted, head)
+    bought, relocated = play(build, work, "buy", 2, linked_free)
+    purchase, = checkpoints(bought, "purchase")
+    assert purchase[1:] == ("2", "4", "0") and container(relocated)[1] // BLOCK == tail
+    for block in (head, foreign):
+        for size in (FRAME, BLOCK):
+            region = slice(block * size, (block + 1) * size)
+            assert relocated[region] == linked_free[region]
+    print("PS1 Market Ford protected a shared file tail and preserved a linked free block.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="directory produced by build-project.sh for Market Ford")
@@ -207,12 +249,17 @@ def main():
                        help="test the lethal-bow variant with a deployment zone")
     modes.add_argument("--controller-handoff", action="store_true",
                        help="test two connected seats and interrupted input with the deployment variant")
+    modes.add_argument("--card-links", action="store_true",
+                       help="test a cross-linked save and a referenced free card block")
     args = parser.parse_args()
     build, work = args.build.resolve(strict=True), args.output.resolve()
     work.mkdir(parents=True)
     with (work / "disc-identity.json").open("w") as log:
         subprocess.run([sys.executable, SCRIPTS / "verify-campaign-disc.py", build], stdout=log, check=True)
     prepare_bindings(build, work, os.environ.get("GRANDLEON_PSN00B_NM", "nm"))
+    if args.card_links:
+        verify_card_links(build, work)
+        return
     if args.defeat_retry:
         verify_defeat_retry(build, work)
         return
