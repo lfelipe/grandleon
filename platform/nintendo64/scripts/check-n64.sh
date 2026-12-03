@@ -12,7 +12,7 @@ root_build="${GRANDLEON_N64_BUILD_DIR:-${repository_root}/build-n64-check}"
 ares="${repository_root}/platform/nintendo64/ares/run-ares.sh"
 
 check_project() {
-    local name=$1 project=$2
+    local name=$1 project=$2 seconds=$3
     local build_dir="${root_build}/${name}"
     GRANDLEON_N64_REVIEW_DRIVER=1 GRANDLEON_N64_BUILD_DIR="${build_dir}" \
         "${repository_root}/platform/nintendo64/scripts/build-n64.sh" \
@@ -24,7 +24,7 @@ check_project() {
     grep -Fx 'fallback=none' \
         "${build_dir}/platform/nintendo64/renderer-identity.txt" >/dev/null
     GRANDLEON_N64_BUILD_DIR="${build_dir}" \
-        GRANDLEON_N64_ARES_SECONDS=300 \
+        GRANDLEON_N64_ARES_SECONDS="${seconds}" \
         GRANDLEON_N64_ARES_LOG="${name}.log" \
         GRANDLEON_N64_ARES_SHOT="${name}.png" \
         GRANDLEON_N64_ARES_TRAIL="${name}-trail" \
@@ -33,6 +33,7 @@ check_project() {
 }
 
 "${repository_root}/scripts/assert-harness-verdict.sh" --self-test
-check_project demo "${repository_root}/games/demo/source/project.json"
-check_project steel "${repository_root}/games/steel_and_cedar/source/project.json"
+check_project demo "${repository_root}/games/demo/source/project.json" 300
+# Steel and Cedar's five-battle replay can exceed the demo's allowance.
+check_project steel "${repository_root}/games/steel_and_cedar/source/project.json" 480
 printf '%s\n' 'Nintendo 64 Pyrite export gate passed for demo and Steel and Cedar.'

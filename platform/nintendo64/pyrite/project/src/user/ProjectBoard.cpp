@@ -2856,26 +2856,17 @@ void free_unit_board_art(UnitArt& art) {
     }
 }
 
-void ensure_unit_board_art(std::size_t index) {
-    UnitArt& art = board.art[index];
-    if (!art.idle) {
-        art.idle = load_unit_sprite(index, "board_idle");
-        assertf(art.idle, "Generated board idle sprite is missing");
+bool has_directional_board_art(const sim::UnitSnapshot& unit) {
+    const UnitArt* art = art_for_unit(unit);
+    return art && grandleon_project_drawings[static_cast<std::size_t>(art - board.art.data())].directional;
+}
+
+sprite_t* load_board_pose(std::size_t index, sprite_t*& sprite, const char* suffix) {
+    if (!sprite) {
+        sprite = load_unit_sprite(index, suffix);
+        assertf(sprite, "Generated board sprite is missing");
     }
-    if (!art.moving) {
-        art.moving = load_unit_sprite(index, "board_move");
-        assertf(art.moving, "Generated board move sprite is missing");
-    }
-    if (grandleon_project_drawings[index].directional && !art.directional[0]) {
-        constexpr const char* poses[] = {
-            "north_idle", "north_contact", "north_move",
-            "south_idle", "south_contact", "south_move"
-        };
-        for (std::size_t pose = 0; pose < art.directional.size(); ++pose) {
-            art.directional[pose] = load_unit_sprite(index, poses[pose]);
-            assertf(art.directional[pose], "Generated compass sprite is missing");
-        }
-    }
+    return sprite;
 }
 
 void unload_close_art(UnitArt* keep_close_idle = nullptr) {
@@ -2904,24 +2895,29 @@ sprite_t* sprite_for_unit(
     if (art == nullptr) return nullptr;
     const std::size_t index = static_cast<std::size_t>(art - board.art.data());
     if (pose == VisualPose::idle || pose == VisualPose::moving) {
-        if (!art->idle) ensure_unit_board_art(index);
-        if (art->directional[0]) {
+        if (grandleon_project_drawings[index].directional) {
             const auto heading = heading_for_unit(unit);
             if (heading == view::BoardHeading::north || heading == view::BoardHeading::south) {
+                constexpr const char* suffixes[] = {
+                    "north_idle", "north_contact", "north_move",
+                    "south_idle", "south_contact", "south_move"
+                };
                 const std::size_t base = heading == view::BoardHeading::north ? 0U : 3U;
                 const bool walking = motion.active && motion.unit == unit.id;
                 const std::size_t cell = walking ? (pose == VisualPose::moving ? 2U : 1U) : 0U;
-                return art->directional[base + cell];
+                return load_board_pose(index, art->directional[base + cell], suffixes[base + cell]);
             }
         }
-    } else if (pose == VisualPose::close_idle && !art->close_idle) {
-        art->close_idle = load_unit_sprite(index, "close_idle");
-        assertf(art->close_idle, "Missing close idle sprite");
     }
     switch (pose) {
-        case VisualPose::idle: return art->idle;
-        case VisualPose::moving: return art->moving;
-        case VisualPose::close_idle: return art->close_idle;
+        case VisualPose::idle: return load_board_pose(index, art->idle, "board_idle");
+        case VisualPose::moving: return load_board_pose(index, art->moving, "board_move");
+        case VisualPose::close_idle:
+            if (!art->close_idle) {
+                art->close_idle = load_unit_sprite(index, "close_idle");
+                assertf(art->close_idle, "Missing close idle sprite");
+            }
+            return art->close_idle;
         case VisualPose::attack: return art->attack;
         case VisualPose::hurt: return art->hurt;
     }
@@ -3117,7 +3113,7 @@ void build_unit_vertices() {
     for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
         if (board.unit_count >= kMaxUnits || !board_figure_visible(unit)) continue;
-        if (sprite_for_unit(unit) == nullptr) continue;
+        if (!art_for_unit(unit)) continue;
         const std::size_t terrain_index = static_cast<std::size_t>(unit.position.y) * width +
             static_cast<std::size_t>(unit.position.x);
         std::int16_t lift = walkable_surface_height(terrain_index);
@@ -3316,7 +3312,7 @@ void build_unit_vertices() {
             ? pack_rgba(182U, 188U, 202U) : pack_rgba(255U, 255U, 255U);
         const std::uint32_t foot_tint = acted_dim
             ? pack_rgba(160U, 166U, 182U) : pack_rgba(232U, 236U, 244U);
-        if (art_for_unit(unit)->directional[0] &&
+        if (has_directional_board_art(unit) &&
             (facing == view::BoardHeading::north || facing == view::BoardHeading::south)) {
             facing_left = false;
         }
@@ -3928,6 +3924,15 @@ void queue_event_moments(const std::vector<sim::Event>& events) {
     }
 }
 
+void release_dialogue_plate() {
+    if (board.dialogue_plate) {
+        rspq_wait();
+        sprite_free(board.dialogue_plate);
+        board.dialogue_plate = nullptr;
+    }
+    board.loaded_dialogue_backdrop = 0U;
+}
+
 void release_stage_resources() {
     rspq_wait();
     board.durable_battle.reset();
@@ -4088,6 +4093,7 @@ void rebuild_sight_geometry() {
 }
 
 client::SessionError configure_campaign_board(const pr::EncounterLoadResult& content) {
+    release_dialogue_plate();
     board.content = &content;
     board.headings.fill(view::BoardHeading::east);
     board.rowan_id = 0U;
@@ -4177,12 +4183,6 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
         stage - grandleon_project_encounter_ids.begin()
     );
     build_terrain_form_vertices();
-    std::array<bool, grandleon_project_drawings.size()> needed_art{};
-    for (const auto& unit : board.game.snapshot().units) {
-        if (UnitArt* art = art_for_unit(unit)) {
-            needed_art[static_cast<std::size_t>(art - board.art.data())] = true;
-        }
-    }
     replay.phase = shell.stage_index == 0U &&
         replay.rowan_destination != replay.rowan_start
         ? ReplayPhase::select_rowan : ReplayPhase::explore_northwest;
@@ -4230,9 +4230,6 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
         grandleon_project_backdrop_paths[shell.stage_index]
     );
     assert(board.combat_backdrop);
-    for (std::size_t index = 0; index < board.art.size(); ++index) {
-        if (needed_art[index]) ensure_unit_board_art(index);
-    }
     build_cell_vertices();
     build_environment_vertices();
     build_elevation_vertices();
@@ -4506,11 +4503,15 @@ bool stand_on_campaign_encounter() {
                     standing.encounter_id
                 );
             }
-            client::CampaignSession::PreparedBoard prepared =
-                board.campaign->prepare_board();
-            if (prepared.error != client::CampaignSessionError::none) return false;
-            board.campaign_content = std::move(prepared.encounter.encounter);
-            board.battle_binding = std::move(prepared.encounter.binding);
+            {
+                auto prepared = board.campaign->prepare_board();
+                if (prepared.error != client::CampaignSessionError::none) return false;
+                board.campaign_content = std::move(prepared.encounter.encounter);
+                board.battle_binding = std::move(prepared.encounter.binding);
+                // The narrator view and completed menus are unnecessary while loading board assets.
+                shell.deployment = {};
+                shell.supplies = {};
+            }
             const bool durable = board.campaign->uses_battle_journal();
             const auto opened = saved_battle && !durable ? client::SessionError::checkpoint_rejected
                 : configure_campaign_board(board.campaign_content);
@@ -4524,7 +4525,6 @@ bool stand_on_campaign_encounter() {
             shell.deployment_approved = false;
             shell.shop_approved = false;
             shell.supplies_approved = false;
-            shell.supplies = {};
             shell.battle_checkpoint_error = client::SessionError::none;
             shell.phase = durable || board.campaign->save() == storage::StorageError::none
                 ? ShellPhase::battle : ShellPhase::battle_checkpoint;
@@ -5406,7 +5406,7 @@ void draw_units() {
         if (sprite == nullptr || visual_index >= board.unit_count) continue;
         const auto heading = heading_for_unit(unit);
         if (grandleon_project_review_driver && motion.active && motion.unit == unit.id &&
-            art_for_unit(unit)->directional[0] &&
+            has_directional_board_art(unit) &&
             (heading == view::BoardHeading::north || heading == view::BoardHeading::south)) {
             const bool north = heading == view::BoardHeading::north;
             const bool passing = board_pose == VisualPose::moving;
@@ -9242,11 +9242,7 @@ std::uint8_t requested_dialogue_backdrop() {
 void update_dialogue_plate() {
     const auto backdrop = requested_dialogue_backdrop();
     if (board.loaded_dialogue_backdrop == backdrop) return;
-    if (board.dialogue_plate) {
-        rspq_wait();
-        sprite_free(board.dialogue_plate);
-        board.dialogue_plate = nullptr;
-    }
+    release_dialogue_plate();
     board.loaded_dialogue_backdrop = backdrop;
     if (backdrop >= grandleon_project_dialogue_plates.size()) return;
     const auto* path = grandleon_project_dialogue_plates[backdrop];
