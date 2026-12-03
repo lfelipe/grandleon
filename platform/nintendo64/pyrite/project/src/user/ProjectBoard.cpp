@@ -1669,7 +1669,44 @@ std::uint64_t surrounding_terrain_at(int x, int z) {
     ));
 }
 
+struct ApronDrawBatch {
+    std::array<std::int16_t, 3> low;
+    std::array<std::int16_t, 3> high;
+    std::size_t begin;
+    std::size_t end;
+    bool visible;
+};
+constexpr auto kMaxApronDrawBatches =
+    (grandleon_project_max_apron_cells + kBatchCells - 1U) / kBatchCells + 1U;
+std::array<ApronDrawBatch, kMaxApronDrawBatches> apron_draw_batches{};
+std::size_t apron_draw_batch_count = 0;
+std::size_t apron_land_batch_count = 0;
+std::array<float, 10> apron_view{};
+bool apron_view_valid = false;
+
+void add_apron_draw_batches(std::size_t begin, std::size_t end) {
+    // Keep the original Tiny3D batch boundaries for each material range.
+    for (; begin < end; begin += kBatchCells) {
+        auto& chunk = apron_draw_batches[apron_draw_batch_count++];
+        chunk.begin = begin;
+        chunk.end = std::min(begin + kBatchCells, end);
+        const auto* first = t3d_vertbuffer_get_pos(board.apron, begin * 4U);
+        for (unsigned axis = 0; axis < 3U; ++axis) chunk.low[axis] = chunk.high[axis] = first[axis];
+        for (std::size_t vertex = begin * 4U + 1U; vertex < chunk.end * 4U; ++vertex) {
+            const auto* position = t3d_vertbuffer_get_pos(board.apron, vertex);
+            for (unsigned axis = 0; axis < 3U; ++axis) {
+                chunk.low[axis] = std::min(chunk.low[axis], position[axis]);
+                chunk.high[axis] = std::max(chunk.high[axis], position[axis]);
+            }
+        }
+        chunk.visible = true;
+    }
+}
+
 void build_environment_vertices() {
+    apron_draw_batch_count = 0;
+    apron_land_batch_count = 0;
+    apron_view_valid = false;
     const auto width = board.content->definition.width;
     const auto height = board.content->definition.height;
     const fm_vec3_t up = {{0.0F, 1.0F, 0.0F}};
@@ -1774,6 +1811,9 @@ void build_environment_vertices() {
         }
     }
     if (!use_flowing_water) board.apron_land_count = board.apron_cell_count;
+    add_apron_draw_batches(0, board.apron_land_count);
+    apron_land_batch_count = apron_draw_batch_count;
+    add_apron_draw_batches(board.apron_land_count, board.apron_cell_count);
 }
 
 std::uint32_t darken(std::uint32_t colour, std::uint8_t numerator) {
@@ -5070,7 +5110,51 @@ void draw_ground_range(T3DVertPacked* vertices, std::size_t begin, std::size_t e
     }
 }
 
+void update_apron_visibility() {
+    if (apron_draw_batch_count == 0U) return;
+    auto* camera = P64::SceneManager::getCurrent().getCamera();
+    if (!camera || camera->projection != P64::Camera::Projection::ORTHOGRAPHIC) {
+        apron_view_valid = false;
+        for (std::size_t i = 0; i < apron_draw_batch_count; ++i) apron_draw_batches[i].visible = true;
+        return;
+    }
+    const float vertical = camera->orthoSize * P64::Renderer::getRenderScale();
+    const auto& matrix = camera->getViewMatrix();
+    // Cache the two screen axes and their orthographic half-extents in render units.
+    const std::array<float, 10> view{
+        matrix.m[0][0], matrix.m[1][0], matrix.m[2][0], matrix.m[3][0], vertical * camera->aspectRatio,
+        matrix.m[0][1], matrix.m[1][1], matrix.m[2][1], matrix.m[3][1], vertical
+    };
+    if (apron_view_valid && apron_view == view) return;
+    apron_view = view;
+    apron_view_valid = true;
+    const auto outside_axis = [&](const ApronDrawBatch& batch, unsigned axis) {
+        const auto base = axis * 5U;
+        float centre = view[base + 3U];
+        float radius = 0.0F;
+        for (unsigned component = 0; component < 3U; ++component) {
+            const auto coefficient = view[base + component];
+            centre += coefficient * static_cast<float>(batch.low[component] + batch.high[component]) * 0.5F;
+            radius += std::fabs(coefficient) * static_cast<float>(batch.high[component] - batch.low[component]) * 0.5F;
+        }
+        // Leave 12 render units at each edge for fixed-point viewport rounding.
+        return std::fabs(centre) > view[base + 4U] + radius + 12.0F;
+    };
+    for (std::size_t i = 0; i < apron_draw_batch_count; ++i) {
+        auto& batch = apron_draw_batches[i];
+        batch.visible = !outside_axis(batch, 0U) && !outside_axis(batch, 1U);
+    }
+}
+
+void draw_apron_batches(std::size_t begin, std::size_t end) {
+    for (; begin < end; ++begin) {
+        const auto& batch = apron_draw_batches[begin];
+        if (batch.visible) draw_ground_range(board.apron, batch.begin, batch.end);
+    }
+}
+
 void draw_environment() {
+    update_apron_visibility();
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
@@ -5089,11 +5173,11 @@ void draw_environment() {
     rdpq_mode_filter(FILTER_BILINEAR);
     rdpq_sprite_upload(TILE0, board.terrain, nullptr);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH));
-    draw_ground_range(board.apron, 0U, board.apron_land_count);
+    draw_apron_batches(0U, apron_land_batch_count);
     if (board.apron_land_count < board.apron_cell_count &&
         board.water_batch != 0U && board.water_batch < board.ground_batches.size()) {
         begin_flowing_water(board.ground_batches[board.water_batch].image);
-        draw_ground_range(board.apron, board.apron_land_count, board.apron_cell_count);
+        draw_apron_batches(apron_land_batch_count, apron_draw_batch_count);
         end_flowing_water();
     }
 }
