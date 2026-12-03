@@ -39,6 +39,14 @@ reproducible console toolchains, and the specification workflow.
 
 For an editor usability session, follow one author as they make [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md).
 
+## Commit authorship
+
+Use the responsible contributor’s normal Git name and email for author and
+committer metadata. Preserve the original author when applying or rebasing
+another contributor’s work.
+
+Verify commit metadata before pushing to Grandleon or upstream.
+
 ## Changing the source schema
 
 Any change to `schemas/source/v1/` bumps `schemaVersion` and registers a
