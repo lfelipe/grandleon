@@ -165,6 +165,14 @@ that count, memory headroom and any changed stills. These checks measure
 regressions against the matched emulator reference. Physical display timing
 remains a hardware check.
 
+Set `GRANDLEON_MEASURE_PS1_RENDERER_CYCLES=1` on the same castle probe command
+to include linked renderer function timings. The probe also measures display
+swaps and packets in this mode. `renderer-cycles.csv` gives completed calls and
+emulated cycles per game update. `castle-metrics.json` summarizes the room and
+both scrolling windows. Each function's elapsed cycles include its calls to
+other functions, so parent and helper totals overlap. Inlined work appears in
+the timing of the enclosing sampled function.
+
 The combat probe boots the CUE through the pinned BIOS-style PCSX-Redux
 interpreter, injects controller edges only at the public update boundary and
 requires real animated movement, Player 1 Attack and healing, Player 2 Wait,

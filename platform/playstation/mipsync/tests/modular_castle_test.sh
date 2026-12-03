@@ -65,15 +65,27 @@ PYOPCODE
 # actual number of uint16_t cell indices, and the replay tests local reveals.
 cover_bytes=$("$nm" -S "$elf" | awk '$4 == "g_grandleon_visibility_cell_indices" { print "0x" $2 }')
 [[ -n $cover_bytes && $((cover_bytes % 2)) == 0 ]]
+renderer_symbols=
+if [[ ${GRANDLEON_MEASURE_PS1_RENDERER_CYCLES:-0} == 1 ]]; then
+    renderer_symbols=$(awk '
+        $3 ~ /^(cache_world_visibility|draw_cached_flat_mesh|draw_cached_flat_quad|draw_cached_flat_fog_triangle|camera_outcode|triangle_outside_screen|floor_surface_otz|add_world_primitive)([.].*)?$/ {
+            name = $3
+            sub(/[.].*$/, "", name)
+            printf "%s%s=0x%s", separator, name, substr($1, length($1)-7)
+            separator = ","
+        }
+    ' "$output/symbols.txt")
+    [[ -n $renderer_symbols ]] || { echo "no linked renderer functions to measure" >&2; exit 1; }
+fi
 display_address=
-if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || -n $baseline ]]; then
+if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || -n $baseline || -n $renderer_symbols ]]; then
     display_address=$(symbol '^PutDispEnv$')
 fi
 submit_address=
 packet_arena=
 packet_end_pointer=
 packet_capacity=
-if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || -n $baseline ]]; then
+if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || -n $baseline || -n $renderer_symbols ]]; then
     submit_address=$(symbol '^DrawOTag$')
     packet_arena=$(symbol '^grandleon_packet_arena([.]lto_priv[.][0-9]+)?$')
     packet_end_pointer=$(symbol '^s_next_packet([.]lto_priv[.][0-9]+)?$')
@@ -88,6 +100,7 @@ if [[ -n $display_address && -n $submit_address && $cue == game.cue ]]; then
 fi
 timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
     --env "GRANDLEON_DISPLAY_ADDRESS=$display_address" \
+    --env "GRANDLEON_RENDERER_CYCLE_SYMBOLS=$renderer_symbols" \
     --env "GRANDLEON_DRAW_OT_ADDRESS=$submit_address" \
     --env "GRANDLEON_PACKET_ARENA=$packet_arena" \
     --env "GRANDLEON_PACKET_END_POINTER=$packet_end_pointer" \
@@ -140,6 +153,9 @@ if [[ -n $display_address ]]; then
 fi
 if [[ -n $submit_address ]]; then
     rg 'MIPSYNC_PACKET_WATERMARK players='"$players"' peak=[1-9][0-9]* capacity=[1-9][0-9]* draws=[1-9][0-9]*' "$output/emulator.log"
+fi
+if [[ -n $renderer_symbols ]]; then
+    [[ -s "$output/renderer-cycles.csv" ]]
 fi
 if [[ -n $image_id ]]; then
     python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" > "$output/castle-metrics.json"

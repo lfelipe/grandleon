@@ -91,6 +91,38 @@ def read_timing(capture):
     return measured
 
 
+def read_renderer_cycles(path, phases):
+    samples = {phase: {} for phase in PHASES}
+    previous = ("", -1)
+    for row in read_rows(path, ["function", "update", "calls", "cycles"]):
+        name, update = row["function"], int(row["update"])
+        calls, cycles = int(row["calls"]), int(row["cycles"])
+        phase = next((tag for tag, stats in phases.items()
+                      if stats["window"][0] <= update < stats["window"][1]), None)
+        require(re.fullmatch(r"[a-z_]+", name) and phase and calls > 0 and cycles > 0
+                and (name, update) > previous, "invalid renderer cycle sample")
+        samples[phase].setdefault(name, []).append((calls, cycles))
+        previous = (name, update)
+    require(any(samples.values()), "renderer cycle trace contained no calls")
+    return {
+        "observer": "linked function entry to return, inclusive emulated CPU cycles",
+        "trace_sha256": digest(path),
+        "phases": {
+            phase: {
+                name: {
+                    "sampled_updates": len(rows),
+                    "calls": sum(calls for calls, _ in rows),
+                    "mean_ms_per_sampled_update": round(sum(cycles for _, cycles in rows) * 1000
+                                                        / (len(rows) * CPU_HZ), 4),
+                    "peak_ms_per_sampled_update": round(max(cycles for _, cycles in rows) * 1000 / CPU_HZ, 4),
+                }
+                for name, rows in functions.items()
+            }
+            for phase, functions in samples.items()
+        },
+    }
+
+
 def measure(capture, build, scene, emulator):
     source = json.loads(scene.read_text())
     players = source["local_players"]
@@ -143,7 +175,7 @@ def measure(capture, build, scene, emulator):
         still = capture / f"castle-{name}.bin"
         require(still.stat().st_size == 320 * 240 * 2, f"incomplete {name} checkpoint framebuffer")
         frames[name] = digest(still)
-    return {
+    result = {
         "schema": SCHEMA, "players": players, "cpu_hz": CPU_HZ,
         "observer": "PutDispEnv execution, emulated CPU cycles",
         "scene_sha256": scene_hash, "probe_sha256": digest(Path(__file__).with_name("modular_castle_probe.lua")),
@@ -152,6 +184,10 @@ def measure(capture, build, scene, emulator):
         "windows_sha256": digest(capture / "scroll-windows.csv"),
         "memory": memory, "phases": read_timing(capture),
     }
+    renderer_cycles = capture / "renderer-cycles.csv"
+    if renderer_cycles.is_file():
+        result["renderer_profile"] = read_renderer_cycles(renderer_cycles, result["phases"])
+    return result
 
 
 def validate_memory(memory):

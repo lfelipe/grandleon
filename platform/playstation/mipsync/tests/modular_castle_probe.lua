@@ -51,6 +51,12 @@ local phases = {
   {'horizontal', move_at + 270, move_at + 462},
   {'vertical', move_at + 480, move_at + 624},
 }
+local function phase_for_update(update)
+  for _, phase in ipairs(phases) do
+    if update >= phase[2] and update < phase[3] then return phase[1] end
+  end
+  return 'outside'
+end
 local swaps
 local swap_index = 0
 if display_address then
@@ -67,18 +73,64 @@ if display_address then
     'Observe display swaps', function()
       if start then
         local elapsed = frame - start
-        local label = 'outside'
-        for _, phase in ipairs(phases) do
-          if elapsed >= phase[2] and elapsed < phase[3] then
-            label = phase[1]
-            break
-          end
-        end
+        local label = phase_for_update(elapsed)
         swaps:write(string.format('%d,%s,%.0f,%d\n', swap_index, label, tonumber(PCSX.getCPUCycles()), elapsed))
         swap_index = swap_index + 1
       end
       return true
     end)
+end
+
+-- Observe calls on the same linked executable used by the display replay.
+-- A function's elapsed cycles include any renderer work it calls.
+local renderer_samples, renderer_hooks = {}, {}
+for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatch('(%w[%w_]*)=(0x%x+)') do
+  assert(PCSX.getCPUCycles, 'native cycle counter required to profile the renderer')
+  local samples, returns, active = renderer_samples[name] or {}, {}, nil
+  renderer_samples[name] = samples
+  renderer_hooks[#renderer_hooks + 1] = PCSX.addBreakpoint(assert(tonumber(address)), 'Exec', 4,
+    'Profile '..name, function()
+      if not start then return true end
+      local update = frame - start
+      if phase_for_update(update) == 'outside' then return true end
+      assert(not active, 'renderer function reentered before returning: '..name)
+      local return_address = tonumber(PCSX.getRegisters().GPR.n.ra)
+      if not returns[return_address] then
+        returns[return_address] = PCSX.addBreakpoint(return_address, 'Exec', 4,
+          'Profile return from '..name, function()
+            if active and active.return_address == return_address then
+              local sample = samples[active.update] or {calls = 0, cycles = 0}
+              sample.calls = sample.calls + 1
+              sample.cycles = sample.cycles + tonumber(PCSX.getCPUCycles()) - active.cycle
+              samples[active.update] = sample
+              active = nil
+            end
+            return true
+          end)
+      end
+      active = {return_address = return_address, update = update, cycle = tonumber(PCSX.getCPUCycles())}
+      return true
+    end)
+end
+
+local function save_renderer_cycles()
+  if #renderer_hooks == 0 then return end
+  local names = {}
+  for name in pairs(renderer_samples) do names[#names + 1] = name end
+  table.sort(names)
+  local file = assert(io.open('/out/renderer-cycles.csv', 'wb'))
+  file:write('function,update,calls,cycles\n')
+  for _, name in ipairs(names) do
+    for _, phase in ipairs(phases) do
+      for update = phase[2], phase[3] - 1 do
+        local sample = renderer_samples[name][update]
+        if sample then
+          file:write(string.format('%s,%d,%d,%.0f\n', name, update, sample.calls, sample.cycles))
+        end
+      end
+    end
+  end
+  file:close()
 end
 
 -- Read the actual end pointer when the complete board and UI are submitted.
@@ -180,6 +232,7 @@ grandleon_room_vsync=PCSX.Events.createEventListener('GPU::Vsync',function()
     local done=capture=='far-corner';capture=nil
     if done then
       if swaps then swaps:close() end
+      save_renderer_cycles()
       if submit_address then
         assert(packet_draws > 0, 'packet observer must see real board submissions')
         print(string.format('MIPSYNC_PACKET_WATERMARK players=%d peak=%d capacity=%d draws=%d',

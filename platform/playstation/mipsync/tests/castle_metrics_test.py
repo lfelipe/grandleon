@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from castle_metrics import CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, compare, read_timing
+from castle_metrics import CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, compare, read_renderer_cycles, read_timing
 
 
 class CastleMetricsTest(unittest.TestCase):
@@ -55,6 +55,28 @@ class CastleMetricsTest(unittest.TestCase):
         self.assertEqual(result["phases"]["room"]["fps_delta_percent"], 0)
         self.assertEqual(result["memory"]["ram"]["headroom_bytes"], 224)
         self.assertEqual(result["memory"]["ram"]["used_delta_bytes"], 4)
+
+    def test_renderer_cycles_group_calls_within_display_windows(self):
+        name = "cache_world_visibility"
+        self.write_csv("renderer-cycles.csv", ["function", "update", "calls", "cycles"], [
+            (name, 20, 2, CPU_HZ // 100), (name, 22, 3, CPU_HZ // 50),
+            (name, 150, 1, CPU_HZ // 100),
+        ])
+        profile = read_renderer_cycles(self.capture / "renderer-cycles.csv", self.baseline["phases"])
+        self.assertEqual(profile["phases"]["room"][name], {
+            "sampled_updates": 2, "calls": 5,
+            "mean_ms_per_sampled_update": 15, "peak_ms_per_sampled_update": 20,
+        })
+        self.assertEqual(profile["phases"]["horizontal"][name]["calls"], 1)
+        self.assertEqual(profile["phases"]["vertical"], {})
+
+    def test_renderer_cycles_reject_duplicate_and_out_of_window_samples(self):
+        name = "cache_world_visibility"
+        for rows in ([(name, 20, 1, 500), (name, 20, 1, 500)], [(name, 19, 1, 500)]):
+            with self.subTest(rows=rows):
+                self.write_csv("renderer-cycles.csv", ["function", "update", "calls", "cycles"], rows)
+                with self.assertRaisesRegex(ValueError, "invalid renderer cycle sample"):
+                    read_renderer_cycles(self.capture / "renderer-cycles.csv", self.baseline["phases"])
 
     def test_missing_middle_samples_fails_cadence(self):
         del self.samples[10:13]
