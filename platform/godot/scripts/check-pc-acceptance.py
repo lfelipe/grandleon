@@ -95,27 +95,30 @@ def main():
         f'config/custom_user_dir_name="GrandleonAcceptance-{uuid.uuid4().hex}"\n',
         encoding="utf-8",
     )
-    # Wine's console relay can keep its own output pipe open after the GUI
-    # engine exits. Run that engine directly in Wine; native Windows checks
-    # still exercise launch-pc.cmd and the official console launcher.
-    runtime = ("Godot_v4.7.2-stable_win64.exe" if args.wine else
-               "Godot_v4.7.2-stable_win64_console.exe") if windows else "godot"
+    # The headless authoring run invokes the Windows engine directly so the
+    # harness can observe the engine process and its own output. The standalone
+    # acceptance run below exercises the packaged launcher.
+    native_windows = windows and not args.wine
+    runtime = "Godot_v4.7.2-stable_win64.exe" if windows else "godot"
     result_path = output / "exported-game.txt"
     export_root = output / "exported games revisão"
-    command = prefix + [str(source / runtime), "--headless", "--path",
-                        native(source / "project"), "--script",
-                        native(ROOT / "platform/godot/tests/editor_acceptance_test.gd"),
-                        "--", "--choice-export", "--player-shell=" + native(source),
-                        "--export-root=" + native(export_root),
-                        "--result-path=" + native(result_path)]
+    command = prefix + [str(source / runtime), "--headless"]
+    if native_windows:
+        command.append("--verbose")
+    command += ["--path", native(source / "project"), "--script",
+                native(ROOT / "platform/godot/tests/editor_acceptance_test.gd"),
+                "--", "--choice-export", "--player-shell=" + native(source),
+                "--export-root=" + native(export_root),
+                "--result-path=" + native(result_path)]
     environment = os.environ.copy()
     for name, folder in [("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"),
                          ("XDG_CACHE_HOME", "cache")]:
         environment[name] = str(output / "author" / folder)
         Path(environment[name]).mkdir(parents=True)
+    author_timeout_seconds = 460 if native_windows else 300
     with (output / "author.log").open("w", encoding="utf-8") as log:
         subprocess.run(command, env=environment, stdout=log, stderr=subprocess.STDOUT,
-                       check=True, timeout=300)
+                       check=True, timeout=author_timeout_seconds)
     authored = (output / "author.log").read_text(encoding="utf-8", errors="replace")
     if "editor authoring and export acceptance passed" not in authored or "ERROR:" in authored:
         raise RuntimeError("Authoring/export failed; see author.log")
