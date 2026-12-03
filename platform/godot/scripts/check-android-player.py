@@ -44,6 +44,14 @@ def installed_digest(adb):
     return match[1]
 
 
+def installed_abi(adb):
+    package = adb("shell", "dumpsys", "package", PACKAGE).decode()
+    abis = re.findall(r"(?m)^\s*primaryCpuAbi=([^\s]+)\s*$", package)
+    if len(abis) != 1 or abis[0] == "null":
+        raise ValueError("Android did not report the installed app's primary ABI")
+    return abis[0]
+
+
 def rendered_landscape(screenshot):
     with Image.open(io.BytesIO(screenshot)) as image:
         if image.width <= image.height:
@@ -108,6 +116,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path, help="New directory for the screenshot, logs, and verdict")
     parser.add_argument("--timeout", type=int, default=60, help="Seconds allowed for launch and for the first frame")
     parser.add_argument("--page-size", type=int, help="Require and record the device kernel page size in bytes")
+    parser.add_argument("--app-abi", help="Require the installed app's primary ABI, such as arm64-v8a")
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
@@ -146,9 +155,16 @@ def main():
         result["installed_sha256"] = installed_digest(adb)
         if result["installed_sha256"] != result["apk_sha256"]:
             raise ValueError("The installed APK does not match the requested file")
+        if args.app_abi is not None:
+            result["device"]["native_bridge"] = adb("shell", "getprop", "ro.dalvik.vm.native.bridge").decode().strip()
+            result["app_abi"] = installed_abi(adb)
+            if result["app_abi"] != args.app_abi:
+                raise ValueError(f"Android installed {result['app_abi']} libraries, expected {args.app_abi}")
         verify_startup(adb, args.output, args.timeout, result)
         if installed_digest(adb) != result["installed_sha256"]:
             raise ValueError("The installed APK changed during the startup check")
+        if args.app_abi is not None and installed_abi(adb) != result["app_abi"]:
+            raise ValueError("The installed app's ABI changed during the startup check")
         result["tested_artifact"] = {"file": args.apk.name, "bytes": apk_size, "sha256": result["apk_sha256"]}
         result["verdict"] = "passed"
         result["passed"] = True

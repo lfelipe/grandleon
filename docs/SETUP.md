@@ -151,6 +151,11 @@ device's kernel page size and stops before launch if it differs. Use a device
 or emulator with 16 KiB pages and disable Android's page size compatibility
 mode during the test. [Android page size testing](https://developer.android.com/guide/practices/page-sizes#test)
 
+To verify the APK uses its ARM64 libraries, add `--app-abi arm64-v8a`. The
+check reads the installed package's primary ABI and records the device ABI
+and native bridge separately. Use a physical ARM64 device for hardware
+acceptance.
+
 Tap to select units and destinations; drag to pan and pinch to zoom. Unit
 actions appear after selection; secondary controls live in the game menu.
 Same-device two-player games also have a player-switch button. Android Back cancels the
