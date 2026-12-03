@@ -820,22 +820,24 @@ void display_glyphs(int x, int y, std::string_view latin1, color_t ink = kUiIvor
     rdpq_mode_end();
     P64::Debug::setColor(ink);
     P64::Debug::setBgColor();
-    constexpr unsigned glyphs_per_bank = font::bank_width / 8U;
     unsigned loaded_bank = 255U;
     for (const unsigned char encoded : latin1) {
         const unsigned code = encoded >= font::first ? encoded : '?';
         const unsigned slot = code - font::first;
-        const unsigned bank = slot / glyphs_per_bank;
         if (code != ' ' && code != 160U) {
+            const unsigned bank = slot / font::glyphs_per_bank;
+            const unsigned glyph = slot % font::glyphs_per_bank;
             if (bank != loaded_bank) {
-                surface_t surface = surface_make(const_cast<std::uint8_t*>(font::banks[bank]),
-                    FMT_IA4, font::bank_width, font::height, font::bank_width / 2U);
+                const auto* pixels = font::atlas + bank * font::bank_bytes;
+                surface_t surface = surface_make(const_cast<std::uint8_t*>(pixels),
+                    FMT_IA4, font::bank_width, font::bank_heights[bank], font::bank_width / 2U);
                 rdpq_tex_upload(TILE0, &surface, nullptr);
                 loaded_bank = bank;
             }
-            const int texture_x = static_cast<int>(slot % glyphs_per_bank) * 8;
-            rdpq_texture_rectangle_raw(TILE0, x, y, x + 8 * scale, y + font::height * scale,
-                texture_x, 0, 1.0F / static_cast<float>(scale), 1.0F / static_cast<float>(scale));
+            const int texture_x = static_cast<int>(glyph % font::glyphs_per_row) * font::advance;
+            const int texture_y = static_cast<int>(glyph / font::glyphs_per_row) * font::height;
+            rdpq_texture_rectangle_raw(TILE0, x, y, x + font::advance * scale, y + font::height * scale,
+                texture_x, texture_y, 1.0F / static_cast<float>(scale), 1.0F / static_cast<float>(scale));
         }
         x += font::advance * scale;
     }

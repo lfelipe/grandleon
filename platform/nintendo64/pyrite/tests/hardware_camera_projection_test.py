@@ -410,9 +410,15 @@ class HardwareCameraProjection(unittest.TestCase):
             #include <cassert>
             namespace font = grandleon::nintendo64::pyrite::console_font;
             unsigned pixel(unsigned code, unsigned x, unsigned y) {
+                if (x >= font::advance) return 0;
                 const unsigned slot = code - font::first;
-                const unsigned offset = y * font::bank_width / 2 + (slot % (font::bank_width / 8)) * 4 + x / 2;
-                const unsigned byte = font::banks[slot / (font::bank_width / 8)][offset];
+                const unsigned glyph = slot % font::glyphs_per_bank;
+                const unsigned row = glyph / font::glyphs_per_row * font::height + y;
+                const unsigned column = glyph % font::glyphs_per_row * font::advance + x;
+                const unsigned bank = slot / font::glyphs_per_bank;
+                assert(row < font::bank_heights[bank]);
+                const unsigned offset = bank * font::bank_bytes + row * font::bank_width / 2 + column / 2;
+                const unsigned byte = font::atlas[offset];
                 return x % 2 ? byte & 15 : byte >> 4;
             }
             unsigned row(unsigned code, unsigned y) {
@@ -422,7 +428,7 @@ class HardwareCameraProjection(unittest.TestCase):
             }
             int main() {
                 static_assert(font::bank_bytes <= 4096);
-                static_assert(sizeof font::banks == 10752);
+                static_assert(sizeof font::atlas == 8064);
                 // Hash every decoded glyph against the pinned Spleen pixels,
                 // including both sides of every atlas-bank boundary.
                 std::uint64_t hash = 14695981039346656037ULL;
