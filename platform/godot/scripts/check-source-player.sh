@@ -50,6 +50,10 @@ run startup "home menu selection smoke passed" \
 run recovery "LOCAL_RECOVERY_PLAYER_PASS" \
     "${godot_binary}" --headless --path "${stage_dir}" \
     --script "${repo_root}/platform/godot/tests/local_recovery_player_test.gd"
+run automation-timing "Automation timing preserved the stalled frame using process" \
+    "${godot_binary}" --headless --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/automation_timing_test.gd" -- \
+    "--automation-dir=${state_dir}/automation"
 run route "PASS terminal/Godot campaign route=camp" \
     python3 "${repo_root}/platform/godot/tests/run_campaign_route_comparison.py" \
     --godot "${godot_binary}" --stage "${stage_dir}" \
