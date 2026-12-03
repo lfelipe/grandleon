@@ -168,6 +168,16 @@ export CI=1
 
 step() { printf '\n== %s\n' "$1"; }
 
+build_quietly() {
+    if cmake --build "$@" >"${workspace}/build.log" 2>&1; then
+        return 0
+    else
+        local status=$?
+        cat "${workspace}/build.log" >&2
+        return "${status}"
+    fi
+}
+
 # Read once, here, and reused for the verdict at the bottom. Reading it again
 # down there would let a run whose HEAD moved underneath it print a verdict
 # crediting a commit that had never been tested: the one failure mode a clean
@@ -196,13 +206,13 @@ npm ci --prefix "${clone}/tools/source_schema" >/dev/null
 step "native gate, GCC -Werror"
 cmake -S "${clone}" -B "${clone}/build" \
     -DGRANDLEON_BUILD_TESTS=ON -DGRANDLEON_WERROR=ON >/dev/null
-cmake --build "${clone}/build" --parallel >/dev/null
+build_quietly "${clone}/build" --parallel
 ctest --test-dir "${clone}/build" --output-on-failure --no-tests=error
 
 step "native gate, Clang -Werror"
 CXX=clang++ cmake -S "${clone}" -B "${clone}/build-clang" \
     -DGRANDLEON_BUILD_TESTS=ON -DGRANDLEON_WERROR=ON >/dev/null
-cmake --build "${clone}/build-clang" --parallel >/dev/null
+build_quietly "${clone}/build-clang" --parallel
 ctest --test-dir "${clone}/build-clang" --output-on-failure --no-tests=error
 
 # The terminal-only desktop client, which CODING.md offers as a supported
@@ -214,7 +224,7 @@ step "desktop client without SDL2"
 cmake -S "${clone}" -B "${clone}/build-nosdl" \
     -DGRANDLEON_BUILD_TESTS=ON -DGRANDLEON_DESKTOP_SDL=OFF \
     -DGRANDLEON_WERROR=ON >/dev/null
-cmake --build "${clone}/build-nosdl" --target grandleon_play grandleon_content_compile --parallel >/dev/null
+build_quietly "${clone}/build-nosdl" --target grandleon_play grandleon_content_compile --parallel
 ctest --test-dir "${clone}/build-nosdl" -R '^grandleon[.]desktop_client$' \
     --output-on-failure --no-tests=error
 

@@ -19,7 +19,7 @@ inline std::size_t decode_console_prefix(std::string_view text, char* out, std::
         char sequence[5]{};
         std::copy_n(text.data(), std::min(text.size(), sizeof(sequence) - 1), sequence);
         const char* cursor = sequence;
-        const unsigned char glyph = grandleon_text_next(&cursor);
+        const auto glyph = static_cast<unsigned char>(grandleon_text_next(&cursor));
         if (cursor == sequence) break;
         text.remove_prefix(static_cast<std::size_t>(cursor - sequence));
         out[written++] = static_cast<char>(glyph < ' ' ? ' ' : glyph);
