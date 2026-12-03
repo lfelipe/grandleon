@@ -250,6 +250,17 @@ func run() -> void:
 	guest_game = Campaign.new(guest_net)
 	guest_game.start_package(bytes, "steel_and_cedar", 2, "", "en")
 	check(await until(func(): return guest_snapshot == saved_snapshot), "replacement guest receives current combat and action flags")
+	host_net.set_host_paused(true)
+	check(await until(func(): return guest_net.status_key == "lan.host_paused"), "host waits for explicit Resume before the interruption")
+	var reconnect_refusals: Array[bool] = []
+	var paused_request := requests
+	requests += 1
+	var observe_rejoin := func():
+		if not guest_net.connected or not reconnect_refusals.is_empty(): return
+		guest_game.submit_intent("wait", int(saved_p2.id), 0, 0, 0, 0, paused_request)
+		reconnect_refusals.append(guest_net.game_paused and guest_game.poll().any(
+			func(event: Dictionary) -> bool: return event.get("type") == "refused" and event.get("request_id") == paused_request))
+	guest_net.status_changed.connect(observe_rejoin)
 	var interrupted_peer: int = host_net.remote_peer
 	var reconnect_started := Time.get_ticks_msec()
 	if relay != null:
@@ -261,9 +272,14 @@ func run() -> void:
 	guest_snapshot = {}
 	guest_events.clear()
 	check(await until(func(): return guest_net.connected and host_net.connected and host_net.remote_peer != interrupted_peer), "running guest reconnects automatically without a menu action")
+	guest_net.status_changed.disconnect(observe_rejoin)
+	check(reconnect_refusals == [true], "the guest locally refuses a command from its first reconnected notification")
 	check(await until(func(): return guest_snapshot == saved_snapshot and host_snapshot == saved_snapshot),
 		"automatic reconnect sends a fresh copy of the unfinished battle")
 	var reconnect_ms := Time.get_ticks_msec() - reconnect_started
+	check(await until(func(): return guest_net.status_key == "lan.host_paused"), "the replacement connection stays paused until host Resume")
+	host_net.set_host_paused(false)
+	check(await until(func(): return not guest_net.game_paused and guest_net.status_key == "lan.connected"), "host Resume releases the reconnected guest")
 	guest_net.peer.close()
 	check(await until(func(): return not host_net.connected), "host detects disconnect")
 	guest_game.resynchronize()
@@ -271,7 +287,8 @@ func run() -> void:
 	requests = 1
 	guest_net.rejoin()
 	check(await until(func(): return host_net.connected and guest_net.connected), "returning partner reclaims persistent seat")
-	check(await until(func(): return host_snapshot == guest_snapshot), "rejoin receives authoritative current state")
+	check(await until(func(): return host_snapshot == guest_snapshot and not guest_net.game_paused),
+		"rejoin receives authoritative state and permission to play")
 	check(unit(guest_snapshot, 2).x == saved_p2.x and unit(guest_snapshot, 2).y == saved_p2.y, "rejoin preserves moved army")
 	guest_game.submit_intent("wait", int(p2.id), 0, 0, 0, 0, requests)
 	requests += 1

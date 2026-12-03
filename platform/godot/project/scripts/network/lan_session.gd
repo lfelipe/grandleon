@@ -455,10 +455,13 @@ func _accept_launch(meta: Dictionary, bytes: PackedByteArray, token: String) -> 
 		return
 	metadata = meta
 	package_bytes = bytes
+	# The launch reserves the seat. Wait for the host's pause state after
+	# Ready before allowing input on the new connection.
+	game_paused = true
 	connected = true
 	_retry_at = 0
 	_retry_delay = 1000
-	_status("lan.connected")
+	_status("lan.connecting")
 	_send({"type": "ready"})
 	if adapter != null: adapter.resynchronize()
 	else: game_ready.emit()
