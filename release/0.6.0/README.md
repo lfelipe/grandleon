@@ -20,6 +20,9 @@ build, and adds LAN co-op and downloadable campaigns on PC and Android.
 
 ## Run a 0.6 build
 
+The Creator upgrades 0.5 source projects directly from schema `1.4.0` to
+`1.5.0`, preserving the authored project.
+
 | Build | How to start |
 | --- | --- |
 | Linux x86-64 | Extract and run `launch-pc.sh`. |
@@ -29,7 +32,8 @@ build, and adds LAN co-op and downloadable campaigns on PC and Android.
 | Optional console builders | Install the target’s builder beside the desktop launcher. |
 
 The PlayStation disc has no Sony licence sector and needs a compatible
-emulator or hardware setup. Both consoles target 30 FPS. Large PlayStation
+emulator or hardware setup. Both consoles target 30 FPS. The N64 preview
+targets NTSC timing. Large PlayStation
 castle maps can still scroll below that target. The Android APK is a
 development-signed preview.
 
@@ -39,3 +43,65 @@ Back up your editable projects before upgrading. See
 [Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md).
 
 The published 0.5 release includes the Linux desktop and console games. [Published downloads and checksums](https://github.com/lfelipe/grandleon/releases)
+
+## Candidate evidence
+
+Run the evidence generator from the checkout used for the release builds.
+If the generator is in a separate checkout, pass the build's checkout root
+with `--source-root`.
+Supply each downloadable file, including both files in a PlayStation disc
+pair, the shipped notices, and the toolchain version or pinned revision.
+Attach logs for the checks that ran and name any scenarios still unverified.
+The manifest records exact file hashes, the release version and whether the
+source checkout had local changes. Ship it alongside the candidate downloads.
+[Evidence generator](../../scripts/write-release-evidence.py)
+
+Verify the staged downloads and notices before uploading the manifest.
+The verifier checks filenames beside the manifest and directly inside each
+`--search-root` directory. Keep one copy of each recorded filename across
+those directories. Add `--with-logs` and the log directories to verify the
+bytes behind the recorded verdicts, including any failed checks.
+
+Run Windows launcher acceptance with `check-pc-acceptance.py --archive`
+against the ZIP you plan to distribute. When writing the manifest, name that
+download with `--artifact windows=staging/downloads/windows.zip` and bind the
+result with `--passed windows-launcher=out/windows-acceptance/result.json`
+and `--artifact-check windows-launcher=windows`. The generator checks the
+report's tested byte count and SHA-256. Verification with `--with-logs`
+checks that binding again.
+
+For the Android rendered-startup check, bind its `startup.json` to the named
+APK in the same way. The result covers the recorded emulator and renderer.
+[Android startup checkpoint](../../docs/SETUP.md#android-development-build-for-06)
+
+```bash
+python3 scripts/write-release-evidence.py --verify staging/release-evidence.json \
+    --search-root staging/downloads --search-root staging/notices
+```
+
+### Physical device acceptance
+
+Use the downloads recorded in the candidate evidence. Record the hashes of
+the N64 ROM and both files of the PlayStation disc pair. On PlayStation,
+record the boot method as part of the setup, since the BIN/CUE image lacks a
+Sony licence sector. On N64, record the cartridge or loader, the save type
+and whether the console has the Expansion Pak. Record the video mode, both
+controller models and the save media for each console. [Console setup](../../docs/CONSOLE_RENDERER.md#start-a-game)
+
+| Console run | Evidence to record |
+| --- | --- |
+| Steel and Cedar cold launch | The title and player chooser, a completed battle with an attack and counter, the camera returning to the active board, and independent music and effects adjustments. |
+| Cold resume | The checkpoint, player mode and settings before turning off the console and after choosing Resume. |
+| Two-controller interruptions | For deployment, menus, combat and aftermath, record which controller disconnects, whether the other seat retains control, and which input first takes effect after reconnecting. Include a held button and an off-center stick. |
+| Dense-board fixture | The closed room, doorway reveal and each scrolling axis, with the scene and display mode for any measured holds. |
+| Save capacity and recovery | With disposable test saves, record what happens at full capacity. Check card replacement and reinsertion during checkpoint and settings writes on PS1, and interrupted cartridge SRAM writes on N64. Record whether the last valid checkpoint loads or the player reports damage and refuses to replace the data. |
+
+For Android, record the ARM64 phone or tablet model, Android version, renderer
+and APK digest. Carry a two-player save and settings through a same-signer
+upgrade, then cold-resume it through the normal app. Record touch and
+controller input, cutout layout and whether the LAN guest keeps its seat and
+returns to the right phase after an app suspension. Use the rendered-startup
+report for each device and keep the remaining observations with it. [Android startup checkpoint](../../docs/SETUP.md#android-development-build-for-06)
+
+Record the outcome and any video or save capture for each row. Add skipped
+rows to the candidate manifest's unverified scenarios. [Backlog acceptance gates](../../docs/COMPONENT_BACKLOG.md#release-builds-and-verification)

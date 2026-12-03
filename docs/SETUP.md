@@ -42,6 +42,10 @@ This check uses its own project library and leaves the installed bundle alone.
 It removes its disposable creator copy before launching the exported game, and
 keeps logs and a victory screenshot. Use a new output directory for each run.
 
+For release acceptance, supply the downloadable ZIP through `--archive`
+instead of `--bundle`. The runner extracts it into a fresh accented path
+and records the ZIP's SHA-256 and byte count in `result.json`.
+
 Linux developers can cross-build with `cmake/toolchains/WindowsMinGW.cmake`,
 then package and check the Windows application under Wine:
 
@@ -84,17 +88,23 @@ and exporting PC games work without WSL.
 ### Android development build for 0.6
 
 The Android application includes both the player and campaign editor. Build it
-on Linux with Java 17, CMake, Ninja, the host Godot 4.7.2 executable and the
+on Linux with Java 17, CMake, Ninja, SCons, the host Godot 4.7.2 executable and the
 Android SDK packages below:
 
 ```sh
 sdkmanager "platform-tools" "platforms;android-36" \
-    "build-tools;36.1.0" "ndk;28.1.13356709"
+    "build-tools;36.1.0" "ndk;28.1.13356709" "ndk;29.0.14206865"
 python3 platform/godot/scripts/build-android.py --sdk /path/to/android-sdk
 ```
 
-The script builds ARM64 and x86_64 native extensions, compiles the included
-campaign and downloads checksum-verified Godot 4.7.2 export templates. It creates
+The script builds ARM64 and x86_64 native extensions and compiles the included
+campaign. On first use it rebuilds the Android part of the Godot export
+templates so the system picker can open and save archives through document
+providers, including non-local providers. It applies the [picker patch](../platform/godot/scripts/android-document-picker.patch)
+to pinned Godot 4.7.2 source and verifies the native libraries match the
+official templates byte for byte. Gradle uses NDK 29 for the templates and the
+extension uses NDK 28. The script caches the rebuilt templates and records their
+hashes. It creates
 `out/grandleon-android-development` with an APK and build information. Choose a
 new `--output` directory for subsequent builds. Use `--java-home` or `--godot`
 if those tools are installed elsewhere. This is a development build, signed
@@ -115,6 +125,19 @@ For emulator testing, use host graphics, or `-gpu swangle` on a headless
 machine. Direct SwiftShader modes can fail to compile Godot canvas shaders.
 Software emulation is useful for interaction checks; it does not measure
 phone or tablet graphics performance.
+
+To check startup for the normal preview, install the candidate APK on the
+test phone, tablet or emulator and dismiss Android's first-use prompts. Run
+the check with Python and Pillow installed. It verifies the installed APK's
+digest, cold-launches the player, and saves its foreground framebuffer,
+renderer log, device model, ABI and SDK. Use the serial shown by `adb devices`
+for the target you want to test.
+
+```sh
+python3 platform/godot/scripts/check-android-player.py --serial emulator-5554 \
+    --apk out/grandleon-android-development/grandleon-android-development.apk \
+    --output out/android-startup-evidence
+```
 
 Tap to select units and destinations; drag to pan and pinch to zoom. Unit
 actions appear after selection; secondary controls live in the game menu.

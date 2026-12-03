@@ -49,10 +49,11 @@ Verify commit metadata before pushing to Grandleon or upstream.
 
 ## Changing the source schema
 
-Any change to `schemas/source/v1/` bumps `schemaVersion` and registers a
-migration step. Not only a breaking one: the schemas set
-`additionalProperties: false`, so an added optional field already makes a new
-file unreadable by an older editor.
+Changes to `schemas/source/v1/` share the schema bump for their release.
+Register one direct upgrade from the previous released schema and keep
+upgrade routes for development versions already written to disk.
+The schemas set `additionalProperties: false`, so optional fields can also
+require an upgrade.
 
 The version lives in `tools/source_schema/migration.mjs`, derived from the
 chain: a version exists because a step arrives at it. Add the step there, and
@@ -92,6 +93,13 @@ To skip them on purpose, or to run only one:
 scripts/local-ci.sh --no-consoles
 scripts/local-ci.sh --n64
 ```
+
+Run `scripts/local-ci.sh --godot` to add the clean source Godot lane. It
+builds and stages the native extension from the same clone, opens the player,
+creates and launches a standalone export, and exercises local co-op, battle
+recovery and a renderer switch. It uses the pinned Godot runtime and needs a
+rendering display or Xvfb. Setting `GRANDLEON_GODOT_BINARY` selects a local
+copy and enables the lane by default. The gate reports when the lane is skipped.
 
 Run them from the repository root. From a subdirectory, `build` resolves
 somewhere else and every console check silently does nothing.

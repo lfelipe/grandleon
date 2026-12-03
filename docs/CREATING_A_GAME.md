@@ -67,6 +67,10 @@ Open **Finish & Export** and choose what your recipient needs.
 
 To open a playable campaign on PC or Android, choose **Open campaign file** and select the game archive.
 
+Each playable export creates a new folder containing the campaign archive and
+its matching compiled GPK. Earlier exports stay available when you publish
+another version.
+
 Keep editable backups outside the project library, especially before upgrading
 the editor. You can reopen an editable archive from **Create / Edit Games**.
 [Console requirements](CONSOLE_RENDERER.md) · [Project updates and recovery](CAMPAIGN_DESIGN.md#keep-projects-safe)

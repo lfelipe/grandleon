@@ -272,5 +272,11 @@ See [console controls and builders](CONSOLE_RENDERER.md).
 Export editable backups at useful milestones and keep copies outside the
 application's project library. When an older project needs an update, opening
 or importing it explains the changes before you choose **Update and continue**.
-Cancel leaves it untouched; updating keeps an exact recovery copy. Keep a campaign's identity stable when publishing an
-update; change its **Content Revision** when an update needs a fresh save.
+Cancel leaves the original intact. Updating keeps an exact recovery copy.
+
+If a damaged project card offers **Recover a copy**, Grandleon creates a new
+editable project from the previous save and copies the available project
+assets. The damaged source and previous save remain in their original project.
+
+Keep a campaign's identity stable when publishing an update. Change its
+**Content Revision** when an update needs a fresh save.

@@ -127,6 +127,10 @@ release check with:
 platform/godot/scripts/smoke-pc-release.sh --bundle out/grandleon-pc
 ```
 
+The clean source player lane runs through `scripts/local-ci.sh --godot`.
+For an iteration against the working tree, run
+`bash platform/godot/scripts/check-source-player.sh build-godot`.
+
 Rebuild the public screenshots and visual creator guide with:
 
 ```sh

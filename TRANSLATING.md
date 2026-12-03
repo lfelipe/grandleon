@@ -25,4 +25,5 @@ out missing messages or placeholders, and maintainers can help finish it.
 
 To translate a game made with Grandleon instead, open that game's
 **Translations** screen. You can work there directly or use **Export .PO** and
-**Import .PO** with any gettext-compatible translation tool.
+**Import .PO** with any gettext-compatible translation tool. Imports accept
+equivalent regional spellings such as `pt_BR` for a project using `pt-BR`.

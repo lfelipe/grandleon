@@ -29,11 +29,12 @@ beside the orchard road. Confirm or tap to skip the opening camera sweep.
 | Move the cursor | Arrow keys or WASD | D-pad or left stick |
 | Confirm | Enter or Space | A |
 | Cancel | Escape | B |
-| Cycle allies | Q / E | Left / right shoulder |
+| Cycle allies or legal attack and talk targets | Q / E | Left / right shoulder |
 | Open the menu | Escape with no unit selected | Start |
 
 On Android, tap a unit or tile, then use its on-screen actions. Drag the board
 to pan and pinch to zoom. Console button layouts are in the [Nintendo 64 and PlayStation guide](CONSOLE_RENDERER.md).
+See the [port parity review](PORT_PARITY.md) for comparison and verification across release players.
 
 When a battle opens with a formation choice, choose **Scout** to inspect
 terrain and visible units. Choose **Back to deployment** to resume placing

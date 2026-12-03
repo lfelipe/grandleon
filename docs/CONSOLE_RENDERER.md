@@ -24,6 +24,8 @@ both. A formation screen appears when a battle needs a deployment choice.
 | Confirm | A | Cross |
 | Go back | B | Circle |
 | Pin or clear enemy threat | R | R1 |
+| Speed up a battle close-up | Hold R | Hold R1 |
+| Skip a battle close-up | B | Circle |
 | Open the game menu | Start | Start |
 
 Select a unit to see its movement range. Attack highlights legal enemies and
@@ -41,7 +43,8 @@ scout the board and check visible units. Press it again to return to your
 formation. If the campaign offers **Retry battle**, use Confirm to vote
 after a defeat. Both controllers must confirm in 2p.
 
-Confirm skips the opening stage sweep. Toggle **Battle Close-ups** and adjust
+Confirm skips the opening stage sweep. The campaign supplies the initial
+**Battle Close-ups** setting. Toggle it and adjust
 **Music** and **Sound Effects** independently in **Settings**. You can enable
 the FPS counter from the in-game menu. In the 0.6 preview, **Board Zoom** changes your view of the battlefield. PlayStation uses the normal framing on maps where the wider view would exceed its drawing budget.
 

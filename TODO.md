@@ -5,6 +5,14 @@ downloadable campaign library, and graphics and performance improvements
 across Godot, Nintendo 64 and PlayStation. Completed
 items below describe the existing foundation; they are not being reopened.
 
+## Active component backlog
+
+[Component backlog](docs/COMPONENT_BACKLOG.md) is the living list from the
+December 2026 review. Start there for priorities, evidence, acceptance checks,
+feature ideas and studies. The milestone history below retains its existing
+release commitments and completed work. Graphics changes through G50 are
+recorded in the [port parity tracker](docs/PORT_PARITY.md).
+
 ## 0.6
 
 The broader terrain, landmark, animation and editor improvements below remain
