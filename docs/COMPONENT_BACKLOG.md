@@ -710,6 +710,19 @@ The desktop measurer initially reached its limit in Bell Orchard. In advancing p
 
 On the retail PS1 disc, a solo raw-pad retry from the campaign's pre-Watch card reached round 12 with Rowan at 11 of 28 HP and Tomas at 11 of 18 HP. The retry used the live movement ranges, healing and attack forecasts, and held the center for most of the battle. Two tonics and Field Mend saw real use. The native result adds a survival reference for human playtests. [Steel and Cedar controller replays](#steel-and-cedar-controller-replays)
 
+The desktop measurer's `--progression` report reads opening gear from the board and attributes committed campaign rewards through the battle roster. The main route and each independently forced detour completed in both modes. All eight default runs repeated byte-for-byte. In co-op, both seats brought two weapons, one equipped ranged unit and two carried items into ordinary battles. Seat one also fielded an ability user. The two items in each shared shop were affordable at both visits, and the replay made no purchases.
+
+| Two-player route | Battles | XP by seat | Fallen by seat | XP with seat two preferred by the driver |
+| --- | ---: | --- | --- | --- |
+| Main | 5 | 1,432 / 340 | 1 / 5 | 1,308 / 680 |
+| Orchard Storehouse | 6 | 1,766 / 355 | 1 / 5 | 1,381 / 955 |
+| Courier Ford | 6 | 1,270 / 280 | 2 / 6 | 1,362 / 680 |
+| Both detours | 7 | 1,728 / 380 | 1 / 5 | 994 / 1,465 |
+
+The seat-preference variant considered the preferred seat first when choosing among free actors and respected the engine's active-unit rule. Preferring seat one lost Gate Village on the main and Courier routes. The XP split reversed on the combined detour when seat two had preference. In the default run, both players issued a move or attack within the first five player commands of every ordinary co-op battle. Courier Ford finished on seat one's first move. These results measure the driver and authored routes together. Use the fresh-player sessions to evaluate the observed differences.
+
+A Courier Ford variant moved both exits and their signal beacons two columns east, to `(8,1)` and `(8,5)`. It won in 10 commands in solo, 11 in default co-op and 13 in co-op with seat two preferred, with no losses at the ford. Both seats acted in both co-op runs. The full default co-op route had eight falls with either layout. The variant package SHA-256 is `404d4b18421cb7b92d36480bd9eb5e632a7c7358c83ab7aaf1b16bd6d6d0f608`. The fresh-player study can compare the two exit layouts. [Desktop measurer](../platform/desktop/tools/campaign_measure.cpp) · [Regression](../tests/campaign_measure_test.py)
+
 For the player sessions, start timing each battle when control returns after the opening. Record the first choice the player can explain, the action they choose and the time before it. In two-player sessions, record that moment for each seat. Carry the same roster and inventory between stages. Record the natural route decision at each branch and use the pre-decision save to cover a missed detour in a follow-up session. Keep first encounters with a map separate from replays when comparing pacing and retries.
 
 | Build, mode and route | Stage | Time to first useful action by seat | Retries and casualties | Gear, purchases and XP by seat |

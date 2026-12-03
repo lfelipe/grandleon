@@ -31,7 +31,10 @@
 //
 // Usage:
 //   grandleon_campaign_measure <game.gpk> --campaign=<key> [--holding]
-//                              [--players=1|2] [--slot=<name>] [--commands]
+//                              [--players=1|2] [--slot=<name>] [--commands] [--progression]
+//
+// `--progression` adds each seat's opening loadout and battle rewards, plus
+// the shared shop's stock and affordability. It uses the same play policy.
 //
 // `--commands` additionally prints every command the policy chose, in the
 // vocabulary `grandleon_play` takes at its prompt, under the board facts a
@@ -82,11 +85,13 @@
 #include <grandleon/tactics/policy.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -123,8 +128,10 @@ constexpr int command_ceiling = 4096;
 // and a front end that printed a board would be measuring a renderer.
 class Measurer final : public client::CampaignFrontEnd {
   public:
-    Measurer(tactics::Behavior company, bool print_commands) noexcept
-        : company_(company), print_commands_(print_commands) {}
+    Measurer(tactics::Behavior company, bool print_commands, bool print_progression,
+             std::uint8_t local_players) noexcept
+        : company_(company), print_commands_(print_commands),
+          print_progression_(print_progression), local_players_(local_players) {}
 
     // ----- Presenter: the battle -----------------------------------------
 
@@ -142,6 +149,7 @@ class Measurer final : public client::CampaignFrontEnd {
         static_cast<void>(roster);
         player_side_ = player_side;
         commands_ = 0;
+        printed_loadout_ = false;
         ++boards_;
         std::cout << "BOARD " << boards_ << " opens units "
                   << snapshot.units.size() << '\n';
@@ -163,12 +171,10 @@ class Measurer final : public client::CampaignFrontEnd {
         const sim::EncounterSnapshot& snapshot, const client::Roster& roster
     ) override {
         static_cast<void>(roster);
-        // The last snapshot the session drew, kept so the ending report can
-        // read the round and the activation count out of the engine rather
-        // than counting them again beside it. `battle_ended` is handed a
-        // snapshot too, and that is the one the numbers come from. This is
-        // here so that a run stopped by the ceiling can still say where.
-        last_ = snapshot;
+        if (print_progression_ && !printed_loadout_ && !snapshot.deploying) {
+            print_loadout(snapshot);
+            printed_loadout_ = true;
+        }
     }
 
     void report(
@@ -200,6 +206,7 @@ class Measurer final : public client::CampaignFrontEnd {
         const sim::EncounterSnapshot& snapshot, std::uint64_t canonical_hash
     ) override {
         static_cast<void>(canonical_hash);
+        if (print_progression_) last_ = snapshot;
         std::cout << "BOARD " << boards_
                   << " outcome=" << outcome_word(snapshot.outcome)
                   << " round=" << snapshot.round
@@ -304,7 +311,7 @@ class Measurer final : public client::CampaignFrontEnd {
     }
 
     void board_prepared(const client::CampaignBoard& board) override {
-        if (print_commands_) {
+        if (print_commands_ || print_progression_) {
             std::cout << "ENCOUNTER " << board.encounter_id << " node "
                       << board.node.stable_id << '\n';
         }
@@ -312,6 +319,11 @@ class Measurer final : public client::CampaignFrontEnd {
 
     void battle_aftermath(const client::BattleAftermath& aftermath) override {
         std::cout << "AFTERMATH fallen " << aftermath.fallen.size() << '\n';
+        const auto& completion = aftermath.completion;
+        if (print_progression_ && completion.outcome && !completion.outcome.already_applied &&
+            (completion.advanced || completion.error == campaign::ProgressionError::blocked)) {
+            print_battle_progression(aftermath);
+        }
     }
 
     void members_joined(
@@ -328,6 +340,18 @@ class Measurer final : public client::CampaignFrontEnd {
     }
 
     void management_opened(const client::CompanyManagement& company) override {
+        if (print_progression_ && !company.shop_offers.empty()) {
+            std::size_t stocked = 0;
+            std::size_t affordable = 0;
+            for (const auto& offer : company.shop_offers) {
+                if (!offer.limited || offer.remaining != 0U) {
+                    ++stocked;
+                    if (offer.offer.price <= company.gold) ++affordable;
+                }
+            }
+            std::cout << "SHOP board=" << boards_ + 1 << " gold=" << company.gold
+                      << " stocked=" << stocked << " affordable=" << affordable << '\n';
+        }
         // Why a board would not take this company, in the roster's own word.
         // A measurement that stops has to say what stopped it: `board_rejected`
         // alone sends a reader to the wrong question, and the answers are not
@@ -412,6 +436,62 @@ class Measurer final : public client::CampaignFrontEnd {
     [[nodiscard]] bool ended() const noexcept { return ended_; }
 
   private:
+    void print_loadout(const sim::EncounterSnapshot& snapshot) const {
+        struct Loadout {
+            std::size_t fielded{}, weapons{}, ranged{}, abilities{};
+            std::uint64_t items{};
+        };
+        std::array<Loadout, 2> seats{};
+        for (const auto& unit : snapshot.units) {
+            if (unit.side != player_side_ || !sim::on_board(unit) ||
+                unit.local_player == 0 || unit.local_player > local_players_) continue;
+            auto& stats = seats[unit.local_player - 1U];
+            ++stats.fielded;
+            stats.weapons += unit.weapon_ids.size();
+            if (!unit.weapon_ids.empty() && unit.maximum_reach > 1) ++stats.ranged;
+            if (!unit.ability_ids.empty()) ++stats.abilities;
+            stats.items += std::accumulate(unit.item_counts.begin(), unit.item_counts.end(),
+                                           std::uint64_t{0});
+        }
+        for (std::size_t index = 0; index < local_players_; ++index) {
+            const auto& stats = seats[index];
+            std::cout << "LOADOUT board=" << boards_ << " seat=" << index + 1U
+                      << " fielded=" << stats.fielded << " weapons=" << stats.weapons
+                      << " ranged=" << stats.ranged << " ability_users=" << stats.abilities
+                      << " items=" << stats.items << '\n';
+        }
+    }
+
+    void print_battle_progression(const client::BattleAftermath& aftermath) const {
+        struct Progression {
+            std::uint64_t experience{};
+            std::size_t earners{}, levels{}, fallen{};
+        };
+        std::array<Progression, 2> seats{};
+        const auto member_stats = [&](campaign::PersistentEntityId member) -> Progression* {
+            const auto* unit = standing(last_, aftermath.binding.battle_of(member).value);
+            if (unit == nullptr || unit->side != player_side_ ||
+                unit->local_player == 0 || unit->local_player > local_players_) return nullptr;
+            return &seats[unit->local_player - 1U];
+        };
+        for (const auto& reward : aftermath.progression.rewards) {
+            if (auto* stats = member_stats(reward.member)) {
+                stats->experience += reward.experience;
+                if (reward.experience != 0U) ++stats->earners;
+                stats->levels += reward.level - reward.previous_level;
+            }
+        }
+        for (const auto member : aftermath.fallen) {
+            if (auto* stats = member_stats(member)) ++stats->fallen;
+        }
+        for (std::size_t index = 0; index < local_players_; ++index) {
+            const auto& stats = seats[index];
+            std::cout << "REWARDS board=" << boards_ << " seat=" << index + 1U
+                      << " xp=" << stats.experience << " earners=" << stats.earners
+                      << " levels=" << stats.levels << " fallen=" << stats.fallen << '\n';
+        }
+    }
+
     // The unit a command names, or nothing. A command can name a unit that is
     // no longer on the board. Nothing here does, because the policy decides
     // against this same snapshot, but a caller reading the output is owed the
@@ -549,6 +629,9 @@ class Measurer final : public client::CampaignFrontEnd {
     tactics::Behavior company_{tactics::Behavior::pursue};
     sim::Side player_side_{sim::Side::first};
     bool print_commands_{false};
+    bool print_progression_{false};
+    bool printed_loadout_{false};
+    std::uint8_t local_players_{1U};
     int commands_ = 0;
     int boards_ = 0;
     int refusals_ = 0;
@@ -563,6 +646,7 @@ int main(int argc, char** argv) {
     std::string slot = "measure";
     tactics::Behavior company = tactics::Behavior::pursue;
     bool print_commands = false;
+    bool print_progression = false;
     std::uint8_t requested_players = 0;
 
     for (int index = 1; index < argc; ++index) {
@@ -573,6 +657,8 @@ int main(int argc, char** argv) {
             company = tactics::Behavior::pursue;
         } else if (argument == "--commands") {
             print_commands = true;
+        } else if (argument == "--progression") {
+            print_progression = true;
         } else if (argument.rfind("--campaign=", 0) == 0) {
             campaign_key = argument.substr(11);
         } else if (argument.rfind("--slot=", 0) == 0 && argument.size() > 7) {
@@ -596,7 +682,7 @@ int main(int argc, char** argv) {
     if (path.empty() || campaign_key.empty()) {
         std::cerr << "usage: grandleon_campaign_measure <game.gpk> "
                      "--campaign=<key> [--holding|--advancing] "
-                     "[--players=1|2] [--slot=<name>] [--commands]\n";
+                     "[--players=1|2] [--slot=<name>] [--commands] [--progression]\n";
         return 64;
     }
 
@@ -641,7 +727,7 @@ int main(int argc, char** argv) {
         window, storage::ByteWindowSlotStorage::budget_for(32U * 1024U, 4)
     );
 
-    Measurer measurer(company, print_commands);
+    Measurer measurer(company, print_commands, print_progression, local_players);
     client::CampaignSessionOptions options;
     options.slot = slot.c_str();
     options.resume = false;

@@ -51,6 +51,18 @@ def main():
             attacks = re.findall(r"^PLAY attack ", transcript, re.M)
             equipment = re.findall(r"^EQUIP \d+\nWHERE target \d+ \d+\nPLAY attack ", transcript, re.M)
             assert attacks and len(attacks) == len(equipment), transcript
+            progression = run(args.measure, package, "--campaign=steel_and_cedar",
+                              f"--players={players}", "--advancing", "--commands", "--progression")
+            assert re.sub(r"^(?:LOADOUT|REWARDS|SHOP) .*\n", "", progression, flags=re.M) == transcript
+            seats = [(str(board), str(seat)) for board in range(1, 8) for seat in range(1, players + 1)]
+            assert re.findall(r"^LOADOUT board=(\d+) seat=(\d+) fielded=[1-9]\d* ", progression, re.M) == seats
+            rewards = re.findall(r"^REWARDS board=(\d+) seat=(\d+) xp=(\d+) earners=(\d+)"
+                                 r" levels=(\d+) fallen=(\d+)$", progression, re.M)
+            assert [(board, seat) for board, seat, *_ in rewards] == seats
+            for index, fallen in enumerate(re.findall(r"^AFTERMATH fallen (\d+)$", transcript, re.M), 1):
+                assert sum(int(row[-1]) for row in rewards if row[0] == str(index)) == int(fallen)
+            assert any(int(row[2]) > 0 for row in rewards)
+            assert "SHOP board=" in progression
 
 
 if __name__ == "__main__":
