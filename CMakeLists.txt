@@ -8,6 +8,12 @@ project(
     LANGUAGES CXX
 )
 
+# Keep the engine's C++17 baseline when a compiler defaults to a newer mode.
+# Targets that require newer features still raise their own minimum.
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+    set(CMAKE_CXX_STANDARD 17)
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 

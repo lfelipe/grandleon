@@ -33,10 +33,17 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: tools/source_schema/package-lock.json
-      - name: Install source-schema test dependencies
-        run: npm ci --prefix tools/source_schema
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install pillow
+          npm ci --prefix tools/source_schema
       - name: Configure
-        run: cmake -S . -B build -DGRANDLEON_BUILD_TESTS=ON -DGRANDLEON_WERROR=ON
+        run: >-
+          cmake -S . -B build -DGRANDLEON_BUILD_TESTS=ON -DGRANDLEON_WERROR=ON
+          -DGRANDLEON_PYTHON_EXECUTABLE="$(command -v python)"
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test
