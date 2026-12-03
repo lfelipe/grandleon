@@ -33,6 +33,7 @@ int main() {
         }
         require(storage.front()==0x81 && storage.back()==0x64);
         const size_t needed=key.bytes;
+        require(needed > 0 && needed <= storage.size() - 2);
         require(!grandleon_snapshot_capture(&key,storage.data()+1,needed-1,values.data(),count,words));
         require(key.bytes==0 && key.records==0);
         require(storage.front()==0x81 && storage.back()==0x64);
