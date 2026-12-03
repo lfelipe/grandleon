@@ -80,6 +80,11 @@ manifest at `builders/nintendo64/builder.json` or
 `builders/playstation/builder.json`. Use a local drive accessible from WSL
 for the editor installation and its project library.
 
+If an export reports `WSL: Failed to translate`, check that your WSL terminal
+can open the editor's folder and the project library. For a drive that WSL
+has yet to mount, mount it in your default distribution or move the affected
+folders to a mounted drive such as `C:`.
+
 Open **Finish & Export** to check each builder. The editor passes the selected
 campaign to the Linux payload and collects the output in Windows. The
 payload builds inside its usual Bubblewrap sandbox. Desktop editing, playing
