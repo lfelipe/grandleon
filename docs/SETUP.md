@@ -169,6 +169,8 @@ Use **Playable campaign** to export a `.grandleon.game.zip` that another
 Android or PC installation can open with **Open campaign file**. Use
 **Editable project** to keep a `.grandleon.zip` copy for further editing.
 Android uses the system file picker, so no broad storage permission is needed.
+If the Android 7 picker shows the ZIP contents, go back, press and hold the
+archive, then tap **Open** to import the whole file.
 N64 ROM and PS1 disc builds remain PC-only: transfer the editable project to
 the PC editor when you need those exports.
 
