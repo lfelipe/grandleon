@@ -123,6 +123,35 @@ def read_renderer_cycles(path, phases):
     }
 
 
+def read_packet_types(path, phases):
+    profile = {phase: {"draws": 0, "opcodes": {}} for phase in PHASES}
+    previous_draw, previous_update, previous_opcode = 0, -1, ""
+    for row in read_rows(path, ["draw", "update", "opcode", "packets", "bytes"]):
+        draw, update = int(row["draw"]), int(row["update"])
+        opcode = row["opcode"]
+        packets, size = int(row["packets"]), int(row["bytes"])
+        phase = next((tag for tag, stats in phases.items()
+                      if stats["window"][0] <= update < stats["window"][1]), None)
+        require(phase and draw > 0 and re.fullmatch(r"[0-9a-f]{2}", opcode)
+                and (draw, opcode) > (previous_draw, previous_opcode)
+                and update >= previous_update and (draw != previous_draw or update == previous_update)
+                and packets > 0 and size % 4 == 0 and 8 * packets <= size <= 1024 * packets,
+                "invalid DMA packet type sample")
+        phase_totals = profile[phase]
+        if draw != previous_draw:
+            phase_totals["draws"] += 1
+        totals = phase_totals["opcodes"].setdefault(opcode, {"packets": 0, "bytes": 0})
+        totals["packets"] += packets
+        totals["bytes"] += size
+        previous_draw, previous_update, previous_opcode = draw, update, opcode
+    require(all(totals["draws"] for totals in profile.values()), "missing phase in DMA packet type trace")
+    return {
+        "observer": "nonempty DMA packets at DrawOTag, grouped by first GP0 opcode",
+        "trace_sha256": digest(path),
+        "phases": profile,
+    }
+
+
 def measure(capture, build, scene, emulator):
     source = json.loads(scene.read_text())
     players = source["local_players"]
@@ -187,6 +216,9 @@ def measure(capture, build, scene, emulator):
     renderer_cycles = capture / "renderer-cycles.csv"
     if renderer_cycles.is_file():
         result["renderer_profile"] = read_renderer_cycles(renderer_cycles, result["phases"])
+    packet_types = capture / "packet-types.csv"
+    if packet_types.is_file():
+        result["packet_profile"] = read_packet_types(packet_types, result["phases"])
     return result
 
 

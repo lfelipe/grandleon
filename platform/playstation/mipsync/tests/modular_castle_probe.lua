@@ -133,6 +133,43 @@ local function save_renderer_cycles()
   file:close()
 end
 
+local packet_types
+if os.getenv('GRANDLEON_MEASURE_PS1_PACKET_TYPES') == '1' then
+  packet_types = assert(io.open('/out/packet-types.csv', 'wb'))
+  packet_types:write('draw,update,opcode,packets,bytes\n')
+end
+
+-- Count nonempty DMA packets by their first GP0 opcode. Ordering table
+-- links themselves carry no command and do not contribute to these totals.
+local function record_packet_types(draw, update)
+  local address = bit.band(tonumber(PCSX.getRegisters().GPR.n.a0), 0xffffff)
+  local ram = PCSX.getMemPtr()
+  local packets, bytes = {}, {}
+  local links = 0
+  while address ~= 0xffffff do
+    assert(address < 0x200000 and address % 4 == 0, 'ordering table address')
+    local words_at = ffi.cast('const uint32_t*', ram + address)
+    local tag = tonumber(words_at[0])
+    local words = bit.rshift(tag, 24)
+    if words > 0 then
+      local size = (words + 1) * 4
+      assert(address + size <= 0x200000, 'DMA packet extends past main RAM')
+      local opcode = bit.rshift(tonumber(words_at[1]), 24)
+      packets[opcode] = (packets[opcode] or 0) + 1
+      bytes[opcode] = (bytes[opcode] or 0) + size
+    end
+    address = bit.band(tag, 0xffffff)
+    links = links + 1
+    assert(links < 20000, 'ordering table did not terminate')
+  end
+  for opcode = 0, 255 do
+    if packets[opcode] then
+      packet_types:write(string.format('%d,%d,%02x,%d,%d\n',
+        draw, update, opcode, packets[opcode], bytes[opcode]))
+    end
+  end
+end
+
 -- Read the actual end pointer when the complete board and UI are submitted.
 -- The ELF is unchanged, so both retained and newly rendered frames count.
 local submit_address = tonumber(os.getenv('GRANDLEON_DRAW_OT_ADDRESS'))
@@ -151,6 +188,10 @@ if submit_address then
         else
           packet_peak = math.max(packet_peak, used)
           packet_draws = packet_draws + 1
+          local update = frame - start
+          if packet_types and phase_for_update(update) ~= 'outside' then
+            record_packet_types(packet_draws, update)
+          end
         end
       end
       return true
@@ -233,6 +274,7 @@ grandleon_room_vsync=PCSX.Events.createEventListener('GPU::Vsync',function()
     if done then
       if swaps then swaps:close() end
       save_renderer_cycles()
+      if packet_types then packet_types:close() end
       if submit_address then
         assert(packet_draws > 0, 'packet observer must see real board submissions')
         print(string.format('MIPSYNC_PACKET_WATERMARK players=%d peak=%d capacity=%d draws=%d',

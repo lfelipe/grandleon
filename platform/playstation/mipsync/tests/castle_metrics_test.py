@@ -6,7 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from castle_metrics import CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, compare, read_renderer_cycles, read_timing
+from castle_metrics import (
+    CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, compare, read_packet_types, read_renderer_cycles, read_timing,
+)
 
 
 class CastleMetricsTest(unittest.TestCase):
@@ -77,6 +79,27 @@ class CastleMetricsTest(unittest.TestCase):
                 self.write_csv("renderer-cycles.csv", ["function", "update", "calls", "cycles"], rows)
                 with self.assertRaisesRegex(ValueError, "invalid renderer cycle sample"):
                     read_renderer_cycles(self.capture / "renderer-cycles.csv", self.baseline["phases"])
+
+    def test_packet_profile_totals_by_draw_and_phase(self):
+        self.write_csv("packet-types.csv", ["draw", "update", "opcode", "packets", "bytes"], [
+            (1, 20, "24", 2, 64), (1, 20, "34", 1, 40), (2, 22, "24", 1, 32),
+            (5, 150, "3c", 2, 104), (8, 280, "24", 3, 96),
+        ])
+        result = read_packet_types(self.capture / "packet-types.csv", self.baseline["phases"])
+        self.assertEqual(result["phases"]["room"], {
+            "draws": 2, "opcodes": {"24": {"packets": 3, "bytes": 96}, "34": {"packets": 1, "bytes": 40}},
+        })
+        self.assertEqual(result["phases"]["horizontal"]["opcodes"]["3c"], {"packets": 2, "bytes": 104})
+
+    def test_packet_profile_rejects_duplicate_or_incomplete_samples(self):
+        header = ["draw", "update", "opcode", "packets", "bytes"]
+        sample = (1, 20, "24", 1, 32)
+        self.write_csv("packet-types.csv", header, [sample, sample])
+        with self.assertRaisesRegex(ValueError, "invalid DMA packet type sample"):
+            read_packet_types(self.capture / "packet-types.csv", self.baseline["phases"])
+        self.write_csv("packet-types.csv", header, [sample])
+        with self.assertRaisesRegex(ValueError, "missing phase"):
+            read_packet_types(self.capture / "packet-types.csv", self.baseline["phases"])
 
     def test_missing_middle_samples_fails_cadence(self):
         del self.samples[10:13]

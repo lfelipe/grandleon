@@ -175,6 +175,13 @@ Each function's elapsed cycles include its calls to other functions, so
 parent and helper totals overlap. Inlined work appears in the timing of the
 enclosing sampled function.
 
+Set `GRANDLEON_MEASURE_PS1_PACKET_TYPES=1` to record the linked ordering table
+at `DrawOTag` alongside the usual swaps and packet watermark. The
+`packet-types.csv` trace counts nonempty DMA packets by first GP0 opcode and
+includes each packet's tag in its byte count. The `packet_profile` report gives
+totals and sampled draw counts for each measured phase. Use it to see which
+packet types change between builds, including textured triangles and quads.
+
 The combat probe boots the CUE through the pinned BIOS-style PCSX-Redux
 interpreter, injects controller edges only at the public update boundary and
 requires real animated movement, Player 1 Attack and healing, Player 2 Wait,
