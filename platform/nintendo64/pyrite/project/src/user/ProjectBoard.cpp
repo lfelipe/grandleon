@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdarg>
 #include <cstdio>
+#include <malloc.h>
 #include <memory>
 #include <optional>
 #include <string>
@@ -126,11 +127,20 @@ enum class VisualPose : std::uint8_t {
 
 struct UnitArt final {
     sprite_t* idle{};
-    sprite_t* moving{};
-    sprite_t* close_idle{};
-    sprite_t* attack{};
-    sprite_t* hurt{};
-    std::array<sprite_t*, 6> directional{};
+    std::array<sprite_t*, 2> directional_idle{};
+    std::array<sprite_t*, 3> close{};
+};
+
+enum class WalkDirection : std::uint8_t {
+    north,
+    south,
+    side,
+};
+
+struct BoardWalkArt final {
+    const UnitArt* owner{};
+    WalkDirection direction{};
+    std::array<sprite_t*, 2> poses{};
 };
 
 struct BoardResources final {
@@ -179,10 +189,14 @@ struct BoardResources final {
     sprite_t* surface_detail{};
     sprite_t* tree_detail{};
     sprite_t* combat_backdrop{};
+    void* combat_backdrop_buffer{};
+    int combat_backdrop_capacity{};
+    const char* combat_backdrop_path{};
     sprite_t* dialogue_plate{};
     std::uint8_t loaded_dialogue_backdrop{};
     sprite_t* combat_shadow{};
     std::array<UnitArt, grandleon_project_drawings.size()> art{};
+    BoardWalkArt walk_art{};
     std::array<view::BoardHeading, kMaxUnits> headings{};
     std::array<bool, 4> directional_checkpoints{};
     wav64_t ambience{};
@@ -2848,12 +2862,15 @@ sprite_t* load_unit_sprite(std::size_t index, const char* suffix) {
     return sprite_load(path);
 }
 
-void free_unit_board_art(UnitArt& art) {
-    if (art.idle) { sprite_free(art.idle); art.idle = nullptr; }
-    if (art.moving) { sprite_free(art.moving); art.moving = nullptr; }
-    for (auto& dir : art.directional) {
-        if (dir) { sprite_free(dir); dir = nullptr; }
-    }
+void free_art_pose(sprite_t*& sprite) {
+    if (!sprite) return;
+    sprite_free(sprite);
+    sprite = nullptr;
+}
+
+void free_board_walk_art() {
+    for (auto& pose : board.walk_art.poses) free_art_pose(pose);
+    board.walk_art = {};
 }
 
 bool has_directional_board_art(const sim::UnitSnapshot& unit) {
@@ -2861,35 +2878,74 @@ bool has_directional_board_art(const sim::UnitSnapshot& unit) {
     return art && grandleon_project_drawings[static_cast<std::size_t>(art - board.art.data())].directional;
 }
 
-sprite_t* load_board_pose(std::size_t index, sprite_t*& sprite, const char* suffix) {
+sprite_t* load_art_pose(std::size_t index, sprite_t*& sprite, const char* suffix) {
     if (!sprite) {
         sprite = load_unit_sprite(index, suffix);
-        assertf(sprite, "Generated board sprite is missing");
+        assertf(sprite, "Generated unit sprite is missing");
     }
     return sprite;
 }
 
-void unload_close_art(UnitArt* keep_close_idle = nullptr) {
-    bool any = false;
-    for (const auto& art : board.art) {
-        any = any || art.attack || art.hurt ||
-            (art.close_idle && &art != keep_close_idle);
+WalkDirection walk_direction_for(const UnitArt& art, view::BoardHeading heading) {
+    if (grandleon_project_drawings[static_cast<std::size_t>(&art - board.art.data())].directional) {
+        if (heading == view::BoardHeading::north) return WalkDirection::north;
+        if (heading == view::BoardHeading::south) return WalkDirection::south;
     }
-    if (!any) return;
-    rspq_wait();
+    return WalkDirection::side;
+}
+
+void prepare_board_walk_art(UnitArt& art, view::BoardHeading heading) {
+    // There is one animated move at a time. Retire its old poses during
+    // update, before Pyrite begins recording the next draw layers.
+    const WalkDirection direction = walk_direction_for(art, heading);
+    auto& walk = board.walk_art;
+    if (walk.owner == &art && walk.direction == direction) return;
+    if (walk.owner) {
+        rspq_wait();
+        free_board_walk_art();
+    }
+    walk.owner = &art;
+    walk.direction = direction;
+    constexpr const char* suffixes[][2] = {
+        {"north_contact", "north_move"},
+        {"south_contact", "south_move"},
+        {nullptr, "board_move"},
+    };
+    const auto index = static_cast<std::size_t>(&art - board.art.data());
+    const auto& poses = suffixes[static_cast<std::size_t>(direction)];
+    if (poses[0]) load_art_pose(index, walk.poses[0], poses[0]);
+    load_art_pose(index, walk.poses[1], poses[1]);
+}
+
+std::size_t close_pose_index(VisualPose pose) {
+    return static_cast<std::size_t>(pose) - static_cast<std::size_t>(VisualPose::close_idle);
+}
+
+sprite_t* close_art_for(UnitArt& art, VisualPose pose) {
+    constexpr const char* suffixes[] = {"close_idle", "close_attack", "close_hurt"};
+    const std::size_t index = close_pose_index(pose);
+    return load_art_pose(static_cast<std::size_t>(&art - board.art.data()),
+                         art.close[index], suffixes[index]);
+}
+
+void unload_close_art(sprite_t** keep_left = nullptr, sprite_t** keep_right = nullptr) {
+    bool waited = false;
     for (auto& art : board.art) {
-        if (art.attack) { sprite_free(art.attack); art.attack = nullptr; }
-        if (art.hurt) { sprite_free(art.hurt); art.hurt = nullptr; }
-        if (art.close_idle && &art != keep_close_idle) {
-            sprite_free(art.close_idle);
-            art.close_idle = nullptr;
+        for (auto& pose : art.close) {
+            if (!pose || &pose == keep_left || &pose == keep_right) continue;
+            if (!waited) {
+                rspq_wait();
+                waited = true;
+            }
+            free_art_pose(pose);
         }
     }
 }
 
 sprite_t* sprite_for_unit(
     const sim::UnitSnapshot& unit,
-    VisualPose pose = VisualPose::idle
+    VisualPose pose = VisualPose::idle,
+    bool walking = false
 ) {
     UnitArt* art = art_for_unit(unit);
     if (art == nullptr) return nullptr;
@@ -2898,28 +2954,25 @@ sprite_t* sprite_for_unit(
         if (grandleon_project_drawings[index].directional) {
             const auto heading = heading_for_unit(unit);
             if (heading == view::BoardHeading::north || heading == view::BoardHeading::south) {
-                constexpr const char* suffixes[] = {
-                    "north_idle", "north_contact", "north_move",
-                    "south_idle", "south_contact", "south_move"
-                };
-                const std::size_t base = heading == view::BoardHeading::north ? 0U : 3U;
-                const bool walking = motion.active && motion.unit == unit.id;
-                const std::size_t cell = walking ? (pose == VisualPose::moving ? 2U : 1U) : 0U;
-                return load_board_pose(index, art->directional[base + cell], suffixes[base + cell]);
+                const bool south = heading == view::BoardHeading::south;
+                if (walking) {
+                    assert(board.walk_art.owner == art && board.walk_art.direction == walk_direction_for(*art, heading));
+                    return board.walk_art.poses[pose == VisualPose::moving];
+                }
+                return load_art_pose(index, art->directional_idle[south],
+                                     south ? "south_idle" : "north_idle");
             }
         }
     }
     switch (pose) {
-        case VisualPose::idle: return load_board_pose(index, art->idle, "board_idle");
-        case VisualPose::moving: return load_board_pose(index, art->moving, "board_move");
+        case VisualPose::idle: return load_art_pose(index, art->idle, "board_idle");
+        case VisualPose::moving:
+            assert(board.walk_art.owner == art && board.walk_art.direction == WalkDirection::side);
+            return board.walk_art.poses[1];
         case VisualPose::close_idle:
-            if (!art->close_idle) {
-                art->close_idle = load_unit_sprite(index, "close_idle");
-                assertf(art->close_idle, "Missing close idle sprite");
-            }
-            return art->close_idle;
-        case VisualPose::attack: return art->attack;
-        case VisualPose::hurt: return art->hurt;
+        case VisualPose::attack:
+        case VisualPose::hurt:
+            return close_art_for(*art, pose);
     }
     return nullptr;
 }
@@ -2983,6 +3036,25 @@ VisualPose pose_for_unit(const sim::UnitSnapshot& unit) {
         return VisualPose::hurt;
     }
     return VisualPose::close_idle;
+}
+
+std::array<VisualPose, 2> combat_close_poses() {
+    if (!close_combat_phase()) return {VisualPose::close_idle, VisualPose::close_idle};
+    return {pose_for_unit(combat.attacker_art), pose_for_unit(combat.defender_art)};
+}
+
+void prepare_combat_art() {
+    if (close_overlay_alpha() == 0U) return;
+    const auto [left_pose, right_pose] = combat_close_poses();
+    UnitArt* left = art_for_unit(combat.attacker_art);
+    UnitArt* right = art_for_unit(combat.defender_art);
+    assert(left && right);
+    // Retain both requested poses before retiring either old slot. Fighters
+    // can share a drawing, even while displaying different poses.
+    unload_close_art(&left->close[close_pose_index(left_pose)],
+                     &right->close[close_pose_index(right_pose)]);
+    close_art_for(*left, left_pose);
+    close_art_for(*right, right_pose);
 }
 
 const sim::UnitSnapshot& presented_unit(const sim::UnitSnapshot& unit) {
@@ -3113,7 +3185,8 @@ void build_unit_vertices() {
     for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
         if (board.unit_count >= kMaxUnits || !board_figure_visible(unit)) continue;
-        if (!art_for_unit(unit)) continue;
+        UnitArt* art = art_for_unit(unit);
+        if (!art) continue;
         const std::size_t terrain_index = static_cast<std::size_t>(unit.position.y) * width +
             static_cast<std::size_t>(unit.position.x);
         std::int16_t lift = walkable_surface_height(terrain_index);
@@ -3138,6 +3211,7 @@ void build_unit_vertices() {
                 segment_to.x, segment_to.y, facing
             );
             facing = heading;
+            prepare_board_walk_art(*art, heading);
             motion.facing_left = view::board_heading_faces_left(
                 heading, motion.facing_left
             );
@@ -3764,6 +3838,46 @@ void allocate_terrain_vertices() {
            static_cast<unsigned long>(cells), static_cast<unsigned long>(bytes));
 }
 
+void load_combat_backdrop(const char* path) {
+    if (path == board.combat_backdrop_path) return;
+    if (board.combat_backdrop) {
+        rspq_wait();
+        // Clear libdragon's sprite metadata cache before replacing the data
+        // at the same address. The borrowed buffer remains ours.
+        sprite_free(board.combat_backdrop);
+        board.combat_backdrop = nullptr;
+    }
+    int size = dfs_rom_size(path + sizeof("rom:") - 1U);
+    std::FILE* file = std::fopen(path, "rb");
+    assertf(file && size > 0, "Could not open combat backdrop %s", path);
+    int capacity = board.combat_backdrop_capacity;
+    const bool loaded = asset_loadf_into(file, &size, board.combat_backdrop_buffer, &capacity);
+    std::fclose(file);
+    assertf(loaded, "Reserved combat backdrop buffer is too small for %s", path);
+    board.combat_backdrop = sprite_load_buf(board.combat_backdrop_buffer, size);
+    assert(board.combat_backdrop);
+    board.combat_backdrop_path = path;
+}
+
+void reserve_combat_backdrop() {
+    // Query the in-place decode size before gameplay can fragment the heap.
+    // All stages and the title share this one buffer.
+    for (const char* path : grandleon_project_backdrop_paths) {
+        int size = dfs_rom_size(path + sizeof("rom:") - 1U);
+        std::FILE* file = std::fopen(path, "rb");
+        assertf(file && size > 0, "Could not open combat backdrop %s", path);
+        int required = 0;
+        (void)asset_loadf_into(file, &size, nullptr, &required);
+        std::fclose(file);
+        board.combat_backdrop_capacity = std::max(board.combat_backdrop_capacity, required);
+    }
+    assert(board.combat_backdrop_capacity > 0);
+    board.combat_backdrop_buffer = memalign(ASSET_ALIGNMENT_MIN, board.combat_backdrop_capacity);
+    assertf(board.combat_backdrop_buffer, "Combat backdrop exceeds available Nintendo 64 memory");
+    debugf("GRANDLEON_N64_BACKDROP_BUFFER bytes=%d\n", board.combat_backdrop_capacity);
+    load_combat_backdrop(grandleon_project_backdrop_paths.front());
+}
+
 void load_runtime_board() {
     const bool loaded = board.runtime.load_package("rom:/game.gpk");
     assertf(
@@ -3793,9 +3907,7 @@ void load_runtime_board() {
     board.terrain = sprite_load("rom:/material_atlas.sprite");
     board.surface_detail = sprite_load("rom:/surface_detail.sprite");
     board.tree_detail = sprite_load("rom:/tree_detail.sprite");
-    // The title and first combat share the first authored plate. Keep just
-    // one plate resident; entering another stage replaces it below.
-    board.combat_backdrop = sprite_load(grandleon_project_backdrop_paths.front());
+    reserve_combat_backdrop();
     assertf(board.shadows.open("rom:/soft_shadow.sprite"), "Soft shadow asset failed");
     assertf(board.particles.open(board.shadows.sprite()), "Particle arena failed");
     board.combat_shadow = board.shadows.sprite();
@@ -3947,20 +4059,16 @@ void release_stage_resources() {
     board.keep.clear();
     for (const auto& group : board.tree_groups) rspq_block_free(group.commands);
     board.tree_groups.clear();
+    free_board_walk_art();
     for (auto& art : board.art) {
-        if (art.close_idle) { sprite_free(art.close_idle); art.close_idle = nullptr; }
-        if (art.attack) { sprite_free(art.attack); art.attack = nullptr; }
-        if (art.hurt) { sprite_free(art.hurt); art.hurt = nullptr; }
-        free_unit_board_art(art);
+        free_art_pose(art.idle);
+        for (auto& pose : art.directional_idle) free_art_pose(pose);
+        for (auto& pose : art.close) free_art_pose(pose);
     }
     for (const auto& previous : board.ground_batches) {
         if (previous.image != board.terrain) sprite_free(previous.image);
     }
     board.ground_batches.clear();
-    if (board.combat_backdrop) {
-        sprite_free(board.combat_backdrop);
-        board.combat_backdrop = nullptr;
-    }
 }
 
 void retain_battle_event(std::vector<sim::Event>& events, const sim::Event& event) {
@@ -4221,15 +4329,12 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
     board.turn_side_known = false;
     board.turn_banner_active = false;
     board.particles.clear_effects();
-    // Allocate large contiguous settlement/keep and backdrop buffers before
-    // many small ground texture pages to prevent heap fragmentation.
+    // Allocate the large contiguous settlement and keep buffers before the
+    // small ground texture pages.
     GroundLighting ground_light(content.definition.width, content.definition.height,
         board.game.sight() ? 0 : std::min<int>(8, content.surroundings.depth));
     build_landmark_vertices(ground_light);
-    board.combat_backdrop = sprite_load(
-        grandleon_project_backdrop_paths[shell.stage_index]
-    );
-    assert(board.combat_backdrop);
+    load_combat_backdrop(grandleon_project_backdrop_paths[shell.stage_index]);
     build_cell_vertices();
     build_environment_vertices();
     build_elevation_vertices();
@@ -5402,7 +5507,7 @@ void draw_units() {
         // the eight-frame stage crossfade.
         const VisualPose board_pose = close_combat_phase()
             ? VisualPose::idle : pose_for_unit(unit);
-        sprite_t* sprite = sprite_for_unit(unit, board_pose);
+        sprite_t* sprite = sprite_for_unit(unit, board_pose, motion.active && motion.unit == unit.id);
         if (sprite == nullptr || visual_index >= board.unit_count) continue;
         const auto heading = heading_for_unit(unit);
         if (grandleon_project_review_driver && motion.active && motion.unit == unit.id &&
@@ -5614,24 +5719,6 @@ CameraPose close_camera_for(
     };
 }
 
-void ensure_combat_poses(const sim::UnitSnapshot& unit) {
-    UnitArt* art = art_for_unit(unit);
-    if (!art) return;
-    const std::size_t index = static_cast<std::size_t>(art - board.art.data());
-    if (!art->close_idle) {
-        art->close_idle = load_unit_sprite(index, "close_idle");
-        assertf(art->close_idle, "Missing close idle sprite");
-    }
-    if (!art->attack) {
-        art->attack = load_unit_sprite(index, "close_attack");
-        assertf(art->attack, "Missing close attack sprite");
-    }
-    if (!art->hurt) {
-        art->hurt = load_unit_sprite(index, "close_hurt");
-        assertf(art->hurt, "Missing close hurt sprite");
-    }
-}
-
 void finish_combat(bool skipped) {
     apply_camera(combat.tactical_camera);
     assert(board.game.encounter().canonical_hash() == combat.authoritative_hash);
@@ -5678,8 +5765,6 @@ void start_combat(
     combat.attacker_art = attacker_before;
     combat.defender_art = defender_before;
     unload_close_art();
-    ensure_combat_poses(attacker_before);
-    ensure_combat_poses(defender_before);
     combat.attacker = attacker_before.id;
     combat.defender = defender_before.id;
     combat.attacker_position = attacker_before.position;
@@ -6191,6 +6276,8 @@ void close_action_menu() {
 
 void spawn_fallen_unit(const sim::UnitSnapshot& unit, std::int16_t x, std::int16_t y,
                        std::int16_t z, std::uint32_t delay = 0U) {
+    // A ghost borrows its standing art until it fades. Walk poses are rotated
+    // out when another unit starts moving.
     sprite_t* sprite = sprite_for_unit(unit, VisualPose::idle);
     if (!sprite) return;
     const bool left = view::board_heading_faces_left(heading_for_unit(unit), false);
@@ -7672,12 +7759,12 @@ void draw_combat_stage_2d() {
     const sim::UnitSnapshot* left = &combat.attacker_art;
     const sim::UnitSnapshot* right = &combat.defender_art;
     assert(left && right);
-    const VisualPose left_pose = close_combat_phase()
-        ? pose_for_unit(*left) : VisualPose::close_idle;
-    const VisualPose right_pose = close_combat_phase()
-        ? pose_for_unit(*right) : VisualPose::close_idle;
-    sprite_t* left_sprite = sprite_for_unit(*left, left_pose);
-    sprite_t* right_sprite = sprite_for_unit(*right, right_pose);
+    const auto [left_pose, right_pose] = combat_close_poses();
+    UnitArt* left_art = art_for_unit(*left);
+    UnitArt* right_art = art_for_unit(*right);
+    assert(left_art && right_art);
+    sprite_t* left_sprite = left_art->close[close_pose_index(left_pose)];
+    sprite_t* right_sprite = right_art->close[close_pose_index(right_pose)];
     assert(left_sprite && right_sprite);
 
     const bool counter_phase = combat.phase == CombatPhase::counter;
@@ -9927,6 +10014,7 @@ void onSceneUpdate() {
     const bool rebuild_sight = board.sight_geometry_dirty;
     if (rebuild_sight) rebuild_sight_geometry();
     build_unit_vertices();
+    prepare_combat_art();
     if (!board.game.sight() || rebuild_sight) build_visibility_vertices();
     build_cursor_vertices();
 

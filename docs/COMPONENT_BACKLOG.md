@@ -326,6 +326,14 @@ The Nintendo 64 gate passed the demo and reproduced an allocation assertion ente
 
 The repaired renderer releases the previous dialogue plate and temporary campaign views before board setup and loads each board sprite pose on demand. The demo passed in 37.79 seconds. Steel and Cedar review ROM `61035db8c75c712bbd908f5f4a93e9aaf37f7a057563442fd3c8c7f4fca838b7` opened Cedar Watch with 152,200 free heap bytes and finished all five battles in 362.02 seconds. It recorded its final save and `RESULT PASS PYRITE_GAMEPLAY` in 4 MiB. Steel and Cedar now has a 480-second gate limit. The separately rebuilt release-mode ROM `2f4652ad9eb55a0546f4a5d8e947d2c65415741449da77fdb776ae76db771b4b` cold-resumed Cedar Watch with 201,432 heap bytes free. These source changes came after the archived December 3 candidate. [Nintendo 64 gate](../platform/nintendo64/scripts/check-n64.sh) · [Nintendo 64 renderer](../platform/nintendo64/pyrite/project/src/user/ProjectBoard.cpp)
 
+### December 3 Nintendo 64 co-op memory trial
+
+The rebuilt offline Nintendo 64 builder produced Steel and Cedar ROM `4b66109c5ec857e4fd9bab5dda9ab23d07073e61162bd685cd0e93d9087fd199`. It cold-resumed Twin Gate and scrolled on both axes in 4 MiB ares, with 246,072 free heap bytes at the board opening. The same builder produced Worn Blade ROM `6ce57911f46ff1316771033995f552fd18cb1c6233ddef89087574c609b07945`, which passed the exact-copy handoff, second-battle recovery, ending and near-full write refusal. Its 81-byte-capacity save stayed byte-identical after the refusal.
+
+The exact Steel and Cedar ROM and a separate normal export both exhausted memory loading a defender close-up in Cedar Watch during uninterrupted co-op runs with 4 MiB. Both won Bell Orchard and Cedar Deepwood first. The second export still held 28 walking poses at the failure. The first bounded-cache trial passed the crash point on a cold resume. The full-motion demo exposed a GPU wait during draw-layer recording, and a fresh campaign hit a large fragmented-heap allocation when loading the Cedar Watch combat backdrop.
+
+The renderer keeps the current walk's contact and passing poses and the two close-up poses it will draw. It retires and prepares sprites during update, before Pyrite records the draw layers. A falling unit borrows its stage-owned standing sprite through the fade. Every combat backdrop shares one buffer sized at launch for the largest in-place decode. Keep the fresh co-op replay and renewed package acceptance open until the fixed builds complete the route. [Nintendo 64 renderer](../platform/nintendo64/pyrite/project/src/user/ProjectBoard.cpp) · [Hardware acceptance](../release/0.6.0/README.md#physical-device-acceptance)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
