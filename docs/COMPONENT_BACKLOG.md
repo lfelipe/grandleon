@@ -318,6 +318,8 @@ The native Windows Creator used both exact builder archives through WSL 2. It pu
 
 The local manifest verified 96 files and records 56 checks. Physical ARM64 Android and console acceptance, and public distribution, remain open for this candidate. GitHub Actions' Quality workflow is disabled at the maintainer's request. [Candidate evidence](../release/0.6.0/README.md#candidate-evidence)
 
+The Windows Creator and the two rebuilt builders now have a separate input manifest. Its seven verified files include an audit that reads the embedded Grandleon revision from each archive and matches the archived bytes to the three source checkouts. The default source is the Windows build at `3546518b`. The Nintendo 64 and PlayStation archives record their own source revisions, `aaa54741` and `b8a90eea`. The local input manifest SHA-256 is `a9e3c1c9e8400472588274016cf8d80ee6cbb118f9686d485774f6b33983390f`. [Release evidence options](../release/0.6.0/README.md#candidate-evidence)
+
 ### December 3 local change gate
 
 The first clean trial reproduced Clang 21's signedness error when decoding an initiative glyph. The explicit unsigned conversion kept the existing glyph value. The rebuilt clean revision `0527bf07` passed all 103 tests under each of GCC 15 and Clang 21 with warnings treated as errors, the terminal build, the Godot source gate and both art checks. The PlayStation gate separately built and booted the demo and Steel and Cedar, verified their stage executables and passed the disc audio replay. [Local gate](../scripts/local-ci.sh) · [PlayStation gate](../platform/playstation/mipsync/scripts/check-projects.sh)

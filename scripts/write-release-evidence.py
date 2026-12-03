@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -48,6 +49,14 @@ def file_record(name, output):
 
 def git(source_root, *args):
     return subprocess.check_output(["git", "-C", str(source_root), *args], text=True).strip()
+
+
+def checkout_record(root, option):
+    root = Path(root).resolve()
+    if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
+        raise ValueError(f"{option} must name the root of a source checkout: {root}")
+    source = {"revision": git(root, "rev-parse", "HEAD"), "dirty": bool(git(root, "status", "--porcelain"))}
+    return (root / "RELEASE_VERSION").read_text(encoding="utf-8").strip(), source
 
 
 def require_tested_artifacts(report, recorded, artifacts, targets, check):
@@ -100,6 +109,12 @@ def verify_manifest(path, search_roots, with_logs):
             if (not isinstance(name, str) or name in ("", ".", "..") or
                     "/" in name or "\\" in name or Path(name).name != name):
                 raise ValueError(f"Invalid filename in {group}/{key}")
+            if group == "artifacts" and "source" in recorded:
+                source = recorded["source"]
+                revision = source.get("revision") if isinstance(source, dict) else None
+                if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) or
+                        type(source.get("dirty")) is not bool):
+                    raise ValueError(f"Invalid source checkout in {group}/{key}")
             if group == "checks" and recorded.get("verdict") not in ("passed", "failed"):
                 raise ValueError(f"Invalid verdict in {group}/{key}")
             matches = [root / name for root in roots if (root / name).is_file()]
@@ -124,8 +139,10 @@ def main():
                         help="Also look for files in this directory when verifying")
     parser.add_argument("--with-logs", action="store_true", help="Verify check logs along with release files")
     parser.add_argument("--source-root", type=Path,
-                        help="Checkout that produced the artifacts, when separate from this script")
+                        help="Default checkout that produced the artifacts, when separate from this script")
     parser.add_argument("--artifact", metavar="NAME=FILE", action="append", default=[])
+    parser.add_argument("--artifact-source", metavar="NAME=CHECKOUT", action="append", default=[],
+                        help="Record the checkout that produced a named artifact from a different revision")
     parser.add_argument("--notice", metavar="NAME=FILE", action="append", default=[])
     parser.add_argument("--toolchain", metavar="NAME=VERSION", action="append", default=[])
     parser.add_argument("--passed", metavar="CHECK=LOG", action="append", default=[])
@@ -135,7 +152,7 @@ def main():
     parser.add_argument("--unverified", metavar="SCENARIO", action="append", default=[])
     args = parser.parse_args()
     if args.verify:
-        if any((args.source_root, args.artifact, args.notice, args.toolchain, args.passed, args.failed,
+        if any((args.source_root, args.artifact, args.artifact_source, args.notice, args.toolchain, args.passed, args.failed,
                 args.artifact_check, args.unverified)):
             parser.error("Evidence inputs require --output")
         try:
@@ -149,12 +166,16 @@ def main():
     if not (args.artifact and args.notice and args.toolchain):
         parser.error("--output requires --artifact, --notice and --toolchain")
     try:
-        source_root = (args.source_root or REPO).resolve()
-        if Path(git(source_root, "rev-parse", "--show-toplevel")).resolve() != source_root:
-            raise ValueError("--source-root must be the root of the source checkout")
-        revision = git(source_root, "rev-parse", "HEAD")
-        dirty = bool(git(source_root, "status", "--porcelain"))
+        version, source = checkout_record(args.source_root or REPO, "--source-root")
         artifacts = named_values(args.artifact, "--artifact")
+        artifact_sources = {}
+        for name, root in named_values(args.artifact_source, "--artifact-source").items():
+            if name not in artifacts:
+                raise ValueError(f"--artifact-source needs an existing artifact: {name}")
+            artifact_version, artifact_source = checkout_record(root, "--artifact-source")
+            if artifact_version != version:
+                raise ValueError(f"Source checkout for {name} is for release {artifact_version}, expected {version}")
+            artifact_sources[name] = artifact_source
         notices = named_values(args.notice, "--notice")
         toolchains = named_values(args.toolchain, "--toolchain")
         passed = named_values(args.passed, "--passed")
@@ -164,8 +185,8 @@ def main():
             raise ValueError("Each check must have one verdict")
         manifest = {
             "schema": "grandleon.release-evidence.v1",
-            "version": (source_root / "RELEASE_VERSION").read_text().strip(),
-            "source": {"revision": revision, "dirty": dirty},
+            "version": version,
+            "source": source,
             "toolchains": toolchains,
             "artifacts": {key: file_record(path, args.output) for key, path in artifacts.items()},
             "notices": {key: file_record(path, args.output) for key, path in notices.items()},
@@ -176,6 +197,8 @@ def main():
             },
             "unverified": sorted(set(args.unverified)),
         }
+        for name, artifact_source in artifact_sources.items():
+            manifest["artifacts"][name]["source"] = artifact_source
         for check, targets in bindings.items():
             if check not in passed or targets - artifacts.keys():
                 raise ValueError(f"Artifact binding for {check} needs a passing report and existing artifacts")

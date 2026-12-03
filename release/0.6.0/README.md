@@ -56,6 +56,13 @@ The manifest records exact file hashes, the release version and whether the
 source checkout had local changes. Ship it alongside the candidate downloads.
 [Evidence generator](../../scripts/write-release-evidence.py)
 
+If a candidate pairs an existing download with a rebuilt builder, use
+`--artifact-source NAME=CHECKOUT` for the rebuilt archive. Each checkout must
+declare the same release version. The override records the named artifact's
+Git revision and dirty status. Check the archive's embedded build revision
+against that checkout when you audit the package. Bind the desktop download,
+builder archive and output bytes together in the console export report.
+
 Verify the staged downloads and notices before uploading the manifest.
 The verifier checks filenames beside the manifest and directly inside each
 `--search-root` directory. Keep one copy of each recorded filename across

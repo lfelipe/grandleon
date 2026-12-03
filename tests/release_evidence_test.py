@@ -119,11 +119,11 @@ class ReleaseEvidenceTest(unittest.TestCase):
     def command(self, *args):
         return subprocess.run([sys.executable, str(MANIFEST), *map(str, args)], capture_output=True, text=True)
 
-    def generate(self):
+    def generate(self, *extra):
         return self.command("--output", self.manifest, "--source-root", self.source,
                             "--artifact", f"windows={self.archive}", "--notice", f"project={self.notice}",
                             "--toolchain", "test=1", "--passed", f"windows-launcher={self.result}",
-                            "--artifact-check", "windows-launcher=windows")
+                            "--artifact-check", "windows-launcher=windows", *extra)
 
     def test_passing_report_cannot_cover_replaced_archive(self):
         generated = self.generate()
@@ -132,6 +132,7 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.assertEqual(verified.returncode, 0, verified.stderr)
         self.assertIn("Verified 3 release files", verified.stdout)
         original = self.manifest.read_bytes()
+        self.assertNotIn("source", json.loads(original)["artifacts"]["windows"])
         self.archive.write_bytes(b"forged archive")
         refused = self.generate()
         self.assertNotEqual(refused.returncode, 0)
@@ -178,6 +179,44 @@ class ReleaseEvidenceTest(unittest.TestCase):
         refused = self.command("--verify", self.manifest, "--with-logs")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("does not identify the exact artifact bytes for cue", refused.stderr)
+
+    def test_artifact_source_override(self):
+        other = self.root / "builder source"
+        subprocess.run(["git", "clone", "-q", str(self.source), str(other)], check=True)
+        git = ["git", "-C", str(other), "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+               "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "commit", "-qm", "Builder snapshot", "--allow-empty"], check=True)
+        (other / "local.patch").write_text("local change\n", encoding="utf-8")
+        revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        builder = self.root / "builder.tar.gz"
+        builder.write_bytes(b"builder archive")
+        override = f"builder={other}"
+        inputs = ("--artifact", f"builder={builder}", "--artifact-source", override)
+
+        generated = self.generate(*inputs)
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        original = self.manifest.read_bytes()
+        manifest = json.loads(original)
+        self.assertNotEqual(manifest["source"]["revision"], revision)
+        self.assertNotIn("source", manifest["artifacts"]["windows"])
+        self.assertEqual(manifest["artifacts"]["builder"]["source"], {"revision": revision, "dirty": True})
+        verified = self.command("--verify", self.manifest, "--with-logs")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+
+        unknown = self.generate("--artifact-source", override)
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("needs an existing artifact", unknown.stderr)
+        (other / "RELEASE_VERSION").write_text("0.5.0\n", encoding="utf-8")
+        mismatch = self.generate(*inputs)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("expected 0.6.0", mismatch.stderr)
+        self.assertEqual(self.manifest.read_bytes(), original)
+
+        manifest["artifacts"]["builder"]["source"]["dirty"] = 1
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        invalid = self.command("--verify", self.manifest)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("Invalid source checkout in artifacts/builder", invalid.stderr)
 
 
 if __name__ == "__main__":
