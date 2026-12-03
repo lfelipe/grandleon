@@ -68,7 +68,7 @@ cover_bytes=$("$nm" -S "$elf" | awk '$4 == "g_grandleon_visibility_cell_indices"
 renderer_symbols=
 if [[ ${GRANDLEON_MEASURE_PS1_RENDERER_CYCLES:-0} == 1 ]]; then
     renderer_symbols=$(awk '
-        $3 ~ /^(cache_world_visibility|draw_cached_flat_mesh|draw_cached_flat_quad|draw_cached_flat_fog_triangle|camera_outcode|triangle_outside_screen|floor_surface_otz|add_world_primitive)([.].*)?$/ {
+        $3 ~ /^(draw_entity|draw_entity_uncached|cache_world_visibility|visibility_topology_for|draw_cached_flat_mesh|draw_cached_flat_quad|draw_cached_flat_fog_triangle|camera_outcode|triangle_outside_screen|floor_surface_otz|add_world_primitive)([.].*)?$/ {
             name = $3
             sub(/[.].*$/, "", name)
             printf "%s%s=0x%s", separator, name, substr($1, length($1)-7)
