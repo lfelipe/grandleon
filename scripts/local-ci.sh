@@ -9,6 +9,7 @@
 #   scripts/local-ci.sh --n64              only the Nintendo 64 of the two
 #   scripts/local-ci.sh --playstation      only the PlayStation of the two
 #   scripts/local-ci.sh --consoles         both, and insist on them
+#   scripts/local-ci.sh --godot            require the Godot source player lane
 #
 # **The consoles are on by default, and that is a change.** They were behind a
 # flag, and the comment beside them argued against the flag without removing it:
@@ -43,6 +44,7 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # means telling "nobody chose" apart from "chose no".
 run_n64=""
 run_playstation=""
+run_godot=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --n64)
@@ -65,13 +67,28 @@ while [ "$#" -gt 0 ]; do
             run_playstation=0
             shift
             ;;
+        --godot)
+            run_godot=1
+            shift
+            ;;
+        --no-godot)
+            run_godot=0
+            shift
+            ;;
         *)
             echo "usage: $(basename "$0") [--n64] [--playstation] [--consoles]" >&2
-            echo "                        [--no-consoles]" >&2
+            echo "                        [--no-consoles] [--godot | --no-godot]" >&2
             exit 2
             ;;
     esac
 done
+if [ -z "${run_godot}" ]; then
+    if [ -n "${GRANDLEON_GODOT_BINARY:-}" ]; then
+        run_godot=1
+    else
+        run_godot=0
+    fi
+fi
 # What nobody chose, decided here rather than defaulted to nothing.
 #
 # Both consoles build inside a pinned container, so the one thing that decides
@@ -191,13 +208,20 @@ ctest --test-dir "${clone}/build-clang" --output-on-failure --no-tests=error
 # The terminal-only desktop client, which CODING.md offers as a supported
 # configuration and nothing else here compiles. A symbol used only under
 # `#ifdef GRANDLEON_DESKTOP_SDL` breaks this build and no other, so it breaks
-# for a newcomer without libsdl2-dev before it breaks for anyone here. Tests
-# off and one target: the leg asks whether it compiles, and nothing else.
+# for a newcomer without libsdl2-dev before it breaks for anyone here.
+# Exercise it through the terminal client integration fixture.
 step "desktop client without SDL2"
 cmake -S "${clone}" -B "${clone}/build-nosdl" \
-    -DGRANDLEON_BUILD_TESTS=OFF -DGRANDLEON_DESKTOP_SDL=OFF \
+    -DGRANDLEON_BUILD_TESTS=ON -DGRANDLEON_DESKTOP_SDL=OFF \
     -DGRANDLEON_WERROR=ON >/dev/null
-cmake --build "${clone}/build-nosdl" --target grandleon_play --parallel >/dev/null
+cmake --build "${clone}/build-nosdl" --target grandleon_play grandleon_content_compile --parallel >/dev/null
+ctest --test-dir "${clone}/build-nosdl" -R '^grandleon[.]desktop_client$' \
+    --output-on-failure --no-tests=error
+
+if [ "${run_godot}" -eq 1 ]; then
+    step "Godot: clean source player"
+    bash "${clone}/platform/godot/scripts/check-source-player.sh" "${clone}/build-godot"
+fi
 
 step "generated art is not stale"
 "${art_python}" "${clone}/tools/placeholder_art/generate.py" --check
@@ -268,6 +292,9 @@ if [ -n "${consoles_skipped}" ]; then
     printf '  Nothing in this run played either ROM or executable. Run\n'
     printf '  %s --consoles once a container runtime is available.\n' \
         "$(basename "$0")"
+fi
+if [ "${run_godot}" -eq 0 ]; then
+    printf '\n  NOT VERIFIED: Godot source player. Select --godot to include this lane.\n'
 fi
 
 printf '\nLocal CI passed for %s\n' "${head_sha}"

@@ -77,15 +77,37 @@ jobs:
           npm ci --prefix tools/source_schema
       - name: Build, test and package
         run: python platform/godot/scripts/build-windows.py --test
+      - name: Stage the Windows distribution ZIP
+        if: inputs.graphics_runner
+        run: python -m zipfile -c out/grandleon-windows-x64.zip out/grandleon-windows
       - name: Create, export and play through the Windows launcher
         if: inputs.graphics_runner
-        run: python platform/godot/scripts/check-pc-acceptance.py --bundle out/grandleon-windows --output out/windows-acceptance
+        run: python platform/godot/scripts/check-pc-acceptance.py --archive out/grandleon-windows-x64.zip --output out/windows-acceptance
+      - name: Bind Windows acceptance to the distribution
+        if: inputs.graphics_runner
+        shell: pwsh
+        run: |
+          $compiler = & g++ --version | Select-Object -First 1
+          python scripts/write-release-evidence.py `
+            --output out/windows-acceptance/release-evidence.json `
+            --artifact windows=out/grandleon-windows-x64.zip `
+            --notice project=out/grandleon-windows/NOTICE.txt `
+            --toolchain "compiler=$compiler" --toolchain Godot=4.7.2 `
+            --passed windows-launcher=out/windows-acceptance/result.json `
+            --artifact-check windows-launcher=windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/write-release-evidence.py --verify out/windows-acceptance/release-evidence.json `
+            --search-root out --search-root out/grandleon-windows --with-logs
       - name: Keep acceptance evidence
         if: always() && inputs.graphics_runner
         uses: actions/upload-artifact@v4
         with:
           name: windows-acceptance
+          compression-level: 0
           path: |
+            out/grandleon-windows-x64.zip
+            out/grandleon-windows/NOTICE.txt
             out/windows-acceptance/*.log
             out/windows-acceptance/result.json
+            out/windows-acceptance/release-evidence.json
             out/windows-acceptance/automation/screenshots/

@@ -71,6 +71,7 @@ if [[ "${#saves[@]}" -ne 1 || ! -s "${saves[0]}" ]]; then
     printf 'fresh campaign did not leave exactly one non-empty checkpoint\n' >&2
     exit 1
 fi
+cp -- "${saves[0]}" "${state_dir}/opening-checkpoint"
 
 second="$(run_campaign)"
 printf '%s\n' "${second}"
@@ -79,9 +80,18 @@ if ! grep -Fq \
     printf 'second process did not resume and reset the checkpoint\n' >&2
     exit 1
 fi
-if find "${state_dir}" -type f -name '*.gls' -print -quit | grep -q .; then
-    printf 'checkpoint remained after the in-app reset\n' >&2
+mapfile -t reset_saves < <(find "${state_dir}" -type f -name '*.gls' -print)
+# The worker can finish the new automatic opening save before the UI exits.
+if [[ "${#reset_saves[@]}" -gt 1 ]]; then
+    printf 'the in-app reset left multiple checkpoints\n' >&2
     exit 1
+fi
+if [[ "${#reset_saves[@]}" -eq 1 ]]; then
+    if [[ "${reset_saves[0]}" != "${saves[0]}" ]] ||
+        ! cmp -s "${state_dir}/opening-checkpoint" "${reset_saves[0]}"; then
+        printf 'the in-app reset checkpoint does not match a clean opening\n' >&2
+        exit 1
+    fi
 fi
 
 printf 'campaign persistence integration smoke passed\n'

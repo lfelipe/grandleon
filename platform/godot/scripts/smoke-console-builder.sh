@@ -47,3 +47,46 @@ XDG_CONFIG_HOME="${state_dir}/config" \
 XDG_CACHE_HOME="${state_dir}/cache" \
     timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
     --script "${repo_root}/platform/godot/tests/console_builder_test.gd"
+
+bridge_root="${state_dir}/Révision & l'atelier"
+bridge_wrapper="${stage_dir}/scripts/creator/console-builder-wsl.sh"
+mkdir -p "${bridge_root}/bin" "${bridge_root}/requête/output"
+printf 'request\n' > "${bridge_root}/requête/request.json"
+printf 'project\n' > "${bridge_root}/requête/project.json"
+cat > "${bridge_root}/éditeur.sh" <<'SH'
+#!/bin/sh
+set -eu
+[ "$1" = "--target" ]
+[ "$2" = "test" ]
+[ "$3" = "--request" ]
+[ "$(cat "$4")" = "request" ]
+[ "$5" = "--source" ]
+[ "$(cat "$6")" = "project" ]
+[ "$7" = "--output" ]
+printf 'built\n' > "$8/artifact"
+SH
+cat > "${bridge_root}/bin/wslpath" <<'SH'
+#!/bin/sh
+set -eu
+[ "$1" = "-a" ]
+[ "$2" = "-u" ]
+case "$3" in
+    'C:\Révision & atelier\éditeur.sh') printf '%s\n' "$BRIDGE_ROOT/éditeur.sh" ;;
+    'C:\Révision & atelier\requête') printf '%s\n' "$BRIDGE_ROOT/requête" ;;
+    *) printf 'cannot translate %s\n' "$3" >&2; exit 1 ;;
+esac
+SH
+chmod +x "${bridge_root}/bin/wslpath"
+/bin/sh "${bridge_wrapper}" "${bridge_root}/éditeur.sh" "${bridge_root}/requête" --target test
+test "$(cat "${bridge_root}/requête/output/artifact")" = built
+rm "${bridge_root}/requête/output/artifact"
+export BRIDGE_ROOT="${bridge_root}"
+PATH="${bridge_root}/bin:${PATH}" /bin/sh "${bridge_wrapper}" --windows-paths \
+    'C:\Révision & atelier\éditeur.sh' 'C:\Révision & atelier\requête' --target test
+test "$(cat "${bridge_root}/requête/output/artifact")" = built
+error_code=0
+error_message="$(PATH="${bridge_root}/bin:${PATH}" /bin/sh "${bridge_wrapper}" --windows-paths \
+    'C:\private path' 'C:\Révision & atelier\requête' 2>&1)" || error_code=$?
+test "${error_code}" = 69
+test "${error_message}" = 'WSL could not open the builder or the export directory.'
+printf 'Console builder WSL path bridge passed\n'

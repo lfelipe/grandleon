@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -68,7 +69,12 @@ ILLUSTRATIVE = {
     "platform/nintendo64/src/old_renderer.cpp",
 }
 
-LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+LINK = re.compile(
+    r"\[(?P<label>[^\]\n]*)\]\([ \t]*"
+    r"(?:<(?P<angle>[^<>\n]*)>|(?P<plain>(?:\\.|[^\s()\\]|\([^()\n]*\))*))"
+    r"(?:[ \t]+[^)\n]*)?[ \t]*\)"
+)
+URL_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 BACKTICK = re.compile(r"`([^`\n]+)`")
 BARE = re.compile(r"(?<![\w/.$\-])((?:%s)/[\w./\-]+)" % "|".join(
     re.escape(t) for t in sorted(TOP)))
@@ -77,10 +83,14 @@ BINARY = (".png", ".jpg", ".gif", ".webp", ".woff", ".woff2", ".ico", ".z64",
           ".bin", ".exe", ".gz", ".zip", ".pdf", ".svg")
 
 
-def tracked(root=ROOT):
-    out = subprocess.run(["git", "-C", root, "ls-files"],
-                         capture_output=True, text=True, check=True).stdout
-    for path in out.splitlines():
+def tracked_paths(root):
+    out = subprocess.run(["git", "-C", root, "ls-files", "-z"],
+                         capture_output=True, check=True).stdout
+    return {os.fsdecode(path) for path in out.split(b"\0") if path}
+
+
+def tracked_sources(paths):
+    for path in paths:
         if path.lower().endswith(BINARY):
             continue
         if any(skip in path for skip in SKIP_FILES):
@@ -101,16 +111,17 @@ def built(candidate, root=ROOT):
     answers a question about this machine rather than about the repository.
     """
     return subprocess.run(
-        ["git", "-C", root, "check-ignore", "-q", candidate]
+        ["git", "-C", root, "check-ignore", "-q", "--", candidate]
     ).returncode == 0
 
 
-def exists(*candidates, root=ROOT):
+def exists(candidates, paths, root):
     for candidate in candidates:
         full = os.path.normpath(os.path.join(root, candidate))
         if os.path.commonpath((root, full)) != root:
             continue
-        if os.path.exists(full) or built(candidate, root):
+        relative = os.path.relpath(full, root).replace(os.sep, "/")
+        if (relative in paths and os.path.exists(full)) or built(relative, root):
             return True
     return False
 
@@ -139,8 +150,14 @@ def ancestors(directory):
 
 
 def scan(root=ROOT):
+    root = os.path.abspath(root)
+    files = tracked_paths(root)
+    paths = files | {
+        directory or "." for path in files if os.path.exists(os.path.join(root, path))
+        for directory in ancestors(os.path.dirname(path))
+    }
     problems = []
-    for rel in tracked(root):
+    for rel in tracked_sources(files):
         try:
             text = open(os.path.join(root, rel), encoding="utf-8").read()
         except (UnicodeDecodeError, OSError):
@@ -148,12 +165,17 @@ def scan(root=ROOT):
         here = os.path.dirname(rel)
         for number, line in enumerate(text.splitlines(), 1):
             if rel.endswith(".md"):
-                for target in LINK.findall(line):
-                    target = target.split()[0].split("#")[0]
-                    if not target or "://" in target or target.startswith("/"):
+                for match in LINK.finditer(line):
+                    destination = match["angle"] if match["angle"] is not None else match["plain"]
+                    target = destination.split("#", 1)[0]
+                    if not target or URL_SCHEME.match(target) or target.startswith("/"):
                         continue
-                    if not exists(os.path.join(here, target), root=root):
+                    target = unquote(re.sub(r"\\([^\w\s])", r"\1", target))
+                    if not exists([os.path.join(here, target)], paths, root):
                         problems.append(f"{rel}:{number}: link -> {target}")
+                # Link destinations use the Markdown rules above, including
+                # URL escaping and filenames containing spaces.
+                line = LINK.sub(r" \g<label> ", line)
             for token in BACKTICK.findall(line) + [m for m in BARE.findall(line)]:
                 token = token.strip().rstrip(".,;:)\"'")
                 token = re.sub(r":\d+(-\d+)?$", "", token)
@@ -163,7 +185,7 @@ def scan(root=ROOT):
                 # Bare citations may name Godot resources from another
                 # platform's exporter. Markdown links above stay file-relative.
                 candidates.append(os.path.join("platform/godot/project", token))
-                if not exists(*candidates, root=root):
+                if not exists(candidates, paths, root):
                     problems.append(f"{rel}:{number}: path -> {token}")
     return sorted(set(problems))
 
@@ -195,6 +217,11 @@ def self_test():
         write(patch, "+ tools/ninja.exe\n+ tests/ExternalProjection.c\n")
         write("docs/README.md", "[script](../scripts/run.sh)\n[patch](../" + patch + ")\n")
         write("docs/probe.md", "")
+        write("docs/café guide.md", "[contents](./)\n[empty]( )\n")
+        write("docs/links.md", "[guide](<café guide.md>)\n[encoded](caf%C3%A9%20guide.md#topic)\n")
+        (root / "docs" / "local-only.md").touch()
+        write("docs/deleted.md", "")
+        (root / "docs" / "deleted.md").unlink()
         write("tools/upstream_patches/README.md", "Vendor patches.\n")
         assert scan(str(root)) == [], "valid shell/resource/vendor references must pass"
 
@@ -206,6 +233,10 @@ def self_test():
             ("docs/probe.md", "[missing patch](../tools/upstream_patches/engines/vendor/missing.patch)\n",
              "link -> ../tools/upstream_patches/engines/vendor/missing.patch"),
             ("tools/upstream_patches/README.md", "[broken vendor documentation](missing.md)\n", "link -> missing.md"),
+            ("docs/café guide.md", "[broken](<missing guide.md>)\n", "link -> missing guide.md"),
+            ("docs/links.md", "[untracked](local-only.md)\n", "link -> local-only.md"),
+            ("docs/links.md", "[deleted](deleted.md)\n", "link -> deleted.md"),
+            ("docs/links.md", "[scripts/missing.sh](../scripts/run.sh)\n", "path -> scripts/missing.sh"),
         )
         for path, text, expected in controls:
             original = (root / path).read_text(encoding="utf-8")
@@ -216,7 +247,8 @@ def self_test():
                 assert main(str(root)) == 1, "a broken reference must fail the command"
             write(path, original)
         assert scan(str(root)) == []
-    print("Doc link checker self-test passed: valid references accepted; five negative controls rejected.")
+    print("Doc link checker self-test passed. Valid references accepted.",
+          f"{len(controls)} broken references rejected.")
     return 0
 
 

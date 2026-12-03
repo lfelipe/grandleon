@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Cold-launch an installed Android preview and record its startup framebuffer."""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+from PIL import Image
+
+
+PACKAGE = "org.grandleon.app.dev"
+ACTIVITY = PACKAGE + "/com.godot.game.GodotAppLauncher"
+SHADER_LINK_ERROR = re.compile(r"(?:Scene|Canvas)ShaderGLES3: Program linking failed")
+
+
+def installed_digest(adb):
+    lines = adb("shell", "pm", "path", PACKAGE).decode().splitlines()
+    if len(lines) != 1 or not re.fullmatch(r"package:/[A-Za-z0-9/_~+=.@-]+\.apk", lines[0]):
+        raise ValueError(f"Install the development preview as a single APK for {PACKAGE}")
+    checksum = adb("shell", "sha256sum", lines[0].removeprefix("package:")).decode()
+    match = re.match(r"([0-9a-f]{64})\s", checksum)
+    if not match:
+        raise ValueError("Android did not return the installed APK's SHA-256 digest")
+    return match[1]
+
+
+def rendered_landscape(screenshot):
+    with Image.open(io.BytesIO(screenshot)) as image:
+        if image.width <= image.height:
+            return False
+        # The Compatibility renderer can present only its clear color even
+        # after a successful activity launch and starting the Godot main loop.
+        return image.convert("RGB").getcolors(maxcolors=24) is None
+
+
+def verify_startup(adb, output, timeout, result):
+    adb("shell", "am", "force-stop", PACKAGE)
+    stop_deadline = time.monotonic() + min(timeout, 5)
+    while adb("shell", f"pidof {PACKAGE} || true").strip():
+        if time.monotonic() >= stop_deadline:
+            raise ValueError("The prior player process is still running")
+        time.sleep(0.1)
+    launch = adb("shell", "am", "start", "-W", "-n", ACTIVITY, timeout=timeout).decode()
+    (output / "launch.txt").write_text(launch, encoding="utf-8")
+    launch_state = next((line.strip() for line in launch.splitlines()
+                         if line.strip().startswith("LaunchState:")), None)
+    if "Status: ok" not in launch or launch_state not in (None, "LaunchState: COLD"):
+        raise ValueError("Android did not report a successful cold launch")
+    pid = adb("shell", "pidof", PACKAGE).decode().strip()
+    if not pid.isdecimal():
+        raise ValueError("Could not identify the cold-launched player process")
+    result["cold_pid"] = int(pid)
+
+    deadline = time.monotonic() + timeout
+    drew_frame = False
+    while time.monotonic() < deadline:
+        log = adb("logcat", "-d", "--pid", pid).decode(errors="replace")
+        (output / "logcat.txt").write_text(log, encoding="utf-8")
+        renderer = next((line.split("Using Device: ", 1)[1] for line in log.splitlines()
+                         if "Compatibility - Using Device: " in line), "")
+        result["renderer"] = renderer
+        displays = adb("shell", "dumpsys", "window", "displays").decode(errors="replace")
+        focus = [line for line in displays.splitlines() if "mCurrentFocus=" in line]
+        if not focus:
+            windows = adb("shell", "dumpsys", "window", "windows").decode(errors="replace")
+            focus = [line for line in windows.splitlines() if "mCurrentFocus=" in line]
+        has_focus = any(PACKAGE + "/" in line for line in focus)
+        screenshot = None
+        if has_focus:
+            screenshot = adb("exec-out", "screencap", "-p")
+            (output / "home.png").write_bytes(screenshot)
+        if SHADER_LINK_ERROR.search(log):
+            raise ValueError("Godot's GLES scene or canvas shader failed to link")
+        ready = has_focus and bool(renderer) and "OnGodotMainLoopStarted" in log
+        frame_ready = ready and screenshot is not None and rendered_landscape(screenshot)
+        if frame_ready and drew_frame:
+            return
+        drew_frame = frame_ready
+        time.sleep(0.75)
+    raise ValueError("The player did not draw a detailed landscape frame in the foreground")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True, help="ADB serial of the device or emulator with the preview installed")
+    parser.add_argument("--adb", default="adb", help="Android platform-tools adb executable")
+    parser.add_argument("--apk", required=True, type=Path, help="Exact development preview APK installed on this device")
+    parser.add_argument("--output", required=True, type=Path, help="New directory for the screenshot, logs, and verdict")
+    parser.add_argument("--timeout", type=int, default=60, help="Seconds allowed for launch and for the first frame")
+    args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error("--timeout must be positive")
+
+    def adb(*command, timeout=20):
+        return subprocess.run([args.adb, "-s", args.serial, *command],
+                              capture_output=True, check=True, timeout=timeout).stdout
+
+    result = {"serial": args.serial, "apk": args.apk.name, "verdict": "failed", "passed": False}
+    try:
+        args.output.mkdir(parents=True, exist_ok=False)
+    except OSError as error:
+        parser.exit(1, f"Cannot create the startup evidence directory: {error}\n")
+    try:
+        properties = {
+            "model": "ro.product.model",
+            "abi": "ro.product.cpu.abi",
+            "sdk": "ro.build.version.sdk",
+        }
+        result["device"] = {
+            name: adb("shell", "getprop", prop).decode().strip()
+            for name, prop in properties.items()
+        }
+        result["device"]["emulated"] = any(adb("shell", "getprop", prop).strip() == b"1"
+                                           for prop in ("ro.kernel.qemu", "ro.boot.qemu"))
+        with args.apk.open("rb") as stream:
+            apk_size = os.fstat(stream.fileno()).st_size
+            result["apk_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        result["installed_sha256"] = installed_digest(adb)
+        if result["installed_sha256"] != result["apk_sha256"]:
+            raise ValueError("The installed APK does not match the requested file")
+        verify_startup(adb, args.output, args.timeout, result)
+        if installed_digest(adb) != result["installed_sha256"]:
+            raise ValueError("The installed APK changed during the startup check")
+        result["tested_artifact"] = {"file": args.apk.name, "bytes": apk_size, "sha256": result["apk_sha256"]}
+        result["verdict"] = "passed"
+        result["passed"] = True
+    except subprocess.CalledProcessError as error:
+        result["error"] = error.stderr.decode(errors="replace").strip() or str(error)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        result["error"] = str(error)
+    (args.output / "startup.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if result["verdict"] == "failed":
+        parser.exit(1, f"Android startup check failed: {result['error']}\n")
+    print("Android startup check passed")
+
+
+if __name__ == "__main__":
+    main()
