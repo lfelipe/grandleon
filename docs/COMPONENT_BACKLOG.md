@@ -1090,6 +1090,8 @@ The same-precision Three Courts control and candidate both linked with 1,728 byt
 
 Twin Gate linked at 2,051,280 bytes. At a test limit of 2,050,000, the exporter retried with packed drawing disabled and kept the previous fast cached drawing at 2,049,232 bytes. A full campaign export under a 2,048,000-byte limit also disabled fast cached drawing at Twin Gate and linked it at 2,047,184 bytes, keeping fast visibility, the wide view and all three surface texture pages. All 13 focused host checks passed. The 30 FPS target and timing on original consoles remain open under CON-02. The local `verified-quad-drawing.json` has SHA-256 `9cd3dd4407944c94713ccdb6444a2005f47ebc3589ecb1a26ee096f8d178388f`.
 
+The new disc also completed Steel and Cedar's five-battle main route and seven-battle detour in both seat modes. Each ending reopened from a cold boot through Continue and preserved its entire 131,072-byte card. All four final cards matched their earlier field-kit counterparts byte for byte. The local `verified-packed-campaign-routes.json` binds the four replays to both disc files and has SHA-256 `417c18ea824dcfc4b61a42687b5def9d46061d073449e891cb0733878fc344f4`.
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.
