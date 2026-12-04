@@ -184,7 +184,11 @@ struct BoardResources final {
     T3DVertPacked* units{};
     T3DVertPacked* cursor{};
     sprite_t* terrain{};
-    struct GroundBatch { sprite_t* image; std::size_t end; };
+    struct GroundBatch {
+        sprite_t* image;
+        std::size_t end;
+        rspq_block_t* commands{};
+    };
     std::vector<GroundBatch> ground_batches{};
     sprite_t* surface_detail{};
     sprite_t* tree_detail{};
@@ -4140,8 +4144,19 @@ void release_dialogue_plate() {
     board.loaded_dialogue_backdrop = 0U;
 }
 
+void prepare_ground_commands();
+
+// Drain submitted draws before freeing a recording that they can still reference.
+void release_ground_commands() {
+    for (auto& group : board.ground_batches) {
+        if (group.commands) rspq_block_free(group.commands);
+        group.commands = nullptr;
+    }
+}
+
 void release_stage_resources() {
     rspq_wait();
+    release_ground_commands();
     board.durable_battle.reset();
     board.battle_journal.reset();
     std::vector<sim::Event>{}.swap(board.battle_events);
@@ -4285,6 +4300,7 @@ void log_sight_board(const char* change) {
 
 void rebuild_sight_geometry() {
     rspq_wait();
+    release_ground_commands();
     GroundLighting light(board.content->definition.width, board.content->definition.height, 0);
     build_landmark_vertices(light);
     build_cell_vertices();
@@ -4458,6 +4474,7 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
         (void)load_battle_moment_dialogue();
     }
     board.keep.prepare_commands();
+    prepare_ground_commands();
     heap_stats_t board_heap{};
     sys_get_heap_stats(&board_heap);
     debugf("GRANDLEON_N64_BOARD_MEMORY cells=%lu used=%lu free=%lu rdram=%lu\n",
@@ -5314,6 +5331,35 @@ void draw_ground_range(T3DVertPacked* vertices, std::size_t begin, std::size_t e
     }
 }
 
+void prepare_ground_commands() {
+    // Tactical sight can regroup the visible cells during the battle.
+    if (board.game.sight()) return;
+    constexpr unsigned battle_reserve = 64U * 1024U;
+    const auto cells = board.ground_batches.back().end;
+    const auto streams = board.ground_batches.size();
+    const auto command_space = (cells / kBatchCells + streams) * 64U + streams * 256U + 4096U;
+    heap_stats_t before{};
+    sys_get_heap_stats(&before);
+    if (before.free < static_cast<int>(command_space + battle_reserve) ||
+        before.free - before.fragmented < static_cast<int>(command_space)) return;
+
+    std::size_t begin = 0;
+    for (auto& group : board.ground_batches) {
+        if (begin == group.end) continue;
+        rspq_block_begin();
+        draw_ground_range(board.cells, begin, group.end);
+        group.commands = rspq_block_end();
+        begin = group.end;
+    }
+    heap_stats_t after{};
+    sys_get_heap_stats(&after);
+    if (after.free < static_cast<int>(battle_reserve)) {
+        release_ground_commands();
+        return;
+    }
+    debugf("GRANDLEON_N64_GROUND_COMMANDS retained_bytes=%d free=%d\n", after.used - before.used, after.free);
+}
+
 void update_apron_visibility() {
     if (apron_draw_batch_count == 0U) return;
     auto* camera = P64::SceneManager::getCurrent().getCamera();
@@ -5407,7 +5453,8 @@ void draw_board_cells() {
         } else {
             rdpq_sprite_upload(TILE0, group.image, nullptr);
         }
-        draw_ground_range(board.cells, begin, group.end);
+        if (group.commands) rspq_block_run(group.commands);
+        else draw_ground_range(board.cells, begin, group.end);
         if (flowing_water) {
             end_flowing_water();
         }

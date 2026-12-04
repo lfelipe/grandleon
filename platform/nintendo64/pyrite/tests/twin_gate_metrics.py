@@ -48,8 +48,10 @@ def fields(line):
     return result
 
 
-def one_record(lines, prefix):
+def one_record(lines, prefix, *, optional=False):
     hits = [(index, fields(line)) for index, line in enumerate(lines) if line.startswith(prefix + " ")]
+    if optional and not hits:
+        return None, {}
     require(len(hits) == 1, f"expected one {prefix} record")
     return hits[0]
 
@@ -66,9 +68,9 @@ def validate_timing(name, timing):
             f"{name} timing is incomplete or out of range")
 
 
-def validate_heap(memory, retained):
+def validate_heap(memory, keep, ground=0):
     require(memory["rdram"] == RDRAM and memory["cells"] == 280 and
-            0 < retained <= memory["used"] and 0 < memory["free"] and
+            keep > 0 and ground >= 0 and keep + ground <= memory["used"] and memory["free"] > 0 and
             memory["used"] + memory["free"] <= RDRAM, "Twin Gate heap samples do not fit the 4 MiB route")
 
 
@@ -99,8 +101,15 @@ def parse_log(text):
             "review opened a different board")
     memory = integers(raw_memory, ("cells", "used", "free", "rdram"))
     keep = integers(raw_commands, ("retained_bytes", "free"))
-    validate_heap(memory, keep["retained_bytes"])
-    require(keep["free"] == memory["free"], "keep commands and board-open heap report different free bytes")
+    ground_at, raw_ground = one_record(lines, "GRANDLEON_N64_GROUND_COMMANDS", optional=True)
+    retained_ground = 0
+    if ground_at is not None:
+        require(commands_at < ground_at < memory_at, "ground commands must belong to the Twin Gate board opening")
+        ground = integers(raw_ground, ("retained_bytes", "free"))
+        retained_ground = ground["retained_bytes"]
+        require(retained_ground > 0 and ground["free"] == memory["free"], "ground commands and board-open heap disagree")
+    require(keep["free"] - retained_ground == memory["free"], "command allocations and board-open heap disagree")
+    validate_heap(memory, keep["retained_bytes"], retained_ground)
 
     aftermath, raw_result = one_record(lines, "CHECKPOINT PYRITE_AFTERMATH")
     completion, raw_end = one_record(lines, "CHECKPOINT PYRITE_CAMPAIGN_COMPLETE")
@@ -135,7 +144,8 @@ def parse_log(text):
                 f"{name} sample count exceeds the route")
     return {
         "opening_slot_bytes": int(begin["slot_bytes"]), "board": board, "victory": result, "ending": end,
-        "board_open_heap": memory, "retained_keep_commands_bytes": keep["retained_bytes"], "timing": timing,
+        "board_open_heap": memory, "retained_keep_commands_bytes": keep["retained_bytes"],
+        "retained_ground_commands_bytes": retained_ground, "timing": timing,
     }
 
 
@@ -163,8 +173,10 @@ def compare(baseline, candidate):
             warnings.append(f"{name}: longest update interval grew by at least one nominal retrace; repeat the run")
         changes[name] = changed
     old_heap, new_heap = baseline["board_open_heap"], candidate["board_open_heap"]
-    validate_heap(old_heap, baseline["retained_keep_commands_bytes"])
-    validate_heap(new_heap, candidate["retained_keep_commands_bytes"])
+    old_ground = baseline.get("retained_ground_commands_bytes", 0)
+    new_ground = candidate.get("retained_ground_commands_bytes", 0)
+    validate_heap(old_heap, baseline["retained_keep_commands_bytes"], old_ground)
+    validate_heap(new_heap, candidate["retained_keep_commands_bytes"], new_ground)
     return {
         "baseline_rom": baseline["rom_sha256"], "candidate_rom": candidate["rom_sha256"],
         "passed": not failures, "failures": failures, "warnings": warnings, "timing": changes,
@@ -172,6 +184,7 @@ def compare(baseline, candidate):
         "board_open_free_delta_bytes": new_heap["free"] - old_heap["free"],
         "retained_keep_commands_delta_bytes": candidate["retained_keep_commands_bytes"]
         - baseline["retained_keep_commands_bytes"],
+        "retained_ground_commands_delta_bytes": new_ground - old_ground,
     }
 
 

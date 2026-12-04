@@ -49,6 +49,22 @@ class TwinGateMetricsTest(unittest.TestCase):
         self.assertEqual(result["board_open_free_delta_bytes"], -1024)
         self.assertEqual(result["timing"]["settled"]["update_interval_delta_percent"], 0)
 
+    def test_ground_recordings_explain_the_change_in_free_heap(self):
+        marker = "GRANDLEON_N64_BOARD_MEMORY cells=280 used=1602032 free=215192 rdram=4194304"
+        ground = "GRANDLEON_N64_GROUND_COMMANDS retained_bytes=8400 free=206792"
+        board = marker.replace("used=1602032 free=215192", "used=1610432 free=206792")
+        log = self.log.replace(marker, ground + "\n" + board)
+        baseline = copy.deepcopy(self.baseline)
+        del baseline["retained_ground_commands_bytes"]
+        candidate = {**self.baseline, **parse_log(log)}
+        result = compare(baseline, candidate)
+        self.assertEqual(result["retained_ground_commands_delta_bytes"], 8400)
+        self.assertEqual(result["board_open_free_delta_bytes"], -8400)
+        with self.assertRaisesRegex(ValueError, "command allocations"):
+            parse_log(log.replace("retained_bytes=8400", "retained_bytes=8000"))
+        with self.assertRaisesRegex(ValueError, "ground commands must belong"):
+            parse_log(log.replace(ground + "\n" + board, board + "\n" + ground))
+
     def test_partial_or_duplicate_timing_cannot_pass_as_full_sweep(self):
         for marker in (ROUTE_CHECKPOINTS[2], "PYRITE_CAMERA_NORTHWEST", "context=settled"):
             with self.subTest(marker=marker), self.assertRaises(ValueError):
