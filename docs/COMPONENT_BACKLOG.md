@@ -1002,6 +1002,20 @@ The seven-stage PlayStation test disc `b11f8cac41954079aa77236e1f675dfa0b9e825b6
 
 On 4 MiB ares, Nintendo 64 ROM `17e4961bd0f027fc357a9addaa2d9996ee00ff7ed6c1c24526eb631e26c1ac49` resumed the same two-player Twin Gate save from SRAM and played the complete opening. Settlement storage fell from six pages to five. The board opened with 279,600 free heap bytes, up from 251,736, and native captures show the compact cart in place. The local `verified-console-cart.json` has SHA-256 `3d9a348cfbf03e8f8247d57389946513b4e600ca8e95590fdda14d1b3de75570`. The opening frame target and original-console acceptance remain open under CON-02.
 
+#### Shared PlayStation floor projections
+
+The exporter now shares projected positions across UV seams on board surfaces where at least half the vertices reuse a position. Mipsync uses its existing position reference table, and each face retains its UVs, material and tint. Twin Gate's floor uses 286 distinct positions for 735 texture vertices. Gate Village uses 260 for 598, and Cedar Watch uses 215 for 562. A generator test checks that references preserve positions and keep the separate UVs on either side of each seam. [Scene exporter](../platform/playstation/mipsync/tools/generate_scene.py)
+
+The seven-stage verification disc `24aa0d0b4dc188bb31e67e26cf2ce455a0d00c21066612f73375759f60e13e30` used the same game package and texture tables. Regenerating the four other stages reproduced their scene and mesh files. The six affected-stage runs completed their full opening and settled replays in PCSX-Redux. They reproduced 439 matched camera-update frames byte for byte, preserved gameplay hashes and kept 300 settled presentations in 600 retraces in each run.
+
+| Opening sweep | Control solo / co-op | Shared projections solo / co-op |
+| --- | --- | --- |
+| Cedar Watch | 27.46 / 27.07 FPS | 27.46 / 27.12 FPS |
+| Gate Village | 26.08 / 25.32 FPS | 26.08 / 25.32 FPS |
+| Twin Gate | 15.85 / 16.44 FPS | 17.41 / 18.18 FPS |
+
+Twin Gate's longest co-op hold fell from 99.99 to 83.32 ms. Cedar Watch co-op recorded five four-retrace holds on the control and one with shared projections. The repeated trace through the handoff captured a five-retrace hold on both discs. The opening-only sample ended before that hold completed on the control. Linked RAM use rose by 2,048 bytes in Cedar Watch and Twin Gate and held steady in Gate Village. The opening frame target and original-console verification remain open under CON-02. The local `verified-floor-projections-with-handoff.json` has SHA-256 `804b9cdf4e08557c59614c9cdd2d6f0562ad3fb44bcd00aaf7a38ad9c5b164e8`.
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.

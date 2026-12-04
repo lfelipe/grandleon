@@ -2330,6 +2330,20 @@ def write_meshes(
     for chunk_index, (vertices, uvs, triangles, bounds) in enumerate(board_groups):
         name = f"k_board_{chunk_index}"
         lines += emit_vectors(f"{name}_vertices", vertices)
+        position_field = ""
+        if chunk_index < surface_count:
+            # Packed surface patches duplicate positions at texture seams.
+            # Each reference also costs a lookup during face drawing, so use
+            # the shared projection path where it can skip half the vertices.
+            first_vertex = {}
+            references = [first_vertex.setdefault(point, index) for index, point in enumerate(vertices)]
+            if len(first_vertex) * 2 <= len(vertices):
+                reference_name = f"{name}_position_refs"
+                lines.append(f"static const uint16_t {reference_name}[] = {{")
+                for offset in range(0, len(references), 16):
+                    lines.append("    " + ", ".join(map(str, references[offset:offset + 16])) + ",")
+                lines.extend(("};", ""))
+                position_field = f".position_refs={reference_name}, "
         lines.append(f"static const ps1_uv8 {name}_uvs[] = {{")
         lines.extend(f"    {{ {u}, {v} }}," for u, v in uvs)
         lines.extend(("};", "", f"static const ps1_mesh_tri {name}_triangles[] = {{"))
@@ -2341,7 +2355,7 @@ def write_meshes(
         radius = math.ceil(max(math.hypot(vertex[0] - centre_x, vertex[2] - centre_z) for vertex in vertices))
         flags = terrain_mesh_flags(vertices)
         chunk_mesh_lines.append(
-            f"    {{ .verts={name}_vertices, .vert_count=sizeof({name}_vertices)/sizeof({name}_vertices[0]), .uvs={name}_uvs, .tris={name}_triangles, .tri_count=sizeof({name}_triangles)/sizeof({name}_triangles[0]), .scale_q12=4096, .bounds_center_x={centre_x}, .bounds_center_z={centre_z}, .bounds_radius={radius}, .flags={flags} }},"
+            f"    {{ .verts={name}_vertices, .vert_count=sizeof({name}_vertices)/sizeof({name}_vertices[0]), .uvs={name}_uvs, .tris={name}_triangles, .tri_count=sizeof({name}_triangles)/sizeof({name}_triangles[0]), {position_field}.scale_q12=4096, .bounds_center_x={centre_x}, .bounds_center_z={centre_z}, .bounds_radius={radius}, .flags={flags} }},"
         )
         if allied_sight:
             lines.append(f"static const ps1_mesh_tri {name}_remembered_triangles[] = {{")

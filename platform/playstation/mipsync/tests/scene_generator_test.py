@@ -309,6 +309,7 @@ def test_continuous_floor_covers_every_playable_tile_outside_scenery_pages() -> 
                            18, 12, [], {9: 1}, 0, "smooth", lifts, [], [], surface_count=1)
         generated = (Path(folder) / "mesh_data.c").read_text()
         assert "k_board_0_normals" not in generated, "terrain does not need resident per-vertex normals"
+        assert "k_board_0_position_refs" not in generated
         body = generated.split("k_board_0_vertices[] = {")[1].split("};")[0]
         points = [tuple(map(int, m)) for m in re.findall(r"\{\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\s*\}", body)]
         faces = generated.split("k_board_0_triangles[] = {")[1].split("};")[0]
@@ -321,6 +322,31 @@ def test_continuous_floor_covers_every_playable_tile_outside_scenery_pages() -> 
         assert max(p[0] for p in points) == 18 * 64
         assert min(p[2] for p in points) == -12 * 64
         assert max(p[2] for p in points) == 12 * 64
+
+
+def test_surface_shares_projections_across_texture_seams() -> None:
+    cells = [(x, y, 9, True, 1, 1) for y in range(3) for x in range(3)]
+    lifts = {(x, y): 0 for (x, y, *_rest) in cells}
+    corners = ((0, 0), (11, 0), (0, 11), (11, 11))
+    patches = {(x, y, 1, 1): (0, corners) for x, y in lifts}
+    with tempfile.TemporaryDirectory() as folder:
+        output = Path(folder)
+        SCENE.write_meshes(output, [((0, 0), cells)], 3, 3, [],
+                           {9: 1, SCENE.SURFACE_BAKE_MATERIAL: 2}, 0, "smooth",
+                           lifts, [], [], surface_count=1, surface_patches=patches)
+        mesh = (output / "mesh_data.c").read_text()
+        vertices = mesh.split("k_board_0_vertices[] = {", 1)[1].split("};", 1)[0]
+        coordinates = mesh.split("k_board_0_uvs[] = {", 1)[1].split("};", 1)[0]
+        refs = mesh.split("k_board_0_position_refs[] = {", 1)[1].split("};", 1)[0]
+        vertices = re.findall(r"\{[^}]+\}", vertices)
+        coordinates = re.findall(r"\{[^}]+\}", coordinates)
+        refs = list(map(int, re.findall(r"\d+", refs)))
+        assert len(vertices) == len(coordinates) == len(refs) == 36
+        assert len(set(refs)) == 16
+        assert all(ref <= i and refs[ref] == ref and vertices[ref] == vertices[i]
+                   for i, ref in enumerate(refs))
+        assert any(coordinates[ref] != coordinates[i] for i, ref in enumerate(refs))
+        assert ".position_refs=k_board_0_position_refs" in mesh
 
 
 def test_large_paved_floor_is_complete_without_an_oversized_mesh() -> None:
@@ -781,6 +807,7 @@ if __name__ == "__main__":
     test_hidden_cover_faces_the_same_way_as_the_floor()
     test_interior_terrain_pages_overlap_the_visible_window()
     test_continuous_floor_covers_every_playable_tile_outside_scenery_pages()
+    test_surface_shares_projections_across_texture_seams()
     test_large_paved_floor_is_complete_without_an_oversized_mesh()
     test_scenery_cache_counts_only_simultaneously_enabled_instances()
     test_forest_variation_preserves_topology_and_rooted_trunks()
