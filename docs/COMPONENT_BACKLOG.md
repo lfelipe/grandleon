@@ -1042,6 +1042,22 @@ A constrained linked-budget test capped Twin Gate at 2,040,012 bytes. Its first 
 
 A fresh offline campaign export produced BIN `054a624ecdab39136e472fb85a3ce8e1edfe17fb1e25d1b0ed42be57acada73b`. It selected both faster passes on Cedar Watch, Gate Village and Twin Gate, and all seven executables fit in 2 MiB. The exported Twin Gate replay matched the controlled sweep rates and gameplay hashes in both modes. The opening frame target and original-console verification remain open under CON-02. The local `verified-playstation-renderer-policy.json` has SHA-256 `d1b3e1a706e41d8367da44e3ac90e0fa891f45814de13caec797c2a60b8702d8`.
 
+#### Twin Gate packet and depth-sort trial
+
+Four trials tested packed Gouraud triangle commands, direct farthest-vertex depth for cached floor triangles and quads, both changes together, and both changes with branchless one-pixel seam expansion. The floor path can use the farthest vertex directly because its ordering-table bucket is always at least as far as the average-depth bucket. Host checks covered the cached depth range, all pairs of native coordinate and centroid values, and all packed RGB inputs.
+
+| Twin Gate opening | Full sweep solo / co-op | Wide sweep solo / co-op | Approach solo / co-op |
+| --- | --- | --- | --- |
+| Current field-kit disc | 18.88 / 19.74 FPS | 19.19 / 20.58 FPS | 18.55 / 17.78 FPS |
+| Packed Gouraud commands | 19.22 / 20.43 FPS | 19.54 / 21.28 FPS | 18.55 / 18.55 FPS |
+| Direct floor depth | 19.22 / 20.95 FPS | 19.54 / 21.85 FPS | 18.55 / 18.89 FPS |
+| Both changes | 19.40 / 21.21 FPS | 19.77 / 22.20 FPS | 18.55 / 18.89 FPS |
+| Both changes with branchless seams | 19.92 / 21.21 FPS | 20.47 / 22.20 FPS | 18.55 / 18.89 FPS |
+
+Each verified disc changed only Twin Gate's executable. All four kept 2,047,180 bytes of linked RAM, the same assets and gameplay hashes, and 300 settled presentations in 600 retraces in both seat modes. All 267 matched camera-update framebuffers were byte-identical. Read-only co-op traces reproduced the untraced timing and images. Both combined trials also matched the control's ordered GPU commands at all 19 common camera updates after masking unused packet padding.
+
+The fastest trial, BIN `63e572a6299fd33361811d29f63730cfb05a2264c436f75787d0678782abf574`, shortened the longest solo hold from five retraces to four. The longest co-op hold stayed at five. The largest phase gain was 7.85% during the co-op wide sweep, below the study's 10% target. The variants remain experimental under CON-02. The local `verified-twin-gate-packet-trial.json` has SHA-256 `489c309c73ead6890d29b5a72f97186245c6dece575436f2518d8869fa4f333d`.
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.
