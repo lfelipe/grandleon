@@ -16,8 +16,9 @@
    Space press as recognition time. Combat motion uses two silent clips in
    distinct layouts and records up to two Space presses per clip at their
    displayed video times. Ask for first impressions and let the participant
-   answer in their own words. If a capture was interrupted, record the
-   interruption separately and use a fresh participant for that group.
+   answer in their own words. Keep the study window focused during each capture.
+   If a capture was interrupted, record the interruption separately and use a
+   fresh participant for that group.
 4. Download the result JSON before closing or reloading. Keep the first
    answers, missing marks and uncertainty. The result records the capture
    digests, display viewport, pixel ratio, arm, order and timing. Use the

@@ -204,6 +204,9 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && !stage.hidden) invalidate("The capture was interrupted.");
   });
+  window.addEventListener("blur", () => {
+    if (!stage.hidden) invalidate("The study window lost focus during the capture.");
+  });
   window.addEventListener("resize", () => {
     if (!stage.hidden) invalidate("The display size changed during the capture.");
   });
