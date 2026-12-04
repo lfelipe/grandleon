@@ -233,14 +233,8 @@ func _resolve_character_sprite(key: String) -> Dictionary:
 	if not value is Dictionary or not _valid_character_sprite(value):
 		return {}
 	var resolved: Dictionary = value.duplicate(true)
+	resolved.erase("_directional_sheet")
 	resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
-	var directional_value: Variant = resolved.get("directionalSheet", {})
-	if directional_value is Dictionary and not directional_value.is_empty():
-		if _valid_character_sprite(directional_value):
-			var directional: Dictionary = directional_value.duplicate(true)
-			directional["directionalFlip"] = false
-			directional["_team_mask_path"] = _valid_team_mask_path(directional)
-			resolved["_directional_sheet"] = directional
 	_character_sprite_overrides[key] = resolved
 	return resolved
 
@@ -264,12 +258,13 @@ func _valid_character_sprite(entry: Dictionary) -> bool:
 		or tile_height <= 0
 	):
 		return false
-	var image := ResourceLoader.load(path, "Texture2D") as Texture2D
-	return (
-		image != null
-		and image.get_width() == columns * tile_width
-		and image.get_height() == rows * tile_height
-	)
+	var image: Texture2D = _textures.get(path)
+	if image == null:
+		image = ResourceLoader.load(path, "Texture2D") as Texture2D
+	if image == null or image.get_size() != Vector2(columns * tile_width, rows * tile_height):
+		return false
+	_textures[path] = image
+	return true
 
 
 func _character_sprite_override(unit: Dictionary) -> Dictionary:
@@ -289,6 +284,16 @@ func _directional_character_override(
 ) -> Dictionary:
 	if state not in ["idle", "move"] or heading not in ["north", "south"]:
 		return {}
+	if not override.has("_directional_sheet"):
+		var entry: Variant = override.get("directionalSheet")
+		if not entry is Dictionary or entry.is_empty():
+			return {}
+		var resolved: Dictionary = {}
+		if _valid_character_sprite(entry):
+			resolved = entry.duplicate(true)
+			resolved["directionalFlip"] = false
+			resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
+		override["_directional_sheet"] = resolved
 	var value: Variant = override.get("_directional_sheet", {})
 	if not value is Dictionary:
 		return {}
@@ -330,10 +335,13 @@ func _valid_team_mask_path(entry: Dictionary) -> String:
 	):
 		return ""
 	var source_path := String(entry.get("path", ""))
-	var source := ResourceLoader.load(source_path, "Texture2D") as Texture2D
-	var mask := ResourceLoader.load(mask_path, "Texture2D") as Texture2D
+	var source: Texture2D = _textures.get(source_path)
+	var mask: Texture2D = _textures.get(mask_path)
+	if mask == null:
+		mask = ResourceLoader.load(mask_path, "Texture2D") as Texture2D
 	if source == null or mask == null or source.get_size() != mask.get_size():
 		return ""
+	_textures[mask_path] = mask
 	return mask_path
 
 
