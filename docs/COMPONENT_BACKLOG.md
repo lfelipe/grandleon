@@ -978,6 +978,22 @@ Cold resumes at Twin Gate played all 240 updates of the opening camera sweep. PC
 
 The faster cached flat-mesh build changed only the Twin Gate executable and passed the seven-stage disc verification. Trial BIN `815eed5ecc2c1aa6cab05406a8374d08832caedd7a9f82015ba0f09f15092cc1` reached 16.96 FPS solo and 16.67 FPS in co-op, gains of 7.02% and 6.02%. The longest co-op hold fell to 99.99 ms and the solo maximum remained 83.32 ms. Both runs kept their gameplay hashes and settled cadence. The trial added 4,096 linked RAM bytes and left 39,508 bytes to spare. One of the five fixed-update stills matched in each mode. The different display cadence can change which image the sampler sees at the same update. Keep the trial isolated while both modes remain below 30 FPS and raster equivalence requires matched views. The local `twin-gate-fast-mesh-trial.json` has SHA-256 `a666a4936039145d51a8fbe29ef8348a2d96b11602ed3b78eae35e60b2ac82e0`.
 
+#### Twin Gate opening ground trial
+
+The production entity profile matched the earlier update, submission and swap traces and all five stills in each player mode. Ground drawing averaged 30.45 ms per submission solo and 30.47 ms in co-op. The roof cover averaged 16.34 and 13.67 ms. Those meshes accounted for 88% and 84% of entity drawing time.
+
+Two otherwise identical discs used a four- or six-texel baked ground during the wide part of the opening, with the existing roof and approach. Both kept all 240 updates, the gameplay hashes and the settled two-retrace cadence.
+
+| Ground | Full sweep solo / co-op | Wide sweep solo / co-op | Approach solo / co-op |
+| --- | --- | --- | --- |
+| Production | 15.85 / 15.72 FPS | 16.49 / 17.30 FPS | 14.18 / 11.54 FPS |
+| Four or six texels during wide sweep | 23.39 / 22.82 FPS | 26.75 / 26.75 FPS | 14.18 / 11.54 FPS |
+| Nine texels throughout the sweep | 25.83 / 23.35 FPS | 26.75 / 26.75 FPS | 23.80 / 14.24 FPS |
+
+The captures used the displayed frame associated with each submission's camera update. The wide phases shared 29 sampled camera updates solo and 14 in co-op. Both bakes softened the stone joints and changed ground shading in the paired stills. The settled samples shared eight byte-identical frames solo and seven in co-op. The local `baked-overview-result.json` has SHA-256 `de44aeae07a40731da5ec64cefcf95b8a186fd65d1decb658ef41f9c83af686c`.
+
+The nine-texel trial BIN `7298d9be08b69afb045dec94e45a30fa79298dd519a8b1a3837d80a813fc4a7d` passed the seven-stage disc and 2 MiB RAM checks. It left 10,524 linked RAM bytes free and used 352,688 texture bytes. The matched views show more distinct paving joints than the lower-density bakes and a visible shading difference from production. Gameplay hashes and settled cadence matched production in each mode, and the settled samples again shared eight frames solo and seven in co-op. The longest co-op hold remained 116.65 ms. In the production approach profile, the abandoned cart's 606 triangles averaged 32.71 ms per co-op submission. The watchtower averaged 9.58 ms per solo approach submission. Keep the bakes isolated under CON-02 while the frame target and matched ground appearance remain open. The local `baked-overview-full-study.json` has SHA-256 `d45e052a78a26278713778b4398d5d0a770ab89dcec6aa111dbccdcf1c34da1d`.
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.
