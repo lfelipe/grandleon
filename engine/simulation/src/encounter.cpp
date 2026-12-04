@@ -1360,12 +1360,10 @@ void hash_byte(std::uint64_t& hash, std::uint8_t value) noexcept {
 template <typename Integer>
 void hash_integer(std::uint64_t& hash, Integer value) noexcept {
     using Unsigned = std::make_unsigned_t<Integer>;
-    const Unsigned bits = static_cast<Unsigned>(value);
+    Unsigned bits = static_cast<Unsigned>(value);
     for (std::size_t index = 0; index < sizeof(Integer); ++index) {
-        hash_byte(
-            hash,
-            static_cast<std::uint8_t>(bits >> (index * 8U))
-        );
+        hash_byte(hash, static_cast<std::uint8_t>(bits));
+        bits = static_cast<Unsigned>(bits >> 8U);
     }
 }
 
