@@ -16,7 +16,7 @@ Reviewed on 2026-12-01 against the working tree based on `bbb80e80`, including t
 | --- | --- | --- |
 | Console saves, controllers and campaigns | [SAV-01 and SAV-03](#storage-and-recovery), [CON-04](#console-players-and-exporters), [REL-03](#release-builds-and-verification), [IDEA-06](#idea-06-scenario-checks) | Run the [latest field kit](#console-field-kit-with-the-latest-steel-and-cedar-images) on PS1 and N64 with disposable saves. Record interrupted writes, controller ownership and cold recovery. |
 | Console frame pacing | [CON-02](#console-players-and-exporters) | Continue improving the below-target PS1 opening and scrolling phases and measure the dense-board routes on both original consoles. |
-| Android devices and Wi-Fi | [APP-06](#godot-player-lan-and-catalog), [REL-02](#release-builds-and-verification), [STUDY-04 and STUDY-13](#studies-with-decision-checks) | Replay suspend and rejoin on another Wi-Fi network. Record the ARM64 upgrade and input checks, graphics measurements and paired catalog refreshes on phones or tablets. |
+| Android devices and Wi-Fi | [APP-06](#godot-player-lan-and-catalog), [REL-02](#release-builds-and-verification), [STUDY-04 and STUDY-13](#studies-with-decision-checks) | Replay suspend and rejoin on another Wi-Fi network. Record the ARM64 upgrade and input checks, graphics measurements and paired catalog refreshes on phones or tablets. [Current emulator evidence](#android-upgrades-on-api-24-and-native-arm64) |
 | Player sessions | [STUDY-06 and STUDY-09](#studies-with-decision-checks), [IDEA-01, IDEA-02, IDEA-03 and IDEA-05](#optional-ideas) | Compare readability at native scale, ask players to explain battle results, and observe newcomers playing the tutorial and campaign routes. |
 | Creator sessions | [STUDY-08](#studies-with-decision-checks), [IDEA-08](#idea-08-campaign-review) | Observe new authors making a first campaign and using its diagnostics, then have an experienced author recreate Cedar Watch. |
 | Release downloads | [REL-04](#release-builds-and-verification) | Fetch the [December 4 candidate](#december-4-candidate-recheck) from the release host and verify the published evidence manifest against those files. |
@@ -674,6 +674,18 @@ The kit's Three Courts BIN `7404ccd68fbe86956098540810acf7c9a482106c0c21a6a209cc
 The kit's Tarnholt BIN `878f1b40149f64fa69e8be6af8ce5de8855bd7bb9aa0ac675d180dd0812aab24` matched all six linked executables and booted `STG02.EXE`. In PCSX-Redux, 18 controller presses advanced all 12 authored prologue lines and reached The Fordlight Crossing. The opening board produced hash `8da9a68d3a1d9fce` and wrote its 920-byte checkpoint to a fresh card. [Disc verifier](../platform/playstation/mipsync/tests/verify-campaign-disc.py)
 
 The refreshed manifest verifies 70 files and has SHA-256 `1e12278126fd42f9f4e43b5b785dc4d742499b81b7ab58ffcb906626425a3da1`. A loopback HTTP rehearsal matched the manifest and all 4,211,908,377 bytes of the five downloads. Publication and verification through the release host remain open under REL-04. [Release verification instructions](../release/0.6.0/README.md#candidate-evidence)
+
+#### Android upgrades on API 24 and native ARM64
+
+The exact December 4 APK upgraded two disposable test installations with the same signer and preserved both campaign-file archives byte for byte. On Android 7.0 x86-64, Bell Orchard resumed with its two-command journal unchanged. Player two moved Ren from `(2, 4)` to `(2, 3)`. A second cold process restored the new position and preserved all three commands.
+
+On the same Android 7 build, Creator used the system document picker to save the playable Nougat Crossing archive. Its contents matched the earlier export byte for byte, and all three project sources stayed intact. A fresh player process opened the archive from Downloads. The solo run played the authored prologue, reached Hold the Crossing and recorded Mira's move to `(0, 5)`.
+
+The 16 KiB Cuttlefish guest installed `arm64-v8a` with native translation disabled. Both libraries mapped by the app matched their APK entries. The new process rendered Home and restored the two-player Bell Orchard board with the same journal. Player two used touch to move Ren from `(2, 4)` to `(3, 4)`. The board showed the new position and the journal appended exactly one command. Physical ARM64 devices, controllers and display cutouts remain open under REL-02.
+
+On the ARM64 guest, the renderer and main-loop messages had rotated out of Android's buffer by the time the startup checker read it. The guest's retained host log tied both messages to the new process. The checker now captures Godot logs before asking Android to launch and still requires the same process, app focus and two detailed frames. It passed on the exact Android 7 APK with the later log lookup suppressed. A replay refused startup messages from another process and a shader-link failure from the new process. [Startup checker](../platform/godot/scripts/check-android-player.py)
+
+The local `android-upgrade-evidence.json` binds both upgrade results, the startup log check and the Creator round trip to the exact APK and export. It verifies 11 files and has SHA-256 `839b4ab06ed898f2eb49d9f46d435627cc3d4e34c7eba022913ff1ed1648b948`.
 
 #### Console field kit with the latest Steel and Cedar images
 

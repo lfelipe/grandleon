@@ -75,13 +75,36 @@ def rendered_landscape(screenshot):
         return left.getcolors(maxcolors=24) is None and right.getcolors(maxcolors=24) is None
 
 
-def verify_startup(adb, output, timeout, result):
+def verify_startup(adb, adb_command, output, timeout, result):
     adb("shell", "am", "force-stop", PACKAGE)
     stop_deadline = time.monotonic() + min(timeout, 5)
     while adb("shell", f"pidof {PACKAGE} || true").strip():
         if time.monotonic() >= stop_deadline:
             raise ValueError("The prior player process is still running")
         time.sleep(0.1)
+
+    # The renderer can log its startup before Android returns from am start.
+    # Keep that part of logcat even if a busy guest rotates its ring buffer.
+    startup_log = output / "startup-logcat.txt"
+    with startup_log.open("wb") as capture:
+        recorder = subprocess.Popen(
+            [*adb_command, "logcat", "-b", "main", "-v", "threadtime", "-T", "1",
+             "godot:V", "Godot:V", "*:S"],
+            stdout=capture, stderr=subprocess.STDOUT,
+        )
+    try:
+        wait_for_startup(adb, output, timeout, result, startup_log)
+    finally:
+        if recorder.poll() is None:
+            recorder.terminate()
+            try:
+                recorder.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                recorder.kill()
+                recorder.wait()
+
+
+def wait_for_startup(adb, output, timeout, result, startup_log):
     launch = adb("shell", "am", "start", "-W", "-n", ACTIVITY, timeout=timeout).decode()
     (output / "launch.txt").write_text(launch, encoding="utf-8")
     launch_state = next((line.strip() for line in launch.splitlines()
@@ -96,6 +119,7 @@ def verify_startup(adb, output, timeout, result):
     if not pid.isdecimal():
         raise ValueError("Could not identify the cold-launched player process")
     result["cold_pid"] = int(pid)
+    pid_line = re.compile(rf"^\S+\s+\S+\s+{pid}\s+")
 
     deadline = time.monotonic() + timeout
     drew_frame = False
@@ -105,14 +129,14 @@ def verify_startup(adb, output, timeout, result):
         if current_pid != pid:
             raise ValueError("The cold-launched player exited before startup verification")
         log = adb("logcat", "-d", "--pid", pid).decode(errors="replace")
-        for line in log.splitlines():
+        streamed = [line for line in startup_log.read_text(errors="replace").splitlines()
+                    if pid_line.match(line)]
+        for line in [*streamed, *log.splitlines()]:
             if "Compatibility - Using Device: " in line:
                 startup_messages.setdefault("renderer", line)
             if "OnGodotMainLoopStarted" in line:
                 startup_messages.setdefault("main_loop", line)
         result["renderer"] = startup_messages.get("renderer", "").partition("Using Device: ")[2]
-        # Slow draws can outlast the logcat ring. Keep the lines that establish
-        # startup for this PID alongside the most recent sample.
         retained = [line for line in startup_messages.values() if line not in log]
         (output / "logcat.txt").write_text("\n".join([*retained, log]), encoding="utf-8")
         displays = adb("shell", "dumpsys", "window", "displays").decode(errors="replace")
@@ -125,7 +149,7 @@ def verify_startup(adb, output, timeout, result):
         if has_focus:
             screenshot = adb("exec-out", "screencap", "-p")
             (output / "home.png").write_bytes(screenshot)
-        if SHADER_LINK_ERROR.search(log):
+        if SHADER_LINK_ERROR.search(log) or any(SHADER_LINK_ERROR.search(line) for line in streamed):
             raise ValueError("Godot's GLES scene or canvas shader failed to link")
         ready = has_focus and bool(result["renderer"]) and "main_loop" in startup_messages
         frame_ready = ready and screenshot is not None and rendered_landscape(screenshot)
@@ -155,8 +179,10 @@ def main():
     if args.kernel_page_size is not None and args.kernel_page_size < 1:
         parser.error("--kernel-page-size must be positive")
 
+    adb_command = [args.adb, "-s", args.serial]
+
     def adb(*command, timeout=20, stdout=subprocess.PIPE):
-        return subprocess.run([args.adb, "-s", args.serial, *command],
+        return subprocess.run([*adb_command, *command],
                               stdout=stdout, stderr=subprocess.PIPE, check=True, timeout=timeout).stdout
 
     result = {"serial": args.serial, "apk": args.apk.name, "verdict": "failed", "passed": False}
@@ -206,7 +232,7 @@ def main():
             result["app_abi"] = installed_abi(adb)
             if result["app_abi"] != args.app_abi:
                 raise ValueError(f"Android installed {result['app_abi']} libraries, expected {args.app_abi}")
-        verify_startup(adb, args.output, args.timeout, result)
+        verify_startup(adb, adb_command, args.output, args.timeout, result)
         if installed_digest(adb) != result["installed_sha256"]:
             raise ValueError("The installed APK changed during the startup check")
         if args.app_abi is not None and installed_abi(adb) != result["app_abi"]:
