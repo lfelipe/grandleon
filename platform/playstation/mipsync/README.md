@@ -159,9 +159,10 @@ texture VRAM and the native packet watermark. The indexed `scroll-swaps.csv`
 trace brackets the room and both scrolling windows with outside samples. A
 comparison flags a cadence loss above 3% or a longest hold about two 60 Hz
 retraces longer. One extra nominal retrace calls for a repeat. Each report
-locates the longest hold by its surrounding update numbers and counts holds
-of approximately four or more retraces. The comparison reports the change in
-that count, memory headroom and any changed stills. These checks measure
+locates the longest hold by its surrounding update numbers and tallies holds
+by their rounded retrace length. The comparison reports changes in the
+histogram, including one-retrace holds, when both reports carry it. It also
+reports memory headroom and any changed stills. These checks measure
 regressions against the matched emulator reference. Physical display timing
 remains a hardware check.
 

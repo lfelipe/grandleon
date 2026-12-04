@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Report and compare PS1 Three Courts display submissions and memory use."""
 import argparse
+from collections import Counter
 import csv
 from fractions import Fraction
 import hashlib
@@ -80,6 +81,8 @@ def read_timing(capture):
         span = observed[-1][0] - observed[0][0]
         longest = max(holds)
         longest_index = holds.index(longest)
+        # Round to nominal retraces so clock drift does not split a hold across buckets.
+        hold_counts = Counter((2 * hold + RETRACE_CYCLES) // (2 * RETRACE_CYCLES) for hold in holds)
         measured[phase] = {
             "window": [first, end], "first_sample_update": observed[0][1],
             "last_sample_update": observed[-1][1], "intervals": len(holds),
@@ -87,8 +90,8 @@ def read_timing(capture):
             "mean_fps": round(len(holds) * CPU_HZ / span, 4),
             "longest_hold_ms": round(longest * 1000 / CPU_HZ, 4),
             "longest_hold_updates": [observed[longest_index][1], observed[longest_index + 1][1]],
-            # Round to nominal retraces so clock drift does not drop a four-retrace hold.
-            "holds_at_least_four_retraces": sum(2 * hold >= 7 * RETRACE_CYCLES for hold in holds),
+            "hold_counts_by_retrace": {str(retraces): count for retraces, count in sorted(hold_counts.items())},
+            "holds_at_least_four_retraces": sum(count for retraces, count in hold_counts.items() if retraces >= 4),
         }
     return measured
 
@@ -261,6 +264,12 @@ def compare(baseline, candidate, *, target_phase=None):
         long_holds = "holds_at_least_four_retraces"
         if long_holds in old and long_holds in new:
             phases[phase]["long_hold_count_delta"] = new[long_holds] - old[long_holds]
+        histogram = "hold_counts_by_retrace"
+        if histogram in old and histogram in new:
+            phases[phase]["hold_count_delta_by_retrace"] = {
+                retraces: new[histogram].get(retraces, 0) - old[histogram].get(retraces, 0)
+                for retraces in sorted(old[histogram].keys() | new[histogram].keys(), key=int)
+            }
         if relative_rate < 1 - RATE_TOLERANCE:
             failures.append(f"{phase}: observed cadence fell by more than 3%")
         if phase == target_phase and relative_rate < 1 + TARGET_GAIN:

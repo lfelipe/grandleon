@@ -142,16 +142,21 @@ class CastleMetricsTest(unittest.TestCase):
         for phase in self.baseline["phases"].values():
             del phase["holds_at_least_four_retraces"]
             del phase["longest_hold_updates"]
+            del phase["hold_counts_by_retrace"]
         result = compare(self.baseline, self.report())
         self.assertTrue(result["passed"])
         self.assertNotIn("long_hold_count_delta", result["phases"]["horizontal"])
+        self.assertNotIn("hold_count_delta_by_retrace", result["phases"]["horizontal"])
 
     def test_one_extra_retrace_requests_repeat(self):
         phase, cycle, update = self.samples[10]
         self.samples[10] = (phase, cycle + RETRACE_CYCLES, update)
-        result = compare(self.baseline, self.report())
+        candidate = self.report()
+        self.assertEqual(candidate["phases"]["room"]["hold_counts_by_retrace"], {"1": 1, "2": 37, "3": 1})
+        result = compare(self.baseline, candidate)
         self.assertTrue(result["passed"])
         self.assertEqual(len(result["warnings"]), 1)
+        self.assertEqual(result["phases"]["room"]["hold_count_delta_by_retrace"], {"1": 1, "2": -2, "3": 1})
 
     def test_truncated_window_rejected_even_with_a_long_internal_gap(self):
         self.samples[7] = ("room", RETRACE_CYCLES * 43, 43)
