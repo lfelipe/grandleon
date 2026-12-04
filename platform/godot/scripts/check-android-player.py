@@ -86,7 +86,11 @@ def verify_startup(adb, output, timeout, result):
     (output / "launch.txt").write_text(launch, encoding="utf-8")
     launch_state = next((line.strip() for line in launch.splitlines()
                          if line.strip().startswith("LaunchState:")), None)
-    if "Status: ok" not in launch or launch_state not in (None, "LaunchState: COLD"):
+    # A launcher activity can leave the launch classification unset. The
+    # force-stop and process check above establish the cold start in that case.
+    if "Status: ok" not in launch or launch_state not in (
+        None, "LaunchState: COLD", "LaunchState: UNKNOWN (0)",
+    ):
         raise ValueError("Android did not report a successful cold launch")
     pid = adb("shell", "pidof", PACKAGE).decode().strip()
     if not pid.isdecimal():
@@ -95,12 +99,22 @@ def verify_startup(adb, output, timeout, result):
 
     deadline = time.monotonic() + timeout
     drew_frame = False
+    startup_messages = {}
     while time.monotonic() < deadline:
+        current_pid = adb("shell", f"pidof {PACKAGE} || true").decode().strip()
+        if current_pid != pid:
+            raise ValueError("The cold-launched player exited before startup verification")
         log = adb("logcat", "-d", "--pid", pid).decode(errors="replace")
-        (output / "logcat.txt").write_text(log, encoding="utf-8")
-        renderer = next((line.split("Using Device: ", 1)[1] for line in log.splitlines()
-                         if "Compatibility - Using Device: " in line), "")
-        result["renderer"] = renderer
+        for line in log.splitlines():
+            if "Compatibility - Using Device: " in line:
+                startup_messages.setdefault("renderer", line)
+            if "OnGodotMainLoopStarted" in line:
+                startup_messages.setdefault("main_loop", line)
+        result["renderer"] = startup_messages.get("renderer", "").partition("Using Device: ")[2]
+        # Slow draws can outlast the logcat ring. Keep the lines that establish
+        # startup for this PID alongside the most recent sample.
+        retained = [line for line in startup_messages.values() if line not in log]
+        (output / "logcat.txt").write_text("\n".join([*retained, log]), encoding="utf-8")
         displays = adb("shell", "dumpsys", "window", "displays").decode(errors="replace")
         focus = [line for line in displays.splitlines() if "mCurrentFocus=" in line]
         if not focus:
@@ -113,7 +127,7 @@ def verify_startup(adb, output, timeout, result):
             (output / "home.png").write_bytes(screenshot)
         if SHADER_LINK_ERROR.search(log):
             raise ValueError("Godot's GLES scene or canvas shader failed to link")
-        ready = has_focus and bool(renderer) and "OnGodotMainLoopStarted" in log
+        ready = has_focus and bool(result["renderer"]) and "main_loop" in startup_messages
         frame_ready = ready and screenshot is not None and rendered_landscape(screenshot)
         if frame_ready and drew_frame:
             return
