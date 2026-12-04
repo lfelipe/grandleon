@@ -12,12 +12,15 @@ Reviewed on 2026-12-01 against the working tree based on `bbb80e80`, including t
 
 ## Current priorities
 
-| Order | Items | Why |
+| Remaining work | Items | Evidence needed |
 | --- | --- | --- |
-| 1 | [SAV-01](#storage-and-recovery), [SAV-03](#storage-and-recovery) | Establish what happens on a PS1 card swap and verify the recovery contract on original save hardware. |
-| 2 | [CON-02](#console-players-and-exporters), [CON-04](#console-players-and-exporters) | Improve dense-board frame pacing and verify controller recovery on hardware. |
-| 3 | [REL-02](#release-builds-and-verification), [REL-03](#release-builds-and-verification), [REL-04](#release-builds-and-verification) | Close the gaps between green host tests and the experience delivered by the final packages. |
-| 4 | [APP-06](#godot-player-lan-and-catalog), [STUDY-04 and STUDY-06](#studies-with-decision-checks), [IDEA-02](#idea-02-room-and-terrain-art-trial) | Exercise the Android device flows and extend graphics evidence across the three players. |
+| Console saves, controllers and campaigns | [SAV-01 and SAV-03](#storage-and-recovery), [CON-04](#console-players-and-exporters), [REL-03](#release-builds-and-verification), [IDEA-06](#idea-06-scenario-checks) | Run the exact images on PS1 and N64 with disposable saves. Record interrupted writes, controller ownership and cold recovery. |
+| Console frame pacing | [CON-02](#console-players-and-exporters) | Continue improving the below-target PS1 scrolling phases and measure the dense-board routes on both original consoles. |
+| Android devices and Wi-Fi | [APP-06](#godot-player-lan-and-catalog), [REL-02](#release-builds-and-verification), [STUDY-04 and STUDY-13](#studies-with-decision-checks) | Replay suspend and rejoin on another Wi-Fi network. Record the ARM64 upgrade and input checks, graphics measurements and paired catalog refreshes on phones or tablets. |
+| Player sessions | [STUDY-06 and STUDY-09](#studies-with-decision-checks), [IDEA-01, IDEA-02, IDEA-03 and IDEA-05](#optional-ideas) | Compare readability at native scale, ask players to explain battle results, and observe newcomers playing the tutorial and campaign routes. |
+| Creator sessions | [STUDY-08](#studies-with-decision-checks), [IDEA-08](#idea-08-campaign-review) | Observe new authors making a first campaign and using its diagnostics, then have an experienced author recreate Cedar Watch. |
+| Release downloads | [REL-04](#release-builds-and-verification) | Fetch the candidate from the release host and verify the published evidence manifest against those files. |
+| Deferred | [IDEA-07](#idea-07-ios-feasibility-preflight) | Revisit when there is a viable iOS build and signing path. |
 
 ## Storage and recovery
 
