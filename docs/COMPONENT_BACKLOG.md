@@ -643,6 +643,16 @@ The exact Linux and Windows archives replayed *Steel and Cedar* headlessly acros
 
 The updated `release-evidence.json` binds both LAN reports to the Linux and Windows archives and the HTTP transfer report to all five downloads. The verifier checked 150 files, including the earlier 124, and the updated manifest has SHA-256 `9acf4c154579203618298e2feb783c4e3434102ac8b2483529a66d678eb48e56`. [Release verification instructions](../release/0.6.0/README.md#candidate-evidence)
 
+### December 4 candidate recheck
+
+The desktop and Android downloads were rebuilt from clean revision `0d871bc2` after the catalog, LAN reconnect and Nintendo 64 font changes. All 103 host tests passed. The Linux build passed the rendered HTTP catalog test, including pagination, focus and download. The LAN session test passed 154 direct checks and 163 through a relay with 40 ms of one-way delay, duplication and a forced loss window. [Catalog regression](../platform/godot/tests/run_campaign_browser_test.py) · [LAN session checks](../platform/godot/tests/lan_session_test.gd)
+
+Linux archive `9382723a4ef23708241d1cc9d8392e133f47c4eb2ddbd15ee6464f85a81304b9` and Windows ZIP `6beced0bc15889fb634afd30b48db4ade805a27b9392ca4eb5117cab6c00507e` each created and exported a standalone campaign from an accented path, then reached victory after removal of the Creator installation. Linux used its packaged launcher. Windows ran under Wine using the shipped engine. The exact Windows launcher and Creator WSL exports still need a native Windows run. [Desktop acceptance driver](../platform/godot/scripts/check-pc-acceptance.py)
+
+Android APK `12a1ac81f1278b17bec37b4ac824ad2d1ee0cfbe8e873e4d78435654cd7500c7` passed signature and 16 KiB alignment checks, and cold-launched on an Android 15 x86-64 emulator with Mesa. A same-signer upgrade from the previous consolidated APK preserved all six files in a prepared Bell Orchard save and settings fixture. After a cold start, ordinary touch opened the solo battle in Brazilian Portuguese with the same 7,652-byte journal. **End Turn** rendered the counterattack and wrote an 8,092-byte journal. Repeat the latest APK checks on physical ARM64 devices under REL-02. [Android startup checker](../platform/godot/scripts/check-android-player.py)
+
+The Nintendo 64 builder archive `6a36d0a9916d43dbd4da2f200aab0425a14660ff3f29c330470497552ae55954` passed its 230-component dependency audit and exported Sevenfold offline. ROM `cbd5c8b287e538bc21dff1164949ac5cbf1a529907b3d020ebed5eb97762fba6` reached the board after the Medieval Gate overview in 4 MiB ares using ordinary controller input. The opening board had 574,544 free heap bytes. [Console builder audit](../platform/godot/scripts/audit-console-builder-payload.py) · [Nintendo 64 emulator runner](../platform/nintendo64/ares/run-ares.sh)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
