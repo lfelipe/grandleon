@@ -14,7 +14,7 @@ Reviewed on 2026-12-01 against the working tree based on `bbb80e80`, including t
 
 | Remaining work | Items | Evidence needed |
 | --- | --- | --- |
-| Console saves, controllers and campaigns | [SAV-01 and SAV-03](#storage-and-recovery), [CON-04](#console-players-and-exporters), [REL-03](#release-builds-and-verification), [IDEA-06](#idea-06-scenario-checks) | Run the exact images on PS1 and N64 with disposable saves. Record interrupted writes, controller ownership and cold recovery. |
+| Console saves, controllers and campaigns | [SAV-01 and SAV-03](#storage-and-recovery), [CON-04](#console-players-and-exporters), [REL-03](#release-builds-and-verification), [IDEA-06](#idea-06-scenario-checks) | Run the [latest field kit](#console-field-kit-with-the-latest-steel-and-cedar-images) on PS1 and N64 with disposable saves. Record interrupted writes, controller ownership and cold recovery. |
 | Console frame pacing | [CON-02](#console-players-and-exporters) | Continue improving the below-target PS1 opening and scrolling phases and measure the dense-board routes on both original consoles. |
 | Android devices and Wi-Fi | [APP-06](#godot-player-lan-and-catalog), [REL-02](#release-builds-and-verification), [STUDY-04 and STUDY-13](#studies-with-decision-checks) | Replay suspend and rejoin on another Wi-Fi network. Record the ARM64 upgrade and input checks, graphics measurements and paired catalog refreshes on phones or tablets. |
 | Player sessions | [STUDY-06 and STUDY-09](#studies-with-decision-checks), [IDEA-01, IDEA-02, IDEA-03 and IDEA-05](#optional-ideas) | Compare readability at native scale, ask players to explain battle results, and observe newcomers playing the tutorial and campaign routes. |
@@ -674,6 +674,14 @@ The kit's Three Courts BIN `7404ccd68fbe86956098540810acf7c9a482106c0c21a6a209cc
 The kit's Tarnholt BIN `878f1b40149f64fa69e8be6af8ce5de8855bd7bb9aa0ac675d180dd0812aab24` matched all six linked executables and booted `STG02.EXE`. In PCSX-Redux, 18 controller presses advanced all 12 authored prologue lines and reached The Fordlight Crossing. The opening board produced hash `8da9a68d3a1d9fce` and wrote its 920-byte checkpoint to a fresh card. [Disc verifier](../platform/playstation/mipsync/tests/verify-campaign-disc.py)
 
 The refreshed manifest verifies 70 files and has SHA-256 `1e12278126fd42f9f4e43b5b785dc4d742499b81b7ab58ffcb906626425a3da1`. A loopback HTTP rehearsal matched the manifest and all 4,211,908,377 bytes of the five downloads. Publication and verification through the release host remain open under REL-04. [Release verification instructions](../release/0.6.0/README.md#candidate-evidence)
+
+#### Console field kit with the latest Steel and Cedar images
+
+Archive `grandleon-0.6.0-console-field-kit.zip` has SHA-256 `b7435f0c4160fb230792ad3f745d307b9eb12835a23b2983e43f9345ffcf964c`. Its 60 checked files include the [PlayStation disc with both faster passes](#renderer-speed-options-on-dense-playstation-floors), the [Nintendo 64 ROM with the compact cart](#abandoned-cart-console-detail), their source and export receipts, and disposable Twin Gate Keep saves for one and two players on each console. All archive checksums passed readback, and all five CUE files resolved their BIN references. The other seven image sets match the earlier kit byte for byte. [Physical-device acceptance worksheet](../release/0.6.0/README.md#physical-device-acceptance)
+
+The four Twin Gate fixtures resumed on the packaged images. In 4 MiB ares, the Nintendo 64 ROM completed the opening sweep in both seat modes, with 284,560 bytes of free heap solo and 279,600 in co-op. The solo run also panned both camera axes and cold-resumed. In PCSX-Redux, the PlayStation disc averaged 18.88 FPS solo and 19.74 FPS in co-op during the opening. Both runs recorded 300 presentations over 600 retraces after the camera settled.
+
+The same PlayStation disc finished the five-battle main route and seven-battle detour route in both seat modes. Cold Continue reopened all four endings and preserved each 131,072-byte card byte for byte. The local `field-kit-evidence.json` binds the four-route report to both disc files and has SHA-256 `355e0cb4f0ab0f7676fccaac8867a1d408b2a74859946b690d9417b10eec15fc`. The local HTTP rehearsal verified all 12 downloaded files, totaling 385,370,510 bytes including the manifest. Original-console checks remain open under REL-03 and CON-02. Release-host verification remains open under REL-04.
 
 ## Studies with decision checks
 
