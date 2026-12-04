@@ -12,6 +12,7 @@ const GAME_PORT := 29532
 const MAGIC := "grandleon-lan"
 const MAX_MESSAGE := 20 * 1024 * 1024
 const CHUNK := 24 * 1024
+const HANDSHAKE_TIMEOUT_MS := 15000
 var role := ""
 var connected := false
 var game_paused := false
@@ -255,7 +256,7 @@ func _process(_delta: float) -> void:
 	if peer == null: return
 	if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		if connected: _peer_disconnected(1)
-		elif _started > 0 and now - _started > 15000:
+		elif _started > 0 and now - _started > HANDSHAKE_TIMEOUT_MS:
 			_close_peer()
 			_status("lan.timeout")
 			_schedule_rejoin()
@@ -277,7 +278,7 @@ func _process(_delta: float) -> void:
 		if not value is Dictionary: continue
 		if role == "host" and sender != remote_peer and value.get("type") != "hello": continue
 		_receive(value, sender)
-	if not connected and _started > 0 and now - _started > 15000:
+	if not connected and _started > 0 and now - _started > HANDSHAKE_TIMEOUT_MS:
 		if role == "host":
 			var expired_peer := remote_peer
 			_peer_disconnected(expired_peer)
@@ -337,15 +338,24 @@ func _receive(value: Dictionary, sender := 0) -> void:
 			if result is Dictionary and result.get("type") != "chunk": _receive(result, sender)
 		return
 	if role == "client" and kind == "challenge":
+		if connected or not _challenged_room.is_empty(): return
 		if value.get("version") != PROTOCOL:
 			_close_peer()
 			_status("lan.version_mismatch")
 			return
-		_challenged_room = str(value.get("room", ""))
-		if adapter != null and _challenged_room != str(metadata.get("room", "")):
+		var room := str(value.get("room", ""))
+		if room.length() != 48 or not room.is_valid_hex_number(false):
+			_close_peer()
+			_status("lan.network_error")
+			return
+		if adapter != null and room != str(metadata.get("room", "")):
 			_close_peer()
 			_status("lan.different_room")
 			return
+		_challenged_room = room
+		# ENet connection setup can consume the first window on a device with
+		# slow frames. Give the package and seat exchange its own bounded window.
+		_started = Time.get_ticks_msec()
 		var saved := _load_json("joined.json")
 		_send({"type": "hello", "version": PROTOCOL, "token": str(saved.get(_challenged_room, "")), "public_sight": true, "weapon_condition": true})
 		return

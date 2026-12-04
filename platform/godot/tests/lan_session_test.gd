@@ -12,6 +12,27 @@ class LegacyRoomTransport extends "res://scripts/network/lan_session.gd":
 		room.file = file
 		return room
 
+class SlowChallengeTransport extends "res://scripts/network/lan_session.gd":
+	var accepted_after_connect_deadline := false
+	var duplicate_kept_deadline := false
+	var _delayed_once := false
+
+	func _receive(value: Dictionary, sender := 0) -> void:
+		if value.get("type") != "challenge" or _delayed_once:
+			super._receive(value, sender)
+			return
+		# Simulate a render stall before servicing the first challenge, while
+		# still exercising the actual ENet connection and the host's response.
+		_delayed_once = true
+		_started = Time.get_ticks_msec() - HANDSHAKE_TIMEOUT_MS - 1000
+		var elapsed_start := _started
+		super._receive(value, sender)
+		accepted_after_connect_deadline = not _challenged_room.is_empty() and _started > elapsed_start
+		_started -= 2
+		var launch_start := _started
+		super._receive(value, sender)
+		duplicate_kept_deadline = _started == launch_start
+
 class DelayedRelay extends Node:
 	const ONE_WAY_MS := 40
 	const DUPLICATE_INTERVAL := 7
@@ -118,7 +139,8 @@ func run() -> void:
 			return
 		root.add_child(relay)
 	host_net = Transport.new()
-	guest_net = Transport.new()
+	var slow_guest := SlowChallengeTransport.new()
+	guest_net = slow_guest
 	host_net.storage_root = base + "/host"
 	guest_net.storage_root = base + "/guest"
 	root.add_child(host_net)
@@ -130,7 +152,13 @@ func run() -> void:
 	check(int(room.port) == game_port and room.title == "Steel and Cedar", "discovery advertises campaign and game port")
 	var handshake_started := Time.get_ticks_msec()
 	check(guest_net.join("127.0.0.1", join_port), "connect guest")
-	check(await until(func(): return host_net.connected and guest_net.connected), "version/package/seat handshake")
+	var joined := await until(func(): return host_net.connected and guest_net.connected)
+	check(joined, "version/package/seat handshake after a slow ENet connection")
+	check(slow_guest.accepted_after_connect_deadline, "a valid challenge starts the package and seat exchange window")
+	check(slow_guest.duplicate_kept_deadline, "repeating a challenge keeps the same deadline")
+	if not joined:
+		quit(1)
+		return
 	var handshake_ms := Time.get_ticks_msec() - handshake_started
 	check(guest_net.package_bytes == bytes, "verified campaign transfer preserves exact bytes")
 	if relay != null:
