@@ -350,56 +350,25 @@ func _recolour_image(
 		or source_value.get_size() != mask_value.get_size()
 	):
 		return null
+	# Work on copied base levels so the cached source and mask are untouched.
 	var source := source_value.duplicate()
 	var mask := mask_value.duplicate()
 	source.convert(Image.FORMAT_RGBA8)
 	mask.convert(Image.FORMAT_RGBA8)
-	var source_bytes: PackedByteArray = source.get_data()
-	var mask_bytes: PackedByteArray = mask.get_data()
-	var alpha_mask: bool = mask.detect_alpha() != Image.ALPHA_NONE
-	for offset in range(0, source_bytes.size(), 4):
-		var weight := float(mask_bytes[offset + 3]) / 255.0
-		if not alpha_mask:
-			weight = _luminance(Color8(
-				mask_bytes[offset], mask_bytes[offset + 1],
-				mask_bytes[offset + 2]
-			))
-		if weight <= 0.0:
-			continue
-		var source_colour := Color8(
-			source_bytes[offset], source_bytes[offset + 1],
-			source_bytes[offset + 2], source_bytes[offset + 3]
-		)
-		var tinted := _tint_for_luminance(colour, _luminance(source_colour))
-		source_bytes[offset] = roundi(
-			lerpf(source_colour.r, tinted.r, weight) * 255.0
-		)
-		source_bytes[offset + 1] = roundi(
-			lerpf(source_colour.g, tinted.g, weight) * 255.0
-		)
-		source_bytes[offset + 2] = roundi(
-			lerpf(source_colour.b, tinted.b, weight) * 255.0
-		)
+	source.clear_mipmaps()
+	mask.clear_mipmaps()
+	if not ClassDB.class_exists(&"GrandleonSpriteTint"):
+		return null
+	var source_bytes: PackedByteArray = ClassDB.class_call_static(
+		&"GrandleonSpriteTint", &"recolour_rgba8", source.get_data(), mask.get_data(),
+		colour, mask.detect_alpha() != Image.ALPHA_NONE
+	)
+	if source_bytes.is_empty():
+		return null
 	return Image.create_from_data(
 		source.get_width(), source.get_height(), false,
 		Image.FORMAT_RGBA8, source_bytes
 	)
-
-
-func _tint_for_luminance(colour: Color, luminance: float) -> Color:
-	var base_luminance := _luminance(colour)
-	if luminance <= base_luminance:
-		return Color.BLACK.lerp(
-			colour, luminance / maxf(base_luminance, 0.0001)
-		)
-	return colour.lerp(
-		Color.WHITE,
-		(luminance - base_luminance) / maxf(1.0 - base_luminance, 0.0001)
-	)
-
-
-func _luminance(colour: Color) -> float:
-	return colour.r * 0.2126 + colour.g * 0.7152 + colour.b * 0.0722
 
 
 func _resolved_character_sequence(state: String, override: Dictionary) -> Dictionary:

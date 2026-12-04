@@ -51,6 +51,7 @@ add_library(grandleon_godot SHARED
     src/grandleon_session.cpp
     src/project_compiler.cpp
     src/register_types.cpp
+    src/sprite_tint.cpp
 )
 target_include_directories(
     grandleon_godot PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"

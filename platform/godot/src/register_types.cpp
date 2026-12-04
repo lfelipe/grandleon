@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/godot/grandleon_session.hpp>
 #include <grandleon/godot/project_compiler.hpp>
+#include <grandleon/godot/sprite_tint.hpp>
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
@@ -14,6 +15,7 @@ void initialize_grandleon_module(
     if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) return;
     GDREGISTER_CLASS(grandleon::godot_frontend::GrandleonSession);
     GDREGISTER_CLASS(grandleon::godot_frontend::GrandleonProjectCompiler);
+    GDREGISTER_CLASS(grandleon::godot_frontend::GrandleonSpriteTint);
 }
 
 void uninitialize_grandleon_module(
