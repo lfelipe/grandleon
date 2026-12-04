@@ -16,3 +16,4 @@
 0016-Pack-PlayStation-cached-face-commands.patch
 0017-Inline-Gouraud-triangle-emission-in-fast-PlayStation-drawing.patch
 0018-Reuse-projection-and-lighting-data-in-cached-PlayStation-quads.patch
+0019-Precompute-PlayStation-visibility-projection-bounds.patch

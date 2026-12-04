@@ -57,6 +57,12 @@ pass. The packet writer can reuse the face's positions and colors in
 registers. This patch is carried locally.
 [Renderer measurements](../../docs/COMPONENT_BACKLOG.md#cached-triangle-inlining-and-early-packet-construction)
 
+Patch `0018` reuses corner projections and shared fog calculations when
+drawing cached quads. Patch `0019` computes the clean viewport and depth
+bounds once per static mesh. Both patches are carried locally.
+[Quad measurements](../../docs/COMPONENT_BACKLOG.md#cached-playstation-quad-drawing) ·
+[Projection measurements](../../docs/COMPONENT_BACKLOG.md#precomputed-playstation-projection-bounds)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:

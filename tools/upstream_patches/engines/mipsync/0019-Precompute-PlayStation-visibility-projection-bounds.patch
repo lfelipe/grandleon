@@ -1,0 +1,173 @@
+From b64b6e21f261db66dc772d215a57b9c5b343c15f Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Fri, 4 Dec 2026 13:05:33 -0800
+Subject: [PATCH] Precompute PlayStation visibility projection bounds
+
+Reuse the viewport and depth interval across all vertices of a static mesh. Test the two packed screen coordinates together and keep the same scalar fallback for flagged GTE output and boundary points.
+---
+ .../ps1/starter/runtime/projection_safety.h   | 46 ++++++++++++++-----
+ templates/ps1/starter/runtime/render.c        |  7 ++-
+ tests/Ps1GpuClippingTests.c                   | 45 ++++++++++++------
+ 3 files changed, 69 insertions(+), 29 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/projection_safety.h b/templates/ps1/starter/runtime/projection_safety.h
+index 7c8cb59..6a01185 100644
+--- a/templates/ps1/starter/runtime/projection_safety.h
++++ b/templates/ps1/starter/runtime/projection_safety.h
+@@ -26,18 +26,40 @@ static inline int ps1_projection_vertex_needs_clip(int32_t xy, int32_t z,
+     return z < near_z || z > far_z || z * (int64_t)2 <= focal ||
+            x <= -1024 || x >= 1023 || y <= -1024 || y >= 1023;
+ }
+-/* A clean batched GTE result strictly inside the viewport/depth limits needs
+-   no camera-space outcode. Saturated inputs and boundary points must keep
+-   their scalar path; faces needing subdivision recover exact XYZ lazily. */
+-static inline int ps1_projection_can_defer_camera(uint32_t flags, int32_t xy,
+-        int32_t z, int near_z, int far_z, int focal, int width, int height) {
+-    const int x = (int16_t)xy;
+-    const int y = (int16_t)((uint32_t)xy >> 16);
+-    return !flags && width > 4 && width <= 1024 && height > 4 && height <= 1024 &&
+-           focal > 0 && focal <= 65535 && z >= near_z && z <= far_z &&
+-           z > focal / 2 && z < 65535 &&
+-           x >= 2 && x <= 1019 && x < width - 2 &&
+-           y >= 2 && y <= 1019 && y < height - 2;
++typedef struct {
++    uint32_t far_corner;
++    unsigned min_depth, depth_span;
++    int valid;
++} ps1_projection_defer_bounds;
++
++/* Derive the clean GTE interval once per object. Reserve two pixels at
++   each viewport edge and leave room below the GPU coordinate limit. */
++static inline ps1_projection_defer_bounds ps1_projection_make_defer_bounds(
++        int near_z, int far_z, int focal, int width, int height) {
++    const int min_depth = near_z > focal / 2 ? near_z : focal / 2 + 1;
++    const int max_depth = far_z < 65535 ? far_z : 65534;
++    const int valid = (unsigned)width - 5u <= 1019u &&
++        (unsigned)height - 5u <= 1019u && (unsigned)focal - 1u < 65535u &&
++        max_depth >= min_depth;
++    const uint32_t max_x = (width < 1022 ? (uint32_t)width : 1022u) - 3u;
++    const uint32_t max_y = (height < 1022 ? (uint32_t)height : 1022u) - 3u;
++    const ps1_projection_defer_bounds bounds = {
++        max_x | (max_y << 16), (unsigned)min_depth,
++        (unsigned)max_depth - (unsigned)min_depth, valid
++    };
++    return bounds;
++}
++
++/* Clean interior points need exact camera XYZ only if a face later requests
++   clipping or subdivision. Check the two packed screen coordinate ranges
++   together. A borrow from the X subtraction only affects Y when X already
++   failed, and the original sign bits reject negative coordinates. */
++static inline int ps1_projection_can_defer_camera(
++        const ps1_projection_defer_bounds* bounds, uint32_t flags, int32_t xy, int32_t z) {
++    const uint32_t screen = (uint32_t)xy;
++    const uint32_t outside = screen | (screen - 0x00020002u) | (bounds->far_corner - screen);
++    return !flags && bounds->valid && !(outside & 0x80008000u) &&
++        (unsigned)z - bounds->min_depth <= bounds->depth_span;
+ }
+ /* Sort local geometry fragments within the visible depth range; a face
+    crossing either depth plane must still draw its remaining visible part. */
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 0b7e609..780b388 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -3425,6 +3425,8 @@ static void __attribute__((noinline)) cache_world_visibility(
+         }
+     }
+     const uint16_t* position_refs = m->position_refs;
++    const ps1_projection_defer_bounds defer_bounds = ps1_projection_make_defer_bounds(
++        entity_near_z, s_far_z, s_geom_screen, s_screen_w, s_screen_h);
+     uint16_t indices[3];
+     unsigned pending = 0;
+     for (vi = 0; vi < m->vert_count; ++vi) {
+@@ -3444,10 +3446,7 @@ static void __attribute__((noinline)) cache_world_visibility(
+             flags = mipsync_gte_get_flags();
+             for (unsigned j = 0; j < 3; ++j) {
+                 const unsigned slot = static_vertex_offset + indices[j];
+-                /* Clean interior results need exact camera XYZ only if a
+-                 * face later requests subdivision or clipping. */
+-                if (ps1_projection_can_defer_camera(flags, xy[j], depth[j], entity_near_z,
+-                        s_far_z, s_geom_screen, s_screen_w, s_screen_h)) {
++                if (ps1_projection_can_defer_camera(&defer_bounds, flags, xy[j], depth[j])) {
+                     s_static_projection_cache[slot].screen = xy[j];
+                     s_static_projection_cache[slot].depth = depth[j];
+                     s_static_clip_codes[slot] = 0;
+diff --git a/tests/Ps1GpuClippingTests.c b/tests/Ps1GpuClippingTests.c
+index 6834394..423f30b 100644
+--- a/tests/Ps1GpuClippingTests.c
++++ b/tests/Ps1GpuClippingTests.c
+@@ -9,6 +9,13 @@ static void check(int condition, const char* message) {
+     }
+ }
+ 
++static int can_defer_projected_point(uint32_t flags, int32_t xy, int32_t z,
++        int near_z, int far_z, int focal, int width, int height) {
++    const ps1_projection_defer_bounds bounds =
++        ps1_projection_make_defer_bounds(near_z, far_z, focal, width, height);
++    return ps1_projection_can_defer_camera(&bounds, flags, xy, z);
++}
++
+ int main(void) {
+     const int16_t x[] = {-80, 400, -80, 400};
+     const int16_t y[] = {-40, -40, 280, 280};
+@@ -49,32 +56,44 @@ int main(void) {
+     check(!ps1_projection_vertex_needs_clip(0, 100, 2, 5000, 160),
+           "Valid depth must remain eligible");
+     const int32_t inside = (120u << 16) | 160u;
+-    check(ps1_projection_can_defer_camera(0, inside, 640, 8, 6400, 160, 320, 240),
++    check(can_defer_projected_point(0, inside, 640, 8, 6400, 160, 320, 240),
+           "An unsaturated interior point may defer camera-space work");
+     for (unsigned bit = 0; bit < 32; ++bit)
+-        check(!ps1_projection_can_defer_camera(1u << bit, inside, 640, 8, 6400, 160, 320, 240),
++        check(!can_defer_projected_point(1u << bit, inside, 640, 8, 6400, 160, 320, 240),
+               "Any GTE flag must conservatively retain scalar camera coordinates");
+-    check(!ps1_projection_can_defer_camera(0, inside, 80, 8, 6400, 160, 320, 240),
++    check(!can_defer_projected_point(0, inside, 80, 8, 6400, 160, 320, 240),
+           "The H/Z saturation boundary cannot defer camera-space work");
+-    check(!ps1_projection_can_defer_camera(0, inside, 6401, 8, 6400, 160, 320, 240),
++    check(!can_defer_projected_point(0, inside, 6401, 8, 6400, 160, 320, 240),
+           "Beyond-far points retain signed camera-space clipping");
+-    check(!ps1_projection_can_defer_camera(0, inside, 65535, 8, 70000, 160, 320, 240),
++    check(!can_defer_projected_point(0, inside, 65535, 8, 70000, 160, 320, 240),
+           "A saturated depth FIFO cannot certify exact camera depth");
+-    check(!ps1_projection_can_defer_camera(0, (120u << 16) | 1u, 640, 8, 6400, 160, 320, 240),
++    check(!can_defer_projected_point(0, (120u << 16) | 1u, 640, 8, 6400, 160, 320, 240),
+           "Viewport borders keep their conservative outcodes");
+-    check(!ps1_projection_can_defer_camera(0, (120u << 16) | 318u, 640, 8, 6400, 160, 320, 240),
++    check(!can_defer_projected_point(0, (120u << 16) | 318u, 640, 8, 6400, 160, 320, 240),
+           "The right margin also keeps conservative outcodes");
+-    check(!ps1_projection_can_defer_camera(0, (238u << 16) | 160u, 640, 8, 6400, 160, 320, 240),
++    check(!can_defer_projected_point(0, (238u << 16) | 160u, 640, 8, 6400, 160, 320, 240),
+           "The bottom margin also keeps conservative outcodes");
+-    check(!ps1_projection_can_defer_camera(0, inside, 640, 8, 6400, 160, INT32_MIN, 240),
++    check(!can_defer_projected_point(0, inside, 640, 8, 6400, 160, INT32_MIN, 240),
+           "Invalid viewport dimensions must not overflow boundary arithmetic");
+-    check(!ps1_projection_can_defer_camera(0, inside, 640, 8, 6400, 0, 320, 240),
++    check(!can_defer_projected_point(0, inside, 640, 8, 6400, 0, 320, 240),
+           "A non-perspective focal length cannot certify camera outcodes");
+-    check(!ps1_projection_can_defer_camera(0, (120u << 16) | 1020u, 640, 8, 6400, 160, 1024, 240),
++    check(!can_defer_projected_point(0, (120u << 16) | 1020u, 640, 8, 6400, 160, 1024, 240),
+           "Wide viewports must still reserve signed GPU coordinate headroom");
+-    check(!ps1_projection_can_defer_camera(0, (1020u << 16) | 160u, 640, 8, 6400, 160, 320, 1024),
++    check(!can_defer_projected_point(0, (1020u << 16) | 160u, 640, 8, 6400, 160, 320, 1024),
+           "Tall viewports must still reserve signed GPU coordinate headroom");
+-    check(!ps1_projection_can_defer_camera(0, inside, 40000, 8, 64000, 65536, 320, 240),
++    check(!can_defer_projected_point(0, inside, 40000, 8, 64000, 65536, 320, 240),
+           "Focal lengths must fit the GTE's unsigned 16-bit H register");
++    const ps1_projection_defer_bounds bounds =
++        ps1_projection_make_defer_bounds(100, 640, 160, 320, 240);
++    check(ps1_projection_can_defer_camera(&bounds, 0, (2u << 16) | 2u, 100),
++          "The first clean pixel and the near depth are inclusive");
++    check(ps1_projection_can_defer_camera(&bounds, 0, (237u << 16) | 317u, 640),
++          "The last clean pixel and the far depth are inclusive");
++    check(!ps1_projection_can_defer_camera(&bounds, 0, inside, 99),
++          "Depth just below the clean interval must retain scalar coordinates");
++    check(!ps1_projection_can_defer_camera(&bounds, 0, (2u << 16) | 0xffffu, 100),
++          "A negative packed X cannot carry into a valid Y");
++    check(!ps1_projection_can_defer_camera(&bounds, 0, (1u << 16) | 317u, 100),
++          "An in-range packed X cannot hide a Y below the margin");
+     return 0;
+ }
+-- 
+2.53.0
+
