@@ -8,13 +8,14 @@ local entry_hooks = {}
 local mode = os.getenv('GRANDLEON_CAMPAIGN_MODE') or 'new'
 assert(mode == 'new' or mode == 'continue' or mode == 'solo', 'unknown campaign mode')
 local UI = {browse=0, move=1, deployment=6, moment=13, title=14, players=15,
-            story=16, objective=17, aftermath=18, save_error=19, name=22}
+            story=16, objective=17, aftermath=18, save_error=19, name=22, overview=23,
+            shop=25, company_deployment=28, rewards=29, supplies=30}
 local frame, next_input, state_since = 0, 30, 0
 local observed, current_stage = nil, nil
 local observed_revision, input_revision = 0, -1
 local captured, returns = {}, {}
 local pending_capture, pending_quit = nil, nil
-local ui_output, ui_return = nil, nil
+local ui_output, ui_return, ui_stage = nil, nil, nil
 local p2_phase, p2_since = 0, 0
 local final_stage = mode == 'new' and 'deepwood' or 'gate'
 
@@ -25,15 +26,6 @@ local function text(address)
   if address < 0x80000000 or address >= 0x80200000 then return '' end
   return ffi.string(pointer(address, 'const char*'),
                     math.min(192, 0x80200000 - address)):match('^[^%z]*')
-end
-local function stage_for(headline)
-  local lower = headline:lower()
-  if lower:find('orchard', 1, true) then return 'bell' end
-  if lower:find('deepwood', 1, true) then return 'deepwood' end
-  if lower:find('watch', 1, true) then return 'watch' end
-  if lower:find('village', 1, true) then return 'village' end
-  if lower:find('keep', 1, true) or lower:find('twin gate', 1, true) then return 'gate' end
-  return nil
 end
 local function fail(reason)
   if not pending_quit then
@@ -59,6 +51,7 @@ entry_hooks[#entry_hooks + 1] = PCSX.addBreakpoint(
   if not matches(binding) then return true end
   local registers = PCSX.getRegisters().GPR.n
   ui_output, ui_return = tonumber(registers.a0), tonumber(registers.ra)
+  ui_stage = binding.stage
   assert(ui_output >= 0x80000000 and ui_output < 0x80200000 - ffi.sizeof('grandleon_ui_state'),
          'UI output must be inside main RAM')
   if not returns[ui_return] then
@@ -70,15 +63,15 @@ entry_hooks[#entry_hooks + 1] = PCSX.addBreakpoint(
         observed_revision = observed_revision + 1
         local previous = observed and observed.mode or -1
         observed = {mode=tonumber(output.mode), menu=tonumber(output.campaign_menu_index),
-                    settled=output.camera_settled ~= 0, headline=text(tonumber(output.headline))}
+                    settled=output.camera_settled ~= 0, headline=text(tonumber(output.headline)),
+                    shop_ready={output.shop_ready[0] ~= 0, output.shop_ready[1] ~= 0},
+                    deployment_ready=output.deployment_can_begin ~= 0}
         if observed.mode ~= previous then state_since = frame end
-        if observed.mode == UI.objective then
-          local stage = stage_for(observed.headline)
-          if not stage then fail('unrecognized objective: ' .. observed.headline)
-          elseif current_stage ~= stage then
-            current_stage = stage
-            print('MIPSYNC_CAMPAIGN_OBSERVED stage=' .. stage .. ' headline=' .. observed.headline)
-          end
+        -- A shop may advance straight into the overview after a stage load.
+        if (observed.mode == UI.objective or observed.mode == UI.overview) and
+           current_stage ~= ui_stage then
+          current_stage = ui_stage
+          print('MIPSYNC_CAMPAIGN_OBSERVED stage=' .. current_stage .. ' headline=' .. observed.headline)
         end
         if observed.mode ~= previous then
           print(string.format('MIPSYNC_CAMPAIGN_UI frame=%d mode=%d stage=%s',
@@ -119,10 +112,17 @@ entry_hooks[#entry_hooks + 1] = PCSX.addBreakpoint(
         held = observed.menu == row and 0x4000 or 0x0040
       elseif ui == UI.name then
         held = 0x1000 -- Keep the authored default name through the normal editor.
-      elseif ui == UI.story or ui == UI.objective or ui == UI.aftermath or ui == UI.moment then
+      elseif ui == UI.story or ui == UI.objective or ui == UI.aftermath or
+             ui == UI.moment or ui == UI.rewards then
         held = 0x4000 -- Advance exactly one real page/line; poll UI again afterwards.
-      elseif ui == UI.deployment then
-        held = 0x0008 -- Normal Begin battle, only if deployment is actually present.
+      elseif ui == UI.shop then
+        if not observed.shop_ready[1] then held = 0x0008 end
+        if mode ~= 'solo' and not observed.shop_ready[2] then player_two = 0x0008 end
+      elseif ui == UI.company_deployment then
+        if observed.deployment_ready then held = 0x0008
+        else fail('default company cannot begin deployment') end
+      elseif ui == UI.deployment or ui == UI.supplies then
+        held = 0x0008
       elseif current_stage and (ui == UI.browse or ui == UI.move) then
         local name = (mode == 'solo' and 'solo-' or '') .. current_stage
         if captured[name] then

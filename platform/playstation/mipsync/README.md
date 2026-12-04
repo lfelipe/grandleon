@@ -60,8 +60,8 @@ builder. Generic engine fixes live as replayable `git format-patch` files under
 `tools/upstream_patches/engines/mipsync`; Grandleon-specific package, simulation
 and rendering adapters stay here.
 
-To record movement, attacks, healing and the opposing turn from the normal
-exported demo, including its personal packs and title/story screens, run:
+To record movement, attacks, healing and the opposing turn from a normal
+Steel and Cedar export, including personal packs and title/story screens, run:
 
 ```sh
 python3 tools/renderer_comparison/playstation_project_combat.py \
@@ -117,11 +117,7 @@ console write during play. Use the display trace for production cadence checks.
 ```sh
 PSN00BSDK_ROOT=/path/to/PSn00bSDK \
 platform/playstation/mipsync/scripts/build-renderer-probe.sh \
-  /tmp/bell-orchard.json /tmp/empty-mipsync-output
-
-PSN00BSDK_ROOT=/path/to/PSn00bSDK \
-platform/playstation/mipsync/tests/run-combat-probe.sh \
-  /tmp/empty-mipsync-output/build /tmp/empty-probe-output
+  /tmp/deepwood.json /tmp/deepwood-output
 
 PSN00BSDK_ROOT=/path/to/PSn00bSDK \
 platform/playstation/mipsync/tests/run-scroll-probe.sh \
