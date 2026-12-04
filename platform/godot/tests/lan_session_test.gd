@@ -200,6 +200,10 @@ func run() -> void:
 	check(await until(func(): return int(unit(guest_snapshot, 2).get("x", -1)) == int(destination.x) and int(unit(guest_snapshot, 2).get("y", -1)) == int(destination.y)), "guest command moves its native army")
 	var move_ms := Time.get_ticks_msec() - move_started
 	check(host_snapshot == guest_snapshot, "both peers see resulting move")
+	var recovered_boards := guest_events.filter(func(event): return (
+		event.get("type") == "battle_begins" and event.get("recovered", false)
+	))
+	check(recovered_boards.size() == 1, "reconnecting during player startup rebuilds the board once")
 	if relay != null:
 		var after_move := host_snapshot.duplicate(true)
 		var barrier_request := requests
@@ -329,7 +333,6 @@ func run() -> void:
 	check(await until(func(): return not guest_net.game_paused and guest_net.status_key == "lan.connected"), "host Resume releases the reconnected guest")
 	guest_net.peer.close()
 	check(await until(func(): return not host_net.connected), "host detects disconnect")
-	guest_game.resynchronize()
 	# A relaunched guest starts its local request sequence from one again.
 	requests = 1
 	guest_net.rejoin()

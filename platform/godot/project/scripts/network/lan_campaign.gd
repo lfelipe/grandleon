@@ -213,12 +213,11 @@ func _clear_state() -> void:
 	_invalidate_threats(_threat_revision + 1)
 	_state_generation += 1
 
-func resynchronize() -> void:
+func prepare_rejoin() -> void:
 	_events.clear()
 	_events.append({"type": "network_resync"})
 	_last_remote_request = 0
 	if net.public_guest(): _reset_guest_view()
-	net.send_message({"type": "state_request"})
 
 func _reset_guest_view() -> void:
 	_cache.clear()

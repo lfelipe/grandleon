@@ -495,9 +495,12 @@ func _accept_launch(meta: Dictionary, bytes: PackedByteArray, token: String) -> 
 	_retry_at = 0
 	_retry_delay = 1000
 	_status("lan.connecting")
+	if adapter != null:
+		# Ready makes the host send its bootstrap or start its campaign.
+		# Requesting state again here rebuilds the same board a second time.
+		adapter.prepare_rejoin()
 	_send({"type": "ready"})
-	if adapter != null: adapter.resynchronize()
-	else: game_ready.emit()
+	if adapter == null: game_ready.emit()
 
 func attach(value: RefCounted) -> void:
 	adapter = value
