@@ -146,10 +146,11 @@ python3 platform/godot/scripts/check-android-player.py --serial emulator-5554 \
     --output out/android-startup-evidence
 ```
 
-For a 16 KiB startup check, add `--page-size 16384`. The check records the
-device's kernel page size and stops before launch if it differs. Use a device
-or emulator with 16 KiB pages and disable Android's page size compatibility
-mode during the test. [Android page size testing](https://developer.android.com/guide/practices/page-sizes#test)
+For a 16 KiB startup check, add `--page-size 16384` and disable Android's page
+size compatibility mode during the test. This option verifies the page size
+Android reports to userspace. To also require 16 KiB pages from an ARM64
+kernel, add `--kernel-page-size 16384 --kernel-arch aarch64`. The checks stop
+before launching the app if any requested value differs. [Android page size testing](https://developer.android.com/guide/practices/page-sizes#test)
 
 To verify the APK uses its ARM64 libraries, add `--app-abi arm64-v8a`. The
 check reads the installed package's primary ABI and records the device ABI

@@ -52,6 +52,16 @@ def installed_abi(adb):
     return abis[0]
 
 
+def kernel_page_size(adb):
+    mappings = adb("shell", "-T", "cat", "/proc/self/smaps").decode()
+    sizes_kib = [int(size) for size in re.findall(
+        r"(?m)^KernelPageSize:[ \t]+([0-9]+)[ \t]+kB[ \t\r]*$", mappings
+    )]
+    if not sizes_kib or min(sizes_kib) == 0:
+        raise ValueError("Android did not report kernel page sizes in /proc/self/smaps")
+    return min(sizes_kib) * 1024
+
+
 def rendered_landscape(screenshot):
     with Image.open(io.BytesIO(screenshot)) as image:
         if image.width <= image.height:
@@ -115,13 +125,17 @@ def main():
     parser.add_argument("--apk", required=True, type=Path, help="Exact development preview APK installed on this device")
     parser.add_argument("--output", required=True, type=Path, help="New directory for the screenshot, logs, and verdict")
     parser.add_argument("--timeout", type=int, default=60, help="Seconds allowed for launch and for the first frame")
-    parser.add_argument("--page-size", type=int, help="Require and record the device kernel page size in bytes")
+    parser.add_argument("--page-size", type=int, help="Require the page size reported by Android userspace in bytes")
+    parser.add_argument("--kernel-page-size", type=int, help="Require the base kernel mapping size in bytes")
+    parser.add_argument("--kernel-arch", help="Require the guest kernel architecture reported by uname, such as aarch64")
     parser.add_argument("--app-abi", help="Require the installed app's primary ABI, such as arm64-v8a")
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
     if args.page_size is not None and args.page_size < 1:
         parser.error("--page-size must be positive")
+    if args.kernel_page_size is not None and args.kernel_page_size < 1:
+        parser.error("--kernel-page-size must be positive")
 
     def adb(*command, timeout=20, stdout=subprocess.PIPE):
         return subprocess.run([args.adb, "-s", args.serial, *command],
@@ -144,11 +158,21 @@ def main():
         }
         result["device"]["emulated"] = any(adb("shell", "getprop", prop).strip() == b"1"
                                            for prop in ("ro.kernel.qemu", "ro.boot.qemu"))
+        if args.kernel_arch is not None:
+            kernel_arch = adb("shell", "uname", "-m").decode().strip()
+            result["device"]["kernel_arch"] = kernel_arch
+            if kernel_arch != args.kernel_arch:
+                raise ValueError(f"Android kernel architecture is {kernel_arch}, expected {args.kernel_arch}")
         if args.page_size is not None:
             page_size = int(adb("shell", "getconf", "PAGE_SIZE").strip())
             result["device"]["page_size"] = page_size
             if page_size != args.page_size:
                 raise ValueError(f"Android uses {page_size}-byte pages, expected {args.page_size}")
+        if args.kernel_page_size is not None:
+            size = kernel_page_size(adb)
+            result["device"]["kernel_page_size"] = size
+            if size != args.kernel_page_size:
+                raise ValueError(f"Android kernel maps {size}-byte pages, expected {args.kernel_page_size}")
         with args.apk.open("rb") as stream:
             apk_size = os.fstat(stream.fileno()).st_size
             result["apk_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
