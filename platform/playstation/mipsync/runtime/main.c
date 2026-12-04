@@ -27,6 +27,7 @@ extern void grandleon_textures_prepare(void);
 #define PACKET_BYTES_PER_FRAME 57344
 #define MAX_PACKET_BYTES_PER_FRAME PACKET_BYTES_PER_FRAME
 #define TARGET_RENDER_FPS 30
+#define PAD_EVENT_CAPACITY 16u
 
 /* Artifact audit marker: release/export must fail closed if this is absent. */
 __attribute__((used, section(".rodata")))
@@ -41,9 +42,76 @@ static int s_buffer;
 static uint16_t s_gpu_ready_tick;
 static int s_frame_pending, s_last_present_vblank;
 static uint8_t s_pad_buffers[2][34];
-static uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
+static volatile uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
 /* A campaign stage loads a fresh executable while the pads can still be held. */
 static uint8_t s_pads_waiting_for_neutral = 0x03u;
+static volatile uint8_t s_pad_sampling_paused;
+static volatile uint16_t s_pad_events[PAD_EVENT_CAPACITY][2];
+static volatile unsigned s_pad_event_front, s_pad_event_count;
+
+static void sample_pad_events(void) {
+    if (s_pad_sampling_paused) return;
+
+    uint16_t pressed[2] = {0, 0};
+    for (unsigned i = 0; i < 2; ++i) {
+        const volatile PADTYPE* pad = (const volatile PADTYPE*)s_pad_buffers[i];
+        const uint8_t port = (uint8_t)(1u << i);
+        const unsigned type = pad->type;
+        if (pad->stat || (type != PAD_ID_DIGITAL &&
+                type != PAD_ID_ANALOG_STICK && type != PAD_ID_ANALOG)) {
+            if (!(s_pads_waiting_for_neutral & port)) {
+                for (unsigned n = 0; n < s_pad_event_count; ++n)
+                    s_pad_events[(s_pad_event_front + n) % PAD_EVENT_CAPACITY][i] = 0;
+            }
+            s_last_buttons[i] = 0xffffu;
+            s_pads_waiting_for_neutral |= port;
+            continue;
+        }
+
+        uint16_t buttons = pad->btn;
+        if (type != PAD_ID_DIGITAL && pad->len >= 3) {
+            const uint8_t x = pad->ls_x, y = pad->ls_y;
+            if (x < 80) buttons &= (uint16_t)~PAD_LEFT;
+            if (x > 176) buttons &= (uint16_t)~PAD_RIGHT;
+            if (y < 80) buttons &= (uint16_t)~PAD_UP;
+            if (y > 176) buttons &= (uint16_t)~PAD_DOWN;
+        }
+        if (s_pads_waiting_for_neutral & port) {
+            /* Reconnecting with a held button must not issue a command. */
+            if (buttons == 0xffffu) s_pads_waiting_for_neutral &= (uint8_t)~port;
+            continue;
+        }
+        pressed[i] = s_last_buttons[i] & (uint16_t)~buttons;
+        s_last_buttons[i] = buttons;
+    }
+
+    /* One entry represents both seats at the same sample time. On overflow,
+     * keep the earlier presses and keep observing releases. */
+    if ((pressed[0] || pressed[1]) && s_pad_event_count < PAD_EVENT_CAPACITY) {
+        const unsigned back = (s_pad_event_front + s_pad_event_count) % PAD_EVENT_CAPACITY;
+        s_pad_events[back][0] = pressed[0];
+        s_pad_events[back][1] = pressed[1];
+        ++s_pad_event_count;
+    }
+}
+
+static void take_pad_events(uint16_t pressed[2]) {
+    /* Poll once on the main path as well so an update can use the latest
+     * complete BIOS packet. The interrupt and main path share edge history. */
+    const int restore_interrupts = EnterCriticalSection();
+    sample_pad_events();
+    while (s_pad_event_count) {
+        const unsigned front = s_pad_event_front;
+        pressed[0] = s_pad_events[front][0];
+        pressed[1] = s_pad_events[front][1];
+        s_pad_event_front = (front + 1) % PAD_EVENT_CAPACITY;
+        --s_pad_event_count;
+        if (pressed[0] || pressed[1]) break;
+    }
+    if (restore_interrupts) ExitCriticalSection();
+    for (unsigned i = 0; i < 2; ++i)
+        pressed[i] = grandleon_game_map_controller(pressed[i]);
+}
 
 int grandleon_platform_fast_held(unsigned players) {
     return ((s_last_buttons[0] & (players == 2 ? s_last_buttons[1] : 0xffffu)) & PAD_R1) == 0;
@@ -541,6 +609,7 @@ static void render_world_and_ui(uint32_t* ot, char** next_packet, const char* en
 }
 
 void grandleon_platform_card_begin(void) {
+    s_pad_sampling_paused = 1;
     StopPAD();
 }
 
@@ -549,19 +618,20 @@ void grandleon_platform_card_end(void) {
     ChangeClearPAD(0);
     /* Keep the sampled button state across card I/O. Resetting it here makes
      * a held Confirm or direction look newly pressed after every save. */
+    s_pad_sampling_paused = 0;
 }
 
 void grandleon_platform_load_stage(const char* disc_path) {
     if (!disc_path || !disc_path[0]) return;
     DrawSync(0);
     grandleon_audio_shutdown();
-    StopPAD();
+    grandleon_platform_card_begin();
     StopCallback();
     _96_remove();
     _96_init();
     LoadExec(disc_path, 0, 0);
     RestartCallback();
-    StartPAD();
+    grandleon_platform_card_end();
 }
 
 static void setup_display(void) {
@@ -647,6 +717,7 @@ int main(void) {
     InitPAD(s_pad_buffers[0], 34, s_pad_buffers[1], 34);
     StartPAD();
     ChangeClearPAD(0);
+    VSyncCallback(sample_pad_events);
     grandleon_game_log_boot(PACKET_BYTES_PER_FRAME);
     TIMER_CTRL(1) = 0x0100;
     TIMER_VALUE(1) = 0;
@@ -702,7 +773,6 @@ int main(void) {
          * late image must not queue another already-obsolete game state. */
         const int render_due = !s_frame_pending &&
             next_update_vblank > current_vblank;
-        unsigned pad_index;
         last_vblank = current_vblank;
         if ((uint32_t)current_vblank - fps_window_start >= 60u) {
             const uint32_t elapsed_vblanks =
@@ -714,34 +784,7 @@ int main(void) {
             fps_window_start = (uint32_t)current_vblank;
         }
 
-        for (pad_index = 0; pad_index < 2; ++pad_index) {
-            PADTYPE* pad = (PADTYPE*)s_pad_buffers[pad_index];
-            const uint8_t port = (uint8_t)(1u << pad_index);
-            if (!pad->stat && (
-                    pad->type == PAD_ID_DIGITAL ||
-                    pad->type == PAD_ID_ANALOG_STICK ||
-                    pad->type == PAD_ID_ANALOG)) {
-                uint16_t buttons = pad->btn;
-                if ((pad->type == PAD_ID_ANALOG_STICK || pad->type == PAD_ID_ANALOG) && pad->len >= 3) {
-                    if (pad->ls_x < 80) buttons &= (uint16_t)~PAD_LEFT;
-                    if (pad->ls_x > 176) buttons &= (uint16_t)~PAD_RIGHT;
-                    if (pad->ls_y < 80) buttons &= (uint16_t)~PAD_UP;
-                    if (pad->ls_y > 176) buttons &= (uint16_t)~PAD_DOWN;
-                }
-                if (s_pads_waiting_for_neutral & port) {
-                    /* Reconnecting with a held button must not issue a command. */
-                    if (buttons == 0xffffu) s_pads_waiting_for_neutral &= (uint8_t)~port;
-                    continue;
-                }
-                pressed[pad_index] = grandleon_game_map_controller((uint16_t)(
-                    s_last_buttons[pad_index] & (uint16_t)~buttons
-                ));
-                s_last_buttons[pad_index] = buttons;
-            } else {
-                s_last_buttons[pad_index] = 0xffffu;
-                s_pads_waiting_for_neutral |= port;
-            }
-        }
+        take_pad_events(pressed);
         deferred = grandleon_runtime_update(pressed[0], pressed[1]);
         grandleon_audio_update();
 
