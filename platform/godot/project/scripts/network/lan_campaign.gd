@@ -136,7 +136,7 @@ func _send_language_state() -> void:
 
 func start_package(bytes: PackedByteArray, campaign: String, _players := 2, save_root := "", chosen_language := "") -> bool:
 	if net.public_guest():
-		if not net.connected or not bytes.is_empty() or campaign != net.metadata.campaign:
+		if not bytes.is_empty() or campaign != net.metadata.campaign:
 			_error = Localization.text("lan.invalid_campaign")
 			return false
 		net.attach(self)

@@ -167,8 +167,20 @@ func run() -> void:
 	guest_game = Campaign.new(guest_net)
 	var save_root := ProjectSettings.globalize_path(base + "/saves")
 	check(host_game.start_package(bytes, "steel_and_cedar", 2, save_root, "en"), "start authoritative native campaign")
+	check(await until(func(): return not host_snapshot.is_empty()), "the host reaches the co-op board before the guest attaches")
+	var starting_peer: int = host_net.remote_peer
+	guest_net.peer.close()
+	check(await until(func(): return guest_net.status_key == "lan.disconnected")
+		and guest_net.adapter == null, "the guest loses its connection before the player attaches")
 	check(guest_game.start_package(bytes, "steel_and_cedar", 2, "", "en"), "attach guest presentation")
-	check(await until(func(): return not host_snapshot.is_empty() and not guest_snapshot.is_empty()), "both peers reach real co-op board")
+	var startup_recovered := await until(func(): return (
+		host_net.connected and guest_net.connected and host_net.remote_peer != starting_peer
+		and not guest_snapshot.is_empty()
+	))
+	check(startup_recovered, "attaching the player reconnects the guest and restores the co-op board")
+	if not startup_recovered:
+		quit(1)
+		return
 	check(host_snapshot == guest_snapshot, "snapshots agree, including 64-bit content IDs")
 	var p1 := unit(host_snapshot, 1)
 	var p2 := unit(guest_snapshot, 2)
@@ -583,8 +595,16 @@ func check_revision_recovery(base: String, port: int, public_sight: bool) -> voi
 	check(await until(func(): return host.connected and guest.connected)
 		and guest.metadata.room == legacy_room and guest.package_bytes.is_empty() == public_sight,
 		"preserve the legacy room and returning guest seat in the intended transport mode")
+	if public_sight:
+		guest.peer.close()
+		check(await until(func(): return guest.status_key == "lan.disconnected")
+			and guest.adapter == null, "the package-free guest can disconnect during player startup")
 	var game: RefCounted = Campaign.new(guest)
 	check(game.start_package(guest.package_bytes, campaign), "attach the running guest to the original revision")
+	if public_sight:
+		check(await until(func(): return host.connected and guest.connected)
+			and guest.metadata.room == legacy_room and guest.package_bytes.is_empty(),
+			"the package-free guest reconnects to the same room after attaching")
 	check(await open_revision_battle(host, original.package, campaign, save_root),
 		"the original LAN package resumes the native checkpoint")
 	check(host_game.native.campaign_checkpoint_bytes(1) == legacy.bytes,

@@ -501,11 +501,15 @@ func _accept_launch(meta: Dictionary, bytes: PackedByteArray, token: String) -> 
 
 func attach(value: RefCounted) -> void:
 	adapter = value
-	if connected and role == "client":
-		var request_state := _queued_messages.is_empty() or public_guest()
-		for message: Dictionary in _queued_messages: message_received.emit(message)
-		_queued_messages.clear()
-		if request_state: _send({"type": "state_request"})
+	if role != "client": return
+	if not connected:
+		# The host can disconnect after launch but before the player attaches.
+		if status_key == "lan.disconnected": _schedule_rejoin()
+		return
+	var request_state := _queued_messages.is_empty() or public_guest()
+	for message: Dictionary in _queued_messages: message_received.emit(message)
+	_queued_messages.clear()
+	if request_state: _send({"type": "state_request"})
 
 func _close_peer() -> void:
 	if peer != null: peer.close()
