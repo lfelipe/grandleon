@@ -14,7 +14,7 @@ Reviewed on 2026-12-01 against the working tree based on `bbb80e80`, including t
 
 | Remaining work | Items | Evidence needed |
 | --- | --- | --- |
-| Console saves, controllers and campaigns | [SAV-01 and SAV-03](#storage-and-recovery), [CON-04](#console-players-and-exporters), [REL-03](#release-builds-and-verification), [IDEA-06](#idea-06-scenario-checks) | Run the [latest field kit](#console-field-kit-with-the-latest-steel-and-cedar-images) on PS1 and N64 with disposable saves. Record interrupted writes, controller ownership and cold recovery. |
+| Console saves, controllers and campaigns | [SAV-01 and SAV-03](#storage-and-recovery), [CON-04](#console-players-and-exporters), [REL-03](#release-builds-and-verification), [IDEA-06](#idea-06-scenario-checks) | Run the [latest field kit](#console-field-kit-with-packed-playstation-drawing) on PS1 and N64 with disposable saves. Record interrupted writes, controller ownership and cold recovery. |
 | Console frame pacing | [CON-02](#console-players-and-exporters) | Continue improving the below-target PS1 opening and scrolling phases and measure the dense-board routes on both original consoles. |
 | Android devices and Wi-Fi | [APP-06](#godot-player-lan-and-catalog), [REL-02](#release-builds-and-verification), [STUDY-04 and STUDY-13](#studies-with-decision-checks) | Replay suspend and rejoin on another Wi-Fi network. Record the ARM64 upgrade and input checks, graphics measurements and paired catalog refreshes on phones or tablets. [Current emulator evidence](#android-upgrades-on-api-24-and-native-arm64) |
 | Player sessions | [STUDY-06 and STUDY-09](#studies-with-decision-checks), [IDEA-01, IDEA-02, IDEA-03 and IDEA-05](#optional-ideas) | Compare readability at native scale, ask players to explain battle results, and observe newcomers playing the tutorial and campaign routes. |
@@ -695,6 +695,12 @@ The four Twin Gate fixtures resumed on the packaged images. In 4 MiB ares, the N
 
 The same PlayStation disc finished the five-battle main route and seven-battle detour route in both seat modes. Cold Continue reopened all four endings and preserved each 131,072-byte card byte for byte. The local `field-kit-evidence.json` binds the four-route report to both disc files and has SHA-256 `355e0cb4f0ab0f7676fccaac8867a1d408b2a74859946b690d9417b10eec15fc`. The local HTTP rehearsal verified all 12 downloaded files, totaling 385,370,510 bytes including the manifest. Original-console checks remain open under REL-03 and CON-02. Release-host verification remains open under REL-04.
 
+#### Console field kit with packed PlayStation drawing
+
+The refreshed kit packages the [packed-renderer Steel and Cedar and Three Courts discs](#packed-cached-playstation-faces), and the compact-cart Nintendo 64 ROM with its [cold-ending replays](#abandoned-cart-console-detail). It retains the authored source and disposable save fixtures. The assembler verified both PlayStation builder receipts against their disc pairs, matched the replay reports to the packaged images, checked that all five CUE files resolve, and read back all 64 archived files against their checksums. The archive SHA-256 is `4102bb65243090317d4651c2690a18af91fe9c9a94c5037a0fd03f1fe50ee005`.
+
+The evidence manifest binds the four packed-renderer campaign routes, the two-seat opening and scrolling checks, and both Nintendo 64 cold endings to their images. A loopback HTTP rehearsal downloaded and verified 16 files totaling 480,644,635 bytes, including the manifest. The manifest SHA-256 is `cf056c6b33edcee5047548cc67d874fdd3a83557dae6f5a4d703422ddfd2e04d`. Original-console acceptance and verification through the release host remain open. [Physical-device worksheet](../release/0.6.0/README.md#physical-device-acceptance) · [Candidate evidence](../release/0.6.0/README.md#candidate-evidence)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
@@ -1100,7 +1106,7 @@ Both Three Courts tests used the same game package and generated scenes. Against
 
 The same rebased disc repeated its swap traces byte for byte. Against Grandleon's older pin, solo horizontal cadence fell 3.38% while its longest hold shortened by one retrace. The longest co-op vertical hold rose from 50.0 to 66.7 ms. A scratch build that removed the authored OT depth-bias lookup reproduced the same solo phase rates. Leave the Grandleon pin comparison and original-hardware acceptance open under CON-02.
 
-The maintainer reviewed PR #10, tested the host suite and a PS1 sample, and confirmed a clean merge. The PR is ready for review at head `d88ab6bd`. Six subsequent renderer patches, `0011` through `0016`, are carried in Grandleon. Texture patch `0001` already merged upstream in PR #3. [Local patch status](../tools/upstream_patches/README.md#release-06-patch-status)
+The maintainer reviewed PR #10, tested the host suite and a PS1 sample, and confirmed a clean merge. The PR is open at head `d88ab6bd`. The six subsequent renderer patches, `0011` through `0016`, are submitted at head `235a2583` in a follow-up stacked on #10. Texture patch `0001` merged upstream in PR #3. [Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11) · [Local patch status](../tools/upstream_patches/README.md#release-06-patch-status)
 
 ### STUDY-03 command-block trial
 

@@ -29,7 +29,10 @@ and rebased for review in [Mipsync PR #10](https://github.com/KasaBranca/Mipsync
 The rebase preserves upstream's closed-form rotation and authored depth bias.
 The [pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
 records the separate timing check for adopting the new engine.
-Patch `0011` is a subsequent local change. Campaign exports enable it to reuse
+Patches `0011` through `0016` are submitted in
+[Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11), stacked on PR #10.
+
+Patch `0011` lets campaign exports reuse
 disabled entity cache reservations that fit, reducing long redraws in the
 [dense-board replay](../../docs/COMPONENT_BACKLOG.md#study-02-result).
 Patch `0012` lets the exporter compile the visibility pass for speed on
