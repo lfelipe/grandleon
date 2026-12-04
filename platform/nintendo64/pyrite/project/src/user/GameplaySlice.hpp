@@ -52,6 +52,10 @@ public:
         std::vector<std::uint8_t> remembered = {}
     );
     void set_command_applier(CommandApplier applier) noexcept { command_applier_ = applier; }
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    using HistoryObserver = void (*)(const simulation::EncounterSnapshot&, const std::vector<simulation::Event>&);
+    void set_history_observer(HistoryObserver observer) noexcept { history_observer_ = observer; }
+#endif
     void resume_from_checkpoint(std::size_t accepted_commands);
     void observe_checkpoint_sight(const simulation::Encounter& encounter);
     [[nodiscard]] const client::BattleSight* sight() const noexcept {
@@ -111,6 +115,9 @@ private:
 
     std::optional<simulation::Encounter> encounter_;
     CommandApplier command_applier_{};
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    HistoryObserver history_observer_{};
+#endif
     simulation::EncounterSnapshot snapshot_{};
     client::BattleSight sight_{{}};
     bool sight_enabled_{};

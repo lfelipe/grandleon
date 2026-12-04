@@ -4566,19 +4566,9 @@ extern "C" const char* grandleon_game_shop_player(uint8_t player, uint8_t field)
 extern "C" const char* grandleon_game_text(uint8_t text_id) {
     switch (text_id) {
 #ifdef GRANDLEON_MIPSYNC_HISTORY_TRIAL
-        case GRANDLEON_TEXT_HISTORY:
-        case GRANDLEON_TEXT_NO_HISTORY:
-        case GRANDLEON_TEXT_HP_LOST: {
-            // Match the English, Spanish and Brazilian Portuguese order of
-            // console::Language. Other game languages use the English UI.
-            constexpr const char* labels[][3] = {
-                {"HISTORY", "NO VISIBLE RESULTS YET", "HP LOST"},
-                {"HISTORIAL", "SIN RESULTADOS VISIBLES", "PS PERDIDOS"},
-                {"HISTÓRICO", "SEM RESULTADOS VISÍVEIS", "PV PERDIDOS"},
-            };
-            const auto language = console::interface_language(game_language());
-            return labels[static_cast<unsigned>(language)][text_id - GRANDLEON_TEXT_HISTORY];
-        }
+        case GRANDLEON_TEXT_HISTORY: return ui(console::Message::history);
+        case GRANDLEON_TEXT_NO_HISTORY: return ui(console::Message::no_visible_history);
+        case GRANDLEON_TEXT_HP_LOST: return ui(console::Message::hp_lost);
 #endif
         case GRANDLEON_TEXT_SHOP: return ui(console::Message::shop);
         case GRANDLEON_TEXT_PRICE: return ui(console::Message::price);

@@ -202,6 +202,9 @@ enum class Message : std::uint8_t {
     weapon_uses,
     counter_short,
     ordinary_weapon,
+    history,
+    no_visible_history,
+    hp_lost,
 };
 
 enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
@@ -888,6 +891,18 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "RESTAURADO"
                  : selected == Language::portuguese_brazil ? "RECUPERADO"
                  : "RESTORED";
+        case Message::history:
+            return selected == Language::spanish ? "HISTORIAL"
+                 : selected == Language::portuguese_brazil ? "HISTÓRICO"
+                 : "HISTORY";
+        case Message::no_visible_history:
+            return selected == Language::spanish ? "SIN RESULTADOS VISIBLES"
+                 : selected == Language::portuguese_brazil ? "SEM RESULTADOS VISÍVEIS"
+                 : "NO VISIBLE RESULTS YET";
+        case Message::hp_lost:
+            return selected == Language::spanish ? "PS PERDIDOS"
+                 : selected == Language::portuguese_brazil ? "PV PERDIDOS"
+                 : "HP LOST";
         case Message::encounter_clear:
             return selected == Language::spanish ? "COMBATE SUPERADO"
                  : selected == Language::portuguese_brazil ? "BATALHA CONCLUÍDA"

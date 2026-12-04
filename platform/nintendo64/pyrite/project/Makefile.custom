@@ -21,6 +21,9 @@ N64_CXXFLAGS += -std=gnu++20 -fno-exceptions -O3 -Isrc -Isrc/user \
 ifeq ($(GRANDLEON_N64_WEAPON_CONDITION),ON)
 N64_CXXFLAGS += -DGRANDLEON_WEAPON_CONDITION
 endif
+ifeq ($(GRANDLEON_PYRITE_HISTORY_TRIAL),ON)
+N64_CXXFLAGS += -DGRANDLEON_PYRITE_HISTORY_TRIAL
+endif
 
 # Pyrite copies its engine sources into the project before invoking make.
 # Apply the reviewed upstream patch series to that generated copy before its build.

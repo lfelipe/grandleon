@@ -490,6 +490,9 @@ enum class BattleUiPhase : std::uint8_t {
     ability_target,
     talk_target,
     result,
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    history,
+#endif
 };
 
 enum class PackView : std::uint8_t { hub, inventory, ground, entry, loot, exchange
@@ -636,6 +639,41 @@ ReplayState replay;
 CombatPresentation combat;
 ShellState shell;
 BattleUiState battle_ui;
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+struct HistoryUnit final {
+    sim::UnitId id{};
+    sim::ContentId type{};
+};
+
+struct HistoryRow final {
+    HistoryUnit source;
+    HistoryUnit target;
+    sim::EventType kind{};
+    std::int16_t amount{};
+    std::int16_t hp_lost{};
+};
+
+struct BattleHistory final {
+    static constexpr unsigned rows_per_page = 3U;
+    std::array<HistoryRow, 16> rows{};
+    std::array<std::array<std::string, 2>, rows_per_page> names{};
+    unsigned next{};
+    unsigned count{};
+    unsigned page{};
+
+    [[nodiscard]] const HistoryRow* visible_row(unsigned row) const {
+        const unsigned offset = page * rows_per_page + row;
+        if (offset >= count) return nullptr;
+        return &rows[(next + rows.size() - 1U - offset) % rows.size()];
+    }
+
+    [[nodiscard]] unsigned pages() const {
+        return std::max(1U, (count + rows_per_page - 1U) / rows_per_page);
+    }
+};
+
+BattleHistory battle_history;
+#endif
 BattleMomentState battle_moment;
 view::ConversationMenu conversation_menu;
 sim::UnitId conversation_target{};
@@ -3480,6 +3518,38 @@ bool board_cell_visible(sim::Position tile) {
     return board.visibility_revealed[cell] || !visibility_hidden(cell);
 }
 
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+void record_battle_history(const sim::EncounterSnapshot& before, const std::vector<sim::Event>& events) {
+    const auto visible = [&](sim::Position position) {
+        return position.x >= 0 && position.y >= 0 && position.x < before.width &&
+            position.y < before.height && board_cell_visible(position);
+    };
+    const auto unit = [&](sim::UnitId id) -> const sim::UnitSnapshot* {
+        const auto match = std::find_if(before.units.begin(), before.units.end(), [id](const auto& entry) {
+            return entry.id == id && sim::on_board(entry);
+        });
+        return match == before.units.end() ? nullptr : &*match;
+    };
+    for (const auto& event : events) {
+        const bool strike = event.type == sim::EventType::unit_damaged;
+        if ((!strike && event.type != sim::EventType::unit_restored &&
+             event.type != sim::EventType::attack_missed) || !event.related_unit_id) continue;
+        const auto* source = unit(event.related_unit_id);
+        const auto* target = unit(event.unit_id);
+        // Capture before refreshing the snapshot so defeated units remain nameable
+        // and a reveal caused by this action cannot disclose a concealed attacker.
+        if (!source || !target || !visible(source->position) ||
+            !visible(target->position) || !visible(event.position)) continue;
+        battle_history.rows[battle_history.next] = {
+            {source->id, source->unit_type_id}, {target->id, target->unit_type_id},
+            event.type, event.amount, strike ? event.applied_damage() : static_cast<std::int16_t>(0),
+        };
+        battle_history.next = (battle_history.next + 1U) % battle_history.rows.size();
+        if (battle_history.count < battle_history.rows.size()) ++battle_history.count;
+    }
+}
+#endif
+
 sim::UnitId hovered_enemy(std::uint8_t player) {
     const auto cursor = board.game.cursor(player);
     if (!board_cell_visible(cursor)) return 0U;
@@ -4237,6 +4307,10 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
                         remembered ? *remembered : std::vector<std::uint8_t>{}),
         "Campaign encounter could not be created"
     );
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    battle_history = {};
+    board.game.set_history_observer(record_battle_history);
+#endif
     board.healing_rewards = std::any_of(
         content.definition.units.begin(), content.definition.units.end(),
         [](const auto& unit) {
@@ -6772,7 +6846,11 @@ bool nudge_toward(sim::Position destination) {
 }
 
 std::uint8_t system_rows() {
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    return game_languages().size() > 1U ? 10U : 9U;
+#else
     return game_languages().size() > 1U ? 9U : 8U;
+#endif
 }
 
 void open_system_menu(std::uint8_t player) {
@@ -6800,12 +6878,49 @@ void open_system_menu(std::uint8_t player) {
     }
 }
 
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+std::string_view battle_unit_name(
+    const sim::UnitSnapshot& unit, std::optional<std::vector<client::RosterEntry>>& roster
+);
+
+void show_battle_history_page() {
+    debugf("CHECKPOINT PYRITE_HISTORY player=%u rows=%u page=%u hash=%llu\n",
+        battle_ui.player + 1U, battle_history.count, battle_history.page + 1U,
+        static_cast<unsigned long long>(board.game.encounter().canonical_hash()));
+    std::optional<std::vector<client::RosterEntry>> roster;
+    const auto short_name = [&](HistoryUnit entry) {
+        sim::UnitSnapshot unit{};
+        unit.id = entry.id;
+        unit.unit_type_id = entry.type;
+        const auto name = battle_unit_name(unit, roster);
+        return name.substr(0, console_prefix_bytes(name, 20U));
+    };
+    for (unsigned i = 0; i < BattleHistory::rows_per_page; ++i) {
+        if (const auto* row = battle_history.visible_row(i)) {
+            battle_history.names[i][0] = short_name(row->source);
+            battle_history.names[i][1] = short_name(row->target);
+            debugf("PYRITE_HISTORY_RESULT kind=%u source=%llu target=%llu amount=%d hp_lost=%d\n",
+                static_cast<unsigned>(row->kind), static_cast<unsigned long long>(row->source.id),
+                static_cast<unsigned long long>(row->target.id), row->amount, row->hp_lost);
+        }
+    }
+}
+#endif
+
 bool confirm_system_choice() {
     play_ui_cue();
     if (shell.settings_save_failed) {
         save_user_settings();
         return true;
     }
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    if (battle_ui.row + 3U == system_rows()) {
+        battle_history.page = 0U;
+        battle_ui.phase = BattleUiPhase::history;
+        show_battle_history_page();
+        return true;
+    }
+#endif
     if (battle_ui.row + 1U == system_rows()) {
         adjust_board_zoom(1);
         return true;
@@ -6997,6 +7112,20 @@ bool physical_input_for(
         }
         return false;
     }
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    if (battle_ui.phase == BattleUiPhase::history) {
+        if (player != battle_ui.player) return false;
+        if (pressed.b || pressed.start) {
+            battle_ui.phase = BattleUiPhase::system;
+            return true;
+        }
+        const auto old_page = battle_history.page;
+        if (pressed.d_up && battle_history.page > 0U) --battle_history.page;
+        if (pressed.d_down && battle_history.page + 1U < battle_history.pages()) ++battle_history.page;
+        if (battle_history.page != old_page) show_battle_history_page();
+        return pressed.d_up || pressed.d_down;
+    }
+#endif
     if (battle_ui.phase == BattleUiPhase::system) {
         if (player != battle_ui.player) return false;
         if (!pressed.d_up && !pressed.d_down && !pressed.d_left && !pressed.d_right && !pressed.a && !pressed.b &&
@@ -7112,6 +7241,9 @@ bool physical_input_for(
                 board.visibility_revealed.fill(false);
                 board.formation_dirty = true;
                 board.battle_events.resize(board.battle_opening_events);
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+                battle_history = {};
+#endif
                 motion = {};
                 planned_motion = {};
                 conversation_menu = {};
@@ -8388,6 +8520,34 @@ std::string_view battle_unit_name(
         : pr::localized_content_name(package, language, section, unit.unit_type_id, type);
 }
 
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+void draw_battle_history() {
+    ui_panel(12, 31, 296, 178, 24);
+    P64::Debug::printStart();
+    display_printf(25, 40, "%s", ui(console::Message::history));
+    display_printf(255, 40, "%u/%u", battle_history.page + 1U, battle_history.pages());
+    for (unsigned i = 0; i < BattleHistory::rows_per_page; ++i) {
+        const auto* row = battle_history.visible_row(i);
+        if (!row) break;
+        const int y = 65 + static_cast<int>(i) * 37;
+        display_printf(25, y, "%s", battle_history.names[i][0].c_str());
+        display_printf(153, y, ">");
+        display_printf(169, y, "%s", battle_history.names[i][1].c_str());
+        if (row->kind == sim::EventType::unit_damaged) {
+            display_printf(25, y + 12, "%s %d", ui(console::Message::damage), row->amount);
+            display_printf(169, y + 12, "%s %d", ui(console::Message::hp_lost), row->hp_lost);
+        } else if (row->kind == sim::EventType::unit_restored) {
+            display_printf(25, y + 12, "%s %d", ui(console::Message::restored), row->amount);
+        } else {
+            display_printf(25, y + 12, "%s", ui(console::Message::miss));
+        }
+    }
+    if (!battle_history.count) display_printf(25, 73, "%s", ui(console::Message::no_visible_history));
+    if (battle_history.pages() > 1U) display_printf(25, 188, "D-PAD");
+    display_printf(203, 188, "%s", ui(console::Message::back));
+}
+#endif
+
 bool draw_initiative() {
     const auto& snapshot = board.game.snapshot();
     if (snapshot.turn_order != sim::TurnOrder::initiative ||
@@ -8700,6 +8860,13 @@ void draw_battle_ui(const TargetForecast& aim) {
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_fog(0);
     rdpq_mode_end();
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    if (battle_ui.phase == BattleUiPhase::history) {
+        draw_battle_history();
+        rdpq_mode_pop();
+        return;
+    }
+#endif
     if (battle_ui.phase == BattleUiPhase::system ||
         battle_ui.phase == BattleUiPhase::help) {
         ui_panel(45, 32, 230, 194, 25);
@@ -8719,11 +8886,22 @@ void draw_battle_ui(const TargetForecast& aim) {
             display_printf(91, 208, "A / B  %s", ui(console::Message::settings));
         } else {
             const bool languages = game_languages().size() > 1U;
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+            constexpr int row_stride = 13;
+            constexpr int row_top = 59;
+            constexpr int volume_top = 10;
+            constexpr int volume_bottom = 12;
+#else
+            constexpr int row_stride = 15;
+            constexpr int row_top = 62;
+            constexpr int volume_top = 13;
+            constexpr int volume_bottom = 16;
+#endif
             const auto y = [](unsigned row) {
-                return 62 + static_cast<int>(row) * 15;
+                return row_top + static_cast<int>(row) * row_stride;
             };
             for (unsigned row = 0U; row < system_rows(); ++row) {
-                ui_focus(56, y(row) - 1, 208, 15, battle_ui.row == row, player_accent(battle_ui.player));
+                ui_focus(56, y(row) - 1, 208, row_stride, battle_ui.row == row, player_accent(battle_ui.player));
             }
             display_printf(94, 42, "%s P%u",
                 ui(console::Message::settings),
@@ -8756,21 +8934,25 @@ void draw_battle_ui(const TargetForecast& aim) {
             rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
             rdpq_mode_alphacompare(0);
             rdpq_set_prim_color({39, 59, 71, 255});
-            rdpq_fill_rectangle(69, y(2) + 13, 251, y(2) + 16);
-            rdpq_fill_rectangle(69, y(effects_row) + 13, 251, y(effects_row) + 16);
+            rdpq_fill_rectangle(69, y(2) + volume_top, 251, y(2) + volume_bottom);
+            rdpq_fill_rectangle(69, y(effects_row) + volume_top, 251, y(effects_row) + volume_bottom);
             rdpq_set_prim_color({206, 170, 83, 255});
-            rdpq_fill_rectangle(69, y(2) + 13, 69 + music_volume * 182 / 100, y(2) + 16);
-            rdpq_fill_rectangle(69, y(effects_row) + 13, 69 + effects_volume * 182 / 100, y(effects_row) + 16);
+            rdpq_fill_rectangle(69, y(2) + volume_top, 69 + music_volume * 182 / 100, y(2) + volume_bottom);
+            rdpq_fill_rectangle(69, y(effects_row) + volume_top,
+                69 + effects_volume * 182 / 100, y(effects_row) + volume_bottom);
             rdpq_mode_pop();
             P64::Debug::printStart();
             const unsigned help_row = languages ? 6U : 5U;
             display_printf(69, y(help_row), "%s %s",
                 " ",
                 ui(console::Message::help));
-            display_printf(69, y(help_row + 1), "  %s: %s",
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+            display_printf(69, y(system_rows() - 3U), "  %s", ui(console::Message::history));
+#endif
+            display_printf(69, y(system_rows() - 2U), "  %s: %s",
                 ui(console::Message::reduced_motion),
                 ui(combat.reduced_motion ? console::Message::on : console::Message::off));
-            display_printf(69, y(help_row + 2), "  %s: %s",
+            display_printf(69, y(system_rows() - 1U), "  %s: %s",
                 ui(console::Message::board_zoom), board_zoom_label());
             if (shell.settings_save_failed) display_printf(61, 192, "%s", ui(console::Message::retry_save));
             else display_printf(69, 192, "%s %llu", ui(console::Message::gold),

@@ -101,6 +101,17 @@ Set `GRANDLEON_PYRITE_N64_INST` to a previously exported toolchain directory to
 skip the container build. The directory is accepted only when its two commit
 marker files match `versions.env`.
 
+### Battle history reader trial
+
+Set `GRANDLEON_PYRITE_HISTORY_TRIAL=ON` when exporting the Dawn Bridge
+reader fixture with the usual build command. The option defaults to off.
+
+Press Start on the board and choose **History** in Settings. The panel shows
+the latest 16 visible results, newest first. Use Up and Down to change pages
+and B or Start to return to Settings. In co-op the controller that opened
+Settings controls the panel. Opening or retrying a battle starts a new history.
+[Reader session instructions](../../../tools/renderer_comparison/READABILITY_STUDY.md#battle-history)
+
 ### Twin Gate regression replay
 
 Build the Steel and Cedar review ROM with `GRANDLEON_N64_REVIEW_DRIVER=1`.

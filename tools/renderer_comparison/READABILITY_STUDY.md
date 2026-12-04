@@ -59,24 +59,26 @@ both impacts and return to the board.
 
 ## Battle History
 
-Run a separate session in the Godot or PlayStation player with the Dawn Bridge
-history fixture. On Linux, launch the reader build with
+Run a separate session in the Godot, PlayStation or Nintendo 64 player with
+the Dawn Bridge history fixture. On Linux, launch the reader build with
 `./launch-pc.sh --battle-history-trial --no-progress`. On PlayStation, use
 the [History trial disc](../../platform/playstation/mipsync/README.md#battle-history-reader-trial).
+On Nintendo 64, use the [History trial ROM](../../platform/nintendo64/pyrite/README.md#battle-history-reader-trial).
 Choose the participant's language before the battle and record which player,
 build, language, display size, and input they use.
 
 1. Open the battle with Isen at the west end of the bridge. Ask the participant
    to cast Relay Arc at the empty bridge tile immediately east of Isen. Help
    with the cast if needed and record that help separately.
-2. Ask them to review the cast from the pause menu. Let them find the History
+2. Ask them to review the cast from the pause menu. On Nintendo 64, Start
+   opens Settings on the board. Let them find the History
    entry, name the attacker and the two visible targets, and explain what
    happened to the Scout. Ask them to return to the board. Record the first
    answers, help locating the menu, and help understanding the result separately.
 3. If the participant continues into an exchange with a miss or a restoration,
    ask them to find and describe that entry. Record whether it occurred, since
-   the first cast only deals damage. In Dawn Bridge, take a hit and use Field
-   Tonic from Isen's action menu to add a restoration.
+   the first cast only deals damage. In a reader build with Field Tonic
+   available, let Isen take a hit and use the tonic to add a restoration.
 
 The Scout takes a four-damage strike and loses his remaining two HP. The Ward
 takes four damage and loses four HP. The covered Sentry is absent from History.

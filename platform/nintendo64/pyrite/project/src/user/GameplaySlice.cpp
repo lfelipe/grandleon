@@ -198,6 +198,9 @@ bool GameplaySlice::apply(const sim::Command& command, std::uint8_t player) {
     transition_.error = result.error;
     transition_.accepted = static_cast<bool>(result);
     if (!result) return false;
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
+    if (history_observer_) history_observer_(snapshot_, result.events);
+#endif
     if (sight_enabled_) {
         auto before = std::move(snapshot_);
         refresh_snapshot();
