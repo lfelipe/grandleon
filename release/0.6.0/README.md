@@ -77,6 +77,16 @@ these manifests with `--verify` and `--with-logs`. The verifier resolves
 each file from the manifest's directory, so the whole candidate tree
 can move together.
 
+To check a download with only the manifest and the downloaded file, use its
+key under `artifacts` and the file's local path. Repeat `--verify-artifact`
+for each download, including both files of a distributed PlayStation disc
+pair. This mode compares the selected files' sizes and SHA-256 hashes.
+
+```bash
+python3 scripts/write-release-evidence.py --verify release-evidence.json \
+    --verify-artifact windows=grandleon-0.6.0-windows-x64.zip
+```
+
 Run desktop launcher acceptance with `check-pc-acceptance.py --archive`
 against the Linux tar.gz and Windows ZIP you plan to distribute. For Windows, name the
 download with `--artifact windows=staging/downloads/windows.zip` and bind the

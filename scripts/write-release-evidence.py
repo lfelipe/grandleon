@@ -100,13 +100,31 @@ def require_tested_artifacts(report, recorded, artifacts, targets, check):
             raise ValueError(f"Passing report for {check} does not identify the exact artifact bytes for {name}")
 
 
-def verify_manifest(path, search_roots, with_logs):
+def verify_file(file, manifest_path, recorded, label):
+    actual = file_record(file, manifest_path)
+    if (type(recorded.get("bytes")) is not int or recorded["bytes"] != actual["bytes"] or
+            recorded.get("sha256") != actual["sha256"]):
+        raise ValueError(f"Size or SHA-256 mismatch for {label} ({file})")
+
+
+def verify_manifest(path, search_roots, with_logs, selected_artifacts):
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or manifest.get("schema") != "grandleon.release-evidence.v1":
         raise ValueError("Expected a Grandleon v1 release evidence manifest")
     layout = manifest.get("layout", "flat")
     if layout not in ("flat", "relative"):
         raise ValueError(f"Invalid release evidence layout: {layout!r}")
+    if selected_artifacts:
+        artifacts = manifest.get("artifacts")
+        if not isinstance(artifacts, dict) or not artifacts:
+            raise ValueError("Invalid manifest group: artifacts")
+        for key, file in selected_artifacts.items():
+            recorded = artifacts.get(key)
+            if not isinstance(recorded, dict):
+                raise ValueError(f"Missing or invalid artifact: {key}")
+            verify_file(Path(file), path, recorded, f"artifacts/{key}")
+        print(f"Verified {len(selected_artifacts)} selected artifacts against {path}")
+        return
     base = path.parent.resolve()
     if layout == "flat":
         roots = list(dict.fromkeys([base, *(root.resolve() for root in search_roots)]))
@@ -149,10 +167,7 @@ def verify_manifest(path, search_roots, with_logs):
             matches = [candidate for candidate in candidates if candidate.is_file()]
             if len(matches) != 1:
                 raise ValueError(f"Expected one file for {group}/{key} ({name}), found {len(matches)}")
-            actual = file_record(matches[0], path)
-            if (type(recorded.get("bytes")) is not int or recorded["bytes"] != actual["bytes"] or
-                    recorded.get("sha256") != actual["sha256"]):
-                raise ValueError(f"Size or SHA-256 mismatch for {group}/{key} ({matches[0]})")
+            verify_file(matches[0], path, recorded, f"{group}/{key}")
             if targets:
                 require_tested_artifacts(matches[0], recorded, manifest["artifacts"], targets, key)
             verified += 1
@@ -167,6 +182,8 @@ def main():
     parser.add_argument("--search-root", type=Path, action="append", default=[],
                         help="Also look for files in this directory when verifying")
     parser.add_argument("--with-logs", action="store_true", help="Verify check logs along with release files")
+    parser.add_argument("--verify-artifact", metavar="NAME=FILE", action="append", default=[],
+                        help="Verify only the supplied artifact files against --verify. Repeat for more files")
     parser.add_argument("--relative-paths", action="store_true",
                         help="Record paths relative to the output manifest's directory")
     parser.add_argument("--source-root", type=Path,
@@ -186,14 +203,17 @@ def main():
         if any((args.relative_paths, args.source_root, args.artifact, args.artifact_source, args.notice, args.toolchain,
                 args.passed, args.failed, args.artifact_check, args.unverified)):
             parser.error("Evidence inputs require --output")
+        if args.verify_artifact and (args.search_root or args.with_logs):
+            parser.error("--verify-artifact cannot be combined with --search-root or --with-logs")
         try:
-            verify_manifest(args.verify, args.search_root, args.with_logs)
+            selected_artifacts = named_values(args.verify_artifact, "--verify-artifact")
+            verify_manifest(args.verify, args.search_root, args.with_logs, selected_artifacts)
         except (OSError, ValueError) as error:
             parser.exit(1, f"Release evidence refused: {error}\n")
         return
 
-    if args.search_root or args.with_logs:
-        parser.error("--search-root and --with-logs require --verify")
+    if args.search_root or args.with_logs or args.verify_artifact:
+        parser.error("--search-root, --with-logs and --verify-artifact require --verify")
     if not (args.artifact and args.notice and args.toolchain):
         parser.error("--output requires --artifact, --notice and --toolchain")
     try:

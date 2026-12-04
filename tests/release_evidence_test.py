@@ -276,6 +276,43 @@ class ReleaseEvidenceTest(unittest.TestCase):
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn("Invalid candidate path", refused.stderr)
 
+    def test_detached_downloads_use_the_explicit_files(self):
+        android = self.root / "android.apk"
+        android.write_bytes(b"Android archive")
+        generated = self.generate("--relative-paths", "--artifact", f"android={android}")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        client = self.root / "download revisão"
+        client.mkdir()
+        manifest = client / self.manifest.name
+        manifest.write_bytes(self.manifest.read_bytes())
+        windows_download = client / "Windows (1).zip"
+        windows_download.write_bytes(self.archive.read_bytes())
+        android_download = client / "Android (1).apk"
+        android_download.write_bytes(android.read_bytes())
+
+        args = ("--verify", manifest, "--verify-artifact", f"windows={windows_download}",
+                "--verify-artifact", f"android={android_download}")
+        verified = self.command(*args)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIn("Verified 2 selected artifacts", verified.stdout)
+
+        windows_download.write_bytes(b"forged archive")
+        refused = self.command(*args)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("Size or SHA-256 mismatch for artifacts/windows", refused.stderr)
+
+    def test_download_verification_rejects_unknown_artifacts_and_log_options(self):
+        generated = self.generate()
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        args = ("--verify", self.manifest, "--verify-artifact", f"windows={self.archive}")
+        refused = self.command("--verify", self.manifest, "--verify-artifact", f"other={self.archive}")
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("Missing or invalid artifact: other", refused.stderr)
+        for extra in (("--with-logs",), ("--search-root", self.root),
+                      ("--verify-artifact", f"windows={self.archive}")):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(self.command(*args, *extra).returncode, 0)
+
     def test_relative_bundle_refuses_a_link_outside_its_directory(self):
         generated = self.generate("--relative-paths")
         self.assertEqual(generated.returncode, 0, generated.stderr)
