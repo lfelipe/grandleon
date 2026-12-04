@@ -248,7 +248,7 @@ while IFS="$tab" read -r kind index encounter; do
                 0)
                     current_options=$(scroll_render_options "$scroll_budget")
                     case "$current_options" in
-                        large:32:OFF:OFF) compact=for_speed ;;
+                        large:*:OFF:OFF) compact=for_speed ;;
                     esac
                     ;;
                 *) exit "$budget_status" ;;

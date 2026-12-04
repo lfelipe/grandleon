@@ -94,6 +94,7 @@ command -v "$docker" >/dev/null 2>&1 || { echo "container runtime is required: $
             -DPLAYSTATION_NUGGET=/nugget \
             -DGRANDLEON_SOURCE_ROOT=/src \
             -DGRANDLEON_LIBSTDCXX_TREE=/libstdcxx/tree.cc \
+            -DGRANDLEON_MIPSYNC_FRAME_TELEMETRY=ON \
             -DPSN00BSDK_ROOT=/psn \
             -DGRANDLEON_PSN00B_ARCHIVE_ROOT=/work/dependencies/psn00b
         cmake --build /work/build --target iso --parallel

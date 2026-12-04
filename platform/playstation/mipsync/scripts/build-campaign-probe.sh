@@ -115,6 +115,7 @@ image=${GRANDLEON_PLAYSTATION_TOOLCHAIN_IMAGE:-grandleon/playstation-toolchain:e
                 -DPSN00BSDK_ROOT=/psn \
                 -DGRANDLEON_PSN00B_ARCHIVE_ROOT=/work/dependencies/psn00b \
                 -DGRANDLEON_MIPSYNC_CAMPAIGN=ON \
+                -DGRANDLEON_MIPSYNC_FRAME_TELEMETRY=ON \
                 -DGRANDLEON_MIPSYNC_CAMPAIGN_PROBE=ON
             cmake --build "$build_dir" --target grandleon_mipsync --parallel
         }

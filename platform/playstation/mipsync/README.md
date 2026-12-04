@@ -109,6 +109,11 @@ encounter as a disc stage, honors its one/two/choice player policy, and writes
 `game.bin` plus `game.cue`. `tests/run-project-launch-probe.sh` boots either the
 small direct-entry demo or Steel and Cedar from those generated files.
 
+The dedicated renderer and campaign probe builders enable
+`GRANDLEON_MIPSYNC_FRAME_TELEMETRY` for the 600-update frame-budget report.
+Production exports leave that report disabled to avoid a blocking firmware
+console write during play. Use the display trace for production cadence checks.
+
 ```sh
 PSN00BSDK_ROOT=/path/to/PSn00bSDK \
 platform/playstation/mipsync/scripts/build-renderer-probe.sh \

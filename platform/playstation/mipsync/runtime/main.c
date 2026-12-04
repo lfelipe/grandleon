@@ -814,7 +814,7 @@ int main(void) {
         }
 
 report_metrics:
-        if (measured_frames == 600) {
+        if (GRANDLEON_MIPSYNC_FRAME_TELEMETRY && measured_frames == 600) {
             unsigned fragment_bytes = 0, fragment_heads = 0;
             for (unsigned i = 0; i < static_fragment_count; ++i) {
                 fragment_bytes += s_static_fragments[i].bytes;
@@ -836,7 +836,7 @@ report_metrics:
             printf("MIPSYNC_COMBAT_BOARD saved=%u restored=%u rejected=%u\n",
                 (unsigned)s_combat_board.saved, (unsigned)s_combat_board.restored,
                 (unsigned)s_combat_board.rejected);
-            /* Serial telemetry is intentionally outside the frame budget. */
+            /* Start a fresh update deadline after the probe's blocking output. */
             last_vblank = VSync(-1);
             next_update_vblank = last_vblank + 1;
         }
