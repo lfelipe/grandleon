@@ -1142,6 +1142,24 @@ An isolated renderer build checked polygon depth before reading texture cutout m
 
 A separate build rejected static packet cache entries with a changed camera before comparing the full entity snapshot. It matched all six PCSX-Redux checkpoint images and the packet peak. Both emulators kept the same scrolling rates rounded to two decimal places and the same longest holds in retraces, so the current check order stays in production. Trial BIN SHA-256 `c4f671d1838a0785e1e90217e230ec3ad0fb29d5e4f2aeb5034b954eba514b02`. The local `verified-camera-first.json` has SHA-256 `733f66f596e23a784139aaf14b5e5c5584b706000d1a6939c7161cbf5e06861a`.
 
+#### Cached triangle inlining and early packet construction
+
+The read-only profile of the ordered-input Three Courts disc matched both retail swap logs and all six checkpoint images. During co-op horizontal scrolling, visibility averaged 14.79 ms on updates that called it, and cached flat drawing averaged 15.80 ms on updates that called it. The fogged triangle emitter ran 14,390 times. Sharing its context across a mesh made a smaller gain in SwanStation than inlining the writer. An attempted packed UV change compiled out because this export selects the fast cached renderer and uses SDK packet primitives.
+
+| Three Courts horizontal | PCSX-Redux solo / co-op | SwanStation solo / co-op |
+| --- | ---: | ---: |
+| Ordered-input retail | 24.39 / 23.50 FPS | 18.23 / 18.81 FPS |
+| Inline cached fogged triangle emission | 24.71 / 23.50 FPS | 19.55 / 19.32 FPS |
+| Early packet construction with the current renderer | 25.76 / 25.58 FPS | 20.57 / 21.31 FPS |
+| Early construction, inlining and fresh-frame recovery | 26.53 / 26.39 FPS | 22.34 / 22.89 FPS |
+| Construct as early as possible with inlining and recovery | 26.81 / 26.53 FPS | 22.11 / 23.16 FPS |
+
+The fresh-frame recovery trial repeated its exact swap and framebuffer traces in both emulators and seat modes. All eight fixed short-input replays reached the far corner with the same nine revealed cells. The median age of displayed horizontal frames was three retraces in both seat modes. Holds of at least four retraces fell from 12 to six solo and from 15 to five in co-op in PCSX-Redux. The most eager variant made the median image one retrace older, lengthened the longest PCSX-Redux solo hold from 66.7 to 83.3 ms and changed the two early co-op stills in SwanStation. Keep both scheduling variants isolated. The solo improvement falls short of the 10% PCSX-Redux comparison threshold, and the presentation timing still needs original-console measurements.
+
+Across 45 common co-op redraw updates, inlining reduced the time from ordering-table clear to DMA submission by 6.0%. A separate cold-per-draw model of the PS1's 4 KiB instruction cache estimated 22.0% fewer cycles spent refilling it across those updates. The PCSX-Redux interpreter did not charge those refills in the measured replays. The local `verified-inline-cache-sensitivity.json` has SHA-256 `2fd33d939b29054393417dae55ca3e87f5f3c53fc497c0fcbb557099bd190639`. The local `verified-renderer-comparison.json` has SHA-256 `9be9b8ad301668d98534edabf06327ee5ba9faf5b49be7b00195b1fab71ffb98`.
+
+The exporter now picks up Mipsync patch `0017` when it selects fast cached drawing. The normal Three Courts export reproduced the inline trial's swap traces and matched the retail checkpoint images in both emulators and seat modes. It retained 1,664 linked RAM bytes of headroom and the 38,860-byte packet peak. BIN SHA-256 `6d01eb4ffa0361df1c507a004982435b4aaf8a52724588db6da84ed025e0666f`. Separate Steel and Cedar checks covered Cedar Watch, Gate Village and Twin Gate in both seat modes, matching 572 shared opening images and all settled presentation counts. Twin Gate solo improved from 20.95 to 21.12 FPS. The smallest linked margin across the seven stages was 47,616 bytes. The local `verified-fast-inline-production.json` has SHA-256 `53123248829373712337ce70b540b2286a9337d8039849c206ec6f38912745c8`. The exact-disc comparison and the remaining 30 FPS target stay tracked under CON-02. [Mipsync patch series](../tools/upstream_patches/engines/mipsync/series)
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.

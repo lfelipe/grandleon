@@ -52,6 +52,11 @@ sorting and branchless seam expansion. The exporter tries it with fast
 cached drawing and checks the linked RAM budget before retaining it.
 [Packed face measurements](../../docs/COMPONENT_BACKLOG.md#packed-cached-playstation-faces)
 
+Patch `0017` inlines Gouraud triangle emission in the fast cached drawing
+pass. The packet writer can reuse the face's positions and colors in
+registers. This patch is carried locally.
+[Renderer measurements](../../docs/COMPONENT_BACKLOG.md#cached-triangle-inlining-and-early-packet-construction)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:
