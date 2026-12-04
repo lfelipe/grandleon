@@ -769,6 +769,10 @@ Cedar Watch and Twin Gate matched 412 shared opening images and 240 settled capt
 
 The refreshed kit includes both tested PlayStation discs and their receipts, and retains the Nintendo 64 images and disposable saves. All 64 indexed files passed archive readback, and all five CUE sheets resolved their BIN files. The local HTTP rehearsal verified 14 files totaling 480,601,212 bytes. Archive SHA-256 `937ff5540b997c84800983b2723e73352b32a26f9d4d33db384f7aabb307d2d9`. Evidence manifest SHA-256 `d06db0eceaee3982aed211978e8acc8e44c25a396ddc6d4d06b7bd7db7cf417c`. [Physical-device worksheet](../release/0.6.0/README.md#physical-device-acceptance)
 
+#### Sealed PlayStation builder with visibility stamps
+
+The Linux builder from clean revision `06503010` reproduced both emulator-tested field-kit BIN and CUE pairs byte for byte. The installed launcher took accented request paths and reproduced both builder receipts. The audit covered 649 components, 637 Debian packages and all 12 required license paths. Archive readback matched the contents and modes of all ten files. Archive SHA-256 `3d0979176aa2290e9c6a60111e2acdaa27a96d4ddf4a5e75cee9f4e767400e84`. Root filesystem SHA-256 `9a034ce02d286cd447f2f8f5d6ab3ec22496c0c6e46a392c43fb2bd618f439ad`. The local `verified-sealed-stamp-builder.json` has SHA-256 `be428fb12c2563dc32d9fe3683133cdd9dc00d7e3a1b1d7b1ff9505582177a53`. [Field kit replay](#console-field-kit-with-playstation-visibility-stamps)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
