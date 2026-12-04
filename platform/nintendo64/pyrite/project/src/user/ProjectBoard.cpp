@@ -226,12 +226,13 @@ struct BoardResources final {
     gp::SettlementScenery settlement{};
     gp::ScenerySprites scenery_sprites{};
     gp::BoardParticles particles{};
+    enum class PopupKind : std::uint8_t { hit, restore, miss };
     struct BoardPopup {
         std::int16_t x{};
         std::int16_t y{};
         std::int16_t z{};
         std::int16_t amount{};
-        bool restore{};
+        PopupKind kind{};
         std::uint32_t started{};
         bool active{};
         bool awaiting_impact{};
@@ -268,6 +269,7 @@ struct BoardResources final {
         bool counter_ranged{};
         bool impact_fired{};
         bool counter_fired{};
+        bool hit{};
         std::uint32_t started{};
         bool active{};
     };
@@ -3076,9 +3078,11 @@ bool board_figure_visible(const sim::UnitSnapshot& unit) {
         (motion.active && motion.unit == unit.id);
 }
 
+using PopupKind = BoardResources::PopupKind;
+
 bool spawn_board_popup(
     std::int16_t x, std::int16_t y, std::int16_t z,
-    std::int16_t amount, bool restore, std::uint32_t delay = 0U, bool defeated = false
+    std::int16_t amount, PopupKind kind, std::uint32_t delay = 0U, bool defeated = false
 ) {
     BoardResources::BoardPopup* slot = nullptr;
     for (auto& p : board.popups) {
@@ -3089,7 +3093,7 @@ bool spawn_board_popup(
         if (!p.awaiting_impact && (!slot || p.started < slot->started)) slot = &p;
     }
     if (!slot) return false;
-    *slot = {x, y, z, amount, restore, frame_count + delay, true, delay != 0U, defeated};
+    *slot = {x, y, z, amount, kind, frame_count + delay, true, delay != 0U, defeated};
     return true;
 }
 
@@ -3107,9 +3111,9 @@ void update_board_popups() {
         }
         if (!popup.awaiting_impact) continue;
         popup.awaiting_impact = false;
-        if (popup.amount > 0 && !combat.reduced_motion) {
+        if ((popup.amount > 0 || popup.kind == PopupKind::hit) && !combat.reduced_motion) {
             const auto floor = static_cast<std::int16_t>(popup.y - kBoardFigureHeight - 8);
-            board.particles.spawn_burst(popup.x, floor, popup.z, popup.restore);
+            board.particles.spawn_burst(popup.x, floor, popup.z, popup.kind == PopupKind::restore);
             if (popup.defeated) board.particles.spawn_defeat_embers(popup.x, floor, popup.z);
         }
     }
@@ -3133,10 +3137,11 @@ void update_board_strike() {
         } else {
             play_effect(&board.combat_cues[5]);
         }
-        if (bs.damage > 0 || bs.restore || bs.missed) {
+        if (bs.hit || bs.restore || bs.missed) {
+            const auto kind = bs.missed ? PopupKind::miss : bs.restore ? PopupKind::restore : PopupKind::hit;
             spawn_board_popup(
                 bs.to_x, static_cast<std::int16_t>(bs.to_y + kBoardFigureHeight + 8),
-                bs.to_z, bs.damage, bs.restore);
+                bs.to_z, bs.damage, kind);
         }
     }
     if (bs.counter_exists) {
@@ -3155,11 +3160,9 @@ void update_board_strike() {
             } else {
                 play_effect(&board.combat_cues[5]);
             }
-            if (bs.counter_damage > 0 || bs.counter_missed) {
-                spawn_board_popup(
-                    bs.from_x, static_cast<std::int16_t>(bs.from_y + kBoardFigureHeight + 8),
-                    bs.from_z, bs.counter_damage, false);
-            }
+            spawn_board_popup(
+                bs.from_x, static_cast<std::int16_t>(bs.from_y + kBoardFigureHeight + 8),
+                bs.from_z, bs.counter_damage, bs.counter_missed ? PopupKind::miss : PopupKind::hit);
         }
     }
     const std::uint32_t duration = bs.counter_exists ? 44U : 24U;
@@ -5796,10 +5799,10 @@ void start_combat(
         const bool answer = event.unit_id == attacker_before.id &&
             event.related_unit_id == defender_before.id;
         if (event.type == sim::EventType::unit_damaged) {
-            if (first) combat.first_damage = event.amount;
+            if (first) combat.first_damage = event.applied_damage();
             if (answer) {
                 combat.counter_exists = true;
-                combat.counter_damage = event.amount;
+                combat.counter_damage = event.applied_damage();
             }
         } else if (event.type == sim::EventType::attack_missed) {
             if (first) combat.first_missed = true;
@@ -6329,9 +6332,10 @@ void present_area_cast(const sim::Command& command, const sim::UnitSnapshot& act
         if (defeated) spawn_fallen_unit(*unit, x, y, z, flight_ticks);
         if (damaged) impact_sound = 2U;
         else if (missed && impact_sound == 0U) impact_sound = 1U;
+        const auto kind = restore ? PopupKind::restore : missed ? PopupKind::miss : PopupKind::hit;
         shown += spawn_board_popup(
             x, static_cast<std::int16_t>(y + kBoardFigureHeight + 8),
-            z, static_cast<std::int16_t>(event.amount), restore, flight_ticks, defeated);
+            z, damaged ? event.applied_damage() : event.amount, kind, flight_ticks, defeated);
     }
     if (shown != 0U) {
         board.area_impact_at = frame_count + flight_ticks;
@@ -6365,7 +6369,7 @@ bool apply_battle_command(
             const auto tile = event.position;
             const auto lift = walkable_surface_height(static_cast<std::size_t>(tile.y) * width + tile.x);
             spawn_board_popup(world_x(tile.x, width), lift + kBoardFigureHeight + 8,
-                world_z(tile.y, height), static_cast<std::int16_t>(event.applied_damage()), false);
+                world_z(tile.y, height), event.applied_damage(), PopupKind::hit);
             play_effect(&board.impact_cue);
             debugf("CHECKPOINT PYRITE_SIGHT_ANONYMOUS_DAMAGE amount=%d\n", event.applied_damage());
         }
@@ -6411,6 +6415,7 @@ bool apply_battle_command(
         build_cursor_vertices();
         return true;
     }
+    bool primary_hit = false;
     for (const sim::Event& event : board.game.transition().events) {
         const bool primary = target_before.id == 0U ||
             (event.unit_id == target_before.id &&
@@ -6419,8 +6424,9 @@ bool apply_battle_command(
         if (event.type == sim::EventType::attack_missed) {
             battle_ui.result_missed = true;
         } else if (event.type == sim::EventType::unit_damaged) {
+            primary_hit = true;
             battle_ui.result_amount = std::max(
-                battle_ui.result_amount, event.amount
+                battle_ui.result_amount, event.applied_damage()
             );
         } else if (event.type == sim::EventType::unit_restored) {
             battle_ui.result_amount = std::max(
@@ -6434,7 +6440,7 @@ bool apply_battle_command(
                 const auto y = walkable_surface_height(static_cast<std::size_t>(event.position.y) * width + event.position.x);
                 const auto z = world_z(event.position.y, height);
                 spawn_board_popup(x, static_cast<std::int16_t>(y + kBoardFigureHeight + 8),
-                    z, static_cast<std::int16_t>(event.amount), true);
+                    z, event.amount, PopupKind::restore);
                 if (!combat.reduced_motion) board.particles.spawn_burst(x, y, z, true);
             }
         }
@@ -6443,7 +6449,7 @@ bool apply_battle_command(
     if (ability != nullptr) {
         close = ability->kind == sim::AbilityKind::damage &&
             target != nullptr &&
-            (battle_ui.result_amount > 0 || battle_ui.result_missed);
+            (primary_hit || battle_ui.result_missed);
     }
     if (command.type == sim::CommandType::attack &&
         !replay.action_result_checkpoint) {
@@ -6484,7 +6490,7 @@ bool apply_battle_command(
                 if (ev.unit_id == actor_before.id && ev.related_unit_id == target_before.id) {
                     if (ev.type == sim::EventType::unit_damaged) {
                         counter_exists = true;
-                        counter_damage = std::max<std::int16_t>(counter_damage, static_cast<std::int16_t>(ev.amount));
+                        counter_damage = std::max(counter_damage, ev.applied_damage());
                     } else if (ev.type == sim::EventType::attack_missed) {
                         counter_exists = true;
                         counter_missed = true;
@@ -6504,7 +6510,7 @@ bool apply_battle_command(
                 ranged, magic, battle_ui.result_restored,
                 battle_ui.result_missed,
                 counter_exists, counter_missed, dist > 1,
-                false, false, frame_count, true
+                false, false, primary_hit, frame_count, true
             };
             if (ranged && !battle_ui.result_restored && !combat.reduced_motion) {
                 board.particles.spawn_projectile(fx, fy, fz, tx, ty, tz, magic, 5U);
@@ -8149,11 +8155,13 @@ void draw_combat_stage_2d() {
                 ? 12 : static_cast<int>(std::round(24.0F * u * (2.0F - u)));
             const int pop_x = (counter_phase ? left_x : right_x) + 26;
             const int pop_y = 128 - rise;
+            const bool missed = counter_phase ? combat.counter_missed : combat.first_missed;
             char popup[16]{};
-            if (amount > 0) std::snprintf(popup, sizeof popup, "-%d", amount);
-            else std::snprintf(popup, sizeof popup, "%s", result);
-            const color_t pop_colour = amount > 0
-                ? color_t{255, 224, 118, 255} : color_t{210, 224, 240, 255};
+            if (missed) std::snprintf(popup, sizeof popup, "%s", result);
+            else if (amount > 0) std::snprintf(popup, sizeof popup, "-%d", amount);
+            else std::snprintf(popup, sizeof popup, "0");
+            const color_t pop_colour = missed
+                ? color_t{210, 224, 240, 255} : color_t{255, 224, 118, 255};
             display_glyphs(pop_x + 1, pop_y + 1, popup, {12, 16, 24, 255}, 2);
             display_glyphs(pop_x, pop_y, popup, pop_colour, 2);
         }
@@ -10474,7 +10482,7 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
             static_cast<float>(popup.z) / scale
         });
         if (!(pos.x >= 0.0F && pos.x < 320.0F && pos.y >= 0.0F && pos.y < 240.0F)) continue;
-        if (popup.restore && age < 18U && !combat.reduced_motion) {
+        if (popup.kind == PopupKind::restore && age < 18U && !combat.reduced_motion) {
             const int hx = std::clamp(static_cast<int>(pos.x), 24, 296);
             const int hy = std::clamp(static_cast<int>(pos.y) + 6 - static_cast<int>(age) / 2, 20, 218);
             const int rad = 6 + static_cast<int>(age) / 3;
@@ -10488,12 +10496,13 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
         const int px = std::clamp(static_cast<int>(pos.x) - 10, 8, 288);
         const int py = std::clamp(static_cast<int>(pos.y) - 10 - rise, 10, 210);
         char text[16]{};
-        if (popup.restore) std::snprintf(text, sizeof text, "+%d", popup.amount);
+        if (popup.kind == PopupKind::restore) std::snprintf(text, sizeof text, "+%d", popup.amount);
+        else if (popup.kind == PopupKind::miss) std::snprintf(text, sizeof text, "%s", ui(console::Message::miss));
         else if (popup.amount > 0) std::snprintf(text, sizeof text, "-%d", popup.amount);
-        else std::snprintf(text, sizeof text, "%s", ui(console::Message::miss));
-        const color_t col = popup.restore
+        else std::snprintf(text, sizeof text, "0");
+        const color_t col = popup.kind == PopupKind::restore
             ? color_t{120, 242, 152, 255}
-            : (popup.amount > 0 ? color_t{255, 224, 118, 255} : color_t{210, 224, 240, 255});
+            : (popup.kind == PopupKind::hit ? color_t{255, 224, 118, 255} : color_t{210, 224, 240, 255});
         P64::Debug::printStart();
         display_glyphs(px + 1, py + 1, text, {12, 16, 24, 255}, 2);
         display_glyphs(px, py, text, col, 2);

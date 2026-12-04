@@ -2077,24 +2077,26 @@ void begin_result(const sim::Command& command, const sim::CommandResult& result)
     for (const auto& event : result.events) {
         if (event.type != sim::EventType::unit_damaged && event.type != sim::EventType::unit_restored &&
             event.type != sim::EventType::attack_missed) continue;
+        const auto amount = event.type == sim::EventType::unit_damaged
+            ? event.applied_damage() : event.amount;
         if (!s_combat_target && cell_visible(event.position, s_snapshot.width))
             s_combat_target = event.unit_id;
         if (command.type == sim::CommandType::attack && event.unit_id == s_combat_attacker &&
             event.related_unit_id == s_combat_target) {
             s_combat_counter = true;
             s_counter_missed = event.type == sim::EventType::attack_missed;
-            s_last_result_counter_damage = event.amount;
+            s_last_result_counter_damage = amount;
         } else if (event.unit_id == s_combat_target && event.related_unit_id == s_combat_attacker) {
             s_primary_impact = true;
             s_last_result_missed = event.type == sim::EventType::attack_missed;
             s_last_result_restored = event.type == sim::EventType::unit_restored;
-            s_last_result_damage = event.amount;
+            s_last_result_damage = amount;
         } else if (command.type == sim::CommandType::ability &&
                    event.related_unit_id == s_combat_attacker &&
                    cell_visible(event.position, s_snapshot.width)) {
             const auto* victim = find_unit(s_snapshot, event.unit_id);
             if (victim) area.targets.push_back({victim->position,
-                {victim->health, victim->maximum_health, 0}, victim->id, event.type, event.amount});
+                {victim->health, victim->maximum_health, 0}, victim->id, event.type, amount});
         }
     }
     const auto* attacker = find_unit(s_snapshot, s_combat_attacker);
