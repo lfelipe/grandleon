@@ -440,8 +440,16 @@ func _process(delta: float) -> void:
 		_update_session_diagnostics()
 	if not session:
 		return
-	for event: Dictionary in session.poll():
-		_handle_event(event)
+	var events: Array = session.poll()
+	for index in events.size():
+		var event: Dictionary = events[index]
+		var opening_surroundings: Dictionary = {}
+		if event.get("type") == "battle_begins" and index + 1 < events.size():
+			var following: Dictionary = events[index + 1]
+			if following.get("type") == "battle_surroundings":
+				# Apply the authored edge on the first build when both events arrive together.
+				opening_surroundings = _battle_surroundings_from_event(following)
+		_handle_event(event, opening_surroundings)
 	_update_scout_button()
 	_update_retry_panel()
 	_refresh_threat()
@@ -3147,7 +3155,16 @@ func _control_colour_name(seat: int) -> String:
 	return _ui("player.controller.amber" if seat == 1 else "player.controller.cyan")
 
 
-func _handle_event(event: Dictionary) -> void:
+func _battle_surroundings_from_event(event: Dictionary) -> Dictionary:
+	return {
+		"mode": String(event.get("mode", "none")),
+		"colour": int(event.get("colour", 0)),
+		"depth": int(event.get("depth", 0)),
+		"terrain": event.get("terrain", []).duplicate(),
+	}
+
+
+func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 	match String(event.get("type", "")):
 		"campaign_begun":
 			current_campaign_name = str(event.get("campaign_name", "")).strip_edges()
@@ -3294,7 +3311,7 @@ func _handle_event(event: Dictionary) -> void:
 				"encounter_id": String(event.get("encounter_id", "")),
 			}
 			battle_theme = int(event.get("theme", 0))
-			battle_surroundings = {}
+			battle_surroundings = opening_surroundings
 			battle_visual_visibility = {}
 			board.configure(
 				snapshot, battle_terrain, battle_theme, battle_surroundings,
@@ -3323,12 +3340,7 @@ func _handle_event(event: Dictionary) -> void:
 					print("fixed formation started without an empty company screen")
 					get_tree().quit()
 		"battle_surroundings":
-			battle_surroundings = {
-				"mode": String(event.get("mode", "none")),
-				"colour": int(event.get("colour", 0)),
-				"depth": int(event.get("depth", 0)),
-				"terrain": event.get("terrain", []).duplicate(),
-			}
+			battle_surroundings = _battle_surroundings_from_event(event)
 			board.set_surroundings(battle_surroundings)
 		"battle_visual_visibility":
 			battle_visual_visibility = {
