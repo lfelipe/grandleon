@@ -66,9 +66,13 @@ def rendered_landscape(screenshot):
     with Image.open(io.BytesIO(screenshot)) as image:
         if image.width <= image.height:
             return False
-        # The Compatibility renderer can present only its clear color even
-        # after a successful activity launch and starting the Godot main loop.
-        return image.convert("RGB").getcolors(maxcolors=24) is None
+        frame = image.convert("RGB")
+        edge_width = frame.width // 4
+        # The main loop can start while the centered boot logo is still shown.
+        # Both sides of the Home screen contain menus or text.
+        left = frame.crop((0, 0, edge_width, frame.height))
+        right = frame.crop((frame.width - edge_width, 0, frame.width, frame.height))
+        return left.getcolors(maxcolors=24) is None and right.getcolors(maxcolors=24) is None
 
 
 def verify_startup(adb, output, timeout, result):
