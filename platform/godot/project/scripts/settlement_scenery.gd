@@ -87,10 +87,15 @@ func _wheel(parent: Node3D, at: Vector3, fallen := false) -> void:
 	wheel.position = at
 	if not fallen: wheel.rotation.x = PI * 0.5
 	_ring(wheel, Vector3.ZERO, 0.20, 0.26, _material("iron", "45423d"))
-	_cylinder(wheel, Vector3.ZERO, 0.065, 0.12, _material("hub", "68503a"))
-	for index in 4:
+	var hub := _material("hub", "68503a")
+	if console_detail:
+		_box(wheel, Vector3.ZERO, Vector3(0.12, 0.12, 0.12), hub)
+	else:
+		_cylinder(wheel, Vector3.ZERO, 0.065, 0.12, hub)
+	var spoke_count := 2 if console_detail else 4
+	for index in spoke_count:
 		var spoke := _box(wheel, Vector3.ZERO, Vector3(0.43, 0.035, 0.035), _material("wood", "886846"))
-		spoke.rotation.y = index * PI / 4.0
+		spoke.rotation.y = index * PI / spoke_count
 
 func _cart(root: Node3D, variation: int) -> void:
 	var wood := _material("wood", "886846")
@@ -99,8 +104,11 @@ func _cart(root: Node3D, variation: int) -> void:
 	root.add_child(bed)
 	bed.position.y = 0.42
 	bed.rotation.z = -0.09 if variation % 2 == 0 else 0.07
-	for index in 6:
-		_box(bed, Vector3((index - 2.5) * 0.17, 0, 0), Vector3(0.155, 0.07, 0.73), wood)
+	if console_detail:
+		_box(bed, Vector3.ZERO, Vector3(1.005, 0.07, 0.73), wood)
+	else:
+		for index in 6:
+			_box(bed, Vector3((index - 2.5) * 0.17, 0, 0), Vector3(0.155, 0.07, 0.73), wood)
 	for z in [-0.36, 0.36]:
 		for layer in 3:
 			_box(bed, Vector3(0, 0.12 + layer * 0.09, z), Vector3(1.08, 0.075, 0.055), wood)
@@ -119,15 +127,18 @@ func _cart(root: Node3D, variation: int) -> void:
 	_crate(bed, Vector3(-0.22, 0.21, -0.06), 0.34)
 	_crate(bed, Vector3(0.22, 0.15, 0.10), 0.22)
 	_cylinder(root, Vector3(0.56, 0.16, -0.67), 0.15, 0.32, _material("cask", "94734b"))
-	_ring(root, Vector3(0.56, 0.25, -0.67), 0.145, 0.16, _material("iron", "45423d"))
+	if not console_detail:
+		_ring(root, Vector3(0.56, 0.25, -0.67), 0.145, 0.16, _material("iron", "45423d"))
 	for index in 3:
 		var plank := _box(root, Vector3(-0.48 + index * 0.31, 0.04, -0.72), Vector3(0.42, 0.045, 0.08), wood)
 		plank.rotation.y = 0.3 + index * 0.5
 
 func _crate(root: Node3D, at: Vector3, size: float) -> void:
 	var wood := _material("crate_wood", "a08352")
-	var edge := _material("crate_edges", "594831")
 	_box(root, at, Vector3(size, size, size), wood)
+	if console_detail:
+		return
+	var edge := _material("crate_edges", "594831")
 	for side in [-1.0, 1.0]:
 		_box(root, at + Vector3(0, side * size * 0.35, size * 0.51), Vector3(size, size * 0.10, 0.025), edge)
 		_box(root, at + Vector3(size * 0.51, 0, side * size * 0.35), Vector3(0.025, size, size * 0.10), edge)
