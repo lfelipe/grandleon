@@ -1,0 +1,68 @@
+diff --git a/tools/n64sym/n64sym.cpp b/tools/n64sym/n64sym.cpp
+index 54dce64..afee5fb 100644
+--- a/tools/n64sym/n64sym.cpp
++++ b/tools/n64sym/n64sym.cpp
+@@ -205,7 +205,7 @@ struct a2l_worker { subprocess_s subp; char *buf; size_t cap; };
+ // whatever is producing the addresses. The queue is bounded, so a caller feeding
+ // addresses faster than they can be resolved is throttled.
+ struct a2l_s {
+-    a2l_s(const char *elf) : queue(A2L_QMAX)
++    a2l_s(const char *elf)
+     {
+         char *bin = NULL;
+         asprintf(&bin, "%saddr2line", gccprefix_triplet);
+@@ -226,10 +226,16 @@ struct a2l_s {
+         free(bin);
+         verbose(1, "Started %d addr2line workers (batch %d)\n", A2L_WORKERS, A2L_BATCH);
+
+-        // Run the pool on a side thread, so that the caller can keep feeding us
+-        pool = std::thread([this]{
+-            thParaLoop(queue, [this](a2l_job *job, int w) { resolve(job, workers[w]); }, A2L_WORKERS);
+-        });
++        // A persistent addr2line process can resolve an ambiguous inline
++        // function differently depending on its earlier queries. Give each
++        // worker the same sequence of batches on every invocation.
++        for (int w = 0; w < A2L_WORKERS; ++w) {
++            queues[w] = std::make_unique<thQueue<a2l_job *>>(A2L_QMAX / A2L_WORKERS);
++            pool[w] = std::thread([this, w] {
++                a2l_job *job;
++                while (queues[w]->pop(job)) resolve(job, workers[w]);
++            });
++        }
+     }
+
+     // Wait for all the pending batches to be resolved, add their symbols to the
+@@ -237,8 +243,8 @@ struct a2l_s {
+     ~a2l_s()
+     {
+         flush();
+-        queue.close();
+-        pool.join();
++        for (auto &queue : queues) queue->close();
++        for (auto &thread : pool) thread.join();
+         for (a2l_worker &w : workers) { free(w.buf); subprocess_destroy(&w.subp); }
+
+         verbose(1, "Resolved %zu addr2line batches\n", jobs.size());
+@@ -265,11 +271,11 @@ struct a2l_s {
+
+ private:
+     a2l_worker workers[A2L_WORKERS] = {};
+-    thQueue<a2l_job*> queue;
++    std::unique_ptr<thQueue<a2l_job *>> queues[A2L_WORKERS];
+     std::vector<std::unique_ptr<a2l_job>> jobs;   // all batches, in submission order
+     a2l_job batch;
+     std::unordered_set<uint32_t> emitted;
+-    std::thread pool;
++    std::thread pool[A2L_WORKERS];
+
+     // Hand out the current batch to the pool. Batches are kept around so that
+     // their symbols can be emitted in submission order once all are resolved.
+@@ -278,7 +284,7 @@ private:
+         if (batch.empty()) return;
+         jobs.push_back(std::make_unique<a2l_job>(std::move(batch)));
+         batch.clear();
+-        queue.push(jobs.back().get());
++        queues[(jobs.size() - 1) % A2L_WORKERS]->push(jobs.back().get());
+     }
+
+     // Read a line stripping the EOL, or return NULL on EOF
