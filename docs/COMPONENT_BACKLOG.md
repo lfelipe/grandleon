@@ -972,7 +972,7 @@ The dedicated campaign probe now uses the loaded executable to identify the stag
 
 A fresh production Steel and Cedar export produced BIN `4b659634124fbb37f1a46e848ced4136ce6bc0fc14479ed11dd01850c9459ca5` and matched all seven linked executables. On that disc, the settled Twin Gate replay measured 300 display changes in 600 sampled retraces in each player mode. All 299 complete display intervals in each run lasted two retraces. The Bell Orchard production replay accepted a player attack and a healing ability, matched the attack and counterattack audio cues, and returned the camera to player two. It measured 29.91 FPS over the captured route. Separate audio checks passed for CD playback and independent title and battle volumes. The one-player demo also completed two wins without rebooting. [Bell Orchard production replay](../tools/renderer_comparison/playstation_project_combat.py) · [Audio probe](../platform/playstation/mipsync/tests/run-audio-probe.sh)
 
-The solo main route won all five battles and restored its ending from a cold boot with the 131,072-byte card intact. The local `verified-post-telemetry-first-pass.json` has SHA-256 `3deb759f611da8c3fe17fb521e2e370d6a2fff29c892db89384c5fc46821ca9f`. The other route replays, the opening-sweep timing target and original-console acceptance remain open.
+The solo main and detour routes won five and seven battles and restored both endings from cold boots with their 131,072-byte cards intact. The local `verified-post-telemetry-solo.json` has SHA-256 `9d992b49b61074aa9e98be43d55d0dc47d30f850a7ec3dfa4feced72db43934b`. The co-op route replays, the opening-sweep timing target and original-console acceptance remain open.
 
 ### Mipsync renderer rebase
 
