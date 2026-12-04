@@ -212,6 +212,10 @@ func _run() -> void:
 			"Unchanged refresh retains the focused Play button")
 	if two_download != null: two_download.pressed.emit()
 	await _idle(home.browser)
+	check(_campaign_button(home.browser, "steel", localization.text("catalog.play")) == installed_play,
+		"Installing another campaign keeps the existing Play button")
+	check(installed_play != null and is_instance_valid(installed_play) and root.gui_get_focus_owner() == installed_play,
+		"Installing another campaign keeps focus on the unchanged card")
 	var two_play := _campaign_button(home.browser, "fixed-two", localization.text("catalog.play"))
 	check(two_play != null, "Actual authored two-player package must verify and install")
 	if two_play != null: two_play.pressed.emit()

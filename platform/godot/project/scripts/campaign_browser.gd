@@ -216,90 +216,114 @@ func _render_entries() -> void:
 		if not action_key.is_empty() and focused is Button and focused.disabled:
 			_focus_action(action_key)
 		return
+	# Retain a matching card even when it moves to another row. Its buttons
+	# can keep focus and their bound action data.
+	var reusable: Dictionary[int, Node] = {}
+	var previous_rows := rows.get_children()
+	if language == _rendered_language:
+		for index in _rendered_page_entries.size():
+			var next_index := visible_entries.find(_rendered_page_entries[index])
+			if next_index >= 0:
+				reusable[next_index] = previous_rows[index]
+	var retained := reusable.values()
+	for child: Node in previous_rows:
+		if child in retained:
+			continue
+		rows.remove_child(child)
+		child.queue_free()
+	_play_buttons.assign(_play_buttons.filter(func(button: Button): return rows.is_ancestor_of(button)))
+	_available_package_buttons.assign(_available_package_buttons.filter(
+		func(button: Button): return rows.is_ancestor_of(button)
+	))
+
 	_rendered_page_entries = visible_entries.duplicate(true)
 	_rendered_language = language
 	_rendered_empty_text = empty_text
-	_play_buttons.clear()
-	_available_package_buttons.clear()
-	for child: Node in rows.get_children():
-		rows.remove_child(child)
-		child.queue_free()
 	if entries.is_empty():
 		var empty := Label.new()
 		empty.text = empty_text
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(empty)
-	for entry: Dictionary in visible_entries:
-		var panel := PanelContainer.new()
-		# The styled card sits between the touch target and the scroll container.
-		panel.mouse_filter = Control.MOUSE_FILTER_PASS
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color("142735")
-		style.set_content_margin_all(18)
-		panel.add_theme_stylebox_override("panel", style)
-		rows.add_child(panel)
-		var column := VBoxContainer.new()
-		panel.add_child(column)
-		var title := Label.new()
-		title.text = str(entry.get("title", ""))
-		title.add_theme_font_size_override("font_size", 26)
-		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		column.add_child(title)
-		var detail := Label.new()
-		detail.text = str(entry.get("description", ""))
-		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		column.add_child(detail)
-		var play_details := Label.new()
-		play_details.text = _entry_details(entry)
-		play_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		column.add_child(play_details)
-		var source := Label.new()
-		source.text = _t("catalog.source", {"source": _source_name(entry)})
-		source.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		column.add_child(source)
-		var credit := Label.new()
-		credit.text = _t("catalog.credit", {"author": str(entry.get("author", "")), "version": str(entry.get("version", ""))})
-		credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		column.add_child(credit)
-		var installed_version := str(entry.get("installed_version", ""))
-		if bool(entry.get("update_available", false)) and not installed_version.is_empty():
-			var installed := Label.new()
-			installed.text = _t("catalog.installed_version", {"version": installed_version})
-			installed.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			column.add_child(installed)
-		var actions := HFlowContainer.new()
-		column.add_child(actions)
-		if bool(entry.get("installed", false)):
-			var play := _button("catalog.play")
-			play.mouse_filter = Control.MOUSE_FILTER_PASS
-			play.set_meta("campaign_id", str(entry.get("id", "")))
-			play.set_meta("catalog_action", [entry.get("key", ""), "catalog.play"])
-			_play_buttons.append(play)
-			play.pressed.connect(_play.bind(entry))
-			actions.add_child(play)
-		var repair: Dictionary = entry.get("repair_entry", {})
-		if not repair.is_empty():
-			_add_package_action(actions, "catalog.repair", repair)
-			_add_size(column, "catalog.repair_size", repair)
-		if bool(entry.get("update_available", false)) and repair.get("version", "") != entry.get("version", ""):
-			_add_package_action(actions, "catalog.update", entry)
-			_add_size(column, "catalog.download_size", entry)
-		elif not bool(entry.get("installed", false)) and repair.is_empty():
-			_add_package_action(actions, "catalog.download", entry)
-			_add_size(column, "catalog.download_size", entry)
-		if not bool(entry.get("available", false)):
-			var reason := Label.new()
-			reason.text = _error({"error": entry.get("reason", "invalid_catalog")})
-			if entry.get("reason") == "incompatible_player":
-				reason.text = _t("catalog.requires_version", {
-					"required": entry.get("minimumPlayerVersion", ""),
-					"current": catalog.player_version(),
-				})
-			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			column.add_child(reason)
+	for index in visible_entries.size():
+		var card: Node = reusable.get(index)
+		if card == null:
+			card = _build_card(visible_entries[index])
+			rows.add_child(card)
+		if card.get_index() != index:
+			rows.move_child(card, index)
 	_update_action_availability()
 	if not action_key.is_empty():
 		_focus_action(action_key)
+
+func _build_card(entry: Dictionary) -> PanelContainer:
+	var panel := PanelContainer.new()
+	# The styled card sits between the touch target and the scroll container.
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("142735")
+	style.set_content_margin_all(18)
+	panel.add_theme_stylebox_override("panel", style)
+	var column := VBoxContainer.new()
+	panel.add_child(column)
+	var title := Label.new()
+	title.text = str(entry.get("title", ""))
+	title.add_theme_font_size_override("font_size", 26)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(title)
+	var detail := Label.new()
+	detail.text = str(entry.get("description", ""))
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(detail)
+	var play_details := Label.new()
+	play_details.text = _entry_details(entry)
+	play_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(play_details)
+	var source := Label.new()
+	source.text = _t("catalog.source", {"source": _source_name(entry)})
+	source.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(source)
+	var credit := Label.new()
+	credit.text = _t("catalog.credit", {"author": str(entry.get("author", "")), "version": str(entry.get("version", ""))})
+	credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(credit)
+	var installed_version := str(entry.get("installed_version", ""))
+	if bool(entry.get("update_available", false)) and not installed_version.is_empty():
+		var installed := Label.new()
+		installed.text = _t("catalog.installed_version", {"version": installed_version})
+		installed.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		column.add_child(installed)
+	var actions := HFlowContainer.new()
+	column.add_child(actions)
+	if bool(entry.get("installed", false)):
+		var play := _button("catalog.play")
+		play.mouse_filter = Control.MOUSE_FILTER_PASS
+		play.set_meta("campaign_id", str(entry.get("id", "")))
+		play.set_meta("catalog_action", [entry.get("key", ""), "catalog.play"])
+		_play_buttons.append(play)
+		play.pressed.connect(_play.bind(entry))
+		actions.add_child(play)
+	var repair: Dictionary = entry.get("repair_entry", {})
+	if not repair.is_empty():
+		_add_package_action(actions, "catalog.repair", repair)
+		_add_size(column, "catalog.repair_size", repair)
+	if bool(entry.get("update_available", false)) and repair.get("version", "") != entry.get("version", ""):
+		_add_package_action(actions, "catalog.update", entry)
+		_add_size(column, "catalog.download_size", entry)
+	elif not bool(entry.get("installed", false)) and repair.is_empty():
+		_add_package_action(actions, "catalog.download", entry)
+		_add_size(column, "catalog.download_size", entry)
+	if not bool(entry.get("available", false)):
+		var reason := Label.new()
+		reason.text = _error({"error": entry.get("reason", "invalid_catalog")})
+		if entry.get("reason") == "incompatible_player":
+			reason.text = _t("catalog.requires_version", {
+				"required": entry.get("minimumPlayerVersion", ""),
+				"current": catalog.player_version(),
+			})
+		reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		column.add_child(reason)
+	return panel
+
 
 func _update_action_availability() -> void:
 	for button in _play_buttons:
