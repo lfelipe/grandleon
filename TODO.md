@@ -625,8 +625,9 @@ the frame budget. The strict performance checks remain open.
   changing rendering or packaging. Continue hardware listening and controller
   feedback, and run the Windows and console export acceptance checks.
 
-A polished campaign, creator audio customization, AI translation suggestions and
-iOS exports remain later milestones.
+A polished campaign, creator audio customization and AI translation suggestions
+remain later milestones. The iOS export experiment is deferred until there is a
+practical way to build, sign and test on a device.
 
 ## 0.7
 

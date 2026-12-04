@@ -62,7 +62,8 @@ The desktop editor can build both console formats with optional builders.
 
 - **0.6** revises the creator workflow and adds Windows, Android, LAN co-op and downloadable campaigns. [Release notes](release/0.6.0/README.md)
 - **0.7** focuses on threat and initiative previews, map objectives, scouting and optional retries.
-- **Prior to 1.0**, work also includes creator tutorials, audio customization and an iOS export experiment. [Development roadmap](TODO.md)
+- **Prior to 1.0**, work also includes creator tutorials and audio customization. [Development roadmap](TODO.md)
+- **iOS** is deferred until there is a practical way to build, sign and test on a device. [Feasibility notes](docs/COMPONENT_BACKLOG.md#idea-07-ios-feasibility-preflight)
 
 <details>
 <summary>Earlier milestones</summary>
