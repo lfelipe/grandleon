@@ -17,3 +17,4 @@
 0017-Inline-Gouraud-triangle-emission-in-fast-PlayStation-drawing.patch
 0018-Reuse-projection-and-lighting-data-in-cached-PlayStation-quads.patch
 0019-Precompute-PlayStation-visibility-projection-bounds.patch
+0020-Store-PlayStation-visibility-vertex-stamps-in-bytes.patch

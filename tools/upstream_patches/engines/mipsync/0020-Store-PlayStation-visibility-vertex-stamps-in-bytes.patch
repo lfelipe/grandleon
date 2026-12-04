@@ -1,0 +1,57 @@
+From f582fe1e448c9de7bb62daa577e613db8cebdffc Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Fri, 4 Dec 2026 15:12:19 -0800
+Subject: [PATCH] Store PlayStation visibility vertex stamps in bytes
+
+Batch stamps only distinguish indices seen while gathering one mesh. Keep zero as the unvisited value and clear the table before reusing a nonzero stamp in configurations that can exceed 255 batches.
+---
+ templates/ps1/starter/runtime/render.c | 20 ++++++++++++++++----
+ 1 file changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 780b3888ad2a4b365e88adbb54930e329ace1e88..beb4c9b19db8887b985be8cda15fe62d784fefdf 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -816,7 +816,7 @@ enum {
+     PS1_STATIC_VERTEX_CAMERA_VALID = 2u
+ };
+ static uint8_t s_static_vertex_flags[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-static uint16_t s_visibility_vertex_stamp[PS1_STATIC_VERTEX_CACHE_MAX];
++static uint8_t s_visibility_vertex_stamp[PS1_STATIC_VERTEX_CACHE_MAX];
+ 
+ typedef struct {
+     const ps1_mesh* mesh;
+@@ -918,9 +918,21 @@ static const ps1_visibility_topology* visibility_topology_for(const ps1_mesh* me
+         return 0;
+ #endif
+     }
+-    memset(s_visibility_vertex_stamp, 0, mesh->vert_count * sizeof(uint16_t));
++    memset(s_visibility_vertex_stamp, 0, mesh->vert_count);
+     free_entry->mesh=mesh;free_entry->batch_offset=s_visibility_batch_used;free_entry->batch_count=batches;
++    /* Only the larger arenas can exhaust the nonzero byte stamps. */
++#if PS1_STATIC_TRI_CACHE_TOTAL > 255 * PS1_VISIBILITY_BATCH_TRIANGLES
++    unsigned stamp = 0;
++#endif
+     for(i=0;i<batches;++i) {
++#if PS1_STATIC_TRI_CACHE_TOTAL > 255 * PS1_VISIBILITY_BATCH_TRIANGLES
++        if (++stamp > UINT8_MAX) {
++            memset(s_visibility_vertex_stamp, 0, mesh->vert_count);
++            stamp = 1;
++        }
++#else
++        const unsigned stamp = i + 1u;
++#endif
+         ps1_visibility_batch* batch=&s_visibility_batches[s_visibility_batch_used++];
+         unsigned end=(i+1)*PS1_VISIBILITY_BATCH_TRIANGLES, ti;
+         if(end>mesh->tri_count)end=mesh->tri_count;
+@@ -939,8 +951,8 @@ static const ps1_visibility_topology* visibility_topology_for(const ps1_mesh* me
+                     continue;
+                 }
+                 if(mesh->position_refs && mesh->position_refs[p]<mesh->vert_count)p=mesh->position_refs[p];
+-                if(s_visibility_vertex_stamp[p] != i + 1u) {
+-                    s_visibility_vertex_stamp[p] = i + 1u;
++                if(s_visibility_vertex_stamp[p] != stamp) {
++                    s_visibility_vertex_stamp[p] = stamp;
+                     s_visibility_vertices[s_visibility_vertex_used++]=p;
+                     ++batch->vertex_count;
+                 }

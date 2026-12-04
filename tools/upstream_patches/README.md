@@ -63,6 +63,11 @@ bounds once per static mesh. Both patches are carried locally.
 [Quad measurements](../../docs/COMPONENT_BACKLOG.md#cached-playstation-quad-drawing) ·
 [Projection measurements](../../docs/COMPONENT_BACKLOG.md#precomputed-playstation-projection-bounds)
 
+Patch `0020` stores each temporary visibility vertex stamp in one byte.
+Large arenas clear the stamps before reusing a value. The normal Three
+Courts export freed 1,024 bytes of linked RAM.
+[Visibility stamp verification](../../docs/COMPONENT_BACKLOG.md#playstation-visibility-stamps-and-exported-topology)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:
