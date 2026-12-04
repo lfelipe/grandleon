@@ -104,6 +104,9 @@ endif()
 if(GRANDLEON_MIPSYNC_FAST_CACHED_FLAT_MESH)
     target_compile_definitions(grandleon_mipsync PRIVATE PS1_RENDER_FAST_CACHED_FLAT_MESH=1)
 endif()
+if(GRANDLEON_MIPSYNC_PACKED_CACHED_FACES)
+    target_compile_definitions(grandleon_mipsync PRIVATE PS1_RENDER_PACKED_CACHED_FACES=1)
+endif()
 # Optimize the complete stage together without changing its rendered detail.
 target_link_options(grandleon_mipsync PRIVATE -flto)
 # Backend-generated MIPS-I arithmetic calls appear after LTO's reachability

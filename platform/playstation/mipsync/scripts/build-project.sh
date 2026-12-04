@@ -171,6 +171,7 @@ compile_stage() {
         -DGRANDLEON_MIPSYNC_VISIBILITY_ENTRIES="${1:-32}" \
         -DGRANDLEON_MIPSYNC_FAST_WORLD_VISIBILITY="${2:-OFF}" \
         -DGRANDLEON_MIPSYNC_FAST_CACHED_FLAT_MESH="${3:-OFF}" \
+        -DGRANDLEON_MIPSYNC_PACKED_CACHED_FACES="${4:-OFF}" \
         -DGRANDLEON_MIPSYNC_CAMPAIGN=ON
     cmake --build "$stage/build" --target grandleon_mipsync --parallel
 }
@@ -368,9 +369,15 @@ PY
 $render_options
 EOF
     if test "$visibility_entries" -eq 48 || test "$fast_visibility" = ON || test "$fast_flat_mesh" = ON; then
-        compile_stage "$visibility_entries" "$fast_visibility" "$fast_flat_mesh"
+        compile_stage "$visibility_entries" "$fast_visibility" "$fast_flat_mesh" "$fast_flat_mesh"
         budget_status=0
         measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
+        if test "$budget_status" = 3 && test "$fast_flat_mesh" = ON; then
+            # Keep the original speed options when packed faces exceed RAM.
+            compile_stage "$visibility_entries" "$fast_visibility" "$fast_flat_mesh"
+            budget_status=0
+            measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?
+        fi
         if test "$budget_status" = 3 && test "$fast_flat_mesh" = ON; then
             fast_flat_mesh=OFF
             compile_stage "$visibility_entries" "$fast_visibility"

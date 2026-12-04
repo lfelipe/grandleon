@@ -44,6 +44,11 @@ Patch `0015` keeps cached screen position, depth and fog in a single
 eight-byte vertex record. The Three Courts and Bell Orchard exports each
 freed 2,048 linked RAM bytes. [Projection layout replay](../../docs/COMPONENT_BACKLOG.md#playstation-projection-layout-and-presentation-queue)
 
+Patch `0016` adds packed GPU commands for cached faces, direct floor-depth
+sorting and branchless seam expansion. The exporter tries it with fast
+cached drawing and checks the linked RAM budget before retaining it.
+[Packed face measurements](../../docs/COMPONENT_BACKLOG.md#packed-cached-playstation-faces)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:

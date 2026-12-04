@@ -1,0 +1,345 @@
+From 9f7ac4ef472e59d998cdd831dce7b1e08da9a6b5 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Fri, 4 Dec 2026 07:17:38 -0800
+Subject: [PATCH] Pack PlayStation cached face commands
+
+Add an optional cached drawing path with aligned packet writes, direct floor sorting, and branchless seam expansion. Keep painter ordering and the existing path for tight linked RAM budgets.
+---
+ templates/ps1/starter/runtime/render.c | 217 +++++++++++++++++++++++--
+ 1 file changed, 203 insertions(+), 14 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 0e38b3c..3c64dbd 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -15,6 +15,7 @@
+ #include "affine_subdivision.h"
+ #include "world_projection.h"
+ 
++#include <stddef.h>
+ #include <stdint.h>
+ #include <string.h>
+ #include <psxapi.h>
+@@ -119,6 +120,17 @@ static void add_world_primitive(uint32_t* bucket, void* primitive) {
+ #define PS1_OCCLUDER_DEBUG_FORCE_FRONT 0
+ #endif
+ 
++#ifndef PS1_RENDER_PACKED_CACHED_FACES
++#define PS1_RENDER_PACKED_CACHED_FACES 0
++#endif
++
++#if PS1_RENDER_PACKED_CACHED_FACES
++#define PS1_EXPAND_SEAM_COORD(coord, center) ((coord) += ((coord) > (center)) - ((coord) < (center)))
++#else
++#define PS1_EXPAND_SEAM_COORD(coord, center) \
++    if ((coord) < (center)) (coord)--; else if ((coord) > (center)) (coord)++
++#endif
++
+ /* Expand triangle vertices 1 pixel outward from centroid to fill
+  * integer-quantisation seams at skeleton joints.  Variables must be
+  * mutable int16_t. */
+@@ -126,26 +138,26 @@ static void add_world_primitive(uint32_t* bucket, void* primitive) {
+     do { \
+         int _cx = ((int)(x0) + (int)(x1) + (int)(x2)) / 3; \
+         int _cy = ((int)(y0) + (int)(y1) + (int)(y2)) / 3; \
+-        if ((x0) < _cx) (x0)--; else if ((x0) > _cx) (x0)++; \
+-        if ((y0) < _cy) (y0)--; else if ((y0) > _cy) (y0)++; \
+-        if ((x1) < _cx) (x1)--; else if ((x1) > _cx) (x1)++; \
+-        if ((y1) < _cy) (y1)--; else if ((y1) > _cy) (y1)++; \
+-        if ((x2) < _cx) (x2)--; else if ((x2) > _cx) (x2)++; \
+-        if ((y2) < _cy) (y2)--; else if ((y2) > _cy) (y2)++; \
++        PS1_EXPAND_SEAM_COORD(x0, _cx); \
++        PS1_EXPAND_SEAM_COORD(y0, _cy); \
++        PS1_EXPAND_SEAM_COORD(x1, _cx); \
++        PS1_EXPAND_SEAM_COORD(y1, _cy); \
++        PS1_EXPAND_SEAM_COORD(x2, _cx); \
++        PS1_EXPAND_SEAM_COORD(y2, _cy); \
+     } while(0)
+ 
+ #define SEAM_FILL_EXPAND4(x0, y0, x1, y1, x2, y2, x3, y3) \
+     do { \
+         int _cx = ((int)(x0) + (int)(x1) + (int)(x2) + (int)(x3)) >> 2; \
+         int _cy = ((int)(y0) + (int)(y1) + (int)(y2) + (int)(y3)) >> 2; \
+-        if ((x0) < _cx) (x0)--; else if ((x0) > _cx) (x0)++; \
+-        if ((y0) < _cy) (y0)--; else if ((y0) > _cy) (y0)++; \
+-        if ((x1) < _cx) (x1)--; else if ((x1) > _cx) (x1)++; \
+-        if ((y1) < _cy) (y1)--; else if ((y1) > _cy) (y1)++; \
+-        if ((x2) < _cx) (x2)--; else if ((x2) > _cx) (x2)++; \
+-        if ((y2) < _cy) (y2)--; else if ((y2) > _cy) (y2)++; \
+-        if ((x3) < _cx) (x3)--; else if ((x3) > _cx) (x3)++; \
+-        if ((y3) < _cy) (y3)--; else if ((y3) > _cy) (y3)++; \
++        PS1_EXPAND_SEAM_COORD(x0, _cx); \
++        PS1_EXPAND_SEAM_COORD(y0, _cy); \
++        PS1_EXPAND_SEAM_COORD(x1, _cx); \
++        PS1_EXPAND_SEAM_COORD(y1, _cy); \
++        PS1_EXPAND_SEAM_COORD(x2, _cx); \
++        PS1_EXPAND_SEAM_COORD(y2, _cy); \
++        PS1_EXPAND_SEAM_COORD(x3, _cx); \
++        PS1_EXPAND_SEAM_COORD(y3, _cy); \
+     } while(0)
+ 
+ static int mesh_triangle_otz_fine(int32_t avsz) {
+@@ -2363,8 +2375,55 @@ static inline void apply_vertex_tint(uint16_t tint, uint8_t* r, uint8_t* g, uint
+     *b = clamp_u8((*b * (tint & 31) + 8) >> 4);
+ }
+ 
++#if PS1_RENDER_PACKED_CACHED_FACES
++typedef uint32_t __attribute__((may_alias)) ps1_cached_packet_word;
++
++static inline uint32_t cached_packet_position(int16_t x, int16_t y) {
++    return (uint16_t)x | ((uint32_t)(uint16_t)y << 16);
++}
++
++static inline uint32_t cached_packet_color(uint8_t r, uint8_t g, uint8_t b) {
++    return (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16);
++}
++
++static inline uint32_t cached_packet_texture_color(uint32_t color) {
++    /* Convert the editor's modulation scale one byte at a time. */
++    return ((color >> 1) & 0x007f7f7f) + (color & 0x00010101);
++}
++
++static inline uint32_t cached_packet_uv(const ps1_uv8* uvs, int uoff, int voff,
++                                         uint16_t corner, uint16_t texture_state) {
++    const ps1_uv8 uv = uvs[corner];
++    return (uint32_t)clamp_u8(uoff + uv.u) |
++           ((uint32_t)clamp_u8(voff + uv.v) << 8) |
++           ((uint32_t)texture_state << 16);
++}
++
++static inline void link_cached_packet(char** pri, uint32_t* bucket,
++                                      ps1_cached_packet_word* packet, unsigned words) {
++    const uint32_t previous = *bucket;
++    const uint32_t address_mask = 0x00ffffff;
++    packet[0] = ((words - 1u) << 24) | (previous & address_mask);
++    *bucket = (previous & ~address_mask) | ((uint32_t)(uintptr_t)packet & address_mask);
++    *pri += words * sizeof(*packet);
++}
++
++_Static_assert(sizeof(POLY_GT4) == 13 * sizeof(uint32_t), "GT4 DMA packet size");
++_Static_assert(sizeof(POLY_G4) == 9 * sizeof(uint32_t), "G4 DMA packet size");
++
++_Static_assert(sizeof(POLY_FT4) == 10 * sizeof(uint32_t), "FT4 DMA packet size");
++_Static_assert(sizeof(POLY_F4) == 6 * sizeof(uint32_t), "F4 DMA packet size");
++
++_Static_assert(sizeof(POLY_GT3) == 10 * sizeof(uint32_t), "GT3 DMA packet size");
++_Static_assert(sizeof(POLY_G3) == 7 * sizeof(uint32_t), "G3 DMA packet size");
++
++#endif
++
+ /* Returns -1 on packet overflow, 0 when the pair is culled, 1 when submitted
+  * and 2 when the two original triangles must be handled separately. */
++#if PS1_RENDER_PACKED_CACHED_FACES && defined(__GNUC__) && !defined(__clang__)
++__attribute__((optimize("O3")))
++#endif
+ static int __attribute__((noinline)) draw_cached_flat_quad(
+     const ps1_cached_flat_quad_context* ctx, const uint16_t q[4],
+     uint16_t triangle_index) {
+@@ -2418,11 +2477,26 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
+     if (ctx->ent->seam_fill ||
+         !authored_floor_face(ctx->ent, &ctx->mesh->tris[triangle_index]))
+         SEAM_FILL_EXPAND4(x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3]);
++#if PS1_RENDER_PACKED_CACHED_FACES
++    if (ctx->ent->render_preset == PS1_RENDER_PRESET_FLOOR) {
++        const int32_t left = z[0] > z[1] ? z[0] : z[1];
++        const int32_t right = z[2] > z[3] ? z[2] : z[3];
++        /* The farthest vertex always sorts at or behind the average. */
++        otz = mesh_triangle_otz_fine((left > right ? left : right) >> 2);
++    } else {
++        avsz = (z[0] + z[1] + z[2] + z[3]) / 16;
++        otz = mesh_triangle_otz_fine(avsz);
++        otz = floor_surface_otz(ctx->ent,
++                                &ctx->mesh->tris[triangle_index], otz,
++                                z[0], z[1], z[2], z[3]);
++    }
++#else
+     avsz = (z[0] + z[1] + z[2] + z[3]) / 16;
+     otz = mesh_triangle_otz_fine(avsz);
+     otz = floor_surface_otz(ctx->ent,
+                             &ctx->mesh->tris[triangle_index], otz,
+                             z[0], z[1], z[2], z[3]);
++#endif
+     if (ctx->shell_ot_bias > 0) {
+         otz -= ctx->shell_ot_bias * 2;
+         if (otz < PS1_WORLD_OT_MIN)
+@@ -2465,6 +2539,67 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
+             gouraud_fog |= r[0] != r[i] || g[0] != g[i] || b[0] != b[i];
+     }
+ 
++#if PS1_RENDER_PACKED_CACHED_FACES
++    if (gouraud_fog) {
++        const int use_tex = ctx->use_tex && !opaque_fog_solid;
++        const unsigned words = use_tex ? 13 : 9;
++        if (ctx->packet_end - *ctx->pri < (ptrdiff_t)(words * sizeof(uint32_t)))
++            return -1;
++        ps1_cached_packet_word* packet = (ps1_cached_packet_word*)*ctx->pri;
++        const uint32_t color[4] = { cached_packet_color(r[0], g[0], b[0]),
++                                    cached_packet_color(r[1], g[1], b[1]),
++                                    cached_packet_color(r[2], g[2], b[2]),
++                                    cached_packet_color(r[3], g[3], b[3]) };
++        if (use_tex) {
++            packet[1] = 0x3c000000 | cached_packet_texture_color(color[0]);
++            packet[2] = cached_packet_position(x[0], y[0]);
++            packet[3] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[0], ctx->clut);
++            packet[4] = cached_packet_texture_color(color[1]);
++            packet[5] = cached_packet_position(x[1], y[1]);
++            packet[6] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[1], ctx->tpage);
++            packet[7] = cached_packet_texture_color(color[2]);
++            packet[8] = cached_packet_position(x[2], y[2]);
++            packet[9] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[2], 0);
++            packet[10] = cached_packet_texture_color(color[3]);
++            packet[11] = cached_packet_position(x[3], y[3]);
++            packet[12] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[3], 0);
++        } else {
++            packet[1] = 0x38000000 | color[0];
++            packet[2] = cached_packet_position(x[0], y[0]);
++            packet[3] = color[1];
++            packet[4] = cached_packet_position(x[1], y[1]);
++            packet[5] = color[2];
++            packet[6] = cached_packet_position(x[2], y[2]);
++            packet[7] = color[3];
++            packet[8] = cached_packet_position(x[3], y[3]);
++        }
++        link_cached_packet(ctx->pri, ctx->ot + otz, packet, words);
++        return 1;
++    }
++    const int use_tex = ctx->use_tex && !opaque_fog_solid;
++    const unsigned words = use_tex ? 10 : 6;
++    if (ctx->packet_end - *ctx->pri < (ptrdiff_t)(words * sizeof(uint32_t)))
++        return -1;
++    ps1_cached_packet_word* packet = (ps1_cached_packet_word*)*ctx->pri;
++    const uint32_t color = cached_packet_color(r[0], g[0], b[0]);
++    packet[2] = cached_packet_position(x[0], y[0]);
++    if (use_tex) {
++        packet[1] = 0x2c000000 | cached_packet_texture_color(color);
++        packet[3] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[0], ctx->clut);
++        packet[4] = cached_packet_position(x[1], y[1]);
++        packet[5] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[1], ctx->tpage);
++        packet[6] = cached_packet_position(x[2], y[2]);
++        packet[7] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[2], 0);
++        packet[8] = cached_packet_position(x[3], y[3]);
++        packet[9] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, q[3], 0);
++    } else {
++        packet[1] = 0x28000000 | color;
++        packet[3] = cached_packet_position(x[1], y[1]);
++        packet[4] = cached_packet_position(x[2], y[2]);
++        packet[5] = cached_packet_position(x[3], y[3]);
++    }
++    link_cached_packet(ctx->pri, ctx->ot + otz, packet, words);
++#else
+     if (ctx->use_tex && !opaque_fog_solid) {
+         if (gouraud_fog) {
+             POLY_GT4* poly;
+@@ -2528,6 +2663,7 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
+         add_world_primitive(ctx->ot + otz, poly);
+         *ctx->pri = (char*)(poly + 1);
+     }
++#endif
+     return 1;
+ }
+ 
+@@ -2537,11 +2673,16 @@ typedef struct {
+     uint32_t* ot;
+     const ps1_mesh* mesh;
+     const ps1_mesh_tri* face;
++#if PS1_RENDER_PACKED_CACHED_FACES
++    uint32_t position[3];
++    uint32_t color[3];
++#else
+     int16_t x[3];
+     int16_t y[3];
+     uint8_t r[3];
+     uint8_t g[3];
+     uint8_t b[3];
++#endif
+     int otz;
+     int use_tex;
+     uint16_t tpage;
+@@ -2557,6 +2698,33 @@ __attribute__((optimize("O3")))
+ #endif
+ static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
+     const ps1_cached_fog_triangle_context* ctx) {
++#if PS1_RENDER_PACKED_CACHED_FACES
++    const unsigned words = ctx->use_tex ? 10 : 7;
++    ps1_cached_packet_word* packet = (ps1_cached_packet_word*)*ctx->pri;
++    if (ctx->packet_end - *ctx->pri < (ptrdiff_t)(words * sizeof(*packet)))
++        return 0;
++
++    if (ctx->use_tex) {
++        packet[1] = 0x34000000 | cached_packet_texture_color(ctx->color[0]);
++        packet[2] = ctx->position[0];
++        packet[3] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, ctx->face->i0, ctx->clut);
++        packet[4] = cached_packet_texture_color(ctx->color[1]);
++        packet[5] = ctx->position[1];
++        packet[6] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, ctx->face->i1, ctx->tpage);
++        packet[7] = cached_packet_texture_color(ctx->color[2]);
++        packet[8] = ctx->position[2];
++        packet[9] = cached_packet_uv(ctx->mesh->uvs, ctx->uoff, ctx->voff, ctx->face->i2, 0);
++    } else {
++        packet[1] = 0x30000000 | ctx->color[0];
++        packet[2] = ctx->position[0];
++        packet[3] = ctx->color[1];
++        packet[4] = ctx->position[1];
++        packet[5] = ctx->color[2];
++        packet[6] = ctx->position[2];
++    }
++    link_cached_packet(ctx->pri, ctx->ot + ctx->otz, packet, words);
++    return 1;
++#else
+     if (ctx->use_tex) {
+         POLY_GT3* poly;
+         if ((const char*)(*ctx->pri + sizeof(POLY_GT3)) > ctx->packet_end)
+@@ -2594,6 +2762,7 @@ static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
+         *ctx->pri = (char*)(poly + 1);
+     }
+     return 1;
++#endif
+ }
+ 
+ /* Compact hot path for ordinary cached meshes. Keeping this outside the
+@@ -2750,9 +2919,20 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+             (ent->seam_fill || !authored_floor_face(ent, face)))
+             SEAM_FILL_EXPAND(x0, y0, x1, y1, x2, y2);
+ 
++#if PS1_RENDER_PACKED_CACHED_FACES
++        if (ent->render_preset == PS1_RENDER_PRESET_FLOOR) {
++            const int32_t farthest = z0 > z1 ? z0 : z1;
++            otz = mesh_triangle_otz_fine((farthest > z2 ? farthest : z2) >> 2);
++        } else {
++            avsz = (z0 + z1 + z2) / 12;
++            otz = mesh_triangle_otz_fine(avsz);
++            otz = floor_surface_otz(ent, face, otz, z0, z1, z2, z2);
++        }
++#else
+         avsz = (z0 + z1 + z2) / 12;
+         otz = mesh_triangle_otz_fine(avsz);
+         otz = floor_surface_otz(ent, face, otz, z0, z1, z2, z2);
++#endif
+         if (shell_ot_bias > 0) {
+             otz -= shell_ot_bias * 2;
+             if (otz < PS1_WORLD_OT_MIN)
+@@ -2840,12 +3020,21 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+             fog_ctx.ot = ot;
+             fog_ctx.mesh = mesh;
+             fog_ctx.face = face;
++#if PS1_RENDER_PACKED_CACHED_FACES
++            fog_ctx.position[0] = cached_packet_position(x0, y0);
++            fog_ctx.position[1] = cached_packet_position(x1, y1);
++            fog_ctx.position[2] = cached_packet_position(x2, y2);
++            fog_ctx.color[0] = cached_packet_color(r0, g0, b0);
++            fog_ctx.color[1] = cached_packet_color(r1, g1, b1);
++            fog_ctx.color[2] = cached_packet_color(r2, g2, b2);
++#else
+             fog_ctx.x[0] = x0; fog_ctx.y[0] = y0;
+             fog_ctx.x[1] = x1; fog_ctx.y[1] = y1;
+             fog_ctx.x[2] = x2; fog_ctx.y[2] = y2;
+             fog_ctx.r[0] = r0; fog_ctx.g[0] = g0; fog_ctx.b[0] = b0;
+             fog_ctx.r[1] = r1; fog_ctx.g[1] = g1; fog_ctx.b[1] = b1;
+             fog_ctx.r[2] = r2; fog_ctx.g[2] = g2; fog_ctx.b[2] = b2;
++#endif
+             fog_ctx.otz = otz;
+             fog_ctx.use_tex = use_tex;
+             fog_ctx.tpage = tpage;
+-- 
+2.53.0
+
