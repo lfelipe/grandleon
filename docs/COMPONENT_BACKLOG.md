@@ -745,6 +745,10 @@ The normal export with patch `0019` cold-resumed all four completed PlayStation 
 
 The refreshed field kit contains both current PlayStation discs, the previously tested Nintendo 64 ROMs, and the required disposable saves. All 61 indexed files passed checksum readback, and all five CUE sheets resolve their BIN files. The local HTTP rehearsal verified 13 downloads totaling 480,596,888 bytes. Archive SHA-256 `26c82729f344fd954fafe3b905c09f67f426380181e523c33aeaed5bb2230979`. Evidence manifest SHA-256 `e147fc093c178c4fd425def7206f7c9e537ddafb0362b98a90c3078a5203c399`. [Physical-device worksheet](../release/0.6.0/README.md#physical-device-acceptance)
 
+#### Sealed PlayStation builder with precomputed projection bounds
+
+The offline builder from clean revision `181f3a26` reproduced both emulator-tested BIN and CUE pairs byte for byte. Its Linux launcher used accented request paths and removed both Bubblewrap sandboxes. The dependency audit covered 649 components, 637 Debian packages and all 12 required license paths. Readback verified the digests and modes of all ten files in the local download archive. Archive SHA-256 `d1b4f1fb7a5947ab949c5063ddc25c7fe765f215b840bc8c03ccaaa73c079de1`. Root filesystem SHA-256 `e26a8d56ece21cd7ee2ba27c11aa7b811dd7efb1da192dc1946912d649b98322`. The local `verified-sealed-projection-builder.json` has SHA-256 `def6321c87546ed9e0b4956a97e8be469e69b511f78a431a55ae186ef5a4c8d8`. [Console replay evidence](#console-field-kit-with-precomputed-projection-bounds) · [Output comparator](../platform/godot/scripts/compare-console-builder-output.py)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
