@@ -641,21 +641,21 @@ def main() -> int:
     current_node_id = int(campaign.get("current_node_id", 0))
     if current_node_id not in stage_names:
         raise ValueError("current encounter has no campaign node")
-    entry_node = next(
-        (node for node in campaign["nodes"]
-         if int(node["id"]) == int(campaign["entry_node_id"])),
-        None,
-    )
-    if not entry_node:
+    nodes = {int(node["id"]): node for node in campaign["nodes"]}
+    boot_node_id = int(campaign["entry_node_id"])
+    if boot_node_id not in nodes:
         raise ValueError("campaign entry is missing")
-    if int(entry_node.get("kind", 0)) == 1:
-        boot_node_id = int(entry_node["id"])
-    elif int(entry_node.get("has_fallback", 0)):
-        boot_node_id = int(entry_node["fallback"])
-    else:
-        raise ValueError("campaign entry must be an encounter or lead to one")
-    if boot_node_id not in stage_names:
-        raise ValueError("campaign entry does not lead to an encounter")
+    # The first encounter executable also presents the opening story nodes.
+    visited = set()
+    while boot_node_id not in stage_names:
+        if boot_node_id in visited:
+            raise ValueError("campaign entry fallback contains a cycle")
+        visited.add(boot_node_id)
+        node = nodes.get(boot_node_id)
+        if (node is None or int(node.get("kind", 0)) != 3
+                or not int(node.get("has_fallback", 0))):
+            raise ValueError("campaign entry does not lead to an encounter")
+        boot_node_id = int(node["fallback"])
     lines = [
         "/* Generated from a real Grandleon package. Do not edit. */",
         '#include "grandleon_simulation.hpp"', "",

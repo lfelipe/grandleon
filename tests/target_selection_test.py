@@ -43,7 +43,16 @@ def main():
         project["campaigns"].append(chapter)
         dialogue_id = "launch_" + mode
         chapter["flow"]["entryNodeId"] = dialogue_id
-        chapter["flow"]["nodes"][0].update(id=dialogue_id, dialogueIds=[dialogue_id])
+        nodes = chapter["flow"]["nodes"]
+        nodes[0].update(id=dialogue_id, dialogueIds=[dialogue_id])
+        if mode == "choice":
+            nodes[0]["transitions"][0]["targetNodeId"] = "ferry_ledger"
+            nodes.insert(1, {
+                "id": "ferry_ledger",
+                "name": "The ferry ledger",
+                "kind": "story",
+                "transitions": [{"id": "cross", "targetNodeId": "casualties", "priority": 0}],
+            })
         dialogue = copy.deepcopy(project["dialogues"][0])
         dialogue["id"] = dialogue_id
         dialogue["lines"][0]["text"] = opening
@@ -95,6 +104,17 @@ def main():
                 language, = [item for item in exported["languages"] if item["code"] == "pt-BR"]
                 entry, = [node for node in language["nodes"] if int(node["id"]) == int(verified["entry"])]
                 assert entry["dialogue"] == localized, entry
+                generator = REPO / "platform/playstation/mipsync/tools/generate_simulation.py"
+                generated = work / f"ps1-{mode}-{players}"
+                run(sys.executable, generator, scene, generated)
+                assert (generated / "stage-is-boot.txt").read_text() == "1\n"
+                if mode == "choice":
+                    run(args.scene_export, package, key + "/required_loss", players, scene)
+                    run(sys.executable, generator, scene, generated)
+                    assert (generated / "stage-is-boot.txt").read_text() == "0\n"
+                    boot_id = exported["campaign"]["current_node_id"]
+                    header = (generated / "grandleon_simulation.hpp").read_text()
+                    assert f"grandleon_generated_boot_node_id = {boot_id}ULL;" in header
 
             # The editor stages the selected campaign first for this exporter.
             selected = project["campaigns"][index - 1]
