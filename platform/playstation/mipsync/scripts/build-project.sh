@@ -167,6 +167,7 @@ compile_stage() {
         -DPSN00BSDK_ROOT="$PSN00BSDK_ROOT" \
         -DGRANDLEON_PSN00B_ARCHIVE_ROOT="$normalized" \
         -DGRANDLEON_MIPSYNC_HISTORY_TRIAL="${GRANDLEON_MIPSYNC_HISTORY_TRIAL:-OFF}" \
+        -DGRANDLEON_MIPSYNC_FLOOR_PROJECTION_SHARING="$floor_projections" \
         -DGRANDLEON_MIPSYNC_VISIBILITY_ENTRIES="${1:-32}" \
         -DGRANDLEON_MIPSYNC_FAST_WORLD_VISIBILITY="${2:-OFF}" \
         -DGRANDLEON_MIPSYNC_FAST_CACHED_FLAT_MESH="${3:-OFF}" \
@@ -186,36 +187,51 @@ compile_baked_ground() {
     compile_stage
 }
 scroll_render_options() {
-    python3 - "$metrics" "$1" <<'PY'
+    python3 - "$metrics" "$1" "$generated/mesh_data.c" "$floor_projections" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-scene, memory = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+scene, memory = (json.loads(Path(path).read_text()) for path in sys.argv[1:3])
 headroom = memory["main_ram_bytes"] - memory["playable_slice_committed_bytes"]
 large_scroll = scene["scroll_ground"]["mode"] == "baked" and scene["entities"] > 64
+shared_floor = sys.argv[4] == "ON" and ".position_refs=k_board_" in Path(sys.argv[3]).read_text()
 # Each extra entry takes an 8-byte record and 29 bytes of batch storage.
 extra_cache = 16 * (8 + 29)
+entries = 32
 if large_scroll and headroom >= extra_cache:
-    # Three Courts used 4 KiB more for visibility and 2 KiB for cached drawing.
+    entries = 48
     headroom -= extra_cache
-    fast_visibility = headroom >= 4096
-    if fast_visibility:
-        headroom -= 4096
-    fast_flat_mesh = headroom >= 2048
-    print(f"large:48:{'ON' if fast_visibility else 'OFF'}:{'ON' if fast_flat_mesh else 'OFF'}")
-else:
-    print("large:32:OFF:OFF" if large_scroll else "standard:32:OFF:OFF")
+# The speed options used 4 KiB more for visibility and 2 KiB for cached drawing.
+can_optimize = entries == 48 or shared_floor
+fast_visibility = can_optimize and headroom >= 4096
+if fast_visibility:
+    headroom -= 4096
+fast_flat_mesh = can_optimize and headroom >= 2048
+print(f"{'large' if large_scroll else 'standard'}:{entries}:{'ON' if fast_visibility else 'OFF'}:{'ON' if fast_flat_mesh else 'OFF'}")
 PY
 }
 while IFS="$tab" read -r kind index encounter; do
     test "$kind" = stage || continue
     stage=$stages/$index
+    floor_projections=ON
     compile_stage
     generated=$stage/source/generated
     metrics=$generated/scene-metrics.json
     primary=$stage/two.json
     if test "$mode" = one; then primary=$stage/one.json; fi
+    if grep -q '\.position_refs=k_board_' "$generated/mesh_data.c"; then
+        budget_status=0
+        measure_stage_budget "$stage/floor-projection-budget.json" || budget_status=$?
+        case "$budget_status" in
+            0) ;;
+            3)
+                floor_projections=OFF
+                compile_stage
+                ;;
+            *) exit "$budget_status" ;;
+        esac
+    fi
     scroll_mode=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scroll_ground"]["mode"])' "$metrics")
     standard_camera=$(python3 -c 'import json,sys; print("" if json.load(open(sys.argv[1]))["camera"]["wide_available"] else "yes")' "$metrics")
     if test -z "$standard_camera"; then
@@ -345,13 +361,13 @@ PY
             ;;
         *) exit "$budget_status" ;;
     esac
-    # Spend the remaining linked RAM on faster rendering for large scrolling stages.
+    # Spend remaining linked RAM on the appropriate renderer speed options.
     render_options=$(scroll_render_options "$stage/final-linked-budget.json")
     render_options=${render_options#*:}
     IFS=: read -r visibility_entries fast_visibility fast_flat_mesh <<EOF
 $render_options
 EOF
-    if test "$visibility_entries" -eq 48; then
+    if test "$visibility_entries" -eq 48 || test "$fast_visibility" = ON || test "$fast_flat_mesh" = ON; then
         compile_stage "$visibility_entries" "$fast_visibility" "$fast_flat_mesh"
         budget_status=0
         measure_stage_budget "$stage/expanded-visibility-budget.json" || budget_status=$?

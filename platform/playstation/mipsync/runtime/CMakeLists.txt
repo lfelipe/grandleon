@@ -46,6 +46,11 @@ add_executable(grandleon_mipsync
     generated/simulation_data.cpp
 )
 set_target_properties(grandleon_mipsync PROPERTIES OUTPUT_NAME grandleon_mipsync SUFFIX ".elf")
+option(GRANDLEON_MIPSYNC_FLOOR_PROJECTION_SHARING "Share projections across floor texture seams" ON)
+if(NOT GRANDLEON_MIPSYNC_FLOOR_PROJECTION_SHARING)
+    set_property(SOURCE generated/mesh_data.c APPEND PROPERTY COMPILE_DEFINITIONS
+        GRANDLEON_MIPSYNC_NO_FLOOR_PROJECTION_SHARING=1)
+endif()
 option(GRANDLEON_MIPSYNC_FRAME_TELEMETRY "Emit the blocking frame-budget report for console probes" OFF)
 target_compile_definitions(grandleon_mipsync PRIVATE
     GRANDLEON_MIPSYNC_FRAME_TELEMETRY=$<BOOL:${GRANDLEON_MIPSYNC_FRAME_TELEMETRY}>)

@@ -2339,11 +2339,14 @@ def write_meshes(
             references = [first_vertex.setdefault(point, index) for index, point in enumerate(vertices)]
             if len(first_vertex) * 2 <= len(vertices):
                 reference_name = f"{name}_position_refs"
+                reference_field = f"{name.upper()}_POSITION_REFS"
+                lines.append("#ifndef GRANDLEON_MIPSYNC_NO_FLOOR_PROJECTION_SHARING")
                 lines.append(f"static const uint16_t {reference_name}[] = {{")
                 for offset in range(0, len(references), 16):
                     lines.append("    " + ", ".join(map(str, references[offset:offset + 16])) + ",")
-                lines.extend(("};", ""))
-                position_field = f".position_refs={reference_name}, "
+                lines.extend(("};", f"#define {reference_field} .position_refs={reference_name},",
+                              "#else", f"#define {reference_field}", "#endif", ""))
+                position_field = f"{reference_field} "
         lines.append(f"static const ps1_uv8 {name}_uvs[] = {{")
         lines.extend(f"    {{ {u}, {v} }}," for u, v in uvs)
         lines.extend(("};", "", f"static const ps1_mesh_tri {name}_triangles[] = {{"))

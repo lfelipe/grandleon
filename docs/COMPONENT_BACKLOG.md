@@ -1016,6 +1016,24 @@ The seven-stage verification disc `24aa0d0b4dc188bb31e67e26cf2ce455a0d00c2106661
 
 Twin Gate's longest co-op hold fell from 99.99 to 83.32 ms. Cedar Watch co-op recorded five four-retrace holds on the control and one with shared projections. The repeated trace through the handoff captured a five-retrace hold on both discs. The opening-only sample ended before that hold completed on the control. Linked RAM use rose by 2,048 bytes in Cedar Watch and Twin Gate and held steady in Gate Village. The opening frame target and original-console verification remain open under CON-02. The local `verified-floor-projections-with-handoff.json` has SHA-256 `804b9cdf4e08557c59614c9cdd2d6f0562ad3fb44bcd00aaf7a38ad9c5b164e8`.
 
+#### Renderer speed options on dense PlayStation floors
+
+A read-only profile on the disc with shared projections reproduced Twin Gate's timing traces and all five stills per player mode. Floor packet construction averaged 15.51 ms per submission in both modes. Roof packet construction averaged 7.42 ms solo and 5.93 ms in co-op. A trial rotated the indices of adjacent roof triangles to expose 270 native quad pairs, preserving each triangle's winding and vertex attributes. It reached 17.66 FPS solo and 18.70 FPS in co-op. Some matched views differed by up to nine and 20 pixels, respectively. The local `verified-roof-and-fast-passes.json` has SHA-256 `7b85cca3ec024b0eebdf6b81006b07d166ff314a3723f5c9ab3b9a90992e500e`.
+
+The exporter now considers Mipsync's existing visibility and cached mesh speed options on stages with shared floor projections and checks the linked budget after rebuilding. The faster passes retain the roof triangles as authored. In the six matched PCSX-Redux replays with identical scene and texture data, all 421 common camera-update images were byte-identical. Gameplay hashes and the 300 settled presentations in 600 retraces matched in all six runs. [Campaign builder](../platform/playstation/mipsync/scripts/build-project.sh)
+
+| Opening sweep | Control solo / co-op | Faster passes solo / co-op |
+| --- | --- | --- |
+| Cedar Watch | 27.46 / 27.12 FPS | 29.75 / 27.46 FPS |
+| Gate Village | 26.08 / 25.32 FPS | 27.23 / 26.08 FPS |
+| Twin Gate | 17.41 / 18.18 FPS | 18.88 / 19.74 FPS |
+
+The repeated Cedar Watch co-op handoff fell from five retraces to four. Gate Village's longest hold fell by one retrace in each seat mode. Both Twin Gate maxima stayed at five retraces. The faster passes added 6,144 linked RAM bytes at Twin Gate.
+
+A constrained linked-budget test capped Twin Gate at 2,040,012 bytes. Its first link used 2,041,036 bytes. The builder disabled projection sharing and linked at 2,038,988 bytes before applying camera or texture fallbacks, preserving the wide camera and all three surface texture pages. The local `verified-fast-controlled-and-budget.json` has SHA-256 `091840e22d92aa0042d8cfed16d141a8f10372398b2a39ed06af9f9c89144a81`.
+
+A fresh offline campaign export produced BIN `054a624ecdab39136e472fb85a3ce8e1edfe17fb1e25d1b0ed42be57acada73b`. It selected both faster passes on Cedar Watch, Gate Village and Twin Gate, and all seven executables fit in 2 MiB. The exported Twin Gate replay matched the controlled sweep rates and gameplay hashes in both modes. The opening frame target and original-console verification remain open under CON-02. The local `verified-playstation-renderer-policy.json` has SHA-256 `d1b3e1a706e41d8367da44e3ac90e0fa891f45814de13caec797c2a60b8702d8`.
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.
