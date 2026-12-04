@@ -66,6 +66,43 @@ func _home_pager(home: Control, direction: int) -> Button:
 			return button
 	return null
 
+func _browser_card_keys(browser: Control) -> Array:
+	var keys: Array = []
+	for card: Node in browser.rows.get_children():
+		var actions := card.find_children("*", "Button", true, false)
+		keys.append(actions[0].get_meta("catalog_action")[0])
+	return keys
+
+func _exercise_browser_page_draw(browser: Control) -> void:
+	var expected = browser.catalog_entries.map(func(entry): return entry.key)
+	browser.rows.get_child(0).find_children("*", "Button", true, false)[0].grab_focus()
+	browser._show_page(1, true)
+	check(_browser_card_keys(browser) == expected.slice(12, 15), "Page navigation makes the first three cards available immediately")
+	var first: Button = browser.rows.get_child(0).find_children("*", "Button", true, false)[0]
+	check(not first.disabled, "The first page batch has usable actions")
+	browser._render_entries()
+	check(_browser_card_keys(browser) == expected.slice(12, 15), "An unchanged snapshot leaves the pending page batches in place")
+	first.grab_focus()
+	for frame in 6:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	check(root.gui_get_focus_owner() == first, "Finishing a page keeps focus on its usable first card")
+	browser._show_page(0, true)
+	browser._show_page(2, true)
+	for frame in 6:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	check(_browser_card_keys(browser) == expected.slice(24, 36), "A second page turn replaces all pending cards from the earlier page")
+	browser._show_page(1, true)
+	browser.hide()
+	await process_frame
+	await RenderingServer.frame_post_draw
+	check(_browser_card_keys(browser) == expected.slice(12, 15), "A hidden Browser stops adding page cards")
+	browser.show()
+	await process_frame
+	await RenderingServer.frame_post_draw
+	check(_browser_card_keys(browser) == expected.slice(12, 24), "Reopening shows the complete page without stale or duplicate cards")
+
 func _exercise_home_pages(home: Control) -> void:
 	var catalog: Node = home.catalog
 	var bundled: Button = home.first_button
@@ -83,6 +120,8 @@ func _exercise_home_pages(home: Control) -> void:
 			return
 	await home.browser.refresh_catalog()
 	check(home._catalog_games_dirty and not home.home_frame.visible, "Hidden Home defers rebuilding its game list")
+	if DisplayServer.get_name() != "headless":
+		await _exercise_browser_page_draw(home.browser)
 	home.browser.close()
 	check(home.first_button == bundled, "Applying downloads preserves the existing bundled button")
 	var expected: Array = catalog.entries_snapshot().filter(func(entry): return entry.installed).map(func(entry): return entry.key)

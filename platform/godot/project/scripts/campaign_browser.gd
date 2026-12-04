@@ -5,6 +5,7 @@ signal launch_requested(launch: Dictionary)
 signal closed
 
 const PAGE_SIZE := 12
+const PAGE_CARD_BATCH := 3
 var catalog: Node
 var rows: VBoxContainer
 var scroll: ScrollContainer
@@ -25,6 +26,7 @@ var _waiting_for_list := false
 var _rendered_page_entries: Array = []
 var _rendered_language := ""
 var _rendered_empty_text := ""
+var _page_render_generation := 0
 var _play_buttons: Array[Button] = []
 var _available_package_buttons: Array[Button] = []
 
@@ -94,14 +96,14 @@ func _ready() -> void:
 	var pages := HBoxContainer.new()
 	column.add_child(pages)
 	previous_page = _button("catalog.previous")
-	previous_page.pressed.connect(func(): _show_page(page - 1))
+	previous_page.pressed.connect(func(): _show_page(page - 1, OS.has_feature("android")))
 	pages.add_child(previous_page)
 	page_status = Label.new()
 	page_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pages.add_child(page_status)
 	next_page = _button("catalog.next")
-	next_page.pressed.connect(func(): _show_page(page + 1))
+	next_page.pressed.connect(func(): _show_page(page + 1, OS.has_feature("android")))
 	pages.add_child(next_page)
 	var footer := HFlowContainer.new()
 	column.add_child(footer)
@@ -164,10 +166,10 @@ func _display_entries(entries: Array) -> void:
 	if not _waiting_for_list:
 		_render_entries()
 
-func _show_page(index: int) -> void:
+func _show_page(index: int, incremental := false) -> void:
 	page = index
 	scroll.scroll_vertical = 0
-	_render_entries()
+	_render_entries(incremental)
 
 func _filtered_entries() -> Array:
 	var query := search_input.text.strip_edges().to_lower()
@@ -186,8 +188,13 @@ func _filtered_entries() -> Array:
 			matches.append(entry)
 	return matches
 
-func _render_entries() -> void:
-	if rows == null or not is_visible_in_tree(): return
+func _render_entries(incremental := false) -> void:
+	if rows == null: return
+	if not is_visible_in_tree():
+		_page_render_generation += 1
+		if _rendered_page_entries.size() > rows.get_child_count():
+			_rendered_page_entries.resize(rows.get_child_count())
+		return
 	var focused := get_viewport().gui_get_focus_owner()
 	var action_key: Array = []
 	if focused != null and rows.is_ancestor_of(focused):
@@ -216,12 +223,14 @@ func _render_entries() -> void:
 		if not action_key.is_empty() and focused is Button and focused.disabled:
 			_focus_action(action_key)
 		return
+	_page_render_generation += 1
+	var generation := _page_render_generation
 	# Retain a matching card even when it moves to another row. Its buttons
 	# can keep focus and their bound action data.
 	var reusable: Dictionary[int, Node] = {}
 	var previous_rows := rows.get_children()
 	if language == _rendered_language:
-		for index in _rendered_page_entries.size():
+		for index in mini(_rendered_page_entries.size(), previous_rows.size()):
 			var next_index := visible_entries.find(_rendered_page_entries[index])
 			if next_index >= 0:
 				reusable[next_index] = previous_rows[index]
@@ -244,6 +253,8 @@ func _render_entries() -> void:
 		empty.text = empty_text
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(empty)
+	var draw_in_batches := incremental and reusable.is_empty() and DisplayServer.get_name() != "headless"
+	var tree := get_tree()
 	for index in visible_entries.size():
 		var card: Node = reusable.get(index)
 		if card == null:
@@ -251,8 +262,14 @@ func _render_entries() -> void:
 			rows.add_child(card)
 		if card.get_index() != index:
 			rows.move_child(card, index)
+		if draw_in_batches and (index + 1) % PAGE_CARD_BATCH == 0 and index + 1 < visible_entries.size():
+			_update_action_availability()
+			# Let the first cards draw before adding the next batch.
+			await RenderingServer.frame_post_draw
+			await tree.process_frame
+			if generation != _page_render_generation or not is_visible_in_tree(): return
 	_update_action_availability()
-	if not action_key.is_empty():
+	if not action_key.is_empty() and (not draw_in_batches or get_viewport().gui_get_focus_owner() == null):
 		_focus_action(action_key)
 
 func _build_card(entry: Dictionary) -> PanelContainer:
