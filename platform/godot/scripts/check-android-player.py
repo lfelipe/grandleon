@@ -151,13 +151,17 @@ def main():
             "model": "ro.product.model",
             "abi": "ro.product.cpu.abi",
             "sdk": "ro.build.version.sdk",
+            "hardware": "ro.hardware",
         }
         result["device"] = {
             name: adb("shell", "getprop", prop).decode().strip()
             for name, prop in properties.items()
         }
-        result["device"]["emulated"] = any(adb("shell", "getprop", prop).strip() == b"1"
-                                           for prop in ("ro.kernel.qemu", "ro.boot.qemu"))
+        result["device"]["emulated"] = (
+            result["device"]["hardware"] == "cutf_cvm"
+            or any(adb("shell", "getprop", prop).strip() == b"1"
+                   for prop in ("ro.kernel.qemu", "ro.boot.qemu"))
+        )
         if args.kernel_arch is not None:
             kernel_arch = adb("shell", "uname", "-m").decode().strip()
             result["device"]["kernel_arch"] = kernel_arch
