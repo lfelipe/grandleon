@@ -860,6 +860,20 @@ void display_glyphs(int x, int y, std::string_view latin1, color_t ink = kUiIvor
     rdpq_mode_end();
     P64::Debug::setColor(ink);
     P64::Debug::setBgColor();
+    struct BankRows {
+        unsigned first = font::glyphs_per_bank / font::glyphs_per_row;
+        unsigned last = 0U;
+    };
+    std::array<BankRows, std::size(font::bank_heights)> rows{};
+    for (const unsigned char encoded : latin1) {
+        const unsigned code = encoded >= font::first ? encoded : '?';
+        if (code == ' ' || code == 160U) continue;
+        const unsigned slot = code - font::first;
+        auto& span = rows[slot / font::glyphs_per_bank];
+        const unsigned row = (slot % font::glyphs_per_bank) / font::glyphs_per_row;
+        span.first = std::min(span.first, row);
+        span.last = std::max(span.last, row);
+    }
     unsigned loaded_bank = 255U;
     for (const unsigned char encoded : latin1) {
         const unsigned code = encoded >= font::first ? encoded : '?';
@@ -868,14 +882,17 @@ void display_glyphs(int x, int y, std::string_view latin1, color_t ink = kUiIvor
             const unsigned bank = slot / font::glyphs_per_bank;
             const unsigned glyph = slot % font::glyphs_per_bank;
             if (bank != loaded_bank) {
-                const auto* pixels = font::atlas + bank * font::bank_bytes;
-                surface_t surface = surface_make(const_cast<std::uint8_t*>(pixels),
-                    FMT_IA4, font::bank_width, font::bank_heights[bank], font::bank_width / 2U);
+                // Each glyph row starts at an aligned address in the atlas.
+                constexpr auto stride = font::bank_width / 2U;
+                const auto& span = rows[bank];
+                const auto* pixels = font::atlas + bank * font::bank_bytes + span.first * font::height * stride;
+                surface_t surface = surface_make(const_cast<std::uint8_t*>(pixels), FMT_IA4,
+                    font::bank_width, (span.last - span.first + 1U) * font::height, stride);
                 rdpq_tex_upload(TILE0, &surface, nullptr);
                 loaded_bank = bank;
             }
             const int texture_x = static_cast<int>(glyph % font::glyphs_per_row) * font::advance;
-            const int texture_y = static_cast<int>(glyph / font::glyphs_per_row) * font::height;
+            const int texture_y = static_cast<int>(glyph / font::glyphs_per_row - rows[bank].first) * font::height;
             rdpq_texture_rectangle_raw(TILE0, x, y, x + font::advance * scale, y + font::height * scale,
                 texture_x, texture_y, 1.0F / static_cast<float>(scale), 1.0F / static_cast<float>(scale));
         }
