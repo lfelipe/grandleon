@@ -47,6 +47,17 @@ battles, an authored **Deep Wood** backdrop uses the forest pool directly.
 Other authored backdrops keep their clear colour treatment until a matching
 art pool exists, so missing scenery never hides the portrait or text.
 
+### Battle History reader trial
+
+On desktop, append `--battle-history-trial` to the player launch command.
+Open **Battle History** from the in-battle pause menu. It keeps the last 16
+visible hits, misses, and restorations from the current battle. **Older** and
+**Newer** move between pages. **Back** returns to pause. Starting or retrying
+a battle clears the list.
+
+The [reader session instructions](../../tools/renderer_comparison/READABILITY_STUDY.md#battle-history)
+cover the Dawn Bridge fixture shared with the PlayStation trial.
+
 ## Create
 
 Choose **Create / Edit Games**, then **New Campaign**. A starter campaign is

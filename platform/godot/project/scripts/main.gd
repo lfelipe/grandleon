@@ -9,6 +9,7 @@ const GroundLootOverlay = preload("res://scripts/ground_loot_overlay.gd")
 const ObjectiveOverlay = preload("res://scripts/objective_overlay.gd")
 const HiddenItemGlints = preload("res://scripts/hidden_item_glints.gd")
 const BoardOutcomes = preload("res://scripts/board_outcomes.gd")
+const BattleHistory = preload("res://scripts/battle_history.gd")
 const CampaignManager = preload("res://scripts/campaign_manager.gd")
 const CombatCinematic = preload("res://scripts/combat_cinematic.gd")
 const CombatPresentationPlan = preload("res://scripts/combat_presentation_plan.gd")
@@ -55,6 +56,9 @@ var mobile_session_column: VBoxContainer
 var mobile_session_pages: VBoxContainer
 var mobile_session_scroll: ScrollContainer
 
+var battle_history: BattleHistory
+var session_menu_history: VBoxContainer
+var session_menu_history_button: Button
 var player_pack: Control
 var collection_button: Button
 var ground_loot_overlay: Node2D
@@ -804,6 +808,8 @@ func _parse_arguments() -> void:
 			_set_battle_closeups_argument("on")
 		elif argument == "--no-battle-closeups":
 			_set_battle_closeups_argument("off")
+		elif argument == "--battle-history-trial":
+			battle_history = BattleHistory.new()
 		elif argument.begins_with("--battle-closeups="):
 			_set_battle_closeups_argument(
 				argument.trim_prefix("--battle-closeups=")
@@ -1817,6 +1823,8 @@ func _refresh_live_interface_language() -> void:
 		session_menu_header.text = _ui("player.session.header")
 	if session_menu_resume != null:
 		session_menu_resume.text = _ui("player.session.resume")
+	if session_menu_history_button != null:
+		session_menu_history_button.text = _ui("player.history.title")
 	if session_menu_save_load != null:
 		session_menu_save_load.text = _ui("player.session.save_load")
 	if session_menu_settings_button != null:
@@ -2397,6 +2405,18 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_resume = _menu_button(_ui("player.session.resume"))
 	session_menu_resume.pressed.connect(_close_session_menu)
 	session_menu_root.add_child(session_menu_resume)
+	if battle_history != null:
+		session_menu_history_button = _menu_button(_ui("player.history.title"))
+		session_menu_history_button.pressed.connect(func() -> void:
+			battle_history.page = 0
+			_show_session_menu_page("history")
+		)
+		session_menu_root.add_child(session_menu_history_button)
+		session_menu_history = _session_menu_page()
+		pages.add_child(session_menu_history)
+		battle_history.create_controls(
+			session_menu_history, _label, _menu_button, _ui, _show_root_page
+		)
 	session_menu_save_load = _menu_button(_ui("player.session.save_load"))
 	session_menu_save_load.pressed.connect(_show_save_page)
 	session_menu_save_load.disabled = campaign_save_root.is_empty()
@@ -2541,6 +2561,9 @@ func _show_session_menu_page(page: String) -> void:
 	session_menu_saves.visible = page == "saves"
 	session_menu_slot_actions.visible = page == "slot"
 	session_menu_settings.visible = page == "settings"
+	if session_menu_history != null:
+		session_menu_history.visible = page == "history"
+		session_menu_history_button.visible = not snapshot.is_empty() and board.visible and not campaign_complete
 	session_menu_subtitle.visible = not OS.has_feature("android") or page != "root" or campaign_complete or not preview_return_scene.is_empty()
 	match page:
 		"saves":
@@ -2553,6 +2576,11 @@ func _show_session_menu_page(page: String) -> void:
 			session_menu_title.text = _ui("player.session.settings")
 			session_menu_subtitle.text = _ui("player.session.settings_help")
 			_update_session_diagnostics(true)
+		"history":
+			session_menu_title.text = _ui("player.history.title")
+			session_menu_subtitle.text = ""
+			session_menu_subtitle.hide()
+			battle_history.refresh()
 		_:
 			session_menu_page = "root"
 			if not preview_return_scene.is_empty():
@@ -2611,6 +2639,7 @@ func _grab_first_session_menu_focus() -> void:
 		"saves": session_menu_saves,
 		"slot": session_menu_slot_actions,
 		"settings": session_menu_settings,
+		"history": session_menu_history,
 	}.get(session_menu_page, session_menu_root)
 	for child in page.get_children():
 		if child is Button and child.visible and not child.disabled:
@@ -2619,9 +2648,12 @@ func _grab_first_session_menu_focus() -> void:
 
 
 func _show_root_page() -> void:
+	var return_to_history := session_menu_page == "history"
 	progress_reset_armed = false
 	_update_progress_reset_label()
 	_show_session_menu_page("root")
+	if return_to_history and session_menu_history_button.is_visible_in_tree():
+		session_menu_history_button.grab_focus()
 
 
 func _show_save_page() -> void:
@@ -2735,7 +2767,7 @@ func _session_menu_back() -> void:
 	match session_menu_page:
 		"slot":
 			_show_save_page()
-		"saves", "settings":
+		"saves", "settings", "history":
 			_show_root_page()
 		_:
 			if campaign_complete:
@@ -2878,6 +2910,7 @@ func _clear_session_presentation() -> void:
 		conversation_backdrop.clear()
 	pending_requests.clear()
 	_clear_combat_presentation()
+	if battle_history != null: battle_history.clear()
 	board_outcomes.clear()
 	pending_discoveries.clear()
 	hidden_item_glints.set_cells([])
@@ -3234,6 +3267,7 @@ func _handle_event(event: Dictionary) -> void:
 			lan_waiting_for_host = false
 			PCAudio.play_music("banners_afar")
 			_clear_combat_presentation()
+			if battle_history != null: battle_history.clear()
 			board_outcomes.clear()
 			for seat in action_popups.size():
 				_close_action_popup(seat)
@@ -3335,6 +3369,10 @@ func _handle_event(event: Dictionary) -> void:
 			if _stage_overview_active(): board.finish_stage_overview()
 			var presentation_events: Array = event.get("events", [])
 			var presentation_action := String(event.get("action", ""))
+			if battle_history != null and not snapshot.is_empty():
+				battle_history.record(presentation_events, _unit_by_id, board.outcome_cell_is_visible)
+				if _session_menu_visible() and session_menu_page == "history":
+					battle_history.refresh()
 			for effect: Dictionary in presentation_events:
 				if effect.get("kind") == "gold_gained" and _gold_claimant_in_company(effect):
 					_show_toast(_ui("player.pack.gold_gained", {"amount": int(effect.amount)}))
