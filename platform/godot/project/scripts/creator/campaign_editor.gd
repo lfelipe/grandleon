@@ -1690,6 +1690,8 @@ func _review_campaign() -> void:
 			filter = "missing"
 		_review_row(_t("campaign.review.catalog", catalog), _t("campaign.review.open_catalog"),
 			_review_open_catalog.bind(catalog.language, filter))
+	var scroll := review_rows.get_parent() as ScrollContainer
+	scroll.scroll_vertical = 0
 	review_dialog.popup_centered_ratio(0.82)
 	_size_review_actions()
 	review_dialog.get_ok_button().grab_focus()

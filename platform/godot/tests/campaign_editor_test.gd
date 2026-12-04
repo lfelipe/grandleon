@@ -213,13 +213,27 @@ func _run() -> void:
 	_expect("selected campaign receives its player policy", str(independently_edited.campaigns[1].playerMode), "one")
 	var before_review: String = library.load_source(created.id).source
 	var review_undo: Array[String] = editor.undo_stack.duplicate()
+	var review_nodes: Array = editor.campaign.flow.nodes
+	var original_node_count := review_nodes.size()
+	for index in 20:
+		review_nodes.append({"id": "review_ending_%d" % index, "name": "Draft ending %d" % index,
+			"kind": "terminal", "transitions": []})
 	editor.review_button.pressed.emit()
 	await process_frame
 	_expect("campaign review opens from the outline", editor.review_dialog.visible, true)
 	_expect("review uses the selected editor language", editor.review_dialog.title, "Revisão da campanha")
 	_expect("review preserves the selected campaign", str(editor.campaign.id), "campaign_2")
+	var review_scroll := editor.review_rows.get_parent() as ScrollContainer
+	review_scroll.scroll_vertical = int(review_scroll.get_v_scroll_bar().max_value)
+	_expect("the long report scrolls", review_scroll.scroll_vertical > 0, true)
 	editor.review_dialog.get_ok_button().pressed.emit()
 	await process_frame
+	editor.review_button.pressed.emit()
+	await process_frame
+	_expect("reopening review starts at its first row", review_scroll.scroll_vertical, 0)
+	editor.review_dialog.get_ok_button().pressed.emit()
+	await process_frame
+	review_nodes.resize(original_node_count)
 	_expect("review has a close action", editor.review_dialog.visible, false)
 	_expect("review preserves the unsaved changes", editor.dirty, true)
 	_expect("review preserves undo history", editor.undo_stack, review_undo)

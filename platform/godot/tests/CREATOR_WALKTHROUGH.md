@@ -228,13 +228,13 @@ the victory scene. Track the remaining author review in the [0.6 checklist](../.
 
 ### Session record
 
-For the first-time author trial, open an empty library and read the quoted
-brief for each task. Keep the control names in **Where to look** available as
-hints. Record the first action before giving a hint so the same task can be
-retested after a change. Start timing when the author receives the first
-brief. Record separate elapsed times for reaching a playable battle, making
-a deliberate move in that battle, and opening the playable export in a fresh
-library.
+For the first-time author trial, start the current Creator from a fresh
+installation with an empty library. Read the quoted brief for each task and
+keep **Where to look** for the facilitator. Record the first action before
+giving a hint so the same task can be retested after a change. Start timing
+when the author receives the first brief. Record separate elapsed times for
+reaching a playable battle, making a deliberate move in that battle, and
+opening the playable export in a fresh library.
 
 For the experienced-author trial, use Cedar Watch as the chapter. Ask the
 author to recreate and play its survival goal, named-unit defeat condition
@@ -249,6 +249,24 @@ the initial attempt when a hint changes the outcome.
 | Task | First control tried | Validation or workaround | Hint given | Elapsed time | Result seen in play or after reopen |
 | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | |
+
+### Campaign review session
+
+Run this exercise separately from The Last Ferry. Import the supplied
+`Signal-House-Review.grandleon.zip` in a fresh Creator library. Give the author
+the project and this brief.
+
+> You inherited this campaign. Before sharing it, find which ending scenes
+> players can reach, check that the first battle fits a Nintendo 64 export,
+> and find the work still needed for Brazilian Portuguese. Show where you
+> would make each edit. Return to the report after checking the map.
+
+Record the first control tried, time to each finding, any hint and whether
+the destination opened the right scene, map or catalog. The fixture has six
+unattached endings including Spare Ferry Ending, a 792-cell South Bank map,
+and empty Spanish and Brazilian Portuguese catalogs. Check that a repeated
+review opens at its first row and that reading the report preserves the
+draft. Keep the fixture details with the facilitator.
 
 ## Lessons from the references
 
