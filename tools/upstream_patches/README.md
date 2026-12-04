@@ -40,6 +40,9 @@ and emitting fogged triangles. The exporter checks the combined link and
 retries with the smaller drawing code if it exceeds available RAM.
 Patch `0014` stores cached screen depth in the GTE's unsigned 16-bit
 format and keeps camera-space clipping coordinates at full width.
+Patch `0015` keeps cached screen position, depth and fog in a single
+eight-byte vertex record. The Three Courts and Bell Orchard exports each
+freed 2,048 linked RAM bytes. [Projection layout replay](../../docs/COMPONENT_BACKLOG.md#playstation-projection-layout-and-presentation-queue)
 
 ## Verify the series
 
