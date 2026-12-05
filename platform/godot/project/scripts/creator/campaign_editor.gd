@@ -1674,13 +1674,14 @@ func _review_campaign() -> void:
 			_review_row(message, _t("campaign.review.show_node"), _review_show_node.bind(id))
 		else:
 			_review_row(message)
-	var budget := CampaignReadiness.nintendo64_limits(project, str(campaign.get("id", "")))
-	if budget.ok:
+	var budget_issues := CampaignReadiness.nintendo64_diagnostics(project, str(campaign.get("id", "")))
+	if budget_issues.is_empty():
 		_review_row(_t("campaign.review.nintendo64_ok"))
-	elif budget.has("map_id"):
-		_review_row(str(budget.message), _t("campaign.review.open_map"), _review_open_map.bind(budget))
-	else:
-		_review_row(str(budget.message))
+	for budget: Dictionary in budget_issues:
+		if str(budget.get("map_id", "")).is_empty():
+			_review_row(str(budget.message))
+		else:
+			_review_row(str(budget.message), _t("campaign.review.open_map"), _review_open_map.bind(budget))
 	var catalogs := Translations.catalog_coverage(project)
 	if catalogs.is_empty():
 		_review_row(_t("campaign.review.no_catalogs"))

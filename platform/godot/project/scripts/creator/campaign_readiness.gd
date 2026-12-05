@@ -72,11 +72,17 @@ static func route_graph(campaign: Dictionary) -> Dictionary:
 
 
 static func nintendo64_limits(project: Dictionary, campaign_id: String) -> Dictionary:
+	var issues := nintendo64_diagnostics(project, campaign_id)
+	return {"ok": true} if issues.is_empty() else issues[0]
+
+
+static func nintendo64_diagnostics(project: Dictionary, campaign_id: String) -> Array[Dictionary]:
+	var issues: Array[Dictionary] = []
 	var limits: Variant = JSON.parse_string(FileAccess.get_file_as_string(
 		"res://content/nintendo64_limits.json"
 	))
 	if not limits is Dictionary:
-		return {"ok": true}
+		return issues
 	var maps := {}
 	for value: Variant in _source_array(project, "maps"):
 		if value is Dictionary and value.get("id") is String:
@@ -100,10 +106,10 @@ static func nintendo64_limits(project: Dictionary, campaign_id: String) -> Dicti
 			var stage := str(node.get("name", node.get("id", "")))
 			var map_name := str(map.get("name", node.mapId))
 			if cells > int(limits.mapCells):
-				return {"ok": false, "code": "nintendo64_map_cell_limit",
+				issues.append({"ok": false, "code": "nintendo64_map_cell_limit",
 					"campaign_id": campaign_id, "node_id": id, "map_id": node.mapId,
 					"message": "%s uses %s (%d × %d, %d cells). Nintendo 64 supports %d cells. Reduce the map size." %
-						[stage, map_name, width, height, cells, int(limits.mapCells)]}
+						[stage, map_name, width, height, cells, int(limits.mapCells)]})
 			var surroundings: Variant = map.get("surroundings")
 			if surroundings is Dictionary and surroundings.get("mode") in ["continue", "automatic", "manual", "fill", "blend"]:
 				if typeof(surroundings.get("depth")) not in [TYPE_INT, TYPE_FLOAT]:
@@ -111,12 +117,13 @@ static func nintendo64_limits(project: Dictionary, campaign_id: String) -> Dicti
 				var depth := int(surroundings.get("depth", 0))
 				var exterior := (width + 2 * depth) * (height + 2 * depth) - cells
 				if exterior > int(limits.exteriorCells):
-					return {"ok": false, "code": "nintendo64_exterior_cell_limit",
+					issues.append({"ok": false, "code": "nintendo64_exterior_cell_limit",
 						"campaign_id": campaign_id, "node_id": id, "map_id": node.mapId,
 						"message": "%s uses %s with %d exterior cells at depth %d. Nintendo 64 supports %d. Reduce surroundings depth." %
-							[stage, map_name, exterior, depth, int(limits.exteriorCells)]}
-		return _nintendo64_drawing_limits(project, campaign, reached, limits)
-	return {"ok": true}
+							[stage, map_name, exterior, depth, int(limits.exteriorCells)]})
+		issues.append_array(_nintendo64_drawing_diagnostics(project, campaign, reached, limits))
+		break
+	return issues
 
 
 static func _source_array(source: Dictionary, key: String) -> Array:
@@ -124,17 +131,18 @@ static func _source_array(source: Dictionary, key: String) -> Array:
 	return value if value is Array else []
 
 
-static func _nintendo64_drawing_limits(
+static func _nintendo64_drawing_diagnostics(
 	project: Dictionary, campaign: Dictionary, reached: Dictionary, limits: Dictionary
-) -> Dictionary:
+) -> Array[Dictionary]:
+	var issues: Array[Dictionary] = []
 	var art := _console_character_drawings(project)
 	var count: int = art.bank.size()
 	if count > int(limits.characterDrawings):
-		return {"ok": false, "code": "nintendo64_character_drawing_limit",
+		issues.append({"ok": false, "code": "nintendo64_character_drawing_limit",
 			"message": "The project needs %d character drawings. Nintendo 64 cartridges support %d. Reuse a style, figure, archetype and faction colour across more units." %
-				[count, int(limits.characterDrawings)]}
+				[count, int(limits.characterDrawings)]})
 	if count <= int(limits.battleCharacterDrawings):
-		return {"ok": true}
+		return issues
 	var solo: bool = campaign.get("playerMode", "one") == "one"
 	for id: String in reached:
 		var node: Dictionary = reached[id]
@@ -148,10 +156,11 @@ static func _nintendo64_drawing_limits(
 			if not choices.is_empty():
 				drawings[choices.back() if placement.get("side") == "second" else choices.front()] = true
 		if drawings.size() > int(limits.battleCharacterDrawings):
-			return {"ok": false, "code": "nintendo64_battle_character_drawing_limit", "node_id": id,
+			issues.append({"ok": false, "code": "nintendo64_battle_character_drawing_limit",
+				"campaign_id": str(campaign.get("id", "")), "node_id": id, "map_id": str(node.get("mapId", "")),
 				"message": "%s needs %d character drawings. Nintendo 64 supports %d per battle. Reuse a style, figure, archetype and faction colour in this battle." %
-					[str(node.get("name", id)), drawings.size(), int(limits.battleCharacterDrawings)]}
-	return {"ok": true}
+					[str(node.get("name", id)), drawings.size(), int(limits.battleCharacterDrawings)]})
+	return issues
 
 
 static func _console_character_drawings(project: Dictionary) -> Dictionary:

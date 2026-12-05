@@ -215,6 +215,19 @@ func _run() -> void:
 	var review_undo: Array[String] = editor.undo_stack.duplicate()
 	var review_nodes: Array = editor.campaign.flow.nodes
 	var original_node_count := review_nodes.size()
+	var review_maps: Array = editor.project.maps
+	var review_map: Dictionary = review_maps[0]
+	var original_width: int = review_map.width
+	var original_height: int = review_map.height
+	review_map.width = 33
+	review_map.height = 24
+	var alternate_map := {"id": "review_deep_crossing", "name": "Deep Crossing", "width": 32,
+		"height": 24, "surroundings": {"mode": "continue", "depth": 8}}
+	review_maps.append(alternate_map)
+	var review_transitions: Array = review_nodes[1].transitions
+	review_transitions.append({"targetNodeId": "review_deep_battle"})
+	review_nodes.append({"id": "review_deep_battle", "name": "Deep Battle", "kind": "encounter",
+		"mapId": alternate_map.id, "transitions": []})
 	for index in 20:
 		review_nodes.append({"id": "review_ending_%d" % index, "name": "Draft ending %d" % index,
 			"kind": "terminal", "transitions": []})
@@ -223,6 +236,16 @@ func _run() -> void:
 	_expect("campaign review opens from the outline", editor.review_dialog.visible, true)
 	_expect("review uses the selected editor language", editor.review_dialog.title, "Revisão da campanha")
 	_expect("review preserves the selected campaign", str(editor.campaign.id), "campaign_2")
+	var map_actions := 0
+	var second_budget_visible := false
+	for row: Node in editor.review_rows.get_children():
+		if _tree_has_text(row, editor._t("campaign.review.open_map")):
+			map_actions += 1
+			var detail := row.get_child(0) as Label
+			second_budget_visible = second_budget_visible or (
+				detail.text.contains("Deep Battle") and detail.text.contains("exterior cells"))
+	_expect("campaign review links both reachable map constraints", map_actions, 2)
+	_expect("campaign review names the alternate battle's exterior budget", second_budget_visible, true)
 	var review_scroll := editor.review_rows.get_parent() as ScrollContainer
 	review_scroll.scroll_vertical = int(review_scroll.get_v_scroll_bar().max_value)
 	_expect("the long report scrolls", review_scroll.scroll_vertical > 0, true)
@@ -234,6 +257,10 @@ func _run() -> void:
 	editor.review_dialog.get_ok_button().pressed.emit()
 	await process_frame
 	review_nodes.resize(original_node_count)
+	review_transitions.pop_back()
+	review_maps.pop_back()
+	review_map.width = original_width
+	review_map.height = original_height
 	_expect("review has a close action", editor.review_dialog.visible, false)
 	_expect("review preserves the unsaved changes", editor.dirty, true)
 	_expect("review preserves undo history", editor.undo_stack, review_undo)
