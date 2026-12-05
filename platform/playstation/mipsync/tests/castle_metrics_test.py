@@ -65,6 +65,7 @@ class CastleMetricsTest(unittest.TestCase):
         self.write_csv("renderer-cycles.csv", ["function", "update", "calls", "cycles"], [
             (name, 20, 2, CPU_HZ // 100), (name, 22, 3, CPU_HZ // 50),
             (name, 150, 1, CPU_HZ // 100),
+            ("ps1_ui_render", 20, 1, CPU_HZ // 100),
         ])
         profile = read_renderer_cycles(self.capture / "renderer-cycles.csv", self.baseline["phases"])
         self.assertEqual(profile["phases"]["room"][name], {
@@ -72,6 +73,7 @@ class CastleMetricsTest(unittest.TestCase):
             "mean_ms_per_sampled_update": 15, "peak_ms_per_sampled_update": 20,
         })
         self.assertEqual(profile["phases"]["horizontal"][name]["calls"], 1)
+        self.assertEqual(profile["phases"]["room"]["ps1_ui_render"]["calls"], 1)
         self.assertEqual(profile["phases"]["vertical"], {})
 
     def test_display_deadlines_distinguish_packet_build_from_gpu_completion(self):

@@ -195,6 +195,12 @@ function trace on each update and groups them by pointer in each timing
 window. The first word of the mesh record points to its vertex buffer.
 Use the exact stage executable and the replay's `symbols.txt` to resolve it.
 
+Set `GRANDLEON_MEASURE_PS1_ENTRY_CYCLES=1` to include the exact snapshot and
+UI functions in the renderer trace. This also writes
+`renderer-entry-cycles.csv` for the 16 game updates before the horizontal
+sweep. Use the same game update in the deadline trace to connect a long entry
+hold to the frame that built the next command list.
+
 The pinned PCSX-Redux interpreter models instruction-cache contents but
 charges no extra cycles for its refill reads. Its cycle counter therefore
 measures renderer changes under that emulator's CPU timing. For code

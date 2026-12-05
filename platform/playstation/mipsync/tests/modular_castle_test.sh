@@ -75,9 +75,11 @@ PYOPCODE
 cover_bytes=$("$nm" -S "$elf" | awk '$4 == "g_grandleon_visibility_cell_indices" { print "0x" $2 }')
 [[ -n $cover_bytes && $((cover_bytes % 2)) == 0 ]]
 renderer_symbols=
-if [[ ${GRANDLEON_MEASURE_PS1_RENDERER_CYCLES:-0} == 1 ]]; then
-    renderer_symbols=$(awk '
-        $3 ~ /^(draw_entity|draw_entity_uncached|cache_world_visibility|visibility_topology_for|draw_cached_flat_mesh|draw_cached_flat_quad|draw_cached_flat_fog_triangle|camera_outcode|triangle_outside_screen|floor_surface_otz|add_world_primitive)([.].*)?$/ {
+entry_cycles=${GRANDLEON_MEASURE_PS1_ENTRY_CYCLES:-0}
+if [[ ${GRANDLEON_MEASURE_PS1_RENDERER_CYCLES:-0} == 1 || $entry_cycles == 1 ]]; then
+    renderer_symbols=$(awk -v entry="$entry_cycles" '
+        $3 ~ /^(draw_entity|draw_entity_uncached|cache_world_visibility|visibility_topology_for|draw_cached_flat_mesh|draw_cached_flat_quad|draw_cached_flat_fog_triangle|camera_outcode|triangle_outside_screen|floor_surface_otz|add_world_primitive)([.].*)?$/ ||
+        (entry == 1 && $3 ~ /^(capture_world_packets|capture_world_entity_keys|grandleon_snapshot_matches|ps1_ui_render)([.].*)?$/) {
             name = $3
             sub(/[.].*$/, "", name)
             printf "%s%s=0x%s", separator, name, substr($1, length($1)-7)
@@ -137,6 +139,7 @@ timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOM
     --env "GRANDLEON_DISPLAY_ADDRESS=$display_address" \
     --env "GRANDLEON_PRESENTED_DRAW_BUFFER=$draw_buffer_address" \
     --env "GRANDLEON_RENDERER_CYCLE_SYMBOLS=$renderer_symbols" \
+    --env "GRANDLEON_MEASURE_PS1_ENTRY_CYCLES=$entry_cycles" \
     --env "GRANDLEON_MEASURE_PS1_PACKET_TYPES=$packet_types" \
     --env "GRANDLEON_MEASURE_PS1_ORDERED_PACKETS=$ordered_packets" \
     --env "GRANDLEON_DRAW_OT_ADDRESS=$submit_address" \
@@ -194,6 +197,9 @@ if [[ -n $submit_address ]]; then
 fi
 if [[ -n $renderer_symbols ]]; then
     [[ -s "$output/renderer-cycles.csv" ]]
+fi
+if [[ $entry_cycles == 1 ]]; then
+    rg -q '^[a-z_][a-z0-9_]*,[0-9]+,[1-9][0-9]*,[1-9][0-9]*$' "$output/renderer-entry-cycles.csv"
 fi
 if [[ $packet_types == 1 ]]; then
     [[ -s "$output/packet-types.csv" ]]

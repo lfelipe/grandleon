@@ -183,7 +183,7 @@ def read_renderer_cycles(path, phases):
         calls, cycles = int(row["calls"]), int(row["cycles"])
         phase = next((tag for tag, stats in phases.items()
                       if stats["window"][0] <= update < stats["window"][1]), None)
-        require(re.fullmatch(r"[a-z_]+", name) and phase and calls > 0 and cycles > 0
+        require(re.fullmatch(r"[a-z_][a-z0-9_]*", name) and phase and calls > 0 and cycles > 0
                 and (name, update) > previous, "invalid renderer cycle sample")
         samples[phase].setdefault(name, []).append((calls, cycles))
         if name == "cache_world_visibility":

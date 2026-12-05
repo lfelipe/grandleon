@@ -144,6 +144,9 @@ end
 -- A function's elapsed cycles include any renderer work it calls.
 local renderer_samples, renderer_hooks = {}, {}
 local visibility_meshes
+local entry_cycles = os.getenv('GRANDLEON_MEASURE_PS1_ENTRY_CYCLES') == '1'
+local horizontal_start = phases[2][2]
+local entry_start = horizontal_start - 16
 for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatch('(%w[%w_]*)=(0x%x+)') do
   assert(PCSX.getCPUCycles, 'native cycle counter required to profile the renderer')
   local measure_mesh = name == 'cache_world_visibility'
@@ -157,7 +160,10 @@ for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatc
     'Profile '..name, function()
       if not start then return true end
       local update = frame - start
-      if phase_for_update(update) == 'outside' then return true end
+      local in_phase = phase_for_update(update) ~= 'outside'
+      if not in_phase and not (entry_cycles and update >= entry_start and update < horizontal_start) then
+        return true
+      end
       assert(not active, 'renderer function reentered before returning: '..name)
       local registers = PCSX.getRegisters().GPR.n
       local return_address = tonumber(registers.ra)
@@ -170,7 +176,7 @@ for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatc
               sample.calls = sample.calls + 1
               sample.cycles = sample.cycles + cycles
               samples[active.update] = sample
-              if measure_mesh then
+              if active.mesh then
                 visibility_meshes:write(string.format('%d,0x%08x,%.0f\n', active.update, active.mesh, cycles))
               end
               active = nil
@@ -180,9 +186,18 @@ for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatc
       end
       active = {return_address = return_address, update = update, cycle = tonumber(PCSX.getCPUCycles())}
       -- cache_world_visibility takes the mesh as its second MIPS argument.
-      if measure_mesh then active.mesh = tonumber(registers.a1) end
+      if measure_mesh and in_phase then active.mesh = tonumber(registers.a1) end
       return true
     end)
+end
+
+local function write_renderer_window(file, name, first, last)
+  for update = first, last do
+    local sample = renderer_samples[name][update]
+    if sample then
+      file:write(string.format('%s,%d,%d,%.0f\n', name, update, sample.calls, sample.cycles))
+    end
+  end
 end
 
 local function save_renderer_cycles()
@@ -191,18 +206,21 @@ local function save_renderer_cycles()
   for name in pairs(renderer_samples) do names[#names + 1] = name end
   table.sort(names)
   local file = assert(io.open('/out/renderer-cycles.csv', 'wb'))
-  file:write('function,update,calls,cycles\n')
+  local heading = 'function,update,calls,cycles\n'
+  file:write(heading)
+  local entry
+  if entry_cycles then
+    entry = assert(io.open('/out/renderer-entry-cycles.csv', 'wb'))
+    entry:write(heading)
+  end
   for _, name in ipairs(names) do
     for _, phase in ipairs(phases) do
-      for update = phase[2], phase[3] - 1 do
-        local sample = renderer_samples[name][update]
-        if sample then
-          file:write(string.format('%s,%d,%d,%.0f\n', name, update, sample.calls, sample.cycles))
-        end
-      end
+      write_renderer_window(file, name, phase[2], phase[3] - 1)
     end
+    if entry then write_renderer_window(entry, name, entry_start, horizontal_start - 1) end
   end
   file:close()
+  if entry then entry:close() end
   if visibility_meshes then visibility_meshes:close() end
 end
 
