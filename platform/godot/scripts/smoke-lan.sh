@@ -40,7 +40,11 @@ for test in lan_session lan_player lan_lobby personal_inventory_lan personal_inv
     log="${state_dir}/${test}.log"
     arguments=()
     if [[ "${test}" == bell_traversal ]]; then arguments+=("--package=${state_dir}/steel.gpk"); fi
-    if ! timeout 90s "${godot_binary}" --headless --path "${stage_dir}" \
+    test_timeout=90s
+    if [[ "${test}" == lan_session && ${GRANDLEON_LAN_TEST_NATURAL_TIMEOUT:-0} == 1 ]]; then
+        test_timeout=150s
+    fi
+    if ! timeout "${test_timeout}" "${godot_binary}" --headless --path "${stage_dir}" \
         --script "${repo_root}/platform/godot/tests/${test}_test.gd" -- \
         "${arguments[@]}" >"${log}" 2>&1; then
         cat "${log}"

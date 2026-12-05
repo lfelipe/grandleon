@@ -129,7 +129,8 @@ func run() -> void:
 	var game_port := 47000 + OS.get_process_id() % 1000 * 2
 	var join_port := game_port
 	var relay: DelayedRelay
-	if OS.get_environment("GRANDLEON_LAN_TEST_RELAY") == "1":
+	var natural_timeout := OS.get_environment("GRANDLEON_LAN_TEST_NATURAL_TIMEOUT") == "1"
+	if natural_timeout or OS.get_environment("GRANDLEON_LAN_TEST_RELAY") == "1":
 		relay = DelayedRelay.new()
 		relay.host_port = game_port
 		join_port = game_port + 1000
@@ -329,6 +330,8 @@ func run() -> void:
 		"automatic reconnect sends a fresh copy of the unfinished battle")
 	var reconnect_ms := Time.get_ticks_msec() - reconnect_started
 	check(await until(func(): return guest_net.status_key == "lan.host_paused"), "the replacement connection stays paused until host Resume")
+	if natural_timeout:
+		await check_natural_rejoin(relay)
 	host_net.set_host_paused(false)
 	check(await until(func(): return not guest_net.game_paused and guest_net.status_key == "lan.connected"), "host Resume releases the reconnected guest")
 	guest_net.peer.close()
@@ -437,6 +440,66 @@ func run() -> void:
 	await create_timer(0.15).timeout
 	print("LAN_SESSION_", "PASS" if failures == 0 else "FAIL", " checks=", checks, " real_discovery=true real_enet=true native_campaign=true save_resume=true")
 	quit(1 if failures else 0)
+
+func check_natural_rejoin(relay: DelayedRelay) -> void:
+	var snapshot := host_snapshot.duplicate(true)
+	var journal: Array = host_game._journal.duplicate(true)
+	var guest_carry: String = guest_net.storage_root.path_join("joined.json")
+	var seat := FileAccess.get_file_as_bytes(guest_carry)
+	var old_peer: int = host_net.remote_peer
+	var short_started := Time.get_ticks_msec()
+	var dropped := relay.dropped
+	relay.drop_until = short_started + 3000
+	guest_net.send_message({"type": "state_request"})
+	check(await until(func(): return Time.get_ticks_msec() >= short_started + 3200, 5.0),
+		"the brief UDP outage ends")
+	check(relay.dropped > dropped and host_net.connected and guest_net.connected and host_net.remote_peer == old_peer,
+		"the brief outage drops datagrams and keeps the original ENet connection")
+	guest_snapshot = {}
+	guest_net.send_message({"type": "state_request"})
+	check(await until(func(): return guest_snapshot == snapshot, 5.0),
+		"the original peer supplies the same battle after traffic returns")
+
+	var long_started := Time.get_ticks_msec()
+	var elapsed: Dictionary = {}
+	var host_status := func():
+		if not host_net.connected and not elapsed.has("host"):
+			elapsed.host = Time.get_ticks_msec() - long_started
+	var guest_status := func():
+		if not guest_net.connected and not elapsed.has("guest"):
+			elapsed.guest = Time.get_ticks_msec() - long_started
+	host_net.status_changed.connect(host_status)
+	guest_net.status_changed.connect(guest_status)
+	relay.drop_until = long_started + 120000
+	guest_net.send_message({"type": "state_request"})
+	var timed_out := await until(func(): return elapsed.has("host") and elapsed.has("guest"), 70.0)
+	host_net.status_changed.disconnect(host_status)
+	guest_net.status_changed.disconnect(guest_status)
+	check(timed_out, "both peers detect a complete UDP outage without an explicit socket close")
+	var retry_timed_out_ms := -1
+	if timed_out:
+		var retry_started := await until(func(): return guest_net.is_connecting(), 8.0)
+		check(retry_started, "the guest starts retrying while the relay still drops traffic")
+		if retry_started:
+			var retry_timed_out := await until(func(): return guest_net.status_key == "lan.timeout", 20.0)
+			check(retry_timed_out, "a retry during the outage times out and leaves the campaign open")
+			if retry_timed_out: retry_timed_out_ms = Time.get_ticks_msec() - long_started
+	guest_snapshot = {}
+	var restored := Time.get_ticks_msec()
+	relay.drop_until = 0
+	var rejoined := await until(func():
+		return host_net.connected and guest_net.connected and host_net.remote_peer != old_peer and guest_snapshot == snapshot,
+		35.0
+	)
+	check(rejoined, "returning traffic restores the same guest seat and complete snapshot")
+	check(await until(func(): return guest_net.status_key == "lan.host_paused", 3.0),
+		"the guest receives the host's current pause after a natural timeout")
+	check(not seat.is_empty() and FileAccess.get_file_as_bytes(guest_carry) == seat
+		and host_snapshot == snapshot and host_game._journal == journal,
+		"the outage preserves the seat, host snapshot and accepted journal")
+	print("LAN_NATURAL_TIMEOUT short_outage_ms=3000 host_ms=%d guest_ms=%d retry_timed_out_ms=%d recovery_ms=%d" % [
+		elapsed.get("host", -1), elapsed.get("guest", -1), retry_timed_out_ms, Time.get_ticks_msec() - restored,
+	])
 
 func check_relay_protocol(port: int) -> void:
 	var peer := ENetMultiplayerPeer.new()

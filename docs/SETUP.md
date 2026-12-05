@@ -319,6 +319,14 @@ movement regressions with:
 platform/godot/scripts/smoke-lan.sh build-godot
 ```
 
+Enable the UDP relay for the timeout check to drop traffic while both peers
+keep their sockets open. The suite tests a brief outage and a longer outage
+that lasts through the first automatic retry. When traffic returns, it checks
+the restored seat, the shared battle and the host's pause state.
+
+```sh
+GRANDLEON_LAN_TEST_NATURAL_TIMEOUT=1 platform/godot/scripts/smoke-lan.sh build-godot
+```
 
 ## Checking touch layouts
 
