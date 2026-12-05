@@ -138,15 +138,31 @@ class CastleMetricsTest(unittest.TestCase):
         self.assertEqual(result["phases"]["horizontal"]["long_hold_count_delta"], 1)
         self.assertEqual(result["failures"], ["horizontal: longest hold grew by at least two nominal retraces"])
 
+    def test_entry_hold_regresses_without_changing_in_window_cadence(self):
+        first = next(index for index, row in enumerate(self.samples) if row[0] == "vertical")
+        phase, cycle, update = self.samples[first - 1]
+        self.samples[first - 1] = phase, cycle - 2 * RETRACE_CYCLES, update
+        candidate = self.report()
+        self.assertEqual(candidate["phases"]["vertical"]["entry_hold"], {
+            "cycles": 4 * RETRACE_CYCLES, "ms": 66.6667, "updates": [278, 280],
+        })
+        comparison = compare(self.baseline, candidate)
+        self.assertEqual(comparison["phases"]["vertical"]["fps_delta_percent"], 0)
+        self.assertEqual(comparison["phases"]["vertical"]["approximate_entry_hold_delta_retraces"], 2)
+        self.assertEqual(comparison["failures"], ["vertical: entry hold grew by at least two nominal retraces"])
+
     def test_previous_reports_can_still_be_compared(self):
         for phase in self.baseline["phases"].values():
             del phase["holds_at_least_four_retraces"]
             del phase["longest_hold_updates"]
             del phase["hold_counts_by_retrace"]
+            del phase["entry_hold"]
         result = compare(self.baseline, self.report())
         self.assertTrue(result["passed"])
         self.assertNotIn("long_hold_count_delta", result["phases"]["horizontal"])
         self.assertNotIn("hold_count_delta_by_retrace", result["phases"]["horizontal"])
+        self.assertNotIn("entry_hold_delta_ms", result["phases"]["vertical"])
+        self.assertIn("entry holds could not be compared", result["warnings"][0])
 
     def test_one_extra_retrace_requests_repeat(self):
         phase, cycle, update = self.samples[10]

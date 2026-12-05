@@ -77,6 +77,8 @@ def read_timing(capture):
         require(low > 0 and high + 1 < len(events) and events[low - 1][1] < first and events[high + 1][1] >= end,
                 f"{phase} needs a recorded display sample before and after its update window")
         observed = events[low:high + 1]
+        before = events[low - 1]
+        entry_hold = observed[0][0] - before[0]
         holds = [b[0] - a[0] for a, b in zip(observed, observed[1:])]
         span = observed[-1][0] - observed[0][0]
         longest = max(holds)
@@ -90,6 +92,8 @@ def read_timing(capture):
             "mean_fps": round(len(holds) * CPU_HZ / span, 4),
             "longest_hold_ms": round(longest * 1000 / CPU_HZ, 4),
             "longest_hold_updates": [observed[longest_index][1], observed[longest_index + 1][1]],
+            "entry_hold": {"cycles": entry_hold, "ms": round(entry_hold * 1000 / CPU_HZ, 4),
+                           "updates": [before[1], observed[0][1]]},
             "hold_counts_by_retrace": {str(retraces): count for retraces, count in sorted(hold_counts.items())},
             "holds_at_least_four_retraces": sum(count for retraces, count in hold_counts.items() if retraces >= 4),
         }
@@ -246,6 +250,7 @@ def compare(baseline, candidate, *, target_phase=None):
     validate_memory(baseline["memory"])
     validate_memory(candidate["memory"])
     failures, warnings, phases, memory = [], [], {}, {}
+    missing_entry_hold = False
     for phase in PHASES:
         old, new = (report["phases"][phase] for report in (baseline, candidate))
         require(old["window"] == new["window"], f"{phase} window differs from the baseline")
@@ -278,6 +283,26 @@ def compare(baseline, candidate, *, target_phase=None):
             failures.append(f"{phase}: longest hold grew by at least two nominal retraces")
         elif hold_steps == 1:
             warnings.append(f"{phase}: longest hold grew by one nominal retrace; repeat the matched run")
+        for stats in (old, new):
+            if "entry_hold" in stats:
+                before, first = stats["entry_hold"]["updates"]
+                begin, end = stats["window"]
+                require(stats["entry_hold"]["cycles"] > 0 and before < begin <= first < end
+                        and first == stats["first_sample_update"],
+                        f"{phase} has an invalid entry hold")
+        if "entry_hold" in old and "entry_hold" in new:
+            entry_delta = new["entry_hold"]["cycles"] - old["entry_hold"]["cycles"]
+            entry_steps = round(Fraction(entry_delta, RETRACE_CYCLES))
+            phases[phase]["entry_hold_delta_ms"] = round(entry_delta * 1000 / CPU_HZ, 4)
+            phases[phase]["approximate_entry_hold_delta_retraces"] = entry_steps
+            if entry_steps >= 2:
+                failures.append(f"{phase}: entry hold grew by at least two nominal retraces")
+            elif entry_steps == 1:
+                warnings.append(f"{phase}: entry hold grew by one nominal retrace. Repeat the matched run")
+        elif "entry_hold" in old or "entry_hold" in new:
+            missing_entry_hold = True
+    if missing_entry_hold:
+        warnings.append("entry holds could not be compared for every phase. Remeasure the older capture")
     for name in ("ram", "texture_vram", "packets"):
         old, new = (report["memory"][name] for report in (baseline, candidate))
         memory[name] = {
