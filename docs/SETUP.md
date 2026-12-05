@@ -117,6 +117,9 @@ hashes. It creates
 new `--output` directory for subsequent builds. Use `--java-home` or `--godot`
 if those tools are installed elsewhere. This is a development build, signed
 with a local key kept under `build-android`; it is not an official release.
+For an in-place upgrade of a previous development build, reuse its
+`--build-dir` or copy its `debug.keystore` to the new build directory before
+exporting.
 
 Run the surface regression on an Android test guest with the path to a pinned
 Godot source checkout, the SDK path and the guest's ADB serial. The test compiles
