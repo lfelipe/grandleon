@@ -989,6 +989,10 @@ On an isolated Android 15 x86-64 emulator at 1,280×800, the same-signer update 
 
 In a separate 16 KiB ARM64 initramfs, Bionic loaded both APK libraries, resolved their entry points and loaded the extension directly from the aligned APK offset `0x1b370000`. It refused an offset 4 KiB later. Linker report SHA-256 `457d13be1f631b95c2d2faa2298fb39bd54a66f602944f50ac3c2dc44d9a0927`. Full app acceptance on current ARM64 phones and tablets remains open under REL-02. [Linker trial setup](#android-native-16-kib-linker-trial)
 
+On the same Android emulator, the targeted Java test reproduced the coalesced surface destruction and recreation failure on the pinned upstream renderer. It passed with the surface lifecycle patch used in the APK. [Android surface regression](../platform/godot/tests/android_surface_lifecycle/run.sh)
+
+The exact APK also imported an editable project through the Android system picker. Campaign Review named the missing Player 2 assignment in Hold the Crossing. Its action opened that battle's 2P ownership tool and preserved the project bytes. Touch assigned Mira at `(1, 4)` and saved only her player field. Reopening Campaign Review cleared the notice. The report has SHA-256 `1c24133ec7cab776298efdd9342d284728b17c471d117a8f24bbf2c554a33d2f`. The new-author session remains open under IDEA-08. [Creator diagnostics](#idea-08-campaign-review)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
