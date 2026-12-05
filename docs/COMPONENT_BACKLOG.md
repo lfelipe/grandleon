@@ -2028,6 +2028,8 @@ In the Linux Creator window, Return on the focused map action previously removed
 
 Android 15 QA APK `4db95413af8ffa898ebc4ecd23f205742bf176ff35ee5287a07de5f2e3b1b24f` repeated the touchscreen report workflow at 1,280×800 and 160 dpi and at 2,400×1,080 and 420 dpi. Tapping Close and using the system edge Back gesture kept the unsaved edit in Campaign Outline. Scrolling and tapping the last action saved that edit and opened the Brazilian Portuguese catalog with the missing-message filter. The Godot logs reported no viewport dispatch errors. The injected Back key left the dialog open on the fresh emulator with both the earlier QA APK and this one. Tablet and phone report SHA-256 values are `26f9cf96b0a7ac16dd74476b3a331794da4587ff985f33e5ac7d9b24cdc99c28` and `b0552633db160c83b8398adc5c2e9434859e889084c16348b78d15b7157bf18f`. [Android UI driver](../platform/godot/tests/android_ui_driver.gd)
 
+The rebuilt production APK imported Signal House Review through Android DocumentsUI at 1,280×800 and 160 dpi. Campaign Review displayed both Nintendo 64 limits in the same draft and kept its separate transition diagnostic visible. A touch on each map action opened the correct battle and map. Deep Battle opened Deep Crossing, and Hold the Crossing opened South Bank. The imported project ID and source bytes matched the archive after both visits. The Godot log showed no viewport dispatch errors. Report SHA-256 `637f458b6f1e36242349fe58120a098354f86cf9a4d81ecff11c9dede00bce3d`. [Exact package checks](#campaign-review-in-the-rebuilt-desktop-and-android-downloads)
+
 ## Coverage map
 
 | Component area | Reviewed surfaces and follow-up |
