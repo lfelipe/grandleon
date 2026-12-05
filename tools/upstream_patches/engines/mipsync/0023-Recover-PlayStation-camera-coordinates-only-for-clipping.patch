@@ -1,0 +1,129 @@
+From 96621b8cca5cc62d4d828c19c030874a025608b4 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Sat, 5 Dec 2026 04:10:31 -0800
+Subject: [PATCH] Recover PlayStation camera coordinates only for clipping
+
+Keep full-width camera-space winding and clipping inputs without reserving three words for every cached static vertex. Scalar projection reads the GTE coordinates on the stack. Faces that need camera positions recover them from the same model-view transform.
+---
+ templates/ps1/starter/runtime/render.c | 53 ++++++++++----------------
+ 1 file changed, 21 insertions(+), 32 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 0352314..94cb40a 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -769,10 +769,6 @@ typedef struct {
+ } ps1_static_projection;
+ _Static_assert(sizeof(ps1_static_projection) == 8, "static projection cache stride");
+ static ps1_static_projection s_static_projection_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-/* Unclamped camera-space coordinates are shared by near-plane clipping and
+- * conservative frustum rejection. GTE screen/depth output alone loses signed
+- * Z and saturates XY for the large triangles adjacent to the camera. */
+-static VECTOR s_static_camera_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+ /* Reuse the far-plane outcode as a reason for software clipping. */
+ enum {
+     PS1_STATIC_OUTCODE_FAR = 1u << 1,
+@@ -845,8 +841,7 @@ static uint8_t s_visibility_reclaimable;
+ #endif
+ static uint8_t s_visibility_batch_outside[PS1_VISIBILITY_BATCH_MAX];
+ enum {
+-    PS1_STATIC_VERTEX_VISIBLE = 1u,
+-    PS1_STATIC_VERTEX_CAMERA_VALID = 2u
++    PS1_STATIC_VERTEX_VISIBLE = 1u
+ };
+ static uint8_t s_static_vertex_flags[PS1_STATIC_VERTEX_CACHE_TOTAL];
+ static uint8_t s_visibility_vertex_stamp[PS1_STATIC_VERTEX_CACHE_MAX];
+@@ -3429,32 +3424,29 @@ static int visibility_batch_outside(const ps1_visibility_batch* batch,
+         ((int64_t)center.vy - radius[1])*s_geom_screen > (s_screen_h-s_screen_h/2+2)*farthest;
+ }
+ 
+-/* Keep rare XYZ recovery out of the hot visibility loop. Inlining its six
+- * face-corner call sites increases code size and instruction-cache pressure. */
+-static void __attribute__((noinline)) ensure_static_camera_position(const ps1_mesh* mesh, unsigned offset,
+-                                          unsigned index) {
+-    if (s_static_vertex_flags[offset + index] & PS1_STATIC_VERTEX_CAMERA_VALID) return;
+-    gte_ldv0(&mesh->verts[index]);
++/* GTE screen coordinates and depth discard information needed for clipping.
++ * Recover the signed camera coordinates only for faces that need them. */
++static void __attribute__((noinline)) recover_camera_position(const SVECTOR* vertex, VECTOR* out) {
++    gte_ldv0(vertex);
+     gte_rtv0tr();
+-    gte_stlvnl(&s_static_camera_cache[offset + index]);
+-    s_static_vertex_flags[offset + index] |= PS1_STATIC_VERTEX_CAMERA_VALID;
++    gte_stlvnl(out);
+ }
+ 
+ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
+                                       unsigned index, int near_z) {
+     const unsigned slot = offset + index;
+     int32_t xy, z;
++    VECTOR camera;
+     gte_ldv0(&mesh->verts[index]);
+     gte_rtps();
+     gte_stsxy(&s_static_projection_cache[slot].screen);
+     /* Let the MFC2 load complete before storing the halfword. */
+     __asm__ volatile("mfc2 %0,$19\nnop\n" : "=r"(z));
+     s_static_projection_cache[slot].depth = (uint16_t)z;
+-    gte_stlvnl(&s_static_camera_cache[slot]);
+-    s_static_vertex_flags[slot] |= PS1_STATIC_VERTEX_CAMERA_VALID;
++    gte_stlvnl(&camera);
+     xy = s_static_projection_cache[slot].screen;
+     const int sx = (int16_t)xy, sy = (int16_t)(xy >> 16);
+-    s_static_clip_codes[slot] = camera_outcode(&s_static_camera_cache[slot], near_z) |
++    s_static_clip_codes[slot] = camera_outcode(&camera, near_z) |
+         (ps1_projection_vertex_needs_clip(xy, z, near_z, INT32_MAX, s_geom_screen)
+             ? PS1_STATIC_PROJECTION_WINDING_UNSAFE : 0) |
+         (sx < -1020 || sx > 1019 || sy < -1020 || sy > 1019
+@@ -3582,13 +3574,11 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                         (int16_t)xy1, (int16_t)(xy1 >> 16), (int16_t)xy2, (int16_t)(xy2 >> 16)))
+                                     continue;
+                             } else {
+-                                ensure_static_camera_position(m, static_vertex_offset, p0);
+-                                ensure_static_camera_position(m, static_vertex_offset, p1);
+-                                ensure_static_camera_position(m, static_vertex_offset, p2);
+-                                if (!camera_space_quad_front_facing(
+-                                    &s_static_camera_cache[static_vertex_offset + p0],
+-                                    &s_static_camera_cache[static_vertex_offset + p1],
+-                                    &s_static_camera_cache[static_vertex_offset + p2]))
++                                VECTOR camera[3];
++                                recover_camera_position(&m->verts[p0], &camera[0]);
++                                recover_camera_position(&m->verts[p1], &camera[1]);
++                                recover_camera_position(&m->verts[p2], &camera[2]);
++                                if (!camera_space_quad_front_facing(&camera[0], &camera[1], &camera[2]))
+                                     continue;
+                             }
+                             int needs_clip = (clip_codes & (PS1_STATIC_OUTCODE_FAR |
+@@ -3616,11 +3606,6 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                     needs_clip = max_z - min_z > min_z / 8;
+                                 }
+                             }
+-                            if (needs_clip) {
+-                                ensure_static_camera_position(m, static_vertex_offset, p0);
+-                                ensure_static_camera_position(m, static_vertex_offset, p1);
+-                                ensure_static_camera_position(m, static_vertex_offset, p2);
+-                            }
+                             if (needs_clip) static_cache->needs_safe_clip = 1;
+                             s_static_visible_triangles[static_triangle_offset + static_cache->visible_triangle_count++] =
+                                 visible_triangle_word(static_triangle_offset + ti, ti, needs_clip);
+@@ -5063,11 +5048,15 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                             if (p0 >= m->vert_count) p0 = t->i0;
+                             if (p1 >= m->vert_count) p1 = t->i1;
+                             if (p2 >= m->vert_count) p2 = t->i2;
+-                            make_cached_clip_vert(&s_static_camera_cache[static_vertex_offset + p0],
++                            VECTOR camera[3];
++                            recover_camera_position(&m->verts[p0], &camera[0]);
++                            recover_camera_position(&m->verts[p1], &camera[1]);
++                            recover_camera_position(&m->verts[p2], &camera[2]);
++                            make_cached_clip_vert(&camera[0],
+                                            (use_tex && m->uvs) ? &m->uvs[t->i0] : 0, &src[0]);
+-                            make_cached_clip_vert(&s_static_camera_cache[static_vertex_offset + p1],
++                            make_cached_clip_vert(&camera[1],
+                                            (use_tex && m->uvs) ? &m->uvs[t->i1] : 0, &src[1]);
+-                            make_cached_clip_vert(&s_static_camera_cache[static_vertex_offset + p2],
++                            make_cached_clip_vert(&camera[2],
+                                            (use_tex && m->uvs) ? &m->uvs[t->i2] : 0, &src[2]);
+                         }
+ 
+-- 
+2.53.0
+

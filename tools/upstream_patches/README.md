@@ -76,6 +76,10 @@ Patch `0022` extends the packed GPU command writer to cached flat triangles
 with and without textures. The normal Three Courts export freed 2,048 bytes
 of linked RAM. This patch is carried locally. [Flat triangle measurements](../../docs/COMPONENT_BACKLOG.md#packed-playstation-flat-triangle-commands)
 
+Patch `0023` recovers full-width camera coordinates when winding or clipping
+needs them. The normal Three Courts export freed 49,632 linked RAM bytes.
+This patch is carried locally. [Camera-coordinate measurements](../../docs/COMPONENT_BACKLOG.md#playstation-camera-coordinate-storage)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:

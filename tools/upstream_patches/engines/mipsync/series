@@ -20,3 +20,4 @@
 0020-Store-PlayStation-visibility-vertex-stamps-in-bytes.patch
 0021-Store-PlayStation-clip-flags-with-visible-triangle-indices.patch
 0022-Write-packed-GPU-commands-for-cached-flat-triangles.patch
+0023-Recover-PlayStation-camera-coordinates-only-for-clipping.patch
