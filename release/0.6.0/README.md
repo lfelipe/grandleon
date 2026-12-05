@@ -124,17 +124,19 @@ controller models and the save media for each console. [Console setup](../../doc
 | Steel and Cedar cold launch | The title and player chooser, a completed battle with an attack and counter, the camera returning to the active board, and independent music and effects adjustments. |
 | Cold resume | The checkpoint, player mode and settings before turning off the console and after choosing Resume. |
 | Two-controller interruptions | For deployment, menus, combat and aftermath, record which controller disconnects, whether the other seat retains control, and which input first takes effect after reconnecting. Include a held button and an off-center stick. |
-| Dense-board fixture | The closed room, doorway reveal and each scrolling axis, with the scene and display mode for any measured holds. |
-| PlayStation short presses | In Three Courts, have Rowan enter the guardhouse and choose Wait. Scroll right from the doorway. During a redraw, tap a different direction, release it, then repeat the first direction. Repeat in each player mode, alternating seats in co-op. Record the press order and the resulting cursor movements. [Timing kit and emulator reproduction](../../docs/COMPONENT_BACKLOG.md#three-courts-timing-and-single-retrace-input) |
+| Dense-board fixture | The closed room, doorway reveal and each scrolling axis, with the scene and display mode for any measured holds. For the PlayStation scheduler comparison, use the same controller, video mode and route for both discs. Record the longest horizontal and vertical holds separately, including the transition between axes. [Three Courts timing kit](../../docs/COMPONENT_BACKLOG.md#three-courts-timing-with-packed-clip-flags) · [Steel and Cedar opening timing](../../docs/COMPONENT_BACKLOG.md#steel-and-cedar-timing-with-packed-clip-flags) |
+| PlayStation short presses | In Three Courts, have Rowan enter the guardhouse and choose Wait. Scroll right from the doorway. During a redraw, tap a different direction, release it, then repeat the first direction. Repeat in each player mode, alternating seats in co-op. Record the press order and the resulting cursor movements. [Current emulator runs](../../docs/COMPONENT_BACKLOG.md#three-courts-timing-with-packed-clip-flags) |
 | Save capacity and recovery | With disposable test saves, record what happens at full capacity. Check card replacement and reinsertion during checkpoint and settings writes on PS1, and interrupted cartridge SRAM writes on N64. Record whether the last valid checkpoint loads or the player reports damage and refuses to replace the data. |
 | PlayStation replacement sectors | With the disposable Market Ford card images, buy the tonic on the normal and remapped cards, then cold-resume. Keep a raw card dump after the remapped run and record the changed frames. [Spare-sector fixture](../../docs/COMPONENT_BACKLOG.md#ps1-card-spare-sectors) |
 
-With a timed input adapter, replay the Three Courts directions for one and two
-retraces, 14 retraces apart. Start at offsets of zero through three retraces
-after a settled presentation. In co-op, record whether the sixth Right press
-moves the cursor from `(15, 5)` to `(16, 5)` at each offset, using zero-based
-board coordinates. Without an adapter, capture the controller and display
-together and record the observed press duration and any missed or repeated moves.
+With a timed input adapter, replay 21 horizontal steps and then 18 vertical
+steps in Three Courts. Test one- and two-retrace presses, with 14 retraces from
+one press to the start of the next. Start at offsets of zero through three
+retraces after a settled presentation. Record the first missed or repeated
+step, if any, using zero-based board coordinates. The earlier co-op emulator
+miss from `(15, 5)` to `(16, 5)` is one comparison point. Without an adapter,
+capture the controller and display together and record the observed press
+duration and resulting cursor movements. [Earlier emulator reproduction](../../docs/COMPONENT_BACKLOG.md#three-courts-timing-and-single-retrace-input)
 
 For Android, record the ARM64 phone or tablet model, Android version, renderer
 and APK digest. Carry a two-player save and settings through a same-signer
