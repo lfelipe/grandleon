@@ -179,3 +179,13 @@ Extract the ZIP and run `sha256sum -c SHA256SUMS` in the extracted
 folder. Open `index.html` directly in a browser. Run each session using
 the bundled [facilitator protocol](READABILITY_STUDY.md). Capture the
 downloaded result before starting the next session.
+
+Before scoring, verify the downloads against the observer ZIP used to make
+them. The report gives the kit hash, A–D counts for each observed setup and
+the original answers and timing. Keep the report with the session downloads
+and score first answers using the facilitator protocol.
+
+```sh
+python3 tools/renderer_comparison/check_readability_sessions.py \
+    build/grandleon-readability-observer.zip sessions/*.json > session-review.json
+```
