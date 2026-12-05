@@ -18,3 +18,4 @@
 0018-Reuse-projection-and-lighting-data-in-cached-PlayStation-quads.patch
 0019-Precompute-PlayStation-visibility-projection-bounds.patch
 0020-Store-PlayStation-visibility-vertex-stamps-in-bytes.patch
+0021-Store-PlayStation-clip-flags-with-visible-triangle-indices.patch

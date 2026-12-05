@@ -68,6 +68,10 @@ Large arenas clear the stamps before reusing a value. The normal Three
 Courts export freed 1,024 bytes of linked RAM.
 [Visibility stamp verification](../../docs/COMPONENT_BACKLOG.md#playstation-visibility-stamps-and-exported-topology)
 
+Patch `0021` stores the software clipping flag in the visible triangle
+index for standard cache sizes. Larger caches retain the separate flags
+and full index range. This patch is carried locally. [Clipping flag measurements](../../docs/COMPONENT_BACKLOG.md#playstation-visible-triangle-clip-flags)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:
