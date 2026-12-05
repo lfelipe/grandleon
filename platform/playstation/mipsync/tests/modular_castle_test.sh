@@ -166,7 +166,7 @@ timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOM
     --workdir /tmp "$image" stdbuf -oL -eL pcsx-redux -no-ui -run -softgpu \
     -bios /usr/local/share/pcsx-redux/openbios.bin -testmode -interpreter -debugger \
     -dofile /probe/modular_castle_probe.lua -iso "/disc/$cue" > "$output/emulator.log" 2>&1
-rg -q "MIPSYNC_MODULAR_CASTLE_PASS explored=9 total=170 players=$players" "$output/emulator.log"
+grep -Fq "MIPSYNC_MODULAR_CASTLE_PASS explored=9 total=170 players=$players" "$output/emulator.log"
 [[ $(wc -c < "$output/castle-closed.bin") == 153600 ]]
 [[ $(wc -c < "$output/castle-entry.bin") == 153600 ]]
 python3 - "$scene" "$output/emulator.log" "$cue" <<'PYIDENTITY'
@@ -185,21 +185,21 @@ if sys.argv[3] == 'game.cue':
 else:
     assert f"players={players} hash={int(scene['canonical_hash']):016x}" in log
 PYIDENTITY
-rg -q "MIPSYNC_MODULAR_SCROLL_PASS cursor=31,23 explored=9 players=$players" "$output/emulator.log"
+grep -Fq "MIPSYNC_MODULAR_SCROLL_PASS cursor=31,23 explored=9 players=$players" "$output/emulator.log"
 [[ $(wc -c < "$output/castle-far-corner.bin") == 153600 ]]
 if [[ -n $display_address ]]; then
     for phase in room horizontal vertical; do
-        [[ $(rg -c "^[0-9]+,$phase," "$output/scroll-swaps.csv") -ge 2 ]]
+        [[ $(grep -Ec "^[0-9]+,$phase," "$output/scroll-swaps.csv") -ge 2 ]]
     done
 fi
 if [[ -n $submit_address ]]; then
-    rg 'MIPSYNC_PACKET_WATERMARK players='"$players"' peak=[1-9][0-9]* capacity=[1-9][0-9]* draws=[1-9][0-9]*' "$output/emulator.log"
+    grep -E "MIPSYNC_PACKET_WATERMARK players=$players peak=[1-9][0-9]* capacity=[1-9][0-9]* draws=[1-9][0-9]*" "$output/emulator.log"
 fi
 if [[ -n $renderer_symbols ]]; then
     [[ -s "$output/renderer-cycles.csv" ]]
 fi
 if [[ $entry_cycles == 1 ]]; then
-    rg -q '^[a-z_][a-z0-9_]*,[0-9]+,[1-9][0-9]*,[1-9][0-9]*$' "$output/renderer-entry-cycles.csv"
+    grep -Eq '^[a-z_][a-z0-9_]*,[0-9]+,[1-9][0-9]*,[1-9][0-9]*$' "$output/renderer-entry-cycles.csv"
 fi
 if [[ $packet_types == 1 ]]; then
     [[ -s "$output/packet-types.csv" ]]
