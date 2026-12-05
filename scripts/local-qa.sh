@@ -7,7 +7,8 @@ if (( $# == 0 )); then
     exit 2
 fi
 
-GRANDLEON_QA_SCRATCH=$(mktemp -d "${TMPDIR:-/var/tmp}/grandleon-qa.XXXXXXXX")
+scratch_root=$(cd -- "${TMPDIR:-/var/tmp}" && pwd -P)
+GRANDLEON_QA_SCRATCH=$(mktemp -d "$scratch_root/grandleon-qa.XXXXXXXX")
 export GRANDLEON_QA_SCRATCH
 child=
 
