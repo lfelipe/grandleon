@@ -115,11 +115,11 @@ static void sample_pad_and_present_overview(void) {
 
     const int now = VSync(-1);
     const int held = now - s_last_present_vblank;
-    const int recovering = held == 1 && s_overview_latest_hold > 2 && now - s_image_tick <= 3;
+    const int recovering = s_pending_overview != 2 && held == 1 && s_overview_latest_hold > 2 && now - s_image_tick <= 3;
     if (held < 2 && !recovering) return;
 
     const unsigned front = (unsigned)s_buffer ^ 1u;
-    grandleon_display_flip(front, 1);
+    grandleon_display_flip(front, s_pending_overview);
     s_buffer = (int)front;
     s_last_present_vblank = now;
     s_overview_latest_hold = (unsigned)held;
@@ -613,7 +613,12 @@ static void render_world_and_ui(uint32_t* ot, char** next_packet, const char* en
     preserve_combat_board(grandleon_game_combat_view_active());
     /* Moving actors invalidate a whole-world template. Static fragments have
      * independent exact entity/camera keys and can survive those movements. */
-    const int supported = scene_supported && grandleon_game_world_packets_stable();
+    /* The exact scenery prefix covers the immutable board on these stages.
+     * Full snapshots would have to scan it again when a dynamic actor changes. */
+    const int scenery_only = s_group_count && !g_ps1_scene.light_count &&
+        g_ps1_scene.entities[0].mesh_enabled &&
+        g_ps1_scene.entity_count > sizeof(s_world_entities) / sizeof(ps1_entity);
+    const int supported = scene_supported && !scenery_only && grandleon_game_world_packets_stable();
     if (supported && s_world_ready && *next_packet == grandleon_packet_arena &&
         s_world_bytes <= (uint32_t)(end - *next_packet) && world_entities_match()) {
         /* The retained prefix and table always have the same addresses. Only
@@ -840,8 +845,9 @@ int main(void) {
 
         /* Catch up elapsed ticks before building. Once the camera sweep
          * ends, drain any pending image before making an interactive frame. */
-        const int overview = grandleon_game_overview_active();
-        const int render_due = (!was_pending || (overview && allow_overlap)) &&
+        const int overview = grandleon_game_overview_active() ? 1 :
+            grandleon_game_scroll_display() ? 4 : 0;
+        const int render_due = (!was_pending || (overview != 0 && overview != 2 && allow_overlap)) &&
             next_update_vblank > current_vblank;
 
         if (deferred) {

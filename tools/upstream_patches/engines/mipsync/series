@@ -21,3 +21,4 @@
 0021-Store-PlayStation-clip-flags-with-visible-triangle-indices.patch
 0022-Write-packed-GPU-commands-for-cached-flat-triangles.patch
 0023-Recover-PlayStation-camera-coordinates-only-for-clipping.patch
+0024-Reduce-PlayStation-visibility-and-packet-costs.patch

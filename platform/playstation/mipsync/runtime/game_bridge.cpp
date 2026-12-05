@@ -250,6 +250,8 @@ bool s_counter_missed{};
 bool s_result_combat_audio{};
 unsigned s_camera_return_frames{};
 bool s_static_camera_at_target{};
+bool s_horizontal_pan_input{};
+bool s_scroll_plane_stable{};
 sim::UnitId s_combat_attacker{};
 sim::UnitId s_combat_target{};
 sim::Position s_combat_attacker_position{};
@@ -1835,6 +1837,9 @@ void tick_camera() {
         camera->position[0] != previous_camera_x ||
         camera->position[1] != previous_camera_y ||
         camera->position[2] != previous_camera_z;
+    s_scroll_plane_stable = !snap && !close_combat &&
+        camera->position[1] == previous_camera_y &&
+        camera->position[2] == previous_camera_z;
     if (GRANDLEON_SCROLL_FLOOR_INDEX != UINT32_MAX && camera_moved && !snap && !close_combat)
         s_baked_pan_ticks = baked_pan_linger_ticks;
     if (camera_moved) s_camera_settle_frames = 0;
@@ -3275,6 +3280,8 @@ bool start_encounter() {
     std::fill_n(s_unit_facing_left, std::size(s_unit_facing_left), false);
     std::fill_n(s_visibility_revealed, std::size(s_visibility_revealed), false);
     s_baked_pan_ticks = 0;
+    s_horizontal_pan_input = false;
+    s_scroll_plane_stable = false;
     s_board_camera_focus = {};
     s_scenery_view.valid = false;
     std::fill_n(g_grandleon_scroll_roof_revealed, g_grandleon_scroll_roof_group_count, 0U);
@@ -4751,6 +4758,13 @@ extern "C" int grandleon_game_overview_active(void) {
     return s_campaign_mode == CampaignMode::battle && s_stage_overview.active();
 }
 
+extern "C" int grandleon_game_scroll_display(void) {
+    return s_campaign_mode == CampaignMode::battle &&
+        (s_mode == InputMode::browse || s_mode == InputMode::move) &&
+        s_battle_moment.dialogue_ids.empty() && !s_result_frames && !s_camera_return_frames &&
+        s_scroll_scenery_active && s_horizontal_pan_input && s_scroll_plane_stable;
+}
+
 extern "C" int grandleon_game_static_packets_stable(void) {
 #ifdef GRANDLEON_MIPSYNC_SIGHT
     return 0;
@@ -5167,6 +5181,11 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         }
         return 0;
     }
+    if (s_mode == InputMode::browse || s_mode == InputMode::move) {
+        const auto keys = s_local_players > 1 ? player_one | player_two : player_one;
+        if (keys & (pad_up | pad_down)) s_horizontal_pan_input = false;
+        else if (keys & (pad_left | pad_right)) s_horizontal_pan_input = true;
+    } else s_horizontal_pan_input = false;
     if (s_baked_pan_ticks) {
         constexpr auto directions = pad_left | pad_right | pad_up | pad_down;
         const auto keys = s_local_players > 1 ? player_one | player_two : player_one;

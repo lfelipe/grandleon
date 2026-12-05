@@ -29,8 +29,9 @@ which merged after the pin. Patches `0002` through `0010` merged in
 `0011` through `0016` merged in the stacked
 [Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11). The rebase
 preserves upstream's closed-form rotation and authored depth bias. The release
-pin still needs all 23 local patches. The merged revision needs only `0017`
-through `0023`, with `0018` refreshed for the upstream ordering-table offset.
+pin still needs all 24 local patches. The last merged revision was checked
+with `0017` through `0023`, with `0018` refreshed for the upstream
+ordering-table offset. Patch `0024` was verified on the release pin.
 Two co-op measurements exceeded the release comparison's 3% cadence limit.
 [Pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
 
@@ -81,6 +82,12 @@ of linked RAM. This patch is carried locally. [Flat triangle measurements](../..
 Patch `0023` recovers full-width camera coordinates when winding or clipping
 needs them. The normal Three Courts export freed 49,632 linked RAM bytes.
 This patch is carried locally. [Camera-coordinate measurements](../../docs/COMPONENT_BACKLOG.md#playstation-camera-coordinate-storage)
+
+Patch `0024` packs visible vertices into bitmasks, checks the cached
+topology slot against the mesh, and reduces clipping and packet construction
+work. Together with the Grandleon display update, it raised Three Courts
+horizontal cadence by 10.14% solo and 12.66% with two players in PCSX-Redux.
+This patch is carried locally. [Normal export verification](../../docs/COMPONENT_BACKLOG.md#playstation-renderer-verification-through-the-normal-export)
 
 ## Verify the series
 
