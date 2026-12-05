@@ -73,6 +73,28 @@ func _browser_card_keys(browser: Control) -> Array:
 		keys.append(actions[0].get_meta("catalog_action")[0])
 	return keys
 
+func _check_scrolling_focus(scroll: ScrollContainer, first: Control, action: StringName, label: String) -> void:
+	scroll.scroll_vertical = 0
+	first.grab_focus()
+	await process_frame
+	var input := InputEventAction.new()
+	input.action = action
+	for _step in 16:
+		input.pressed = true
+		root.push_input(input, true)
+		input.pressed = false
+		root.push_input(input, true)
+		await process_frame
+		var focused := root.gui_get_focus_owner()
+		if focused == null or not scroll.is_ancestor_of(focused):
+			break
+		if not scroll.get_global_rect().encloses(focused.get_global_rect()):
+			check(false, label + " moved focus offscreen")
+			return
+		if focused != first and scroll.scroll_vertical > 0:
+			return
+	check(false, label + " did not reach the next visible rows")
+
 func _exercise_browser_page_draw(browser: Control) -> void:
 	var expected = browser.catalog_entries.map(func(entry): return entry.key)
 	browser.rows.get_child(0).find_children("*", "Button", true, false)[0].grab_focus()
@@ -102,6 +124,8 @@ func _exercise_browser_page_draw(browser: Control) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	check(_browser_card_keys(browser) == expected.slice(12, 24), "Reopening shows the complete page without stale or duplicate cards")
+	await _check_scrolling_focus(browser.scroll, browser.rows.get_child(0).find_children("*", "Button", true, false)[0],
+		&"ui_down", "Controller navigation through Browser cards")
 
 func _exercise_home_pages(home: Control) -> void:
 	var catalog: Node = home.catalog
@@ -126,6 +150,8 @@ func _exercise_home_pages(home: Control) -> void:
 	check(home.first_button == bundled, "Applying downloads preserves the existing bundled button")
 	var expected: Array = catalog.entries_snapshot().filter(func(entry): return entry.installed).map(func(entry): return entry.key)
 	check(_home_catalog_keys(home) == expected.slice(0, 12), "Home initially renders the first page of downloads")
+	if DisplayServer.get_name() != "headless":
+		await _check_scrolling_focus(home.games_list.get_parent(), bundled, &"ui_focus_next", "Keyboard navigation through Home campaigns")
 	var next := _home_pager(home, 1)
 	check(next != null and not next.disabled, "Home offers the next downloaded page")
 	if next == null:
@@ -295,4 +321,4 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	print("campaign browser real HTTP + GUI + native package integration: ", "FAIL" if failed else "PASS")
-	quit(2 if failed else 0)
+	root.get_node("PCAudio").request_quit(2 if failed else 0)
