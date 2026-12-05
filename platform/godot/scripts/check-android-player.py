@@ -94,6 +94,14 @@ def verify_startup(adb, adb_command, output, timeout, result):
         )
     try:
         wait_for_startup(adb, output, timeout, result, startup_log)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        try:
+            crash_log = adb("logcat", "-d", "-b", "crash", "-t", "100", timeout=min(15, timeout))
+            (output / "startup-crash.txt").write_bytes(crash_log)
+        except (OSError, subprocess.SubprocessError):
+            # Preserve the launch failure if the device has disconnected.
+            pass
+        raise
     finally:
         if recorder.poll() is None:
             recorder.terminate()
@@ -115,9 +123,9 @@ def wait_for_startup(adb, output, timeout, result, startup_log):
         None, "LaunchState: COLD", "LaunchState: UNKNOWN (0)",
     ):
         raise ValueError("Android did not report a successful cold launch")
-    pid = adb("shell", "pidof", PACKAGE).decode().strip()
+    pid = adb("shell", f"pidof {PACKAGE} || true").decode().strip()
     if not pid.isdecimal():
-        raise ValueError("Could not identify the cold-launched player process")
+        raise ValueError("Android reported a successful launch, but the player process is absent")
     result["cold_pid"] = int(pid)
     pid_line = re.compile(rf"^\S+\s+\S+\s+{pid}\s+")
 
