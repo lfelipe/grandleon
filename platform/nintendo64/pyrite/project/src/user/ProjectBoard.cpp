@@ -5090,6 +5090,11 @@ joypad_buttons_t directional_input(joypad_port_t port, unsigned seat) {
     return pressed;
 }
 
+bool combat_fast_forward_held(unsigned players) {
+    return (!pad_waiting_for_neutral[JOYPAD_PORT_1] && joypad_get_buttons(JOYPAD_PORT_1).r) ||
+        (players == 2U && !pad_waiting_for_neutral[JOYPAD_PORT_2] && joypad_get_buttons(JOYPAD_PORT_2).r);
+}
+
 void update_shell_input() {
     if (shell.phase == ShellPhase::battle) {
         return;
@@ -5986,9 +5991,7 @@ void enter_combat_phase(CombatPhase phase) {
 void update_combat() {
     if (!combat.active) return;
     assert(board.game.encounter().canonical_hash() == combat.authoritative_hash);
-    const joypad_buttons_t held = pad_waiting_for_neutral[JOYPAD_PORT_1]
-        ? joypad_buttons_t{} : joypad_get_buttons(JOYPAD_PORT_1);
-    combat.phase_ticks += held.r ? 3U : 1U;
+    combat.phase_ticks += combat_fast_forward_held(board.game.local_players()) ? 3U : 1U;
     const std::uint32_t duration = phase_duration(combat.phase);
     const float progress = duration == 0U
         ? 1.0F
@@ -7382,10 +7385,13 @@ bool physical_input_for(
 
 bool physical_input() {
     constexpr joypad_port_t ports[2] = {JOYPAD_PORT_1, JOYPAD_PORT_2};
+    const bool presenting_combat = combat.active;
     bool handled = false;
     for (std::uint8_t player = 0U; player < board.game.local_players(); ++player) {
         const joypad_buttons_t pressed = directional_input(ports[player], player);
         handled = physical_input_for(player, pressed) || handled;
+        // The other seat's buttons were polled while the close view was open.
+        if (presenting_combat && !combat.active) break;
     }
     return handled;
 }

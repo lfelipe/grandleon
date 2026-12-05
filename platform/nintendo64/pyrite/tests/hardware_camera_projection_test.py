@@ -86,13 +86,14 @@ class HardwareCameraProjection(unittest.TestCase):
             using joypad_port_t = unsigned;
             constexpr joypad_port_t JOYPAD_PORT_1 = 0;
             constexpr joypad_port_t JOYPAD_PORT_2 = 1;
-            struct joypad_buttons_t { bool d_left{}, d_right{}, d_up{}, d_down{}, a{}; std::uint16_t raw{}; };
+            struct joypad_buttons_t { bool d_left{}, d_right{}, d_up{}, d_down{}, a{}, b{}, r{}; std::uint16_t raw{}; };
             struct joypad_inputs_t { int stick_x{}, stick_y{}; joypad_buttons_t btn{}; };
             std::array<bool, 2> connected{true, true};
             std::array<joypad_buttons_t, 2> buttons{};
             std::array<joypad_inputs_t, 2> sticks{};
             std::uint32_t frame_count{};
             joypad_buttons_t joypad_get_buttons_pressed(unsigned port) { return buttons[port]; }
+            joypad_buttons_t joypad_get_buttons(unsigned port) { return sticks[port].btn; }
             joypad_inputs_t joypad_get_inputs(unsigned port) { return sticks[port]; }
             bool joypad_is_connected(unsigned port) { return connected[port]; }
         """ + source[start:end] + r"""
@@ -147,9 +148,79 @@ class HardwareCameraProjection(unittest.TestCase):
                 assert(fresh.a && fresh.d_up);
                 buttons[0].a = true;
                 assert(directional_input(0, 0).a);
+                sticks[1] = {};
+                sticks[1].btn = {.r = true, .raw = 2};
+                assert(!combat_fast_forward_held(1));
+                assert(combat_fast_forward_held(2));
+                connected[1] = false;
+                refresh_pad_readiness();
+                assert(!combat_fast_forward_held(2));
+                connected[1] = true;
+                refresh_pad_readiness();
+                assert(!combat_fast_forward_held(2));
+                sticks[1] = {};
+                refresh_pad_readiness();
+                sticks[1].btn.r = true;
+                assert(combat_fast_forward_held(2));
+                sticks[1] = {};
+                sticks[0].btn.r = true;
+                assert(combat_fast_forward_held(1));
             }
         """
         with tempfile.TemporaryDirectory(prefix="grandleon-n64-input-") as temporary:
+            cpp = Path(temporary) / "input.cpp"
+            binary = Path(temporary) / "input-test"
+            cpp.write_text(textwrap.dedent(harness))
+            subprocess.run(["c++", "-std=c++20", "-Wall", "-Werror", str(cpp), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
+    def test_skip_does_not_forward_the_other_seats_press_to_the_board(self):
+        source = SOURCE.read_text()
+        seat_start = source.index("bool physical_input_for(")
+        combat_start = source.index("    if (combat.active) {", seat_start)
+        combat_end = source.index("    if (battle_ui.phase", combat_start)
+        input_start = source.index("bool physical_input()", combat_end)
+        input_end = source.index("\ntac::Behavior behavior_for", input_start)
+        harness = r"""
+            #include <cassert>
+            #include <cstdint>
+            using joypad_port_t = unsigned;
+            constexpr joypad_port_t JOYPAD_PORT_1 = 0;
+            constexpr joypad_port_t JOYPAD_PORT_2 = 1;
+            struct joypad_buttons_t { bool a{}, b{}, r{}; };
+            joypad_buttons_t buttons[2]{};
+            joypad_buttons_t directional_input(unsigned port, unsigned) { return buttons[port]; }
+            struct { struct { unsigned local_players() { return 2; } } game; } board;
+            struct { bool active{}; } combat;
+            void finish_combat(bool skipped) { assert(skipped); combat.active = false; }
+            unsigned board_confirm{};
+            bool physical_input_for(std::uint8_t player, const joypad_buttons_t& pressed) {
+        """ + source[combat_start:combat_end] + r"""
+                if (pressed.a) board_confirm |= 1u << player;
+                return pressed.a;
+            }
+        """ + source[input_start:input_end] + r"""
+            int main() {
+                combat.active = true;
+                buttons[0].b = true;
+                buttons[1].a = true;
+                assert(physical_input());
+                assert(!combat.active && board_confirm == 0);
+                buttons[0] = {};
+                buttons[1] = {};
+                assert(!physical_input());
+                buttons[1].a = true;
+                assert(physical_input());
+                assert(board_confirm == 2);
+                board_confirm = 0;
+                combat.active = true;
+                buttons[0].a = true;
+                buttons[1] = {.b = true};
+                assert(physical_input());
+                assert(!combat.active && board_confirm == 0);
+            }
+        """
+        with tempfile.TemporaryDirectory(prefix="grandleon-n64-combat-input-") as temporary:
             cpp = Path(temporary) / "input.cpp"
             binary = Path(temporary) / "input-test"
             cpp.write_text(textwrap.dedent(harness))

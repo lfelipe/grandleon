@@ -158,6 +158,7 @@ result panel then reports the actual hit, miss, healing or refusal. B backs
 out. START opens persistent battle settings for the close view, reduced
 motion, audio, FPS display and Help. C-Up toggles FPS directly, L toggles
 reduced motion, B skips an active presentation, and holding R runs it at 3x.
+Either player can use these shortcuts in co-op.
 Movement follows the authoritative
 multi-cell route at ten frames per cell, with the generated walk pose and
 terrain-height interpolation rather than sliding directly to the already-landed
