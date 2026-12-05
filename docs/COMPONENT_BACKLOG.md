@@ -1473,6 +1473,12 @@ Two Three Courts relinks computed the unsigned magnitudes of the scenery transfo
 
 The visibility pass used 0.8% to 1.1% fewer cycles on updates with matched call counts. PCSX-Redux presentation cadence, longest holds and phase entry holds stayed steady in both seat modes. SwanStation's horizontal-input solo sweep rose from 23.01 to 23.34 FPS with the same six-retrace longest hold. Keep the relinks isolated under CON-02. The local `verified-frustum-basis-castle.json` has SHA-256 `d714cb47056212fb9f8ff4d7e7c20baa1128f369b284fcfeca163ee0d54ac04f`. [Three Courts replay](../platform/playstation/mipsync/tests/modular_castle_test.sh)
 
+#### PlayStation packed fog blend
+
+A Three Courts trial blended red and blue in two 16-bit lanes of one unsigned word and blended green separately. The host check matched 16,842,752 exhaustive channel cases and four million mixed RGB cases. The two scheduler builds matched all 778 shared ordered GPU streams and 24 checkpoint images across both emulators. The standard co-op run shared 96 streams, below the comparison's 100-stream target. Linked RAM, packet and texture budgets stayed steady.
+
+On updates with matching call counts, cached quad drawing used 2.0% to 3.2% fewer cycles, and cached flat mesh drawing used 0.7% to 0.9% more. With the standard scheduler, PCSX-Redux co-op added one four-retrace horizontal hold. In SwanStation with the horizontal-input scheduler, co-op fell from 24.03 to 23.73 FPS and its longest hold rose from four to five retraces. Keep the current blend under CON-02. The local `verified-packed-fog-castle.json` has SHA-256 `768650dc8240ed30a347d18f545d21a674b109502dcf7e02b56d1561ebfa8025`. [Three Courts replay](../platform/playstation/mipsync/tests/modular_castle_test.sh)
+
 #### PlayStation depth and fog stores
 
 One relink wrote a projected vertex's depth and fog together as a 32-bit word. A second also computed fog during projection for moving meshes with canonical positions, removing their separate fog pass. Both kept the eight-byte vertex record and matched all 12 Three Courts checkpoint images. Three Courts kept 5,904 bytes of linked RAM free, a 38,860-byte packet peak and 220,416 bytes of texture use. Twin Gate kept 53,144 bytes free. Across the two trials, all 322 shared opening images and ordered GPU streams, 240 settled images, both gameplay hashes and each replay's SwanStation ending cards matched the standard disc.
