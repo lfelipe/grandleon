@@ -72,6 +72,10 @@ Patch `0021` stores the software clipping flag in the visible triangle
 index for standard cache sizes. Larger caches retain the separate flags
 and full index range. This patch is carried locally. [Clipping flag measurements](../../docs/COMPONENT_BACKLOG.md#playstation-visible-triangle-clip-flags)
 
+Patch `0022` extends the packed GPU command writer to cached flat triangles
+with and without textures. The normal Three Courts export freed 2,048 bytes
+of linked RAM. This patch is carried locally. [Flat triangle measurements](../../docs/COMPONENT_BACKLOG.md#packed-playstation-flat-triangle-commands)
+
 ## Verify the series
 
 To check the PlayStation series against a local upstream checkout, run:
