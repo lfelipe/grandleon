@@ -37,7 +37,7 @@ def installed_digest(adb):
             adb("shell", "-T", "cat", package_path, timeout=120, stdout=installed)
             installed.seek(0)
             return hashlib.file_digest(installed, "sha256").hexdigest()
-    checksum = adb("shell", "sha256sum", package_path).decode()
+    checksum = adb("shell", "sha256sum", package_path, timeout=120).decode()
     match = re.match(r"([0-9a-f]{64})\s", checksum)
     if not match:
         raise ValueError("Android did not return the installed APK's SHA-256 digest")
