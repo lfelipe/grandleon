@@ -1,4 +1,4 @@
-# Grandleon 0.6 development preview
+# Grandleon 0.6.0 development preview
 
 Grandleon is a creator and player for tactical RPGs. This development version brings the
 creator and player to Windows and Android, makes a first campaign easier to
@@ -32,10 +32,9 @@ The Creator upgrades 0.5 source projects directly from schema `1.4.0` to
 | Optional console builders | Install the target’s builder beside the desktop launcher. |
 
 The PlayStation disc has no Sony licence sector and needs a compatible
-emulator or hardware setup. Both consoles target 30 FPS. The N64 preview
-targets NTSC timing. Large PlayStation
-castle maps can still scroll below that target. The Android APK is a
-development-signed preview.
+emulator or hardware setup. Both consoles target 30 FPS. Scrolling on large
+PlayStation castle maps can drop below 30 FPS. The N64 preview targets NTSC
+timing. The Android APK is a development-signed preview.
 
 Back up your editable projects before upgrading. See
 [Creating a game](../../docs/CREATING_A_GAME.md),
