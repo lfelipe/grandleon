@@ -44,6 +44,29 @@ Back up your editable projects before upgrading. See
 
 The published 0.5 release includes the Linux desktop and console games. [Published downloads and checksums](https://github.com/lfelipe/grandleon/releases)
 
+## Release handoff
+
+Use the verified candidate manifest to select the source revision and the eight
+files for the 0.6.0 preview. The manifest records the checkout for each artifact
+when the candidate combines existing downloads with refreshed builders.
+
+| Asset | Filename |
+| --- | --- |
+| Linux x86-64 | `grandleon-0.6.0-linux-x64.tar.gz` |
+| Windows x64 | `grandleon-0.6.0-windows-x64.zip` |
+| Android preview | `grandleon-0.6.0-android-development.apk` |
+| Console field kit | `grandleon-0.6.0-console-field-kit.zip` |
+| Nintendo 64 builder | `grandleon-nintendo64-builder-0.6.0-1.tar.gz` |
+| PlayStation builder | `grandleon-playstation-builder-0.6.0-1.tar.gz` |
+| Evidence manifest | `release-evidence.json` |
+| Evidence archive | `grandleon-0.6.0-release-evidence.zip` |
+
+Use [What’s new](#whats-new) and [Run a 0.6 build](#run-a-06-build) for the
+preview announcement. Confirm the disposition of the original-console and
+physical Android checks against the manifest’s unverified scenarios. Run
+the [release-host download check](#github-releases-readback) on the uploaded
+asset set before announcing the preview.
+
 ## Candidate evidence
 
 Run the evidence generator from the checkout used for the release builds.
