@@ -104,6 +104,7 @@ def read_timing(capture):
 
 def read_renderer_cycles(path, phases):
     samples = {phase: {} for phase in PHASES}
+    visibility_updates = {}
     previous = ("", -1)
     for row in read_rows(path, ["function", "update", "calls", "cycles"]):
         name, update = row["function"], int(row["update"])
@@ -113,9 +114,11 @@ def read_renderer_cycles(path, phases):
         require(re.fullmatch(r"[a-z_]+", name) and phase and calls > 0 and cycles > 0
                 and (name, update) > previous, "invalid renderer cycle sample")
         samples[phase].setdefault(name, []).append((calls, cycles))
+        if name == "cache_world_visibility":
+            visibility_updates[update] = (calls, cycles, phase)
         previous = (name, update)
     require(any(samples.values()), "renderer cycle trace contained no calls")
-    return {
+    profile = {
         "observer": "linked function entry to return, inclusive emulated CPU cycles",
         "trace_sha256": digest(path),
         "phases": {
@@ -132,6 +135,33 @@ def read_renderer_cycles(path, phases):
             for phase, functions in samples.items()
         },
     }
+    meshes = path.with_name("visibility-meshes.csv")
+    if meshes.is_file():
+        profile["visibility_meshes"] = read_visibility_meshes(meshes, visibility_updates)
+    return profile
+
+
+def read_visibility_meshes(path, visibility_updates):
+    phases = {phase: {} for phase in PHASES}
+    calls_by_update, cycles_by_update = Counter(), Counter()
+    previous_update = -1
+    for row in read_rows(path, ["update", "mesh", "cycles"]):
+        update, mesh, cycles = int(row["update"]), row["mesh"], int(row["cycles"])
+        require(update >= previous_update and update in visibility_updates and cycles > 0
+                and re.fullmatch(r"0x80[01][0-9a-f]{5}", mesh) and int(mesh, 16) % 4 == 0,
+                "invalid visibility mesh sample")
+        calls_by_update[update] += 1
+        cycles_by_update[update] += cycles
+        phase = visibility_updates[update][2]
+        totals = phases[phase].setdefault(mesh, {"calls": 0, "cycles": 0})
+        totals["calls"] += 1
+        totals["cycles"] += cycles
+        previous_update = update
+    require(visibility_updates and all(
+        (calls_by_update[update], cycles_by_update[update]) == (calls, cycles)
+        for update, (calls, cycles, _) in visibility_updates.items()
+    ), "visibility mesh trace disagrees with renderer calls or cycles")
+    return {"trace_sha256": digest(path), "phases": phases}
 
 
 def read_presented_frames(capture, phases):

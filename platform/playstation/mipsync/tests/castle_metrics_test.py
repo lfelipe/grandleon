@@ -81,6 +81,22 @@ class CastleMetricsTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid renderer cycle sample"):
                     read_renderer_cycles(self.capture / "renderer-cycles.csv", self.baseline["phases"])
 
+    def test_visibility_mesh_trace_accounts_for_every_renderer_call(self):
+        path = self.capture / "renderer-cycles.csv"
+        self.write_csv(path.name, ["function", "update", "calls", "cycles"], [
+            ("cache_world_visibility", 150, 2, 500), ("cache_world_visibility", 152, 1, 100),
+        ])
+        rows = [(150, "0x80080000", 300), (150, "0x80080004", 200), (152, "0x80080000", 100)]
+        header = ["update", "mesh", "cycles"]
+        self.write_csv("visibility-meshes.csv", header, rows)
+        profile = read_renderer_cycles(path, self.baseline["phases"])
+        self.assertEqual(profile["visibility_meshes"]["phases"]["horizontal"], {
+            "0x80080000": {"calls": 2, "cycles": 400}, "0x80080004": {"calls": 1, "cycles": 200},
+        })
+        self.write_csv("visibility-meshes.csv", header, rows[:-1])
+        with self.assertRaisesRegex(ValueError, "visibility mesh trace disagrees"):
+            read_renderer_cycles(path, self.baseline["phases"])
+
     def test_packet_profile_totals_by_draw_and_phase(self):
         self.write_csv("packet-types.csv", ["draw", "update", "opcode", "packets", "bytes"], [
             (1, 20, "24", 2, 64), (1, 20, "34", 1, 40), (2, 22, "24", 1, 32),

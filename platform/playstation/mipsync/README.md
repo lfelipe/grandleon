@@ -189,6 +189,12 @@ Each function's elapsed cycles include its calls to other functions, so
 parent and helper totals overlap. Inlined work appears in the timing of the
 enclosing sampled function.
 
+The visibility observer records each call with its linked mesh pointer in
+`visibility-meshes.csv`. The report checks the mesh totals against the
+function trace on each update and groups them by pointer in each timing
+window. The first word of the mesh record points to its vertex buffer.
+Use the exact stage executable and the replay's `symbols.txt` to resolve it.
+
 The pinned PCSX-Redux interpreter models instruction-cache contents but
 charges no extra cycles for its refill reads. Its cycle counter therefore
 measures renderer changes under that emulator's CPU timing. For code

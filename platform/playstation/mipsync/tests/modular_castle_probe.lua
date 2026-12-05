@@ -96,8 +96,14 @@ end
 -- Observe calls on the same linked executable used by the display replay.
 -- A function's elapsed cycles include any renderer work it calls.
 local renderer_samples, renderer_hooks = {}, {}
+local visibility_meshes
 for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatch('(%w[%w_]*)=(0x%x+)') do
   assert(PCSX.getCPUCycles, 'native cycle counter required to profile the renderer')
+  local measure_mesh = name == 'cache_world_visibility'
+  if measure_mesh and not visibility_meshes then
+    visibility_meshes = assert(io.open('/out/visibility-meshes.csv', 'wb'))
+    visibility_meshes:write('update,mesh,cycles\n')
+  end
   local samples, returns, active = renderer_samples[name] or {}, {}, nil
   renderer_samples[name] = samples
   renderer_hooks[#renderer_hooks + 1] = PCSX.addBreakpoint(assert(tonumber(address)), 'Exec', 4,
@@ -106,21 +112,28 @@ for name, address in (os.getenv('GRANDLEON_RENDERER_CYCLE_SYMBOLS') or ''):gmatc
       local update = frame - start
       if phase_for_update(update) == 'outside' then return true end
       assert(not active, 'renderer function reentered before returning: '..name)
-      local return_address = tonumber(PCSX.getRegisters().GPR.n.ra)
+      local registers = PCSX.getRegisters().GPR.n
+      local return_address = tonumber(registers.ra)
       if not returns[return_address] then
         returns[return_address] = PCSX.addBreakpoint(return_address, 'Exec', 4,
           'Profile return from '..name, function()
             if active and active.return_address == return_address then
+              local cycles = tonumber(PCSX.getCPUCycles()) - active.cycle
               local sample = samples[active.update] or {calls = 0, cycles = 0}
               sample.calls = sample.calls + 1
-              sample.cycles = sample.cycles + tonumber(PCSX.getCPUCycles()) - active.cycle
+              sample.cycles = sample.cycles + cycles
               samples[active.update] = sample
+              if measure_mesh then
+                visibility_meshes:write(string.format('%d,0x%08x,%.0f\n', active.update, active.mesh, cycles))
+              end
               active = nil
             end
             return true
           end)
       end
       active = {return_address = return_address, update = update, cycle = tonumber(PCSX.getCPUCycles())}
+      -- cache_world_visibility takes the mesh as its second MIPS argument.
+      if measure_mesh then active.mesh = tonumber(registers.a1) end
       return true
     end)
 end
@@ -143,6 +156,7 @@ local function save_renderer_cycles()
     end
   end
   file:close()
+  if visibility_meshes then visibility_meshes:close() end
 end
 
 local packet_types
