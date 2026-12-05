@@ -887,6 +887,8 @@ The exact rebuilt Linux download hosted the exact rebuilt Windows download under
 
 The exact Windows ZIP also passed the WASAPI mixer and virtual Intel HDA playback checks on Microsoft Windows Server 2025 under KVM. The first run confirmed the mixer ratios and clean exit. Its last audible onset was 50 ms outside the ideal schedule, beyond the check's 40 ms tolerance. The warm retry met the same timing check and exited zero. At the virtual output, quarter-volume peak ratios were 0.2495 for music and 0.2519 for effects. The muted interval peaked at one 16-bit count over 550 ms. Report SHA-256 `78f088bba7a227f0ea90a3714c01cd25ccd3ab4f83c1ae1429012c552c09b5fe`. Captured PCM SHA-256 `0bf59629401a240d4c87de6edf44adc127ca693367f6f8aa07ca7cde94e9319b`.
 
+On a fresh Android 15 x86-64 guest at 1,280×800 and 160 dpi, the exact APK imported Signal House Review from the system picker. Campaign Review showed both Nintendo 64 budget warnings. Its map actions opened Deep Crossing for Deep Battle and South Bank for Hold the Crossing. The Brazilian Portuguese action opened the catalog with 35 missing messages. The portable project ID and source JSON matched the archive after import and after all three visits. The Godot process reported no viewport dispatch errors. Report SHA-256 `84f55861da2c1eed4637e1c343639c4898232a5e32b146e852aa04f0e4fe06f9`. [Creator diagnostics](#idea-08-campaign-review)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
