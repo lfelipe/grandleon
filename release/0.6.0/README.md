@@ -160,6 +160,29 @@ controller models and the save media for each console. [Console setup](../../doc
 | Save capacity and recovery | With disposable test saves, record what happens at full capacity. Check card replacement and reinsertion during checkpoint and settings writes on PS1, and interrupted cartridge SRAM writes on N64. Record whether the last valid checkpoint loads or the player reports damage and refuses to replace the data. |
 | PlayStation replacement sectors | With the disposable Market Ford card images, buy the tonic on the normal and remapped cards, then cold-resume. Keep a raw card dump after the remapped run and record the changed frames. [Spare-sector fixture](../../docs/COMPONENT_BACKLOG.md#ps1-card-spare-sectors) |
 
+For save recovery, take a raw dump before the operation, immediately after the
+operation or interruption, and again after the cold recovery attempt. Keep the
+JSON comparison with the console's Continue or Save Data Damaged outcome.
+Use 128 KiB raw card dumps on PS1 and 32 KiB raw SRAM dumps on N64. The report
+records hashes and zero-based byte ranges and gives physical frame numbers for
+PS1 card writes. Choose the reference from the same starting fixture and
+operation. A mix of original and completed bytes shows which values reached
+the medium. The cold run establishes whether the game can resume that image.
+[Save comparison tool](../../scripts/compare-console-saves.py)
+
+```bash
+field_kit=/path/to/extracted-console-kit
+python3 scripts/compare-console-saves.py ps1 \
+    "$field_kit/PlayStation/Market-Ford/remapped-before-purchase.mcd" captured.mcd \
+    --completed-reference "$field_kit/PlayStation/Market-Ford/remapped-after-purchase-reference.mcd" \
+    --after-recovery recovered.mcd > card-comparison.json
+```
+
+For a Market Ford SRAM run, use `n64` with `before-purchase.ram` and
+`after-purchase-reference.ram` from `Nintendo64/Market-Ford/`. For a full-medium
+refusal or swap to a different PS1 card, compare that medium's own before and
+after dumps. Include `--after-recovery` when you take a third dump.
+
 For a dense-board video capture, record the scaler or capture adapter and the
 video mode. Keep the raw clip with the per-phase hold report. The console
 capture analyzer measures complete visible holds from a lossless recording.

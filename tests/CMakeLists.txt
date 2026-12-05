@@ -1384,6 +1384,10 @@ add_test(NAME grandleon.release_evidence
     COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/tests/release_evidence_test.py"
 )
+add_test(NAME grandleon.console_save_comparison
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/console_save_comparison_test.py"
+)
 add_test(NAME grandleon.ps1_memory_budget
     COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/memory_budget_test.py"
