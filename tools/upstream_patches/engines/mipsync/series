@@ -23,3 +23,4 @@
 0023-Recover-PlayStation-camera-coordinates-only-for-clipping.patch
 0024-Reduce-PlayStation-visibility-and-packet-costs.patch
 0025-Read-scalar-PlayStation-projection-values-through-CPU-registers.patch
+0026-Pack-PlayStation-atlas-coordinates-with-one-saturation-operation.patch
