@@ -104,6 +104,19 @@ copy and enables the lane by default. The gate reports when the lane is skipped.
 Run them from the repository root. From a subdirectory, `build` resolves
 somewhere else and every console check silently does nothing.
 
+### Local QA scratch space
+
+Run disposable QA with `scripts/local-qa.sh command [argument ...]`. Put
+temporary builds, VM overlays and extracted downloads under
+`$GRANDLEON_QA_SCRATCH`. Store release assets and evidence in their intended
+output directory before the command exits. The wrapper removes its workspace
+on success, failure or interruption.
+
+Start disposable Docker containers with `--rm` and a unique
+`--cidfile "$GRANDLEON_QA_SCRATCH/containers/<name>.cid"` per container. Wait
+for the test jobs before exiting. The wrapper uses the recorded IDs to remove
+any of those containers that are still running.
+
 A change is not complete until the behaviour it claims is demonstrably true, not
 merely until it compiles. Never weaken an assertion to make a run pass; if one
 stops making sense, replace it with one that pins the new truth just as tightly.
