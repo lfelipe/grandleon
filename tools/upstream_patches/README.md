@@ -24,13 +24,15 @@ The current Mipsync pin includes PRs
 [#1](https://github.com/KasaBranca/Mipsync/pull/1) and
 [#2](https://github.com/KasaBranca/Mipsync/pull/2). Patch `0001` matches the
 texture-compression change in [PR #3](https://github.com/KasaBranca/Mipsync/pull/3),
-which merged after the pin. Patches `0002` through `0010` are carried locally
-and rebased for review in [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10).
-The rebase preserves upstream's closed-form rotation and authored depth bias.
-The [pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
-records the separate timing check for adopting the new engine.
-Patches `0011` through `0016` are submitted in
-[Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11), stacked on PR #10.
+which merged after the pin. Patches `0002` through `0010` merged in
+[Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) and patches
+`0011` through `0016` merged in the stacked
+[Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11). The rebase
+preserves upstream's closed-form rotation and authored depth bias. The release
+pin still needs all 23 local patches. The merged revision needs only `0017`
+through `0023`, with `0018` refreshed for the upstream ordering-table offset.
+Two co-op measurements exceeded the release comparison's 3% cadence limit.
+[Pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
 
 Patch `0011` lets campaign exports reuse
 disabled entity cache reservations that fit, reducing long redraws in the
