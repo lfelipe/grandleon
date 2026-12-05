@@ -176,6 +176,7 @@ def main():
     parser.add_argument("--apk", required=True, type=Path, help="Exact development preview APK installed on this device")
     parser.add_argument("--output", required=True, type=Path, help="New directory for the screenshot, logs, and verdict")
     parser.add_argument("--timeout", type=int, default=60, help="Seconds allowed for launch and for the first frame")
+    parser.add_argument("--adb-timeout", type=int, default=20, help="Seconds allowed for an ordinary ADB command")
     parser.add_argument("--page-size", type=int, help="Require the page size reported by Android userspace in bytes")
     parser.add_argument("--kernel-page-size", type=int, help="Require the base kernel mapping size in bytes")
     parser.add_argument("--kernel-arch", help="Require the guest kernel architecture reported by uname, such as aarch64")
@@ -183,6 +184,8 @@ def main():
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
+    if args.adb_timeout < 1:
+        parser.error("--adb-timeout must be positive")
     if args.page_size is not None and args.page_size < 1:
         parser.error("--page-size must be positive")
     if args.kernel_page_size is not None and args.kernel_page_size < 1:
@@ -190,7 +193,7 @@ def main():
 
     adb_command = [args.adb, "-s", args.serial]
 
-    def adb(*command, timeout=20, stdout=subprocess.PIPE):
+    def adb(*command, timeout=args.adb_timeout, stdout=subprocess.PIPE):
         return subprocess.run([*adb_command, *command],
                               stdout=stdout, stderr=subprocess.PIPE, check=True, timeout=timeout).stdout
 
