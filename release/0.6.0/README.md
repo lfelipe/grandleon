@@ -129,9 +129,10 @@ python3 scripts/write-release-evidence.py --verify staging/release-evidence.json
 ```
 
 After publication, download the asset set into a fresh directory. Use the
-retained staging manifest as the expected candidate. The verifier matches both
-downloaded copies against it and checks the individual downloads, companion
-ZIP files and acceptance reports directly. [GitHub CLI download command](https://cli.github.com/manual/gh_release_download)
+retained staging manifest as the expected candidate. The verifier reports
+missing and unexpected assets, matches both downloaded manifest copies
+against it, and checks the individual downloads, companion ZIP files and
+acceptance reports directly. [GitHub CLI download command](https://cli.github.com/manual/gh_release_download)
 
 ```bash
 asset_readback=$(mktemp -d)

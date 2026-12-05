@@ -353,8 +353,19 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.assertIn(hashlib.sha256(manifest_bytes).hexdigest(), verified.stdout)
         self.assertCountEqual(downloaded.iterdir(), [support, downloaded_manifest, downloaded_artifact])
 
+        stale_asset = downloaded / "windows-previous.zip"
+        stale_asset.write_bytes(b"Earlier download")
+        refused = self.command(*args)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("release asset directory has unexpected contents", refused.stderr)
+        self.assertIn(f"extra: {stale_asset.name}", refused.stderr)
+
         downloaded_artifact.unlink()
-        self.assertIn(archive.name, self.command(*args).stderr)
+        refused = self.command(*args)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"missing: {archive.name}", refused.stderr)
+        self.assertIn(f"extra: {stale_asset.name}", refused.stderr)
+        stale_asset.unlink()
         downloaded_artifact.write_bytes(b"#" * len(artifact_bytes))
         self.assertIn("Size or SHA-256 mismatch for artifacts/windows", self.command(*args).stderr)
         downloaded_artifact.write_bytes(artifact_bytes)

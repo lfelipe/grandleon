@@ -202,6 +202,13 @@ def direct_download_names(manifest):
             if Path(record["file"]).parent == Path("downloads")}
 
 
+def require_inventory(actual, expected, label):
+    if actual != expected:
+        missing = ", ".join(sorted(expected - actual)) or "none"
+        extra = ", ".join(sorted(actual - expected)) or "none"
+        raise ValueError(f"{label} has unexpected contents (missing: {missing}; extra: {extra})")
+
+
 def verify_readback(path, asset_dir, support_name):
     contents = path.read_bytes()
     manifest = read_manifest(contents)
@@ -217,6 +224,8 @@ def verify_readback(path, asset_dir, support_name):
         raise ValueError("The readback manifest, support ZIP and individual downloads need distinct names")
 
     asset_dir = Path(asset_dir).resolve()
+    require_inventory({entry.name for entry in asset_dir.iterdir()},
+                      flat_names | {path.name, support_name}, "The release asset directory")
     downloaded_manifest = bundled_file(asset_dir, path.name)
     if downloaded_manifest.samefile(path):
         raise ValueError("Use the separately retained candidate manifest for --verify")
@@ -230,10 +239,7 @@ def verify_readback(path, asset_dir, support_name):
         members = {entry.filename: entry for entry in entries}
         if len(entries) != len(members):
             raise ValueError("The support ZIP has duplicate entries")
-        if members.keys() != expected:
-            missing = ", ".join(sorted(expected - members.keys()))
-            extra = ", ".join(sorted(members.keys() - expected))
-            raise ValueError(f"The support ZIP has unexpected contents (missing: {missing}; extra: {extra})")
+        require_inventory(members.keys(), expected, "The support ZIP")
         for member in entries:
             if (member.orig_filename != member.filename or member.flag_bits & 1 or
                     member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
