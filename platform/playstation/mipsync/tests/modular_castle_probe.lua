@@ -57,6 +57,11 @@ local function phase_for_update(update)
   end
   return 'outside'
 end
+local draw_buffer
+if tonumber(os.getenv('GRANDLEON_PRESENTED_DRAW_BUFFER')) then
+  draw_buffer = pointer('GRANDLEON_PRESENTED_DRAW_BUFFER', 'const int32_t*')
+end
+local submitted_updates, presented_update = {}, nil
 local swaps
 local swap_index = 0
 if display_address then
@@ -76,6 +81,13 @@ if display_address then
         local label = phase_for_update(elapsed)
         swaps:write(string.format('%d,%s,%.0f,%d\n', swap_index, label, tonumber(PCSX.getCPUCycles()), elapsed))
         swap_index = swap_index + 1
+        if draw_buffer then
+          local front = tonumber(PCSX.getRegisters().GPR.n.a0)
+          assert(front == 0 or front == 1, 'invalid displayed framebuffer index')
+          assert(not presented_update, 'display capture missed a framebuffer flip')
+          presented_update = submitted_updates[front]
+          submitted_updates[front] = nil
+        end
       end
       return true
     end)
@@ -189,6 +201,12 @@ if submit_address then
           packet_peak = math.max(packet_peak, used)
           packet_draws = packet_draws + 1
           local update = frame - start
+          if draw_buffer then
+            local back = draw_buffer[0]
+            assert(back == 0 or back == 1, 'invalid draw framebuffer index')
+            -- The draw environments are indexed opposite the display environments.
+            submitted_updates[1 - back] = phase_for_update(update) ~= 'outside' and update or nil
+          end
           if packet_types and phase_for_update(update) ~= 'outside' then
             record_packet_types(packet_draws, update)
           end
@@ -258,18 +276,24 @@ grandleon_room_update=PCSX.addBreakpoint(update_address,
     if not ok then print('MIPSYNC_MODULAR_CASTLE_FAIL '..message);PCSX.quit(1) end
     return true
   end)
+local function capture_frame(name)
+  local shot=PCSX.GPU.takeScreenShot()
+  assert(shot.data.size==153600, 'complete 320 by 240 framebuffer')
+  local out=Support.File.open('/out/'..name..'.bin','TRUNCATE')
+  out:writeMoveSlice(shot.data); out:close()
+end
 grandleon_room_vsync=PCSX.Events.createEventListener('GPU::Vsync',function()
+  if presented_update then
+    capture_frame(string.format('presented-%03d',presented_update))
+    presented_update=nil
+  end
   if motion_due then
     motion_due=false
-    local shot=PCSX.GPU.takeScreenShot()
-    local out=Support.File.open(string.format('/out/frame-%04d.bin',motion_index),'TRUNCATE')
-    out:writeMoveSlice(shot.data); out:close(); motion_index=motion_index+1
+    capture_frame(string.format('frame-%04d',motion_index))
+    motion_index=motion_index+1
   end
   if capture then
-    local shot=PCSX.GPU.takeScreenShot()
-    assert(shot.data.size==153600, 'complete 320 by 240 framebuffer')
-    local out=Support.File.open('/out/castle-'..capture..'.bin','TRUNCATE')
-    out:writeMoveSlice(shot.data);out:close()
+    capture_frame('castle-'..capture)
     local done=capture=='far-corner';capture=nil
     if done then
       if swaps then swaps:close() end

@@ -88,14 +88,19 @@ if [[ ${GRANDLEON_MEASURE_PS1_RENDERER_CYCLES:-0} == 1 ]]; then
 fi
 display_address=
 packet_types=${GRANDLEON_MEASURE_PS1_PACKET_TYPES:-0}
-if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || $packet_types == 1 || -n $baseline || -n $renderer_symbols ]]; then
+presented_frames=${GRANDLEON_MEASURE_PS1_PRESENTED_FRAMES:-0}
+draw_buffer_address=
+if [[ $presented_frames == 1 ]]; then
+    display_address=$(symbol '^grandleon_display_flip$')
+    draw_buffer_address=$(symbol '^s_buffer([.]lto_priv[.][0-9]+)?$')
+elif [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || $packet_types == 1 || -n $baseline || -n $renderer_symbols ]]; then
     display_address=$(symbol '^grandleon_display_flip$' || symbol '^PutDispEnv$')
 fi
 submit_address=
 packet_arena=
 packet_end_pointer=
 packet_capacity=
-if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || $packet_types == 1 || -n $baseline || -n $renderer_symbols ]]; then
+if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || $packet_types == 1 || $presented_frames == 1 || -n $baseline || -n $renderer_symbols ]]; then
     submit_address=$(symbol '^DrawOTag$')
     packet_arena=$(symbol '^grandleon_packet_arena([.]lto_priv[.][0-9]+)?$')
     packet_end_pointer=$(symbol '^s_next_packet([.]lto_priv[.][0-9]+)?$')
@@ -110,6 +115,7 @@ if [[ -n $display_address && -n $submit_address && $cue == game.cue ]]; then
 fi
 timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
     --env "GRANDLEON_DISPLAY_ADDRESS=$display_address" \
+    --env "GRANDLEON_PRESENTED_DRAW_BUFFER=$draw_buffer_address" \
     --env "GRANDLEON_RENDERER_CYCLE_SYMBOLS=$renderer_symbols" \
     --env "GRANDLEON_MEASURE_PS1_PACKET_TYPES=$packet_types" \
     --env "GRANDLEON_DRAW_OT_ADDRESS=$submit_address" \
@@ -170,6 +176,9 @@ if [[ -n $renderer_symbols ]]; then
 fi
 if [[ $packet_types == 1 ]]; then
     [[ -s "$output/packet-types.csv" ]]
+fi
+if [[ $presented_frames == 1 ]]; then
+    compgen -G "$output/presented-*.bin" > /dev/null
 fi
 if [[ -n $image_id ]]; then
     python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" > "$output/castle-metrics.json"

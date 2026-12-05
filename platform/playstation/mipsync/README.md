@@ -172,6 +172,13 @@ least 10% higher cadence in the selected phase and matching checkpoint stills,
 in addition to the existing regression checks. Run it for both seat counts.
 The same option accepts `room` or `vertical` when testing those phases.
 
+Set `GRANDLEON_MEASURE_PS1_PRESENTED_FRAMES=1` on both runs to capture native
+framebuffers during the room, horizontal and vertical windows. The probe
+associates each displayed buffer with its submitted game update. The report
+lists shared updates and changed frames for each window. With a target phase,
+the comparison also requires shared samples and identical images at those
+updates in that phase. The captures need about 35 MB per replay.
+
 Set `GRANDLEON_MEASURE_PS1_RENDERER_CYCLES=1` on the same castle probe command
 to include linked renderer function timings. The probe also measures display
 swaps and packets in this mode. `renderer-cycles.csv` gives completed calls and

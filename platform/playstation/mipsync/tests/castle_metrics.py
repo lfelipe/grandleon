@@ -134,6 +134,21 @@ def read_renderer_cycles(path, phases):
     }
 
 
+def read_presented_frames(capture, phases):
+    frames = {phase: {} for phase in PHASES}
+    for path in sorted(capture.glob("presented-*.bin")):
+        match = re.fullmatch(r"presented-(\d{3})\.bin", path.name)
+        require(match is not None and path.stat().st_size == 320 * 240 * 2,
+                f"invalid presented framebuffer: {path.name}")
+        update = int(match[1])
+        phase = next((tag for tag, stats in phases.items()
+                      if stats["window"][0] <= update < stats["window"][1]), None)
+        require(phase is not None, f"presented framebuffer lies outside the timing windows: {path.name}")
+        frames[phase][match[1]] = digest(path)
+    require(all(frames.values()), "presented frame trace needs samples in each timing window")
+    return frames
+
+
 def read_packet_types(path, phases):
     profile = {phase: {"draws": 0, "opcodes": {}} for phase in PHASES}
     previous_draw, previous_update, previous_opcode = 0, -1, ""
@@ -230,6 +245,8 @@ def measure(capture, build, scene, emulator):
     packet_types = capture / "packet-types.csv"
     if packet_types.is_file():
         result["packet_profile"] = read_packet_types(packet_types, result["phases"])
+    if any(capture.glob("presented-*.bin")):
+        result["presented_frames"] = read_presented_frames(capture, result["phases"])
     return result
 
 
@@ -317,6 +334,22 @@ def compare(baseline, candidate, *, target_phase=None):
     changed_stills = [name for name, value in baseline["stills"].items() if candidate["stills"][name] != value]
     if target_phase is not None and changed_stills:
         failures.append("target comparison requires unchanged checkpoint stills")
+    old_frames, new_frames = (report.get("presented_frames") for report in (baseline, candidate))
+    presented = {}
+    if old_frames is not None and new_frames is not None:
+        for phase in PHASES:
+            old, new = old_frames[phase], new_frames[phase]
+            shared = old.keys() & new.keys()
+            changed = sorted(int(update) for update in shared if old[update] != new[update])
+            presented[phase] = {"baseline_samples": len(old), "candidate_samples": len(new),
+                                "matched_updates": len(shared), "changed_updates": changed}
+            if not shared:
+                message = f"{phase}: no presented frame samples share an update"
+                (failures if phase == target_phase else warnings).append(message)
+            elif changed and phase == target_phase:
+                failures.append(f"{phase}: target comparison requires unchanged presented frames")
+    elif old_frames is not None or new_frames is not None:
+        (failures if target_phase else warnings).append("presented frames were recorded by only one capture")
     result = {
         "players": candidate["players"], "baseline_bin": baseline["identities"]["game.bin"],
         "candidate_bin": candidate["identities"]["game.bin"],
@@ -324,6 +357,8 @@ def compare(baseline, candidate, *, target_phase=None):
         "phases": phases, "memory": memory,
         "changed_stills": changed_stills,
     }
+    if presented:
+        result["presented_frames"] = presented
     if target_phase is not None:
         result["target"] = {"phase": target_phase, "minimum_gain_percent": int(TARGET_GAIN * 100)}
     return result
@@ -341,7 +376,7 @@ def main():
     comparison.add_argument("baseline", type=Path)
     comparison.add_argument("candidate", type=Path)
     comparison.add_argument("--target-phase", choices=PHASES,
-                            help="require at least 10%% higher cadence in this phase and unchanged checkpoint stills")
+                            help="require 10%% higher cadence, matching stills and matching shared frames if both sampled")
     args = parser.parse_args()
     result = (measure(args.capture, args.build, args.scene, args.image_id) if args.action == "measure"
               else compare(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text()),

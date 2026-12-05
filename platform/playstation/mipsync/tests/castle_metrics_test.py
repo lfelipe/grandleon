@@ -8,7 +8,7 @@ import unittest
 
 from castle_metrics import (
     CPU_HZ, DISPLAY_OBSERVER, LEGACY_DISPLAY_OBSERVER, PHASES, RETRACE_CYCLES, SCHEMA, STILLS,
-    compare, read_packet_types, read_renderer_cycles, read_timing,
+    compare, read_packet_types, read_presented_frames, read_renderer_cycles, read_timing,
 )
 
 
@@ -101,6 +101,40 @@ class CastleMetricsTest(unittest.TestCase):
         self.write_csv("packet-types.csv", header, [sample])
         with self.assertRaisesRegex(ValueError, "missing phase"):
             read_packet_types(self.capture / "packet-types.csv", self.baseline["phases"])
+
+    def test_presented_frames_check_scrolling_at_shared_updates(self):
+        frames = {phase: start for phase, start, _ in self.windows}
+        for update in frames.values():
+            (self.capture / f"presented-{update:03}.bin").write_bytes(bytes(320 * 240 * 2))
+        self.baseline["presented_frames"] = read_presented_frames(self.capture, self.baseline["phases"])
+        candidate = self.report()
+        horizontal = frames["horizontal"]
+        (self.capture / f"presented-{horizontal:03}.bin").write_bytes(b"\x01\x00" * 320 * 240)
+        room = self.capture / f"presented-{frames['room']:03}.bin"
+        room.rename(self.capture / f"presented-{frames['room'] + 1:03}.bin")
+        candidate["presented_frames"] = read_presented_frames(self.capture, candidate["phases"])
+        candidate["phases"]["horizontal"]["intervals"] += 5
+        report = compare(self.baseline, candidate)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["changed_stills"], [])
+        self.assertEqual(report["presented_frames"]["horizontal"]["changed_updates"], [horizontal])
+        self.assertEqual(report["presented_frames"]["room"]["matched_updates"], 0)
+        self.assertIn("room: no presented frame samples share an update", report["warnings"])
+        self.assertEqual(compare(self.baseline, candidate, target_phase="horizontal")["failures"],
+                         ["horizontal: target comparison requires unchanged presented frames"])
+        del candidate["presented_frames"]
+        self.assertEqual(compare(self.baseline, candidate, target_phase="horizontal")["failures"],
+                         ["presented frames were recorded by only one capture"])
+
+    def test_presented_frames_reject_truncated_images_and_unmeasured_updates(self):
+        path = self.capture / "presented-150.bin"
+        path.write_bytes(b"short frame")
+        with self.assertRaisesRegex(ValueError, "invalid presented framebuffer"):
+            read_presented_frames(self.capture, self.baseline["phases"])
+        path.unlink()
+        (self.capture / "presented-145.bin").write_bytes(bytes(320 * 240 * 2))
+        with self.assertRaisesRegex(ValueError, "outside the timing windows"):
+            read_presented_frames(self.capture, self.baseline["phases"])
 
     def test_missing_middle_samples_fails_cadence(self):
         del self.samples[10:13]
