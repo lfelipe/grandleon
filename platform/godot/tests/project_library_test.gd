@@ -82,6 +82,12 @@ func _init() -> void:
 		_expect("install failure names the preserved copy", refused_install.recovery.preserved_file, "project.previous.json")
 		_expect("install failure keeps the only good source", FileAccess.get_file_as_bytes(previous), previous_bytes)
 		_expect("remove install obstruction", DirAccess.remove_absolute(target), OK)
+		var inspected_previous := library.inspect_source(created.id)
+		_expect("inspection reads the previous source", inspected_previous.ok, true)
+		if inspected_previous.ok:
+			_expect("inspection reports available recovery", inspected_previous.recovery.status, "available")
+			_expect("inspection uses the preserved title", inspected_previous.project.title, "Signal & Stone")
+		_expect("inspection never restores the primary file", FileAccess.file_exists(target), false)
 		var refused_recovery := interrupted.load_source(created.id)
 		_expect("interrupted recovery reports failure", refused_recovery.code, "recovery_failed")
 		_expect("interrupted recovery never publishes a partial source", FileAccess.file_exists(target), false)
@@ -509,6 +515,11 @@ func _init() -> void:
 		_expect("unreadable prior copy is reported preserved", prior_refusal.recovery.preserved_file, "project.previous.json")
 		_expect("blocked rotation preserves current source", FileAccess.get_file_as_string(prior_target), target_before)
 		_expect("blocked rotation preserves prior bytes", FileAccess.get_file_as_string(prior_copy), unreadable_prior)
+		_expect("missing primary leaves unreadable previous copy", DirAccess.remove_absolute(prior_target), OK)
+		var failed_inspection := prior_library.inspect_source(prior_created.id)
+		_expect("inspection refuses unreadable previous copy", failed_inspection.code, "project_unreadable")
+		_expect("inspection identifies preserved copy", failed_inspection.recovery.preserved_file, "project.previous.json")
+		_expect("inspection keeps unreadable previous bytes", FileAccess.get_file_as_string(prior_copy), unreadable_prior)
 
 	_exercise_personal_schema_migration()
 

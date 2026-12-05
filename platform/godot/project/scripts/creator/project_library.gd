@@ -537,13 +537,6 @@ func inspect_source(project_id: String) -> Dictionary:
 				_migration_details(),
 				recovery
 			)
-		if not _source_file_is_readable(previous):
-			return _failure_with_details(
-				"project_unreadable",
-				"The previous project copy is unreadable and was left untouched.",
-				_migration_details(),
-				_source_preserved_recovery(PREVIOUS_FILE)
-			)
 		source_path = previous
 		recovery = {
 			"status": "available",
@@ -556,16 +549,20 @@ func inspect_source(project_id: String) -> Dictionary:
 	var source := FileAccess.get_file_as_string(source_path)
 	var parsed := JSON.new()
 	if parsed.parse(source) != OK or not parsed.data is Dictionary:
+		if source_path == previous:
+			return _failure_with_details(
+				"project_unreadable",
+				"The previous project copy is unreadable and was left untouched.",
+				_migration_details(),
+				_source_preserved_recovery(PREVIOUS_FILE)
+			)
 		return _failure_with_details(
 			"project_unreadable",
 			"The stored project is unreadable and was left untouched.",
 			_migration_details(),
 			_source_preserved_recovery(source_path.get_file(), previous)
 		)
-	var checked: Dictionary = _upgrade_legacy_source(source)
-	if not bool(checked.get("ok", false)):
-		return checked
-	var migration: Dictionary = checked.migration.duplicate(true)
+	var migration := _source_migration(str(parsed.data.get("schemaVersion", "")))
 	if str(migration.get("status", "")) == "not_needed":
 		for prior_version: String in MIGRATABLE_SCHEMA_VERSIONS:
 			var prior_backup := _existing_migration_backup(directory, prior_version)
@@ -586,25 +583,27 @@ func inspect_source(project_id: String) -> Dictionary:
 	}
 
 
+func _source_migration(version: String) -> Dictionary:
+	if version == CURRENT_SCHEMA_VERSION:
+		return _migration_details("not_needed", version, version)
+	if version in MIGRATABLE_SCHEMA_VERSIONS:
+		return _migration_details("pending", version, CURRENT_SCHEMA_VERSION)
+	return _migration_details("not_supported", version, CURRENT_SCHEMA_VERSION)
+
+
 func _upgrade_legacy_source(source: String) -> Dictionary:
 	var parsed := JSON.new()
 	if parsed.parse(source) != OK or not parsed.data is Dictionary:
 		return _failure("source_invalid", "The source is not readable JSON.")
 	var project: Dictionary = parsed.data
 	var version := str(project.get("schemaVersion", ""))
-	if version == CURRENT_SCHEMA_VERSION:
+	var migration := _source_migration(version)
+	if migration.status != "pending":
 		return {
 			"ok": true,
 			"source": source,
 			"migrated": false,
-			"migration": _migration_details("not_needed", version, version),
-		}
-	if version not in MIGRATABLE_SCHEMA_VERSIONS:
-		return {
-			"ok": true,
-			"source": source,
-			"migrated": false,
-			"migration": _migration_details("not_supported", version, CURRENT_SCHEMA_VERSION),
+			"migration": migration,
 		}
 	# Every project written before language metadata used English source copy.
 	# Record that fact; never infer from the machine doing the import and never
@@ -621,9 +620,7 @@ func _upgrade_legacy_source(source: String) -> Dictionary:
 		"ok": true,
 		"source": JSON.stringify(portable, "  ", true) + "\n",
 		"migrated": true,
-		"migration": _migration_details(
-			"pending", version, CURRENT_SCHEMA_VERSION
-		),
+		"migration": migration,
 	}
 
 
