@@ -1787,6 +1787,8 @@ func _apply_localized_runtime_state(state: Dictionary) -> void:
 	var snapshot_event: Dictionary = state.get("snapshot", {})
 	if not snapshot_event.is_empty() and snapshot_event.has("snapshot"):
 		snapshot = snapshot_event.snapshot
+		if battle_history != null:
+			battle_history.refresh_names(snapshot.get("units", []))
 		_refresh_board_snapshot()
 	var campaign_event: Dictionary = state.get("campaign", {})
 	if not campaign_event.is_empty():
@@ -1833,6 +1835,9 @@ func _refresh_live_interface_language() -> void:
 		session_menu_resume.text = _ui("player.session.resume")
 	if session_menu_history_button != null:
 		session_menu_history_button.text = _ui("player.history.title")
+		if session_menu_page == "history":
+			session_menu_title.text = _ui("player.history.title")
+			battle_history.refresh()
 	if session_menu_save_load != null:
 		session_menu_save_load.text = _ui("player.session.save_load")
 	if session_menu_settings_button != null:

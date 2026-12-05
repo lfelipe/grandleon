@@ -2,6 +2,7 @@
 extends SceneTree
 
 const LaunchContextScript = preload("res://scripts/launch_context.gd")
+const BattleHistoryScript = preload("res://scripts/battle_history.gd")
 
 var failures := 0
 
@@ -62,7 +63,8 @@ func _run() -> void:
 		"Nova Aventura"
 	)
 	var fixture_path: String = get_script().resource_path.get_base_dir().path_join("attack_targeting_player.gd")
-	var player = load(fixture_path).new()
+	var player_script = load(fixture_path)
+	var player = player_script.new()
 	root.add_child(player)
 	player.campaign_key = "first_adventure"
 	player.player_count = 1
@@ -164,6 +166,7 @@ func _run() -> void:
 					_expect("named battle placement is localized", localized_placement_found, true)
 		if saw_campaign and saw_dialogue and saw_company and saw_definitions and saw_battle:
 			break
+	var before_language_change: Dictionary = session.localized_state().get("snapshot", {})
 	_expect("active session accepts its source language", session.set_language("en"), true)
 	_expect("active language changes without restarting", session.language(), "en")
 	var relocalized: Dictionary = session.localized_state()
@@ -192,6 +195,9 @@ func _run() -> void:
 			source_placement_found = true
 	_expect("live board member returns to source", source_member_found, true)
 	_expect("live board placement returns to source", source_placement_found, true)
+	var history_player = player_script.new()
+	_check_history_names(history_player, before_language_change, relocalized.snapshot)
+	history_player.free()
 	var source_dialogue: Dictionary = session.localized_dialogue(dialogue_id)
 	_expect(
 		"already queued dialogue returns to source",
@@ -210,6 +216,41 @@ func _run() -> void:
 	if failures == 0:
 		print("player localization smoke passed")
 	quit(1 if failures > 0 else 0)
+
+
+func _check_history_names(player, before: Dictionary, after: Dictionary) -> void:
+	player.snapshot = before.get("snapshot", {})
+	var history := BattleHistoryScript.new()
+	player.battle_history = history
+	var source := {}
+	var target := {}
+	for unit: Dictionary in player.snapshot.get("units", []):
+		if unit.name == "Aren da Ponte":
+			source = unit
+		elif unit.name == "Guardião Kesh":
+			target = unit
+	if source.is_empty() or target.is_empty():
+		_fail("history needs two named combatants in the original snapshot")
+		return
+	history.record([{
+		"kind": "unit_damaged", "related_unit_id": source.id, "unit_id": target.id,
+		"x": target.x, "y": target.y, "amount": 4, "hp_lost": 2,
+	}], player._unit_by_id, func(_cell): return true)
+	_expect("history recorded the visible strike", history._entries.size(), 1)
+	if history._entries.is_empty():
+		return
+	var entry := history._entries[0]
+	_expect("history captured the authored name", entry.target, "Guardião Kesh")
+	var projected := after.duplicate(true)
+	projected.snapshot.units = projected.snapshot.units.filter(
+		func(unit: Dictionary) -> bool: return unit.id != target.id
+	)
+	player._apply_localized_runtime_state({"snapshot": projected})
+	_expect("history keeps the last known name if its target was omitted", entry.target, "Guardião Kesh")
+	player._apply_localized_runtime_state({"snapshot": after})
+	_expect("old history uses the new language for its attacker", entry.source, "Aren")
+	_expect("old history uses the new language for its target", entry.target, "Warden Kesh")
+	_expect("history keeps both recorded amounts", [entry.amount, entry.loss], [4, 2])
 
 
 func _expect(label: String, actual: Variant, expected: Variant) -> void:

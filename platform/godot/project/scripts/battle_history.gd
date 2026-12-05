@@ -56,8 +56,9 @@ func record(events: Array, find_unit: Callable, visible: Callable) -> void:
 		if source_id == 0:
 			continue
 		# Resolve names and cells before the command publishes its new snapshot.
+		var target_id := int(event.get("unit_id", 0))
 		var source: Dictionary = find_unit.call(source_id)
-		var target: Dictionary = find_unit.call(int(event.get("unit_id", 0)))
+		var target: Dictionary = find_unit.call(target_id)
 		if source.is_empty() or target.is_empty():
 			continue
 		if not visible.call(Vector2i(source.x, source.y)) or not visible.call(Vector2i(target.x, target.y)):
@@ -66,11 +67,22 @@ func record(events: Array, find_unit: Callable, visible: Callable) -> void:
 			continue
 		var amount := int(event.get("amount", 0))
 		_entries.append({
+			"source_id": source_id, "target_id": target_id,
 			"kind": kind, "source": str(source.get("name", "")), "target": str(target.get("name", "")),
 			"amount": amount, "loss": int(event.get("hp_lost", amount)),
 		})
 		if _entries.size() > CAPACITY:
 			_entries.pop_front()
+
+
+func refresh_names(units: Array) -> void:
+	var names := {}
+	for unit: Dictionary in units:
+		names[int(unit.id)] = str(unit.get("name", ""))
+	for entry: Dictionary in _entries:
+		# A projected snapshot can omit a previously visible combatant.
+		entry.source = names.get(entry.source_id, entry.source)
+		entry.target = names.get(entry.target_id, entry.target)
 
 
 func refresh() -> void:
