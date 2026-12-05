@@ -979,6 +979,8 @@ The installed Linux download passed the Creator project library and campaign out
 
 Loopback HTTP transferred all four flat assets, totaling 2,030,587,733 bytes, and verified all eight manifest records. Manifest SHA-256 `3df0854fdcc39823fc2f3f30a8a00ac2743e4ddedfff199c9238728703c1d15f`. Readback proof SHA-256 `2a5ebbae506bdd6ca84ea45af7c33d7e8e0b9acbc553dacb3bc812940e3b13e5`. Repeat the optional builders through WSL 2 with the refreshed Windows Creator and verify downloads from the release host after publication. [Readback instructions](../release/0.6.0/README.md#github-releases-readback)
 
+The same Windows ZIP also passed a WASAPI mixer replay in a fresh Windows Server KVM guest with a virtual Intel HDA output device. The first recording started its last audible sample 50 ms after the ideal schedule. The repeat measured the guest's actual sample windows and aligned the four audible phases to the device recording within 15 ms. Quarter-volume peaks were 24.98% of full music and 24.61% of full effects. The mixer reported zero during mute and the device's 440 ms mute sample peaked at one PCM16 count. The runtime exited with status zero. The local report has SHA-256 `ccac26e36392fdb1187543e07cc65cd9c5738e7790f1215bdf12025efefc0e4a`. The stereo 44.1 kHz recording has SHA-256 `b32a4240ebdda83b251c1af7eaada19cb20396ab2b5842d210e2a5ac7c090090`.
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
