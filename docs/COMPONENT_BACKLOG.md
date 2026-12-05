@@ -1405,6 +1405,12 @@ The normal Three Courts export retained the 5,904-byte RAM margin and matched al
 
 A paired co-op fixture used a 28-unit far plane, valid and invalid position references, and an invalid triangle corner. Both discs completed the room reveal and both camera sweeps in PCSX-Redux. All three checkpoint images and the 34,300-byte packet peak matched. The local `verified-clip-index-edge.json` has SHA-256 `3715d30e18cc9c94e2e813ef39d1c965f40e722d013a032979ccc777b79f7c45`.
 
+#### PlayStation depth and fog stores
+
+One relink wrote a projected vertex's depth and fog together as a 32-bit word. A second also computed fog during projection for moving meshes with canonical positions, removing their separate fog pass. Both kept the eight-byte vertex record and matched all 12 Three Courts checkpoint images. Three Courts kept 5,904 bytes of linked RAM free, a 38,860-byte packet peak and 220,416 bytes of texture use. Twin Gate kept 53,144 bytes free. Across the two trials, all 322 shared opening images and ordered GPU streams, 240 settled images, both gameplay hashes and each replay's SwanStation ending cards matched the standard disc.
+
+Neither relink improved cadence or shortened the longest holds. The first lowered SwanStation solo Twin Gate from 19.06 to 18.87 FPS. The second lowered co-op from 20.43 to 20.04 FPS and PCSX-Redux solo from 23.02 to 22.76 FPS. Keep the current stores under CON-02. The local `verified-projection-metadata-trials.json` has SHA-256 `5aec9d625e59357230b54c66c0667dab20e4264795d3bb0904b637ea40a3feee`. [Three Courts replay](../platform/playstation/mipsync/tests/modular_castle_test.sh)
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.
