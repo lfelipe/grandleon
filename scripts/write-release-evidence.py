@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from zipfile import ZIP_DEFLATED, ZipFile
+import zlib
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -38,13 +39,17 @@ def artifact_bindings(values):
     return result
 
 
-def bundled_file(root, name):
+def candidate_path_parts(name):
     if not isinstance(name, str) or any(c in name for c in "\\:\0"):
         raise ValueError(f"Invalid candidate path: {name!r}")
     parts = name.split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise ValueError(f"Invalid candidate path: {name!r}")
-    path = root.joinpath(*parts).resolve()
+    return parts
+
+
+def bundled_file(root, name):
+    path = root.joinpath(*candidate_path_parts(name)).resolve()
     if not path.is_relative_to(root):
         raise ValueError(f"Candidate path leaves the manifest directory: {name}")
     return path
@@ -80,8 +85,7 @@ def checkout_record(root, option):
     return (root / "RELEASE_VERSION").read_text(encoding="utf-8").strip(), source
 
 
-def require_tested_artifacts(report, recorded, artifacts, targets, check):
-    contents = report.read_bytes()
+def require_tested_artifacts(contents, recorded, artifacts, targets, check):
     if len(contents) != recorded["bytes"] or hashlib.sha256(contents).hexdigest() != recorded["sha256"]:
         raise ValueError(f"Report for {check} changed while checking the artifact binding")
     result = json.loads(contents)
@@ -101,39 +105,28 @@ def require_tested_artifacts(report, recorded, artifacts, targets, check):
             raise ValueError(f"Passing report for {check} does not identify the exact artifact bytes for {name}")
 
 
+def require_identity(size, digest, recorded, label):
+    if (type(recorded.get("bytes")) is not int or recorded["bytes"] != size or
+            recorded.get("sha256") != digest):
+        raise ValueError(f"Size or SHA-256 mismatch for {label}")
+
+
 def verify_file(file, manifest_path, recorded, label):
     actual = file_record(file, manifest_path)
-    if (type(recorded.get("bytes")) is not int or recorded["bytes"] != actual["bytes"] or
-            recorded.get("sha256") != actual["sha256"]):
-        raise ValueError(f"Size or SHA-256 mismatch for {label} ({file})")
+    require_identity(actual["bytes"], actual["sha256"], recorded, f"{label} ({file})")
 
 
-def verify_manifest(path, search_roots, with_logs, selected_artifacts):
-    manifest = json.loads(path.read_text(encoding="utf-8"))
+def read_manifest(contents):
+    manifest = json.loads(contents.decode("utf-8"))
     if not isinstance(manifest, dict) or manifest.get("schema") != "grandleon.release-evidence.v1":
         raise ValueError("Expected a Grandleon v1 release evidence manifest")
     layout = manifest.get("layout", "flat")
     if layout not in ("flat", "relative"):
         raise ValueError(f"Invalid release evidence layout: {layout!r}")
-    if selected_artifacts:
-        artifacts = manifest.get("artifacts")
-        if not isinstance(artifacts, dict) or not artifacts:
-            raise ValueError("Invalid manifest group: artifacts")
-        for key, file in selected_artifacts.items():
-            recorded = artifacts.get(key)
-            if not isinstance(recorded, dict):
-                raise ValueError(f"Missing or invalid artifact: {key}")
-            verify_file(Path(file), path, recorded, f"artifacts/{key}")
-        print(f"Verified {len(selected_artifacts)} selected artifacts against {path}")
-        return
-    base = path.parent.resolve()
-    if layout == "flat":
-        roots = list(dict.fromkeys([base, *(root.resolve() for root in search_roots)]))
-        for root in roots:
-            if not root.is_dir():
-                raise ValueError(f"Search directory does not exist: {root}")
+    return manifest
 
-    verified = 0
+
+def verification_records(manifest, with_logs):
     for group in ("artifacts", "notices", "checks"):
         entries = manifest.get(group)
         if not isinstance(entries, dict) or (group != "checks" and not entries):
@@ -149,14 +142,8 @@ def verify_manifest(path, search_roots, with_logs, selected_artifacts):
                     raise ValueError(f"Invalid artifact binding in {group}/{key}")
             if group == "checks" and not with_logs:
                 continue
-            name = recorded.get("file") if isinstance(recorded, dict) else None
-            if layout == "relative":
-                candidates = [bundled_file(base, name)]
-            elif (not isinstance(name, str) or name in ("", ".", "..") or
-                  "/" in name or "\\" in name or Path(name).name != name):
-                raise ValueError(f"Invalid filename in {group}/{key}")
-            else:
-                candidates = [root / name for root in roots]
+            if not isinstance(recorded, dict) or "file" not in recorded:
+                raise ValueError(f"Invalid release record in {group}/{key}")
             if group == "artifacts" and "source" in recorded:
                 source = recorded["source"]
                 revision = source.get("revision") if isinstance(source, dict) else None
@@ -165,15 +152,118 @@ def verify_manifest(path, search_roots, with_logs, selected_artifacts):
                     raise ValueError(f"Invalid source checkout in {group}/{key}")
             if group == "checks" and recorded.get("verdict") not in ("passed", "failed"):
                 raise ValueError(f"Invalid verdict in {group}/{key}")
-            matches = [candidate for candidate in candidates if candidate.is_file()]
-            if len(matches) != 1:
-                raise ValueError(f"Expected one file for {group}/{key} ({name}), found {len(matches)}")
-            verify_file(matches[0], path, recorded, f"{group}/{key}")
-            if targets:
-                require_tested_artifacts(matches[0], recorded, manifest["artifacts"], targets, key)
-            verified += 1
+            yield group, key, recorded, targets
+
+
+def verify_manifest(path, search_roots, with_logs, selected_artifacts):
+    manifest = read_manifest(path.read_bytes())
+    if selected_artifacts:
+        artifacts = manifest.get("artifacts")
+        if not isinstance(artifacts, dict) or not artifacts:
+            raise ValueError("Invalid manifest group: artifacts")
+        for key, file in selected_artifacts.items():
+            recorded = artifacts.get(key)
+            if not isinstance(recorded, dict):
+                raise ValueError(f"Missing or invalid artifact: {key}")
+            verify_file(Path(file), path, recorded, f"artifacts/{key}")
+        print(f"Verified {len(selected_artifacts)} selected artifacts against {path}")
+        return
+    base = path.parent.resolve()
+    relative = manifest.get("layout") == "relative"
+    if not relative:
+        roots = list(dict.fromkeys([base, *(root.resolve() for root in search_roots)]))
+        for root in roots:
+            if not root.is_dir():
+                raise ValueError(f"Search directory does not exist: {root}")
+    verified = 0
+    for group, key, recorded, targets in verification_records(manifest, with_logs):
+        name = recorded["file"]
+        label = f"{group}/{key}"
+        if relative:
+            candidates = [bundled_file(base, name)]
+        elif (not isinstance(name, str) or name in ("", ".", "..") or
+              "/" in name or "\\" in name or Path(name).name != name):
+            raise ValueError(f"Invalid filename in {label}")
+        else:
+            candidates = [root / name for root in roots]
+        matches = [candidate for candidate in candidates if candidate.is_file()]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one file for {label} ({name}), found {len(matches)}")
+        verify_file(matches[0], path, recorded, label)
+        if targets:
+            require_tested_artifacts(matches[0].read_bytes(), recorded, manifest["artifacts"], targets, key)
+        verified += 1
     print(f"Verified {verified} release files against {path}")
     return manifest
+
+
+def direct_download_names(manifest):
+    return {record["file"] for record in manifest["artifacts"].values()
+            if Path(record["file"]).parent == Path("downloads")}
+
+
+def verify_readback(path, asset_dir, support_name):
+    contents = path.read_bytes()
+    manifest = read_manifest(contents)
+    if manifest.get("layout") != "relative":
+        raise ValueError("Flat release readback needs a relative-path release manifest")
+    if len(candidate_path_parts(support_name)) != 1:
+        raise ValueError("Use the support ZIP filename in the readback directory")
+    records = list(verification_records(manifest, with_logs=True))
+    names = {"/".join(candidate_path_parts(record["file"])) for _, _, record, _ in records}
+    direct = direct_download_names(manifest)
+    flat_names = {Path(name).name for name in direct}
+    if support_name == path.name or path.name in names or {path.name, support_name} & flat_names:
+        raise ValueError("The readback manifest, support ZIP and individual downloads need distinct names")
+
+    asset_dir = Path(asset_dir).resolve()
+    downloaded_manifest = bundled_file(asset_dir, path.name)
+    if downloaded_manifest.samefile(path):
+        raise ValueError("Use the separately retained candidate manifest for --verify")
+    with downloaded_manifest.open("rb") as downloaded:
+        if downloaded.read(len(contents) + 1) != contents:
+            raise ValueError("The downloaded manifest differs from the candidate manifest")
+
+    expected = (names - direct) | {path.name}
+    with ZipFile(bundled_file(asset_dir, support_name)) as archive:
+        entries = archive.infolist()
+        members = {entry.filename: entry for entry in entries}
+        if len(entries) != len(members):
+            raise ValueError("The support ZIP has duplicate entries")
+        if members.keys() != expected:
+            missing = ", ".join(sorted(expected - members.keys()))
+            extra = ", ".join(sorted(members.keys() - expected))
+            raise ValueError(f"The support ZIP has unexpected contents (missing: {missing}; extra: {extra})")
+        for member in entries:
+            if (member.orig_filename != member.filename or member.flag_bits & 1 or
+                    member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
+                raise ValueError(f"Invalid support ZIP entry: {member.filename}")
+        with archive.open(members[path.name]) as packed_manifest:
+            if packed_manifest.read(len(contents) + 1) != contents:
+                raise ValueError("The manifest in the support ZIP differs from the candidate manifest")
+
+        for group, key, recorded, targets in records:
+            name = recorded["file"]
+            label = f"{group}/{key} ({name})"
+            if name in direct:
+                file = bundled_file(asset_dir, Path(name).name)
+                size = file.stat().st_size
+                stream = file.open("rb")
+            else:
+                member = members[name]
+                size = member.file_size
+                stream = archive.open(member)
+            with stream:
+                if type(recorded.get("bytes")) is not int or size != recorded["bytes"]:
+                    raise ValueError(f"Size or SHA-256 mismatch for {label}")
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                require_identity(stream.tell(), digest, recorded, label)
+                if targets:
+                    stream.seek(0)
+                    require_tested_artifacts(stream.read(), recorded, manifest["artifacts"], targets, key)
+
+    print(f"Verified {len(records)} release files from flat downloads against {path}")
+    print(f"Candidate manifest SHA-256 {hashlib.sha256(contents).hexdigest()}")
 
 
 def write_support_zip(manifest_path, manifest, output):
@@ -184,10 +274,7 @@ def write_support_zip(manifest_path, manifest, output):
     if json.loads(contents) != manifest:
         raise ValueError("The release manifest changed before preparing the support ZIP")
     records = {}
-    direct = {
-        record["file"] for record in manifest["artifacts"].values()
-        if Path(record["file"]).parent == Path("downloads")
-    }
+    direct = direct_download_names(manifest)
     for group in ("artifacts", "notices", "checks"):
         for record in manifest[group].values():
             name = record["file"]
@@ -229,6 +316,8 @@ def main():
     parser.add_argument("--with-logs", action="store_true", help="Verify check logs along with release files")
     parser.add_argument("--support-zip", type=Path,
                         help="Verify a relative-path candidate and pack its evidence for a flat release host")
+    parser.add_argument("--readback", nargs=2, metavar=("DIRECTORY", "SUPPORT-ZIP"),
+                        help="Verify a flat download directory and its support ZIP against the staged manifest")
     parser.add_argument("--verify-artifact", metavar="NAME=FILE", action="append", default=[],
                         help="Verify only the supplied artifact files against --verify. Repeat for more files")
     parser.add_argument("--relative-paths", action="store_true",
@@ -254,18 +343,23 @@ def main():
             parser.error("--verify-artifact cannot be combined with --search-root or --with-logs")
         if args.support_zip and (args.search_root or args.verify_artifact):
             parser.error("--support-zip cannot be combined with --search-root or --verify-artifact")
+        if args.readback and (args.search_root or args.with_logs or args.verify_artifact or args.support_zip):
+            parser.error("--readback verifies the complete download set and cannot use other verification options")
         try:
+            if args.readback:
+                verify_readback(args.verify, *args.readback)
+                return
             selected_artifacts = named_values(args.verify_artifact, "--verify-artifact")
             manifest = verify_manifest(args.verify, args.search_root, args.with_logs or args.support_zip is not None,
                                        selected_artifacts)
             if args.support_zip:
                 write_support_zip(args.verify, manifest, args.support_zip)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, BadZipFile, zlib.error) as error:
             parser.exit(1, f"Release evidence refused: {error}\n")
         return
 
-    if args.search_root or args.with_logs or args.verify_artifact or args.support_zip:
-        parser.error("--search-root, --with-logs, --verify-artifact and --support-zip require --verify")
+    if args.search_root or args.with_logs or args.verify_artifact or args.support_zip or args.readback:
+        parser.error("Verification options require --verify")
     if not (args.artifact and args.notice and args.toolchain):
         parser.error("--output requires --artifact, --notice and --toolchain")
     try:
@@ -309,7 +403,7 @@ def main():
                 raise ValueError(f"Artifact binding for {check} needs a passing report and existing artifacts")
             ordered = sorted(targets)
             report = manifest["checks"][check]
-            require_tested_artifacts(Path(passed[check]), report, manifest["artifacts"], ordered, check)
+            require_tested_artifacts(Path(passed[check]).read_bytes(), report, manifest["artifacts"], ordered, check)
             report["artifact"] = ordered[0] if len(ordered) == 1 else ordered
         recorded_files = {}
         for group in ("artifacts", "notices", "checks"):

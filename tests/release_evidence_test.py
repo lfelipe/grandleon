@@ -314,6 +314,75 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertEqual(support.read_bytes(), original)
 
+    def test_verify_flat_readback_against_the_staged_manifest(self):
+        (self.root / "downloads").mkdir()
+        archive = self.root / "downloads" / self.archive.name
+        self.archive.rename(archive)
+        self.archive = archive
+        generated = self.generate("--relative-paths")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+
+        downloaded = self.root / "download revisão"
+        downloaded.mkdir()
+        support = downloaded / "release support.zip"
+        packaged = self.command("--verify", self.manifest, "--support-zip", support)
+        self.assertEqual(packaged.returncode, 0, packaged.stderr)
+        downloaded_manifest = downloaded / self.manifest.name
+        downloaded_artifact = downloaded / archive.name
+        manifest_bytes = self.manifest.read_bytes()
+        artifact_bytes = archive.read_bytes()
+        downloaded_manifest.write_bytes(manifest_bytes)
+        downloaded_artifact.write_bytes(artifact_bytes)
+        with zipfile.ZipFile(support) as packed:
+            members = {name: packed.read(name) for name in packed.namelist()}
+
+        def rewrite_support(entries, extra=None):
+            with zipfile.ZipFile(support, "w") as packed:
+                for name, contents in entries.items():
+                    packed.writestr(name, contents)
+                if extra:
+                    packed.writestr(*extra)
+
+        args = ("--verify", self.manifest, "--readback", downloaded, support.name)
+        archive.unlink()
+        self.notice.unlink()
+        self.result.unlink()
+        verified = self.command(*args)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIn("Verified 3 release files from flat downloads", verified.stdout)
+        self.assertIn(hashlib.sha256(manifest_bytes).hexdigest(), verified.stdout)
+        self.assertCountEqual(downloaded.iterdir(), [support, downloaded_manifest, downloaded_artifact])
+
+        downloaded_artifact.unlink()
+        self.assertIn(archive.name, self.command(*args).stderr)
+        downloaded_artifact.write_bytes(b"#" * len(artifact_bytes))
+        self.assertIn("Size or SHA-256 mismatch for artifacts/windows", self.command(*args).stderr)
+        downloaded_artifact.write_bytes(artifact_bytes)
+
+        stale = json.loads(manifest_bytes)
+        stale["version"] = "0.5.0"
+        stale_bytes = json.dumps(stale).encode()
+        rewrite_support({**members, self.manifest.name: stale_bytes})
+        self.assertIn("manifest in the support ZIP differs", self.command(*args).stderr)
+        downloaded_manifest.write_bytes(stale_bytes)
+        self.assertIn("downloaded manifest differs", self.command(*args).stderr)
+        downloaded_manifest.write_bytes(manifest_bytes)
+
+        rewrite_support({**members, self.result.name: b"#" * len(members[self.result.name])})
+        self.assertIn("Size or SHA-256 mismatch for checks/windows-launcher", self.command(*args).stderr)
+        with zipfile.ZipFile(support, "a") as packed, self.assertWarns(UserWarning):
+            packed.writestr(self.result.name, members[self.result.name])
+        self.assertIn("duplicate entries", self.command(*args).stderr)
+        rewrite_support(members, ("../unexpected", b"extra"))
+        self.assertIn("unexpected contents", self.command(*args).stderr)
+        rewrite_support({name: payload for name, payload in members.items() if name != self.notice.name})
+        self.assertIn("missing: notice.txt", self.command(*args).stderr)
+
+        support.write_bytes(b"truncated")
+        refused = self.command(*args)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("Release evidence refused", refused.stderr)
+
     def test_detached_downloads_use_the_explicit_files(self):
         android = self.root / "android.apk"
         android.write_bytes(b"Android archive")
