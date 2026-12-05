@@ -1377,6 +1377,12 @@ Each relink matched all 12 Three Courts checkpoint images and kept 2,688 linked 
 
 The read-only profile reproduced the uninstrumented swap logs and checkpoint images. The GTE version reduced solo horizontal entity drawing from 22.96 to 22.86 ms across 81 matched updates. The co-op runs shared only one update with matching entity call counts after the center changes. Keep the three variants experimental under CON-02 while their gains fall short of the 10% study target. The local `verified-entity-culling-trials.json` and `verified-entity-culling-profile.json` have SHA-256 `8292901745d624b9b89758da364a8cf38a85f470c8410292548134a0669ae06e` and `15513cf87cf22a66dc40cafdffc0c81d5518302f3c7c04e6f3c7d01b05c76039`. [Three Courts replay](../platform/playstation/mipsync/tests/modular_castle_test.sh)
 
+#### PlayStation bounds for small projected faces
+
+A relink skipped the span and depth tests when all three projected vertices shared a 64×64 screen block and cleared the existing clip flags. The span in each axis is at most 63 pixels in that case. A host check matched 12,000,000 clip decisions and tested all 1,024 signed block boundaries. Three Courts matched all 12 checkpoint images and kept 2,688 linked RAM bytes free, a 38,860-byte packet peak and 220,416 bytes of texture use. Twin Gate matched 109 shared opening images and ordered GPU streams, 120 settled images, both gameplay hashes and both SwanStation ending cards. It kept 50,920 linked RAM bytes free.
+
+All longest holds stayed at the same retrace counts. The largest gain was 0.98% on SwanStation's solo Twin Gate opening, where co-op lost 1.94%. Keep the current clipping path under CON-02. The local `verified-small-face-trial.json` has SHA-256 `ada3f320ca55e7fae4f0027e6f981e6dd8fe867b33d141b3eab5fa7987c6dfe9`. [Three Courts replay](../platform/playstation/mipsync/tests/modular_castle_test.sh)
+
 ### Mipsync renderer rebase
 
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) rebases the nine local renderer changes on upstream `4c2ef2cc55ba6dca40efbee3344925e1718f069b`. The rebase keeps the upstream closed-form rotation and authored OT depth bias. Host checks cover aliased identity matrix products, signed authored depth bias with the shell lookup enabled and disabled, and inherited and unequal visibility and quad capacities. The rebased demo completed two wins through ordinary controller input.
