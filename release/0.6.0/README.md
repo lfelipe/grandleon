@@ -110,6 +110,36 @@ python3 scripts/write-release-evidence.py --verify staging/release-evidence.json
     --search-root staging/downloads --search-root staging/notices
 ```
 
+### GitHub Releases readback
+
+GitHub Releases uses a flat list of named assets. Upload the files under
+`downloads/` as individual assets, including the console field kit. Include
+the same `release-evidence.json` as a standalone asset and in a companion ZIP
+with `checks/`, `notices/` and `wsl-exports/`. The ZIP preserves the paths
+recorded in the manifest and keeps each WSL disc pair together.
+[GitHub release assets](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
+
+From the root of a verified candidate tree, create the companion ZIP in a
+fresh staging directory outside that tree.
+
+```bash
+asset_stage=$(mktemp -d)
+zip -qr "$asset_stage/grandleon-0.6.0-release-evidence.zip" \
+    release-evidence.json checks notices wsl-exports
+```
+
+After publication, download the asset set into a fresh directory. Extract
+the companion ZIP into an empty verification directory. Place each individual
+download in its original `downloads/` path, keeping its filename. Compare
+the standalone manifest with the copy from the ZIP, then verify the complete
+tree from a repository checkout.
+
+```bash
+cmp "$asset_readback/release-evidence.json" "$verified_tree/release-evidence.json"
+python3 scripts/write-release-evidence.py \
+    --verify "$verified_tree/release-evidence.json" --with-logs
+```
+
 ### Physical device acceptance
 
 Use the downloads recorded in the candidate evidence. Record the hashes of
