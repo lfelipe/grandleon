@@ -71,6 +71,7 @@
   const answer = byId("answer");
   const stage = byId("stage");
   const show = byId("show");
+  const visual = window.visualViewport;
   const stillMilliseconds = 5000;
   const lightingGroups = ["day-full", "dusk-full", "day-reduced", "dusk-reduced"];
   const motionGroups = [
@@ -79,7 +80,7 @@
     [["deepwood", "full"], ["greywater", "reduced"]],
     [["deepwood", "reduced"], ["greywater", "full"]],
   ];
-  let session, trials, media, capture, presentation, timer, shownAt;
+  let session, trials, media, capture, presentation, timer, shownAt, displayFrame;
   let exposureInvalid = false;
 
   for (const [key, player] of Object.entries(study.platforms)) {
@@ -138,7 +139,11 @@
   show.addEventListener("click", async () => {
     const [width, height] = capture.dimensions;
     const dpr = window.devicePixelRatio;
-    if (Math.floor(window.innerWidth * dpr) < width || Math.floor(window.innerHeight * dpr) < height) {
+    if ((visual?.scale ?? 1) !== 1) {
+      setError("Reset pinch zoom before showing the capture.");
+      return;
+    }
+    if (!fitsCapture()) {
       setError("Make the browser window large enough to show the whole capture at its recorded size.");
       return;
     }
@@ -151,16 +156,17 @@
     Object.assign(media.style, {width: `${width / dpr}px`, height: `${height / dpr}px`});
     ready.hidden = true;
     stage.hidden = false;
+    displayFrame = requestAnimationFrame(watchDisplay);
     if (session.study === "motion") {
       try {
         await media.play();
-        if (!stage.hidden) shownAt = performance.now();
+        if (checkDisplay()) shownAt = performance.now();
       } catch {
         invalidate("The browser could not play the clip.");
       }
     } else {
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (stage.hidden) return;
+        if (!checkDisplay()) return;
         shownAt = performance.now();
         timer = setTimeout(finish, stillMilliseconds);
       }));
@@ -172,18 +178,46 @@
     byId("error").hidden = false;
   }
 
+  function fitsCapture() {
+    const [width, height] = capture.dimensions;
+    const dpr = window.devicePixelRatio;
+    return Math.floor((visual?.width ?? window.innerWidth) * dpr) >= width &&
+      Math.floor((visual?.height ?? window.innerHeight) * dpr) >= height;
+  }
+
+  function checkDisplay() {
+    if (stage.hidden) return false;
+    if ((visual?.scale ?? 1) !== 1 || window.devicePixelRatio !== presentation.device_pixel_ratio) {
+      invalidate("The display scale changed during the capture.");
+      return false;
+    }
+    if (!fitsCapture()) {
+      invalidate("The visible area became too small for the capture.");
+      return false;
+    }
+    return true;
+  }
+
+  function watchDisplay() {
+    // Scaling can change without a window resize or a media query event.
+    if (checkDisplay()) displayFrame = requestAnimationFrame(watchDisplay);
+  }
+
   function invalidate(message) {
+    if (exposureInvalid) return;
+    exposureInvalid = true;
     clearTimeout(timer);
+    cancelAnimationFrame(displayFrame);
     if (media instanceof HTMLVideoElement) media.pause();
     stage.hidden = true;
     ready.hidden = true;
     answer.hidden = true;
-    exposureInvalid = true;
     setError(message + " Discard this session and reload the page for a fresh participant.");
   }
 
   function finish() {
-    if (stage.hidden || exposureInvalid) return;
+    if (exposureInvalid || !checkDisplay()) return;
+    cancelAnimationFrame(displayFrame);
     presentation.duration_ms = Math.round(performance.now() - shownAt);
     shownAt = undefined;
     stage.hidden = true;
@@ -194,6 +228,7 @@
   document.addEventListener("keydown", event => {
     if (stage.hidden || shownAt === undefined || event.code !== "Space") return;
     event.preventDefault();
+    if (!checkDisplay()) return;
     const lighting = session.study === "lighting";
     if (!event.repeat && presentation.marks_ms.length < (lighting ? 1 : 2)) {
       const elapsed = lighting ? performance.now() - shownAt : media.currentTime * 1000;
