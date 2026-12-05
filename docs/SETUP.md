@@ -118,6 +118,14 @@ new `--output` directory for subsequent builds. Use `--java-home` or `--godot`
 if those tools are installed elsewhere. This is a development build, signed
 with a local key kept under `build-android`; it is not an official release.
 
+Run the surface regression on an Android test guest with the path to a pinned
+Godot source checkout, the SDK path and the guest's ADB serial. The test compiles
+the render thread's Java source and runs it on Android without opening a game.
+
+```sh
+bash platform/godot/tests/android_surface_lifecycle/run.sh /path/to/godot /path/to/android-sdk emulator-5554
+```
+
 Install on a selected device with:
 
 ```sh
