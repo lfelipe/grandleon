@@ -123,13 +123,18 @@ def wait_for_startup(adb, output, timeout, result, startup_log):
         None, "LaunchState: COLD", "LaunchState: UNKNOWN (0)",
     ):
         raise ValueError("Android did not report a successful cold launch")
-    pid = adb("shell", f"pidof {PACKAGE} || true").decode().strip()
-    if not pid.isdecimal():
-        raise ValueError("Android reported a successful launch, but the player process is absent")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pid = adb("shell", f"pidof {PACKAGE} || true").decode().strip()
+        if pid.isdecimal():
+            break
+        # On a slow guest, am start can return before zygote has named the process.
+        time.sleep(0.25)
+    else:
+        raise ValueError("Android did not expose the player process within the startup deadline")
     result["cold_pid"] = int(pid)
     pid_line = re.compile(rf"^\S+\s+\S+\s+{pid}\s+")
 
-    deadline = time.monotonic() + timeout
     drew_frame = False
     startup_messages = {}
     while time.monotonic() < deadline:
