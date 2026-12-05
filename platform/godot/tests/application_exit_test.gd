@@ -10,6 +10,10 @@ func _init() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	if mode == "muted":
+		await process_frame
+		_request_muted_exit()
+		return
 	var scene: Node
 	if mode == "player":
 		var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
@@ -55,6 +59,20 @@ func _run() -> void:
 	print("APPLICATION_EXIT_REQUESTED mode=%s live_music=true live_effects=true" % mode)
 	# The normal application exit path must now terminate this process. The
 	# caller checks its exit status and rejects resource/ObjectDB warnings.
+
+func _request_muted_exit() -> void:
+	var audio := root.get_node("PCAudio")
+	audio.set_effects_level(1.0)
+	for unused in audio.PLAYER_COUNT:
+		if not audio.play_cue("confirm"):
+			_fail("muted exit must exercise pending sound effects")
+			return
+	audio.set_effects_level(0.0)
+	root.close_requested.emit()
+	if not root.is_input_disabled() or audio.play_cue("confirm"):
+		_fail("muted exit must block new input and playback")
+		return
+	print("APPLICATION_EXIT_REQUESTED mode=muted")
 
 func _find_button(node: Node, label: String) -> Button:
 	if node is Button and node.text == label: return node

@@ -14,6 +14,7 @@ var _music_player: AudioStreamPlayer
 var _music_theme := ""
 var _bound_buttons: Dictionary = {}
 var _shutting_down := false
+var _retiring_playbacks: Array[WeakRef] = []
 
 
 func _ready() -> void:
@@ -42,6 +43,7 @@ func set_effects_level(value: float) -> void:
 		player.volume_db = linear_to_db(maxf(_effects_level, 0.00001))
 	if is_zero_approx(_effects_level):
 		for player: AudioStreamPlayer in _players:
+			_remember_retiring_playback(player)
 			player.stop()
 
 
@@ -51,12 +53,10 @@ func request_quit(exit_code := 0) -> void:
 	_shutting_down = true
 	var tree := get_tree()
 	tree.root.set_disable_input(true)
-	var playbacks: Array[WeakRef] = []
 	for player: AudioStreamPlayer in _players:
-		if player.has_stream_playback():
-			playbacks.append(weakref(player.get_stream_playback()))
-	if is_instance_valid(_music_player) and _music_player.has_stream_playback():
-		playbacks.append(weakref(_music_player.get_stream_playback()))
+		_remember_retiring_playback(player)
+	if is_instance_valid(_music_player):
+		_remember_retiring_playback(_music_player)
 	_release_playback()
 	for player: AudioStreamPlayer in _players:
 		player.queue_free()
@@ -70,7 +70,7 @@ func request_quit(exit_code := 0) -> void:
 	var deadline := Time.get_ticks_msec() + 1000
 	await tree.process_frame
 	await tree.process_frame
-	while playbacks.any(func(value: WeakRef): return value.get_ref() != null):
+	while _retiring_playbacks.any(func(value: WeakRef): return value.get_ref() != null):
 		if Time.get_ticks_msec() >= deadline:
 			break
 		await tree.process_frame
@@ -80,6 +80,15 @@ func request_quit(exit_code := 0) -> void:
 
 func _exit_tree() -> void:
 	_release_playback()
+
+
+func _remember_retiring_playback(player: AudioStreamPlayer) -> void:
+	if not player.has_stream_playback():
+		return
+	# Stopped or replaced streams can still belong to the mixer after the
+	# player has lost its playback reference.
+	_retiring_playbacks = _retiring_playbacks.filter(func(value: WeakRef): return value.get_ref() != null)
+	_retiring_playbacks.append(weakref(player.get_stream_playback()))
 
 
 func _release_playback() -> void:
@@ -118,6 +127,7 @@ func play_music(theme := "cedar_overture") -> bool:
 	if not stream is AudioStream:
 		return false
 	_music_theme = theme
+	_remember_retiring_playback(_music_player)
 	_music_player.stream = stream
 	_music_player.volume_db = linear_to_db(maxf(_music_level, 0.00001))
 	_music_player.play()
@@ -138,6 +148,7 @@ func play_cue(cue: String) -> bool:
 		return false
 	var player := _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
+	_remember_retiring_playback(player)
 	player.stop()
 	player.stream = _streams[cue]
 	player.volume_db = linear_to_db(_effects_level)

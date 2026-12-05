@@ -56,12 +56,16 @@ fi
 
 # Exercise normal user exits with active playback, without test-side stream
 # cleanup. A process that exits zero while leaking resources still fails.
-for mode in home player window; do
+for mode in home player window muted; do
     log="${state_dir}/exit-${mode}.log"
+    verbosity=(--verbose)
+    if [[ "${mode}" == muted ]]; then
+        verbosity=()
+    fi
     if ! XDG_DATA_HOME="${state_dir}/data" \
         XDG_CONFIG_HOME="${state_dir}/config" \
         XDG_CACHE_HOME="${state_dir}/cache" \
-        timeout 60s "${godot_binary}" --headless --verbose --audio-driver Dummy \
+        timeout 60s "${godot_binary}" --headless "${verbosity[@]}" --audio-driver Dummy \
         --path "${stage_dir}" \
         --script "${repo_root}/platform/godot/tests/application_exit_test.gd" -- \
         "--mode=${mode}" >"${log}" 2>&1; then
