@@ -775,28 +775,26 @@ func _run() -> void:
 	_expect("add chapter opens its focused dialog", map_editor.chapter_layer.visible, true)
 	_expect("add chapter dialog receives controller focus", map_editor.chapter_title.has_focus(), true)
 
-	await _exercise_review_player_assignment(library, creator_context, packed, template)
+	await _exercise_review_player_assignment(library, creator_context, packed, template, 2)
+	await _exercise_review_player_assignment(library, creator_context, packed, template, 1)
+	await _exercise_review_solo_opponent(library, creator_context, packed, template)
 	localization.call("select_language", prior_language, false)
 	for child in root.get_children():
 		if child is Control: child.queue_free()
-	await process_frame
-	var audio := root.get_node("PCAudio")
-	for stream_player in audio.get_children():
-		if stream_player is AudioStreamPlayer:
-			stream_player.stop()
-			stream_player.stream = null
-	audio.set("_streams", {})
-	await create_timer(0.15).timeout
 	if failures == 0:
 		print("campaign outline smoke passed")
 	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 
 
 func _exercise_review_player_assignment(
-	library: ProjectLibrary, context: Node, packed: PackedScene, template: String
+	library: ProjectLibrary, context: Node, packed: PackedScene, template: String, player: int
 ) -> void:
 	var project := _parse(template)
-	project.campaigns[0].flow.nodes[1].placements[1].erase("player")
+	var placements: Array = project.campaigns[0].flow.nodes[1].placements
+	if player == 2:
+		placements[1].erase("player")
+	else:
+		placements[0].player = 2
 	var created := library.create_project("Review Opening Roster", JSON.stringify(library._integer_numbers(project)))
 	_expect("review fixture can be saved as an editable draft", created.ok, true)
 	if not created.ok:
@@ -807,24 +805,21 @@ func _exercise_review_player_assignment(
 	root.add_child(outline)
 	current_scene = outline
 	await process_frame
-	_expect("the missing Player 2 assignment still compiles",
+	_expect("the missing Player %d assignment still compiles" % player,
 		outline.compiler.compile_source_json(outline.source).ok, true)
 	var readiness := CampaignReadiness.playable_export(outline.project, "first_adventure")
-	_expect("export blocks the missing Player 2 assignment", readiness.code, "player_two_ownership_missing")
+	var seat := "one" if player == 1 else "two"
+	_expect("export blocks the missing Player %d assignment" % player, readiness.code, "player_%s_ownership_missing" % seat)
 	var solo: Dictionary = outline.campaign.duplicate(true)
 	solo.playerMode = "one"
 	_expect("the same lineup is ready when 2P is unavailable", CampaignReadiness.opening_issues(solo).is_empty(), true)
 	var source_before: String = library.load_source(created.id).source
 	outline.review_button.pressed.emit()
 	await process_frame
-	var guidance: String = outline._t("campaign.players.assign_two", {"battles": "Hold the Crossing"})
-	var fix: Button
-	for row: Node in outline.review_rows.get_children():
-		if row.get_child_count() == 2 and row.get_child(1).text == outline._t("first_battle.assign_player_two"):
-			var detail: Label = row.get_child(0)
-			if detail.text == guidance:
-				fix = row.get_child(1)
-	_expect("campaign review names the battle and offers the Player 2 action", fix != null, true)
+	var guidance: String = outline._t("campaign.players.assign_" + seat, {"battles": "Hold the Crossing"})
+	var ownership_help: String = outline._t("map.ownership.choose_player_" + seat)
+	var fix := _review_action(outline.review_rows, guidance, outline._t("first_battle.assign_player_" + seat))
+	_expect("campaign review names the battle and offers the Player %d action" % player, fix != null, true)
 	_expect("checking the opening lineup preserves the source", library.load_source(created.id).source, source_before)
 	if fix == null:
 		return
@@ -838,9 +833,10 @@ func _exercise_review_player_assignment(
 	_expect("review targets the affected battle", context.encounter_id, "first_battle")
 	_expect("review opens the ownership tool", map_editor.active_tool, "ownership")
 	_expect("review opens the 2P formation", map_editor.preview_players, 2)
+	_expect("ownership guidance names the intended seat", map_editor.status_label.text, ownership_help)
 	_expect("opening ownership leaves the saved roster untouched", library.load_source(created.id).source, source_before)
 	map_editor._paint_cell(4 * int(map_editor._current_map().width) + 1)
-	_expect("assigning the second ally restores export readiness",
+	_expect("assigning an ally to the missing seat restores export readiness",
 		CampaignReadiness.playable_export(map_editor.project, "first_adventure").ok, true)
 	_expect("the corrected lineup saves", map_editor._save(), true)
 	map_editor._request_projects()
@@ -851,6 +847,55 @@ func _exercise_review_player_assignment(
 		current_scene.review_button.pressed.emit()
 		await process_frame
 		_expect("reopened review clears the repaired opening warning", _tree_has_text(current_scene.review_rows, guidance), false)
+
+
+func _exercise_review_solo_opponent(
+	library: ProjectLibrary, context: Node, packed: PackedScene, template: String
+) -> void:
+	var project := _parse(template)
+	for placement: Dictionary in project.campaigns[0].flow.nodes[1].placements:
+		if placement.side == "second":
+			placement.minimumPlayers = 2
+	var created := library.create_project("Review Solo Opponent", JSON.stringify(library._integer_numbers(project)))
+	_expect("the solo opponent fixture opens as an editable draft", created.ok, true)
+	if not created.ok:
+		return
+	current_scene.queue_free()
+	context.open_project(created.id)
+	context.map_preview_players = 2
+	var outline := packed.instantiate() as Control
+	root.add_child(outline)
+	current_scene = outline
+	await process_frame
+	var source_before: String = library.load_source(created.id).source
+	var guidance: String = outline._t("campaign.review.place_opponent", {"battles": "Hold the Crossing", "players": 1})
+	outline.review_button.pressed.emit()
+	await process_frame
+	var fix := _review_action(outline.review_rows, guidance, outline._t("first_battle.place_sides"))
+	_expect("review offers placement for the missing solo opponent", fix != null, true)
+	if fix == null:
+		return
+	fix.pressed.emit()
+	for frame in 5:
+		await process_frame
+	var map_editor := current_scene as Control
+	_expect("opponent placement opens the affected map", map_editor.scene_file_path, "res://map_editor.tscn")
+	if map_editor.scene_file_path != "res://map_editor.tscn":
+		return
+	_expect("the solo warning opens the 1P formation after a 2P preview", map_editor.preview_players, 1)
+	_expect("review opens the enemy placement picker", map_editor.placement_layer.visible and map_editor.placement_kind == "enemy", true)
+	_expect("opening the picker preserves the source", library.load_source(created.id).source, source_before)
+	map_editor.placement_apply_button.pressed.emit()
+	map_editor._paint_cell(2 * int(map_editor._current_map().width) + 3)
+	_expect("placing the enemy makes the campaign eligible for export",
+		CampaignReadiness.playable_export(map_editor.project, "first_adventure").ok, true)
+
+
+func _review_action(rows: Control, message: String, label: String) -> Button:
+	for row: Node in rows.get_children():
+		if row.get_child_count() == 2 and row.get_child(0).text == message and row.get_child(1).text == label:
+			return row.get_child(1) as Button
+	return null
 
 
 func _exercise_unused_battle_delete(editor: Control) -> void:

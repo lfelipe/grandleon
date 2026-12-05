@@ -453,8 +453,8 @@ func _load_project() -> void:
 		call_deferred("_open_add_placement")
 	elif requested_action == "place_opening_ally":
 		call_deferred("_open_add_placement", "hero")
-	elif requested_action == "assign_player_two":
-		call_deferred("_open_player_two_assignment")
+	elif requested_action in ["assign_player_one", "assign_player_two"]:
+		call_deferred("_open_player_assignment", 1 if requested_action == "assign_player_one" else 2)
 	elif requested_action == "objectives":
 		call_deferred("_open_objectives")
 	elif requested_action == "return_from_force_growth":
@@ -465,10 +465,10 @@ func _load_project() -> void:
 		map_select.call_deferred("grab_focus")
 
 
-func _open_player_two_assignment() -> void:
+func _open_player_assignment(player: int) -> void:
 	_select_experience_preview(1)
 	_select_tool("ownership")
-	_set_status(_t("map.ownership.choose_player_two"), false)
+	_set_status(_t("map.ownership.choose_player_one" if player == 1 else "map.ownership.choose_player_two"), false)
 
 
 func _apply_diagnostic_focus(diagnostic: Dictionary) -> void:
