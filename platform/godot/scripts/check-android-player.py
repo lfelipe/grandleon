@@ -147,8 +147,17 @@ def wait_for_startup(adb, output, timeout, result, startup_log):
         has_focus = any(PACKAGE + "/" in line for line in focus)
         screenshot = None
         if has_focus:
-            screenshot = adb("exec-out", "screencap", "-p")
-            (output / "home.png").write_bytes(screenshot)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                screenshot = adb("exec-out", "screencap", "-p", timeout=min(20, remaining))
+            except subprocess.TimeoutExpired:
+                # A busy guest can stall a single capture while still drawing.
+                # Retry within the startup deadline and require two fresh frames.
+                pass
+            if screenshot is not None:
+                (output / "home.png").write_bytes(screenshot)
         if SHADER_LINK_ERROR.search(log) or any(SHADER_LINK_ERROR.search(line) for line in streamed):
             raise ValueError("Godot's GLES scene or canvas shader failed to link")
         ready = has_focus and bool(result["renderer"]) and "main_loop" in startup_messages
