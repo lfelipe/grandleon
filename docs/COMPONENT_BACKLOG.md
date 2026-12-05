@@ -1986,6 +1986,8 @@ The Signal House Review portable project opened in an empty Linux Creator librar
 
 Campaign Review now lists the Nintendo 64 budget issues across the selected campaign's reachable scenes and provides map actions for individual encounters. The regression fixture puts an oversized board on the main route and excessive surroundings on an alternate route. The earlier report showed one map action. The current report shows both actions and identifies the alternate battle by name. The Godot 4.7.2 outline and console builder tests passed. The export preflight still returns its original first blocking issue. First-author sessions remain open. [Readiness checks](../platform/godot/project/scripts/creator/campaign_readiness.gd) · [Outline regression](../platform/godot/tests/campaign_editor_test.gd)
 
+In the Linux Creator window, Return on the focused map action previously removed the embedded dialog while Godot was still dispatching the keyboard event. Campaign Review now dispatches its row actions after that event. Separate 1,120×720 runs opened South Bank and Deep Crossing from the keyboard, preserved the imported source byte for byte and reported no viewport dispatch errors. The headless Outline regression failed on the previous code and passed with deferred actions. [Campaign Outline](../platform/godot/project/scripts/creator/campaign_editor.gd) · [Outline regression](../platform/godot/tests/campaign_editor_test.gd)
+
 ## Coverage map
 
 | Component area | Reviewed surfaces and follow-up |

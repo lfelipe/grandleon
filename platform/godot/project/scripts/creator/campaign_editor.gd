@@ -1709,7 +1709,8 @@ func _review_row(message: String, action_label := "", action := Callable()) -> v
 		var button := _button(action_label, 320, 48)
 		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		button.pressed.connect(action)
+		# Keep the embedded dialog in the tree while it dispatches the input event.
+		button.pressed.connect(action, CONNECT_DEFERRED)
 		row.add_child(button)
 
 

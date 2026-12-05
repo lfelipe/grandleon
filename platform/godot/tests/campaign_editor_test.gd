@@ -238,10 +238,13 @@ func _run() -> void:
 	_expect("review preserves the selected campaign", str(editor.campaign.id), "campaign_2")
 	var map_actions := 0
 	var second_budget_visible := false
+	var ending_action: Button
 	for row: Node in editor.review_rows.get_children():
+		var detail := row.get_child(0) as Label
+		if detail.text.contains("Draft ending 0") and row.get_child_count() == 2:
+			ending_action = row.get_child(1) as Button
 		if _tree_has_text(row, editor._t("campaign.review.open_map")):
 			map_actions += 1
-			var detail := row.get_child(0) as Label
 			second_budget_visible = second_budget_visible or (
 				detail.text.contains("Deep Battle") and detail.text.contains("exterior cells"))
 	_expect("campaign review links both reachable map constraints", map_actions, 2)
@@ -249,8 +252,12 @@ func _run() -> void:
 	var review_scroll := editor.review_rows.get_parent() as ScrollContainer
 	review_scroll.scroll_vertical = int(review_scroll.get_v_scroll_bar().max_value)
 	_expect("the long report scrolls", review_scroll.scroll_vertical > 0, true)
-	editor.review_dialog.get_ok_button().pressed.emit()
+	_expect("review offers an action for the detached ending", ending_action != null, true)
+	if ending_action != null:
+		ending_action.pressed.emit()
+		_expect("review stays open until the button event finishes", editor.review_dialog.visible, true)
 	await process_frame
+	_expect("the detached ending action closes the review", editor.review_dialog.visible, false)
 	editor.review_button.pressed.emit()
 	await process_frame
 	_expect("reopening review starts at its first row", review_scroll.scroll_vertical, 0)
