@@ -120,7 +120,9 @@ paths and keeps each WSL disc pair together.
 [GitHub release assets](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
 From a repository checkout, verify the relative-path candidate and create
-the companion ZIP in a fresh staging directory.
+the companion ZIP in a fresh staging directory. The packager checks that
+the manifest, companion ZIP and individual downloads have distinct filenames
+in the flat asset list.
 
 ```bash
 asset_stage=$(mktemp -d)

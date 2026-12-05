@@ -85,10 +85,19 @@ def checkout_record(root, option):
     return (root / "RELEASE_VERSION").read_text(encoding="utf-8").strip(), source
 
 
+def unique_json_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate JSON field: {key}")
+        fields[key] = value
+    return fields
+
+
 def require_tested_artifacts(contents, recorded, artifacts, targets, check):
     if len(contents) != recorded["bytes"] or hashlib.sha256(contents).hexdigest() != recorded["sha256"]:
         raise ValueError(f"Report for {check} changed while checking the artifact binding")
-    result = json.loads(contents)
+    result = json.loads(contents, object_pairs_hook=unique_json_fields)
     if not isinstance(result, dict) or result.get("passed") is not True:
         raise ValueError(f"Artifact binding for {check} needs a passing report")
     if len(targets) == 1 and "tested_artifacts" not in result:
@@ -117,7 +126,7 @@ def verify_file(file, manifest_path, recorded, label):
 
 
 def read_manifest(contents):
-    manifest = json.loads(contents.decode("utf-8"))
+    manifest = json.loads(contents.decode("utf-8"), object_pairs_hook=unique_json_fields)
     if not isinstance(manifest, dict) or manifest.get("schema") != "grandleon.release-evidence.v1":
         raise ValueError("Expected a Grandleon v1 release evidence manifest")
     layout = manifest.get("layout", "flat")
@@ -197,9 +206,20 @@ def verify_manifest(path, search_roots, with_logs, selected_artifacts):
     return manifest
 
 
-def direct_download_names(manifest):
-    return {record["file"] for record in manifest["artifacts"].values()
-            if Path(record["file"]).parent == Path("downloads")}
+def flat_asset_layout(manifest_name, records, support_name):
+    if len(candidate_path_parts(support_name)) != 1:
+        raise ValueError("Use the support ZIP filename in the flat release directory")
+    names = set()
+    direct = set()
+    for group, _, record, _ in records:
+        parts = candidate_path_parts(record["file"])
+        names.add("/".join(parts))
+        if group == "artifacts" and len(parts) == 2 and parts[0] == "downloads":
+            direct.add(record["file"])
+    flat_names = {Path(name).name for name in direct}
+    if support_name == manifest_name or manifest_name in names or {manifest_name, support_name} & flat_names:
+        raise ValueError("The manifest, support ZIP and individual downloads need distinct names in the flat release")
+    return direct, flat_names | {manifest_name, support_name}, (names - direct) | {manifest_name}
 
 
 def require_inventory(actual, expected, label):
@@ -214,18 +234,11 @@ def verify_readback(path, asset_dir, support_name):
     manifest = read_manifest(contents)
     if manifest.get("layout") != "relative":
         raise ValueError("Flat release readback needs a relative-path release manifest")
-    if len(candidate_path_parts(support_name)) != 1:
-        raise ValueError("Use the support ZIP filename in the readback directory")
     records = list(verification_records(manifest, with_logs=True))
-    names = {"/".join(candidate_path_parts(record["file"])) for _, _, record, _ in records}
-    direct = direct_download_names(manifest)
-    flat_names = {Path(name).name for name in direct}
-    if support_name == path.name or path.name in names or {path.name, support_name} & flat_names:
-        raise ValueError("The readback manifest, support ZIP and individual downloads need distinct names")
+    direct, expected_assets, expected_members = flat_asset_layout(path.name, records, support_name)
 
     asset_dir = Path(asset_dir).resolve()
-    require_inventory({entry.name for entry in asset_dir.iterdir()},
-                      flat_names | {path.name, support_name}, "The release asset directory")
+    require_inventory({entry.name for entry in asset_dir.iterdir()}, expected_assets, "The release asset directory")
     downloaded_manifest = bundled_file(asset_dir, path.name)
     if downloaded_manifest.samefile(path):
         raise ValueError("Use the separately retained candidate manifest for --verify")
@@ -233,13 +246,12 @@ def verify_readback(path, asset_dir, support_name):
         if downloaded.read(len(contents) + 1) != contents:
             raise ValueError("The downloaded manifest differs from the candidate manifest")
 
-    expected = (names - direct) | {path.name}
     with ZipFile(bundled_file(asset_dir, support_name)) as archive:
         entries = archive.infolist()
         members = {entry.filename: entry for entry in entries}
         if len(entries) != len(members):
             raise ValueError("The support ZIP has duplicate entries")
-        require_inventory(members.keys(), expected, "The support ZIP")
+        require_inventory(members.keys(), expected_members, "The support ZIP")
         for member in entries:
             if (member.orig_filename != member.filename or member.flag_bits & 1 or
                     member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
@@ -277,19 +289,20 @@ def write_support_zip(manifest_path, manifest, output):
         raise ValueError("The support ZIP needs a relative-path release manifest")
     root = manifest_path.parent.resolve()
     contents = manifest_path.read_bytes()
-    if json.loads(contents) != manifest:
+    if read_manifest(contents) != manifest:
         raise ValueError("The release manifest changed before preparing the support ZIP")
+    verified_records = list(verification_records(manifest, with_logs=True))
+    direct, _, _ = flat_asset_layout(manifest_path.name, verified_records, output.name)
     records = {}
-    direct = direct_download_names(manifest)
-    for group in ("artifacts", "notices", "checks"):
-        for record in manifest[group].values():
-            name = record["file"]
-            path = bundled_file(root, name)
-            if path == output.resolve():
-                raise ValueError("The support ZIP must be separate from the staged files")
-            if name not in direct:
-                records[name] = (path, record)
-    if manifest_path.resolve() == output.resolve():
+    output_path = output.resolve()
+    for _, _, record, _ in verified_records:
+        name = record["file"]
+        path = bundled_file(root, name)
+        if path == output_path:
+            raise ValueError("The support ZIP must be separate from the staged files")
+        if name not in direct:
+            records[name] = (path, record)
+    if manifest_path.resolve() == output_path:
         raise ValueError("The support ZIP must be separate from the manifest")
 
     output.parent.mkdir(parents=True, exist_ok=True)

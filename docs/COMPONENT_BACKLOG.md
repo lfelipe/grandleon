@@ -947,6 +947,8 @@ A fresh loopback HTTP transfer of the current candidate fetched all eight assets
 
 The verifier now checks the flat asset inventory before hashing files. The prior command verified all 73 records even when an older APK accompanied the eight intended assets. The corrected command verified the same 4,561,921,855-byte download set, refused the extra APK, and reported both a missing asset and its unexpected substitute when the intended Android APK was absent. The release-evidence regression suite passed. The local `verified-release-asset-inventory.json` has SHA-256 `9b2c2a4b7d4e1aa0bf16f16d7c876d93a5c63ac3c3614c21b40acf57687a4abe`. Release-host verification remains open. [Readback verifier](../scripts/write-release-evidence.py) · [Readback instructions](../release/0.6.0/README.md#github-releases-readback)
 
+The companion ZIP packager now uses the same flat layout checks as the readback verifier. The packager refused the exact candidate's Windows ZIP filename as the companion filename. It created a correctly named companion with 68 entries, then verified all 73 records against the previously transferred downloads and the retained manifest. Manifest and report parsing now refuse repeated JSON keys, including a duplicate artifact record and a report with two verdicts. All 17 release-evidence regression tests passed. The local `verified-flat-name-preflight.json` has SHA-256 `b836a83c1bcb0e4359f9657e5ea22c4e3e1b715f3fe5518fa9a388c68a92ac0b`. [Release evidence tests](../tests/release_evidence_test.py)
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.

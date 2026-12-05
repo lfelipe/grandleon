@@ -394,6 +394,50 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn("Release evidence refused", refused.stderr)
 
+    def test_support_zip_refuses_names_that_cannot_be_published_together(self):
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        destination = downloads / self.archive.name
+        self.archive.rename(destination)
+        self.archive = destination
+        generated = self.generate("--relative-paths")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        for filename in (destination.name, self.manifest.name):
+            with self.subTest(filename=filename):
+                support = self.root / "staging" / filename
+                refused = self.command("--verify", self.manifest, "--support-zip", support)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("need distinct names", refused.stderr)
+                self.assertFalse(support.exists())
+
+        duplicate = downloads / self.manifest.name
+        duplicate.write_bytes(b"another artifact")
+        generated = self.generate("--relative-paths", "--artifact", f"extra={duplicate}")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        support = self.root / "staging" / "support.zip"
+        refused = self.command("--verify", self.manifest, "--support-zip", support)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("need distinct names", refused.stderr)
+        self.assertFalse(support.exists())
+
+    def test_verify_refuses_a_manifest_that_repeats_an_artifact_record(self):
+        generated = self.generate()
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        manifest = self.manifest.read_text(encoding="utf-8")
+        ambiguous = manifest.replace('"windows": {', '"windows": {"file":"omitted.zip"},\n    "windows": {', 1)
+        self.manifest.write_text(ambiguous, encoding="utf-8")
+        refused = self.command("--verify", self.manifest, "--with-logs")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("Duplicate JSON field: windows", refused.stderr)
+
+    def test_passing_report_cannot_repeat_the_verdict(self):
+        report = self.result.read_text(encoding="utf-8")
+        self.result.write_text('{"passed": false, ' + report[1:], encoding="utf-8")
+        refused = self.generate()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("Duplicate JSON field: passed", refused.stderr)
+        self.assertFalse(self.manifest.exists())
+
     def test_detached_downloads_use_the_explicit_files(self):
         android = self.root / "android.apk"
         android.write_bytes(b"Android archive")
