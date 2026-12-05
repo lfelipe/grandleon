@@ -64,6 +64,8 @@ Ordinary two-controller input initiated a Market Ford purchase using production 
 
 ### Raw console save readback
 
+Host fault injection interrupted both slot replacement and erasure after the first 16 bytes of the console image reached the simulated device. A confirmed rollback restored the exact previous image and permitted a retry. When rollback also failed, the previous implementation served cached slots and allowed a later operation to overwrite the interrupted image. The shared PS1 and N64 slot store now stops accepting operations on that mount. The test confirms the bytes remain intact and a fresh mount reports the partial image as damaged. [Storage regression](../tests/storage/storage_contract_test.cpp#L607)
+
 The read-only save comparison records hashes and changed byte ranges for both consoles and physical frame numbers for PlayStation cards. In 16 archived comparisons it reproduced the known normal and remapped card writes, distinguished the seven partial images from both completed purchases and pre-write controls, and confirmed that the recovery attempts preserved every interrupted image. Both PS1 replacement cards retained their original bytes. The Market Ford references from the current field kit agreed with the expected normal frames 66, 69, 73 and 74, remapped frames 36, 55, 73 and 74, and 107 changed SRAM bytes. The local `verified-console-save-comparisons.json` has SHA-256 `ed8a9cae8da29ecdd076eef232c1a3ebe5fd43b9b208242b10f07858a4e7595c`. Original-console interruptions and recovery remain open. [Physical-device worksheet](../release/0.6.0/README.md#physical-device-acceptance) · [Save comparison tool](../scripts/compare-console-saves.py)
 
 ### Windows storage process trial

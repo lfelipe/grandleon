@@ -72,17 +72,20 @@ the payloads in the same order. Big-endian because the console is and the host
 suite is not, and a field whose byte order is a property of whoever wrote it is
 a save that only round-trips on one machine.
 
-Two decisions in it are worth stating rather than inferring:
+The shared slot store handles three recovery cases.
 
 - **Blank and damaged windows are separate states.** First-use windows can
   contain any bytes without a recognized slot signature. A recognizable
   signature with an invalid directory sets `damaged()`. Reads, writes and
   erases then return `StorageError::damaged` and preserve the original bytes.
-- **The body is written before the header.** A device that dies between them
-  leaves a header describing the image that *was* there, whose checksum then
-  fails. The adapter reports a damaged directory and keeps its bytes available
-  for recovery. A single version 1 image cannot always restore an earlier
-  generation.
+- **An interrupted write can leave a damaged image.** The store stages the body
+  and header before commit. The platform controls the physical write order. On
+  a fresh mount, a recognizable image that fails its checksum is preserved for
+  recovery. Version 1 stores a single generation.
+- **A failed rollback retires the mount.** After a failed write or erase, the
+  store tries to restore the previous slots. A confirmed rollback permits a
+  retry. If both operations fail, reads and writes require a fresh mount of the
+  device so they use the actual media contents.
 
 The device runs on a host, against `VectorByteWindow`, through the same
 `the_slot_contract` and `the_budget_contract` the other two pass. It runs at a

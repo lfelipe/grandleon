@@ -574,6 +574,82 @@ void torn_console_writes_preserve_the_bytes_of_a_damaged_image() {
     }
 }
 
+class InterruptedByteWindow final : public storage::ByteWindow {
+public:
+    explicit InterruptedByteWindow(std::size_t size)
+        : landed(size, 0xFF), staging_(size, 0xFF) {}
+
+    std::size_t size() const noexcept override { return landed.size(); }
+    bool read(std::size_t offset, std::uint8_t* into, std::size_t length) const override {
+        return staging_.read(offset, into, length);
+    }
+    bool write(std::size_t offset, const std::uint8_t* from, std::size_t length) override {
+        return staging_.write(offset, from, length);
+    }
+    bool commit() override {
+        ++commits;
+        if (cutoffs.empty()) {
+            landed = staging_.bytes();
+            return true;
+        }
+        std::copy_n(staging_.bytes().begin(), cutoffs.front(), landed.begin());
+        cutoffs.erase(cutoffs.begin());
+        return false;
+    }
+
+    std::vector<std::uint8_t> landed;
+    std::vector<std::size_t> cutoffs;
+    unsigned commits{};
+
+private:
+    storage::VectorByteWindow staging_;
+};
+
+void console_slots_can_retry_only_after_a_confirmed_rollback() {
+    using storage::StorageError;
+    const auto budget = storage::ByteWindowSlotStorage::budget_for(sram_bytes, sram_slots);
+    const auto previous = payload(512, 13);
+    const auto replacement = payload(previous.size(), 79);
+    for (const bool removing : {false, true}) {
+        InterruptedByteWindow window(sram_bytes);
+        storage::ByteWindowSlotStorage live(window, budget);
+        expect(live.write("campaign", previous) == StorageError::none &&
+                   live.write("settings", payload(18, 47)) == StorageError::none,
+               "seed a valid campaign and settings before interrupting a commit");
+        const auto before = window.landed;
+        const auto attempt = [&] {
+            return removing ? live.erase("campaign") : live.write("campaign", replacement);
+        };
+        window.cutoffs = {storage::byte_window_header_bytes};
+        expect(attempt() == StorageError::io_failure && window.landed == before &&
+                   live.available() && live.read("campaign").bytes == previous,
+               "a confirmed rollback restores the save and leaves the mount usable");
+        expect(attempt() == StorageError::none && live.write("campaign", previous) == StorageError::none &&
+                   window.landed == before,
+               "the next operation can commit after a successful rollback");
+
+        window.cutoffs = {storage::byte_window_header_bytes, 0U};
+        expect(attempt() == StorageError::io_failure && window.landed != before,
+               "a second interruption leaves a partial image on the device");
+        const auto interrupted = window.landed;
+        const auto commits = window.commits;
+        expect(!live.available() && live.read("campaign").error == StorageError::unavailable &&
+                   live.slots().empty() && !live.contains("settings"),
+               "an unconfirmed rollback cannot expose cached slots as an available save");
+        expect(live.write("settings", payload(18, 48)) == StorageError::unavailable &&
+                   live.erase("campaign") == StorageError::unavailable &&
+                   window.landed == interrupted && window.commits == commits,
+               "later operations preserve recovery bytes after an unconfirmed rollback");
+
+        storage::VectorByteWindow image(sram_bytes);
+        image.bytes() = interrupted;
+        storage::ByteWindowSlotStorage reopened(image, budget);
+        expect(reopened.damaged() && reopened.read("campaign").error == StorageError::damaged &&
+                   image.bytes() == interrupted,
+               "a fresh mount uses the medium and reports the torn image as damaged");
+    }
+}
+
 // What only a device with a disk behind it can be wrong about.
 void the_desktop_directory_is_a_directory() {
     const std::string root = test_root("desktop");
@@ -831,6 +907,7 @@ int main() {
     the_byte_window_device_keeps_the_contract();
     a_byte_window_survives_the_device_that_wrote_it();
     torn_console_writes_preserve_the_bytes_of_a_damaged_image();
+    console_slots_can_retry_only_after_a_confirmed_rollback();
     the_desktop_directory_is_a_directory();
     desktop_slot_imports_resume_without_replacing_existing_saves();
     concurrent_desktop_writes_keep_the_budget_and_complete_bytes();

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace grandleon::storage {
 
@@ -224,14 +225,22 @@ bool ByteWindowSlotStorage::publish() {
     put32(header + 8, static_cast<std::uint32_t>(payload_bytes));
     put32(header + 12, checksum(body.data(), body.size()));
 
-    // The body first and the header last. A device that dies between them
-    // leaves a header describing the image that was there before, which the
-    // checksum then rejects. Keep that image intact for recovery.
+    // Stage the body and header before asking the window to commit its image.
+    // A fresh mount checks the payload against the header's checksum.
     if (!window_->write(byte_window_header_bytes, body.data(), body.size())) {
         return false;
     }
     if (!window_->write(0, header, sizeof(header))) return false;
     return window_->commit();
+}
+
+StorageError ByteWindowSlotStorage::publish_or_restore(std::vector<Slot> before) {
+    if (publish()) return StorageError::none;
+    slots_ = std::move(before);
+    // A failed rollback leaves the medium's contents unknown to this mount.
+    // A fresh mount reads the medium before offering recovery or accepting writes.
+    if (!publish()) available_ = false;
+    return StorageError::io_failure;
 }
 
 const ByteWindowSlotStorage::Slot* ByteWindowSlotStorage::find(
@@ -278,7 +287,7 @@ StorageError ByteWindowSlotStorage::write(
 
     // Nothing above this line has moved a byte, which is what makes every
     // refusal above leave the device exactly as it was.
-    const std::vector<Slot> before = slots_;
+    std::vector<Slot> before = slots_;
     if (existing) {
         at->bytes = bytes;
     } else {
@@ -288,16 +297,7 @@ StorageError ByteWindowSlotStorage::write(
         slots_.insert(at, std::move(added));
     }
 
-    if (!publish()) {
-        slots_ = before;
-        // Put the device back to what it was holding, so a failed write leaves
-        // the slot with its old save rather than with the image this call had
-        // already started laying down. A device that fails that too is beyond
-        // anything this layer can promise, and the error says so either way.
-        (void)publish();
-        return StorageError::io_failure;
-    }
-    return StorageError::none;
+    return publish_or_restore(std::move(before));
 }
 
 StorageRead ByteWindowSlotStorage::read(std::string_view slot) const {
@@ -342,14 +342,9 @@ StorageError ByteWindowSlotStorage::erase(std::string_view slot) {
     );
     if (at == slots_.end() || at->name != slot) return StorageError::not_found;
 
-    const std::vector<Slot> before = slots_;
+    std::vector<Slot> before = slots_;
     slots_.erase(at);
-    if (!publish()) {
-        slots_ = before;
-        (void)publish();
-        return StorageError::io_failure;
-    }
-    return StorageError::none;
+    return publish_or_restore(std::move(before));
 }
 
 std::vector<std::string> ByteWindowSlotStorage::slots() const {

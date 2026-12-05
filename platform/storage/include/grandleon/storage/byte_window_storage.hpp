@@ -141,6 +141,7 @@ public:
     // with `unavailable` rather than pretending to be an empty card.
     ByteWindowSlotStorage(ByteWindow& window, StorageBudget budget);
 
+    // A failed write and rollback also make the current mount unavailable.
     [[nodiscard]] bool available() const noexcept { return available_; }
     [[nodiscard]] bool damaged() const noexcept { return available_ && damaged_; }
 
@@ -175,11 +176,11 @@ private:
     // and it is not an error.
     void adopt_window();
 
-    // Write `slots_` over the whole window and push it at the device. The one
-    // place bytes leave this class, so the only way a slot can be half-written
-    // is a device that failed mid-commit, and a device that says so gets its
-    // previous contents put back by the caller.
+    // Write `slots_` over the window and push it at the device.
     [[nodiscard]] bool publish();
+    // Restore the previous slots after a failed publish. Keep the mount
+    // unavailable if the device fails to confirm that restoration.
+    [[nodiscard]] StorageError publish_or_restore(std::vector<Slot> before);
 
     ByteWindow* window_;
     StorageBudget budget_{};
