@@ -35,7 +35,7 @@ cleanup() {
 
 interrupt() {
     if [[ -n $child ]]; then
-        kill -TERM "$child" 2>/dev/null || true
+        kill -TERM -- "-$child" 2>/dev/null || true
         wait "$child" 2>/dev/null || true
     fi
     exit "$1"
@@ -47,6 +47,8 @@ trap 'interrupt 130' INT
 trap 'interrupt 143' TERM
 
 mkdir -- "$GRANDLEON_QA_SCRATCH/containers"
+set -m
 "$@" <&0 &
 child=$!
+set +m
 wait "$child"
