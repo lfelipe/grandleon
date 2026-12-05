@@ -164,14 +164,22 @@ if os.getenv('GRANDLEON_MEASURE_PS1_PACKET_TYPES') == '1' then
   packet_types = assert(io.open('/out/packet-types.csv', 'wb'))
   packet_types:write('draw,update,opcode,packets,bytes\n')
 end
+local capture_ordered_packets = os.getenv('GRANDLEON_MEASURE_PS1_ORDERED_PACKETS') == '1'
+local previous_packet_update, packet_ordinal
 
--- Count nonempty DMA packets by their first GP0 opcode. Ordering table
--- links themselves carry no command and do not contribute to these totals.
-local function record_packet_types(draw, update)
+-- Walk nonempty DMA packets in GPU submission order. Ordering-table links
+-- carry no commands. Each captured packet starts with its one-byte word count.
+local function record_packets(draw, update)
   local address = bit.band(tonumber(PCSX.getRegisters().GPR.n.a0), 0xffffff)
   local ram = PCSX.getMemPtr()
   local packets, bytes = {}, {}
   local links = 0
+  local ordered
+  if capture_ordered_packets then
+    packet_ordinal = update == previous_packet_update and packet_ordinal + 1 or 0
+    previous_packet_update = update
+    ordered = assert(io.open(string.format('/out/ot-%d-%d.bin', update, packet_ordinal), 'wb'))
+  end
   while address ~= 0xffffff do
     assert(address < 0x200000 and address % 4 == 0, 'ordering table address')
     local words_at = ffi.cast('const uint32_t*', ram + address)
@@ -180,18 +188,24 @@ local function record_packet_types(draw, update)
     if words > 0 then
       local size = (words + 1) * 4
       assert(address + size <= 0x200000, 'DMA packet extends past main RAM')
-      local opcode = bit.rshift(tonumber(words_at[1]), 24)
-      packets[opcode] = (packets[opcode] or 0) + 1
-      bytes[opcode] = (bytes[opcode] or 0) + size
+      if ordered then assert(ordered:write(string.char(words), ffi.string(words_at + 1, words * 4))) end
+      if packet_types then
+        local opcode = bit.rshift(tonumber(words_at[1]), 24)
+        packets[opcode] = (packets[opcode] or 0) + 1
+        bytes[opcode] = (bytes[opcode] or 0) + size
+      end
     end
     address = bit.band(tag, 0xffffff)
     links = links + 1
     assert(links < 20000, 'ordering table did not terminate')
   end
-  for opcode = 0, 255 do
-    if packets[opcode] then
-      packet_types:write(string.format('%d,%d,%02x,%d,%d\n',
-        draw, update, opcode, packets[opcode], bytes[opcode]))
+  if ordered then assert(ordered:close()) end
+  if packet_types then
+    for opcode = 0, 255 do
+      if packets[opcode] then
+        packet_types:write(string.format('%d,%d,%02x,%d,%d\n',
+          draw, update, opcode, packets[opcode], bytes[opcode]))
+      end
     end
   end
 end
@@ -221,8 +235,8 @@ if submit_address then
             -- The draw environments are indexed opposite the display environments.
             submitted_updates[1 - back] = phase_for_update(update) ~= 'outside' and update or nil
           end
-          if packet_types and phase_for_update(update) ~= 'outside' then
-            record_packet_types(packet_draws, update)
+          if (packet_types or capture_ordered_packets) and phase_for_update(update) ~= 'outside' then
+            record_packets(packet_draws, update)
           end
         end
       end
