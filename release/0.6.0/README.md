@@ -1,27 +1,22 @@
 # Grandleon 0.6.0 development preview
 
-Grandleon is a creator and player for tactical RPGs. This development version brings the
-creator and player to Windows and Android, makes a first campaign easier to
-build, and adds LAN co-op and downloadable campaigns on PC and Android.
+Grandleon lets you build and play tactical RPG campaigns. Version 0.6.0 brings
+the Creator and player to Windows and Android, joins PC and Android players
+over LAN, and expands the playable **Steel and Cedar** campaign.
 
 ## What’s new
 
-- Start with named heroes, build and test your first battle, then expand into
-  a campaign. Edit 1P and 2P formations in separate map tabs.
-- Equip heroes with personal packs. Authors can define loot, set up shops
-  before battles, tune progression and add optional story routes.
-- Play **Steel and Cedar** alone or in local co-op. The demo includes an
-  optional escort, hidden evidence that can change the ending, and a castle
-  whose rooms open as you explore.
-- Host a LAN game on Android or PC and join with a second device. The host
-  keeps the save, so both players can resume the campaign.
-- Use **Browse Campaigns** to install and update games. Downloaded games also
-  work offline.
+- Build a first battle from named heroes, then add shops, loot and optional
+  routes. Edit solo and two-player formations separately.
+- Play **Steel and Cedar** solo or in co-op. Explore a castle room by room,
+  take an optional escort mission and find evidence that can change the ending.
+- Join a LAN game from PC or Android and resume together from the host's save.
+  Install campaigns with **Browse Campaigns** and play them offline.
 
 ## Run a 0.6 build
 
-The Creator upgrades 0.5 source projects directly from schema `1.4.0` to
-`1.5.0`, preserving the authored project.
+Back up your editable projects before upgrading. The Creator opens 0.5 projects
+and upgrades them directly from schema `1.4.0` to `1.5.0`.
 
 | Build | How to start |
 | --- | --- |
@@ -36,35 +31,17 @@ emulator or hardware setup. Both consoles target 30 FPS. Scrolling on large
 PlayStation castle maps can drop below 30 FPS. The N64 preview targets NTSC
 timing. The Android APK is a development-signed preview.
 
-Back up your editable projects before upgrading. See
-[Creating a game](../../docs/CREATING_A_GAME.md),
-[Setting up](../../docs/SETUP.md) and
-[Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md).
-
-The published 0.5 release includes the Linux desktop and console games. [Published downloads and checksums](https://github.com/lfelipe/grandleon/releases)
+The console field kit includes games, test saves and hardware instructions.
+Physical console and Android checks are still open for this preview.
+[Downloads and checksums](https://github.com/lfelipe/grandleon/releases/tag/v0.6.0) · [Setup](../../docs/SETUP.md) · [Creating a game](../../docs/CREATING_A_GAME.md) · [Console controls](../../docs/CONSOLE_RENDERER.md)
 
 ## Release handoff
 
-Use the verified candidate manifest to select the source revision and the eight
-files for the 0.6.0 preview. The manifest records the checkout for each artifact
-when the candidate combines existing downloads with refreshed builders.
-
-| Asset | Filename |
-| --- | --- |
-| Linux x86-64 | `grandleon-0.6.0-linux-x64.tar.gz` |
-| Windows x64 | `grandleon-0.6.0-windows-x64.zip` |
-| Android preview | `grandleon-0.6.0-android-development.apk` |
-| Console field kit | `grandleon-0.6.0-console-field-kit.zip` |
-| Nintendo 64 builder | `grandleon-nintendo64-builder-0.6.0-1.tar.gz` |
-| PlayStation builder | `grandleon-playstation-builder-0.6.0-1.tar.gz` |
-| Evidence manifest | `release-evidence.json` |
-| Evidence archive | `grandleon-0.6.0-release-evidence.zip` |
-
-Use [What’s new](#whats-new) and [Run a 0.6 build](#run-a-06-build) for the
-preview announcement. Confirm the disposition of the original-console and
-physical Android checks against the manifest’s unverified scenarios. Run
-the [release-host download check](#github-releases-readback) on the uploaded
-asset set before announcing the preview.
+Stage the Linux, Windows and Android downloads, the console field kit and both
+optional builders. Upload them alongside `release-evidence.json` and its
+companion ZIP. The manifest records the exact build revision for each download
+and the checks still open. Verify the staged files, upload to a GitHub draft,
+and read back the files before publishing. [Download verification](#github-releases-readback)
 
 ## Candidate evidence
 
