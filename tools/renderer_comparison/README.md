@@ -43,6 +43,9 @@ python3 tools/renderer_comparison/console_capture_timing.py three-courts.mkv \
 
 Keep the source video and JSON together. The JSON identifies the video and
 reports the longest complete hold and the hold distribution for each phase.
+It also reports the entry hold from the last image change before the phase
+to the first image change inside it. The entry hold is separate from the
+phase's cadence and is `null` when the recording lacks either boundary.
 The analyzer checks recorded timestamps for missing samples and measures
 changes in the decoded pixels. Identical images within the crop form one hold,
 including when the game submits the same image twice. Capture converters can

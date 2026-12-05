@@ -3,6 +3,7 @@
 """Measure visible image holds in a progressive console capture."""
 
 import argparse
+from bisect import bisect_left
 from collections import Counter
 from fractions import Fraction
 import hashlib
@@ -74,6 +75,14 @@ def frame_hashes(video, crop, width, height):
     return hashes
 
 
+def describe_hold(begin, finish, timestamps, time_base):
+    return {
+        "capture_frames": [begin, finish],
+        "length_in_capture_frames": finish - begin,
+        "ms": round(float((timestamps[finish] - timestamps[begin]) * time_base * 1000), 4),
+    }
+
+
 def measure_holds(hashes, timestamps, time_base, windows, steady=None):
     if len(hashes) != len(timestamps):
         raise ValueError("The decoded images and timestamped frames have different counts")
@@ -88,6 +97,12 @@ def measure_holds(hashes, timestamps, time_base, windows, steady=None):
     for label, first, end in windows:
         if not label or label in measured or not 0 <= first < end <= len(hashes):
             raise ValueError(f"Invalid or duplicate measurement window: {label}")
+        first_in_window = bisect_left(changes, first)
+        entry_hold = None
+        if 0 < first_in_window < len(changes) and changes[first_in_window] < end:
+            entry_hold = describe_hold(
+                changes[first_in_window - 1], changes[first_in_window], timestamps, time_base
+            )
         holds = [(begin, finish) for begin, finish in zip(changes, changes[1:])
                  if first <= begin and finish <= end]
         if not holds:
@@ -101,11 +116,8 @@ def measure_holds(hashes, timestamps, time_base, windows, steady=None):
             "complete_holds": len(holds),
             "mean_image_changes_per_second": round(float(len(holds) / elapsed), 4),
             "hold_counts_by_capture_frames": dict(sorted(counts.items())),
-            "longest_hold": {
-                "capture_frames": [begin, finish],
-                "length_in_capture_frames": finish - begin,
-                "ms": round(float((timestamps[finish] - timestamps[begin]) * time_base * 1000), 4),
-            },
+            "entry_hold": entry_hold,
+            "longest_hold": describe_hold(begin, finish, timestamps, time_base),
         }
     return measured
 

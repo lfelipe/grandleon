@@ -196,7 +196,8 @@ after dumps. Include `--after-recovery` when you take a third dump.
 
 For a dense-board video capture, record the scaler or capture adapter and the
 video mode. Keep the raw clip with the per-phase hold report. The console
-capture analyzer measures complete visible holds from a lossless recording.
+capture analyzer measures complete visible holds from a lossless recording
+and reports holds at the start of each phase.
 [Capture timing procedure](../../tools/renderer_comparison/README.md#console-capture-timing)
 
 With a timed input adapter, replay 21 horizontal steps and then 18 vertical
