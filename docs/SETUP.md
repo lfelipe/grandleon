@@ -104,10 +104,13 @@ python3 platform/godot/scripts/build-android.py --sdk /path/to/android-sdk
 
 The script builds ARM64 and x86_64 native extensions and compiles the included
 campaign. On first use it rebuilds the Android part of the Godot export
-templates so the system picker can open and save archives through document
-providers, including non-local providers. It applies the [picker patch](../platform/godot/scripts/android-document-picker.patch)
-to pinned Godot 4.7.2 source and verifies the native libraries match the
-official templates byte for byte. Gradle uses NDK 29 for the templates and the
+templates. The document picker patch enables non-local providers. The surface
+lifecycle patch preserves Android's surface destruction event when the app
+returns to the foreground during a render. The build applies both patches to
+pinned Godot 4.7.2 source and verifies the native libraries match the official
+templates byte for byte. [Picker patch](../platform/godot/scripts/android-document-picker.patch) · [Surface lifecycle patch](../platform/godot/scripts/android-surface-lifecycle.patch)
+
+Gradle uses NDK 29 for the templates and the
 extension uses NDK 28. The script caches the rebuilt templates and records their
 hashes. It creates
 `out/grandleon-android-development` with an APK and build information. Choose a

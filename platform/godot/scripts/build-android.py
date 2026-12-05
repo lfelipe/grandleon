@@ -30,6 +30,7 @@ ABIS = {'arm64-v8a': 183, 'x86_64': 62}
 TEMPLATE_ABIS = (*ABIS, 'armeabi-v7a', 'x86')
 TEMPLATE_VARIANTS = ('debug', 'release')
 PICKER_PATCH = Path(__file__).with_name('android-document-picker.patch')
+SURFACE_PATCH = Path(__file__).with_name('android-surface-lifecycle.patch')
 
 
 def run(*args, env=None):
@@ -104,7 +105,7 @@ def rebuild_templates(archive, destination, sdk, env):
         revision = subprocess.check_output(['git', '-C', source, 'rev-parse', 'HEAD'], env=env, text=True).strip()
         if revision != GODOT_SOURCE_REVISION:
             raise ValueError(f'Unexpected Godot Android template source revision: {revision}')
-        run('git', '-C', source, 'apply', PICKER_PATCH, env=env)
+        run('git', '-C', source, 'apply', PICKER_PATCH, SURFACE_PATCH, env=env)
 
         # Gradle compiles the patched Android library with the official native binaries.
         java = source / 'platform' / 'android' / 'java'
@@ -146,10 +147,11 @@ def rebuild_templates(archive, destination, sdk, env):
 
 def templates(archive, sdk, env):
     archive.parent.mkdir(parents=True, exist_ok=True)
-    patch_sha = digest(PICKER_PATCH)
+    picker_sha = digest(PICKER_PATCH)
+    surface_sha = digest(SURFACE_PATCH)
     revision_tag = GODOT_SOURCE_REVISION[:12]
     archive_tag = TEMPLATES_SHA256[:12]
-    destination = archive.parent / f'templates-{revision_tag}-{archive_tag}-{patch_sha[:12]}'
+    destination = archive.parent / f'templates-{revision_tag}-{archive_tag}-{picker_sha[:12]}-{surface_sha[:12]}'
     with (archive.parent / '.templates.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if destination.exists():
@@ -162,7 +164,8 @@ def templates(archive, sdk, env):
             hashes = rebuild_templates(archive, destination, sdk, env)
     return destination, {
         'godotSourceRevision': GODOT_SOURCE_REVISION,
-        'documentPickerPatchSha256': patch_sha,
+        'documentPickerPatchSha256': picker_sha,
+        'surfaceLifecyclePatchSha256': surface_sha,
         'templateApkSha256': hashes,
     }
 

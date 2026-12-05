@@ -1,0 +1,22 @@
+--- a/platform/android/java/lib/src/main/java/org/godotengine/godot/gl/GLSurfaceView.java
++++ b/platform/android/java/lib/src/main/java/org/godotengine/godot/gl/GLSurfaceView.java
+@@ -1419,5 +1419,6 @@
+-							// Have we lost the SurfaceView surface?
+-							if ((! mHasSurface) && (! mWaitingForSurface)) {
++							// A replacement can arrive before the render thread sees the destruction.
++							if (mSurfaceDestroyed || (!mHasSurface && !mWaitingForSurface)) {
++								mSurfaceDestroyed = false;
+ 								if (LOG_SURFACE) {
+ 									Log.i("GLThread", "noticed surfaceView surface lost tid=" + getId());
+ 								}
+@@ -1746,3 +1747,4 @@
+ 				}
+ 				mHasSurface = false;
++				mSurfaceDestroyed = true;
+ 				sGLThreadManager.notifyAll();
+@@ -1852,4 +1854,5 @@
+ 		private boolean mPaused;
+ 		private boolean mHasSurface;
++		private boolean mSurfaceDestroyed;
+ 		private boolean mSurfaceIsBad;
+ 		private boolean mWaitingForSurface;
