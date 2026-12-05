@@ -388,6 +388,7 @@ constexpr std::uint16_t pad_up = 1U << 4U;
 constexpr std::uint16_t pad_right = 1U << 5U;
 constexpr std::uint16_t pad_down = 1U << 6U;
 constexpr std::uint16_t pad_left = 1U << 7U;
+constexpr std::uint16_t pad_directions = pad_left | pad_right | pad_up | pad_down;
 constexpr std::uint16_t pad_l2 = 1U << 8U;
 constexpr std::uint16_t pad_r2 = 1U << 9U;
 constexpr std::uint16_t pad_r1 = 1U << 11U;
@@ -2439,15 +2440,19 @@ bool update_ai() {
     return true;
 }
 
-void move_cursor(std::uint16_t pressed, const sim::EncounterSnapshot& snapshot) {
-    if (pressed & pad_left) --s_cursor.x;
-    if (pressed & pad_right) ++s_cursor.x;
-    if (pressed & pad_up) --s_cursor.y;
-    if (pressed & pad_down) ++s_cursor.y;
-    if (s_cursor.x < 0) s_cursor.x = 0;
-    if (s_cursor.y < 0) s_cursor.y = 0;
-    if (s_cursor.x >= snapshot.width) s_cursor.x = snapshot.width - 1;
-    if (s_cursor.y >= snapshot.height) s_cursor.y = snapshot.height - 1;
+void move_cursor(sim::Position& cursor, std::uint16_t pressed, const sim::EncounterSnapshot& snapshot) {
+    if (pressed & pad_left) --cursor.x;
+    if (pressed & pad_right) ++cursor.x;
+    if (pressed & pad_up) --cursor.y;
+    if (pressed & pad_down) ++cursor.y;
+    if (cursor.x < 0) cursor.x = 0;
+    if (cursor.y < 0) cursor.y = 0;
+    if (cursor.x >= snapshot.width) cursor.x = snapshot.width - 1;
+    if (cursor.y >= snapshot.height) cursor.y = snapshot.height - 1;
+}
+
+bool simultaneous_cursor_moves(std::uint16_t first, std::uint16_t second) {
+    return first && second && ((first | second) & ~pad_directions) == 0U;
 }
 
 ActionMenu action_menu(
@@ -5187,13 +5192,12 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         else if (keys & (pad_left | pad_right)) s_horizontal_pan_input = true;
     } else s_horizontal_pan_input = false;
     if (s_baked_pan_ticks) {
-        constexpr auto directions = pad_left | pad_right | pad_up | pad_down;
         const auto keys = s_local_players > 1 ? player_one | player_two : player_one;
         const bool navigating = s_mode == InputMode::browse || s_mode == InputMode::move ||
             s_mode == InputMode::attack || s_mode == InputMode::ability ||
             s_mode == InputMode::talk || s_mode == InputMode::deployment;
         // Keep the cheap ground between short bursts on maps that provide it.
-        if (navigating && (keys & directions)) s_baked_pan_ticks = baked_pan_linger_ticks;
+        if (navigating && (keys & pad_directions)) s_baked_pan_ticks = baked_pan_linger_ticks;
         else --s_baked_pan_ticks;
     }
     const bool motion_was_active = advance_board_motion();
@@ -5251,13 +5255,16 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 pressed = player_two;
             }
         } else if (s_local_players > 1U && player_two != 0U) {
+            if (simultaneous_cursor_moves(player_one, player_two)) {
+                move_cursor(s_player_cursors[0], player_one, s_snapshot);
+            }
             input_player = 1U;
             pressed = player_two;
         }
         if (pressed == 0U) return 0;
         s_focus_player = input_player;
         s_cursor = s_player_cursors[input_player];
-        move_cursor(pressed, s_snapshot);
+        move_cursor(s_cursor, pressed, s_snapshot);
         if ((pressed & pad_r1) || (s_scouting && (pressed & pad_circle))) {
             s_scouting = !s_scouting;
             s_selected = 0U;
@@ -5547,6 +5554,11 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     if (snapshot.active_side != sim::Side::first ||
         (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot)) return 0;
 
+    if (s_mode == InputMode::browse && input_player == 1U && s_selected == 0U &&
+        simultaneous_cursor_moves(player_one, player_two)) {
+        move_cursor(s_player_cursors[0], player_one, snapshot);
+    }
+
 #ifdef GRANDLEON_MIPSYNC_MERCHANT
     if (s_mode == InputMode::merchant) {
         if (pressed & pad_circle) s_mode = InputMode::action;
@@ -5564,7 +5576,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         return 0;
     }
 #endif
-    if (s_mode != InputMode::action && s_mode != InputMode::pack) move_cursor(pressed, snapshot);
+    if (s_mode != InputMode::action && s_mode != InputMode::pack) move_cursor(s_cursor, pressed, snapshot);
     if ((s_mode == InputMode::attack || s_mode == InputMode::talk) && (pressed & (pad_l2 | pad_r2)))
         cycle_legal_target((pressed & pad_l2) != 0);
     if ((pressed & pad_triangle) && s_mode == InputMode::browse) {

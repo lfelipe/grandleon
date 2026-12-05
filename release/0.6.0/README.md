@@ -162,6 +162,15 @@ controller models and the save media for each console. [Console setup](../../doc
 | Save capacity and recovery | With disposable test saves, record what happens at full capacity. Check card replacement and reinsertion during checkpoint and settings writes on PS1, and interrupted cartridge SRAM writes on N64. Record whether the last valid checkpoint loads or the player reports damage and refuses to replace the data. |
 | PlayStation replacement sectors | With the disposable Market Ford card images, buy the tonic on the normal and remapped cards, then cold-resume. Keep a raw card dump after the remapped run and record the changed frames. [Spare-sector fixture](../../docs/COMPONENT_BACKLOG.md#ps1-card-spare-sectors) |
 
+For reconnection, unplug each seat in turn on the two-player Steel and Cedar
+board and move the other seat's cursor. Reconnect with Confirm held and the
+stick off center. Release Confirm first, then center the stick. Check that
+neither of those releases moves the cursor or selects a unit and that the
+next deliberate press works. Have player two open and close pause. On the
+first results screen, use player one's fresh Confirm to continue. Use the
+two-battle Market Ford handoff fixture for the separate check on a board
+with deployment. [Controller test evidence](../../docs/COMPONENT_BACKLOG.md#controller-reconnection-verification)
+
 For save recovery, take a raw dump before the operation, immediately after the
 operation or interruption, and again after the cold recovery attempt. Keep the
 JSON comparison with the console's Continue or Save Data Damaged outcome.

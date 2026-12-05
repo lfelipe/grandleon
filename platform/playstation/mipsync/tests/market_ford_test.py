@@ -326,11 +326,13 @@ def main():
         return
     if args.controller_handoff:
         log, _ = play(build, work, "handoff", 2)
-        pause = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=pause")
+        board = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=board-cursors")
+        pause = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=pause", board)
         aftermath = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=aftermath", pause)
-        begin_battle = log.index("MIPSYNC_DEPLOYMENT_END", aftermath)
+        deployment = log.index("PS1_CONTROLLER_HANDOFF_PASS screen=deployment-cursors", aftermath)
+        begin_battle = log.index("MIPSYNC_DEPLOYMENT_END", deployment)
         assert "PS1_CONTROLLER_HANDOFF_PASS screen=deployment" in log[begin_battle:], str(work)
-        print("PS1 Market Ford passed two-controller interruptions across pause, aftermath, and deployment.")
+        print("PS1 Market Ford passed simultaneous cursor movement and controller interruptions.")
         return
 
     for players, x in ((1, 1), (2, 3)):

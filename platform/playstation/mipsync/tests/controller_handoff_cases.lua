@@ -39,6 +39,27 @@ return function(ui, buttons, ptr)
         current, rows, index, started = name, sequence, 1, nil
     end
 
+    local function simultaneous_cursors(stage, expected_mode)
+        local cursors = ptr(stage.cursors, 'const int16_t*')
+        local first_x, first_y = cursors[0], cursors[1]
+        local second_x, second_y = cursors[2], cursors[3]
+        local first_step = first_x > 0 and -1 or 1
+        local second_step = second_x > 0 and -1 or 1
+        local function move(first, second, first_target, second_target)
+            local first_button = first < 0 and buttons.left or buttons.right
+            local second_button = second < 0 and buttons.left or buttons.right
+            return {held(first_button), held(second_button), first_button, second_button, function(state)
+                mode(expected_mode)(state)
+                assert(cursors[0] == first_target and cursors[1] == first_y, 'seat one missed simultaneous move')
+                assert(cursors[2] == second_target and cursors[3] == second_y, 'seat two missed simultaneous move')
+            end}
+        end
+        return {
+            move(first_step, second_step, first_x + first_step, second_x + second_step),
+            move(-first_step, -second_step, first_x, second_x),
+        }
+    end
+
     local function deployment(stage)
         local cursors = ptr(stage.cursors, 'const int16_t*')
         local first_x, first_y = cursors[0], cursors[1]
@@ -89,14 +110,20 @@ return function(ui, buttons, ptr)
                     print('PS1_CONTROLLER_HANDOFF_PASS screen=' .. current)
                     completed[current] = true
                     current, rows = nil, nil
-                    return true, completed.deployment and completed.pause and completed.aftermath
+                    local done = completed['board-cursors'] and completed.pause and completed.aftermath
+                        and completed['deployment-cursors'] and completed.deployment
+                    return true, done
                 end
             end
         elseif state and state.stage==stage then
-            if not completed.pause and not stage.merchant and state.mode == ui.browse then
+            if not completed['board-cursors'] and not stage.merchant and state.mode == ui.browse then
+                start('board-cursors', simultaneous_cursors(stage, ui.browse))
+            elseif not completed.pause and not stage.merchant and state.mode == ui.browse then
                 start('pause', cases.pause)
             elseif not completed.aftermath and not stage.merchant and state.mode == ui.aftermath then
                 start('aftermath', cases.aftermath)
+            elseif not completed['deployment-cursors'] and stage.merchant and state.mode == ui.deployment then
+                start('deployment-cursors', simultaneous_cursors(stage, ui.deployment))
             elseif not completed.deployment and stage.merchant and state.mode == ui.deployment then
                 start('deployment', deployment(stage))
             end

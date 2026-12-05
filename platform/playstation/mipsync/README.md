@@ -248,10 +248,11 @@ real unit inside an authored deployment area before starting battle. See
 `VALIDATION.md` for the 0.5 review and [this milestone's measurements](../../../TODO.md#performance-and-memory)
 for current results.
 
-The Market Ford controller regression exercises two-seat pause, aftermath and
-deployment. Give the Market Ford fixture a deployment area that contains both
-starting positions, then build and verify the disc with the usual toolchain.
-The probe takes a new directory for its card, logs and screenshot.
+The Market Ford controller regression checks simultaneous cursor movement on
+the battle and deployment boards, plus reconnection during pause, aftermath
+and deployment. Give the fixture a deployment area that contains both starting
+positions, then build and verify the disc with the usual toolchain. The probe
+takes a new directory for its card, logs and screenshot.
 
 ```sh
 jq '(.campaigns[0].flow.nodes[] | select(.id == "market")).deployment =
