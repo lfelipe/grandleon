@@ -1663,6 +1663,7 @@ func _review_campaign() -> void:
 				_review_row(detail)
 			else:
 				_review_row(detail, _diagnostic_fix_label(diagnostic), _review_diagnostic.bind(diagnostic))
+	_review_opening_lineups()
 	var graph := CampaignReadiness.route_graph(campaign)
 	_review_row(_t("campaign.review.route", {"reached": graph.reached.size(), "total": graph.nodes.size()}))
 	for id: String in graph.nodes:
@@ -1696,6 +1697,30 @@ func _review_campaign() -> void:
 	review_dialog.popup_centered_ratio(0.82)
 	_size_review_actions()
 	review_dialog.get_ok_button().grab_focus()
+
+
+func _review_opening_lineups() -> void:
+	var maps: Array = project.get("maps", [])
+	for issue: Dictionary in CampaignReadiness.opening_issues(campaign):
+		for battle: Dictionary in issue.battles:
+			var message := _t(str(issue.label), {
+				"battles": str(battle.get("name", battle.get("id", _t("campaign.fallback.battle")))),
+				"players": issue.players,
+			})
+			var target := _diagnostic_encounter_target(campaign, battle)
+			if target.node_id.is_empty() or not maps.any(func(map: Variant) -> bool:
+				return map is Dictionary and map.get("id") == target.map_id
+			):
+				_review_row(message)
+				continue
+			var map_action := "place_opening_ally"
+			var action_label := _t("first_battle.place_sides")
+			if issue.code == "missing_opening_opponent":
+				map_action = "place_sides"
+			elif issue.code == "player_two_ownership_missing" and CampaignReadiness.opening_sides(battle, 2).player_one > 1:
+				map_action = "assign_player_two"
+				action_label = _t("first_battle.assign_player_two")
+			_review_row(message, action_label, _review_open_map.bind(target, map_action))
 
 
 func _review_row(message: String, action_label := "", action := Callable()) -> void:
@@ -1738,12 +1763,13 @@ func _review_show_node(node_id: String) -> void:
 		node_button.call_deferred("grab_focus")
 
 
-func _review_open_map(budget: Dictionary) -> void:
+func _review_open_map(target: Dictionary, map_action := "") -> void:
 	_review_close()
 	if dirty and not _save():
 		return
-	CreatorContext.choose_campaign(str(budget.campaign_id))
-	CreatorContext.choose_map(str(budget.map_id), str(budget.node_id))
+	CreatorContext.choose_campaign(str(target.campaign_id))
+	CreatorContext.choose_map(str(target.map_id), str(target.node_id))
+	CreatorContext.request_map_action(map_action)
 	get_tree().change_scene_to_file("res://map_editor.tscn")
 
 

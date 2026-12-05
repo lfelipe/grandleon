@@ -1072,6 +1072,7 @@
     "campaign.review.close": "Fechar",
     "campaign.review.source_ok": "O código-fonte do projeto compila.",
     "campaign.review.source_issues": "O código-fonte do projeto precisa de atenção.",
+    "campaign.review.place_opponent": "Coloque um inimigo no tabuleiro no início de {battles} em {players}P.",
     "campaign.review.route": "Cenas ligadas à entrada da campanha · {reached} de {total}",
     "campaign.review.unattached": "Cena sem ligação · {name}",
     "campaign.review.show_node": "Mostrar no roteiro da campanha",

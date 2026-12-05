@@ -1069,6 +1069,7 @@
     "campaign.review.close": "Close",
     "campaign.review.source_ok": "Project source compiles.",
     "campaign.review.source_issues": "Project source needs attention.",
+    "campaign.review.place_opponent": "Place an enemy on the board when {battles} begins in {players}P.",
     "campaign.review.route": "Scenes linked from the campaign entry · {reached} of {total}",
     "campaign.review.unattached": "Unattached scene · {name}",
     "campaign.review.show_node": "Show in Campaign Outline",

@@ -451,6 +451,8 @@ func _load_project() -> void:
 		call_deferred("_open_new_chapter")
 	elif requested_action == "place_sides":
 		call_deferred("_open_add_placement")
+	elif requested_action == "place_opening_ally":
+		call_deferred("_open_add_placement", "hero")
 	elif requested_action == "assign_player_two":
 		call_deferred("_open_player_two_assignment")
 	elif requested_action == "objectives":
@@ -3207,14 +3209,14 @@ func _redo() -> void:
 	_set_status(_t("map.status.redo"), false)
 
 
-func _open_add_placement() -> void:
+func _open_add_placement(kind := "enemy") -> void:
 	if _current_encounter().is_empty():
 		_set_status(_t("map.error.placement_needs_battle"), true)
 		return
 	pending_placement = {}
 	placement_layer.visible = true
-	_select_placement_kind("enemy")
-	placement_kind_buttons["enemy"].call_deferred("grab_focus")
+	_select_placement_kind(kind)
+	placement_kind_buttons[kind].call_deferred("grab_focus")
 
 
 func _close_add_placement() -> void:

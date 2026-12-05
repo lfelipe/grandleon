@@ -29,21 +29,37 @@ static func playable_export(project: Dictionary, campaign_id := "") -> Dictionar
 		}
 	if not campaign_value is Dictionary:
 		return {"ok": true}
-	var campaign: Dictionary = campaign_value
+	var mode := str(campaign_value.get("playerMode", "one"))
+	var issues := opening_issues(campaign_value)
+	if not issues.is_empty():
+		var issue := issues[0]
+		var gaps := _battle_names(issue.battles)
+		return {"ok": false, "code": issue.code, "mode": mode, "gaps": gaps,
+			"message": "%s Missing: %s." % [issue.message, ", ".join(gaps)]}
+	return {"ok": true, "mode": mode, "gaps": []}
+
+
+static func opening_issues(campaign: Dictionary) -> Array[Dictionary]:
+	var issues: Array[Dictionary] = []
 	var mode := str(campaign.get("playerMode", "one"))
 	for requirement: Array in [
-		[1, "player_one", "solo_army_missing", "Place an allied character at the start of every 1p battle."],
-		[2, "player_one", "player_one_ownership_missing", "Assign Player 1 an opening allied character in every 2p battle."],
-		[2, "player_two", "player_two_ownership_missing", "Assign Player 2 an opening allied character in every 2p battle."],
-		[1, "opponents", "missing_opening_opponent", "Place at least one enemy on the board at the start of every 1p battle."],
-		[2, "opponents", "missing_opening_opponent", "Place at least one enemy on the board at the start of every 2p battle."],
+		[1, "player_one", "solo_army_missing", "campaign.players.assign_solo",
+			"Place an allied character at the start of every 1p battle."],
+		[2, "player_one", "player_one_ownership_missing", "campaign.players.assign_one",
+			"Assign Player 1 an opening allied character in every 2p battle."],
+		[2, "player_two", "player_two_ownership_missing", "campaign.players.assign_two",
+			"Assign Player 2 an opening allied character in every 2p battle."],
+		[1, "opponents", "missing_opening_opponent", "campaign.review.place_opponent",
+			"Place at least one enemy on the board at the start of every 1p battle."],
+		[2, "opponents", "missing_opening_opponent", "campaign.review.place_opponent",
+			"Place at least one enemy on the board at the start of every 2p battle."],
 	]:
 		if not allows_mode(mode, requirement[0]): continue
-		var gaps := _opening_gaps(campaign, requirement[0], requirement[1])
-		if not gaps.is_empty():
-			return {"ok": false, "code": requirement[2], "mode": mode, "gaps": gaps,
-				"message": "%s Missing: %s." % [requirement[3], ", ".join(gaps)]}
-	return {"ok": true, "mode": mode, "gaps": []}
+		var battles := _opening_battles(campaign, requirement[0], requirement[1])
+		if not battles.is_empty():
+			issues.append({"players": requirement[0], "code": requirement[2],
+				"label": requirement[3], "message": requirement[4], "battles": battles})
+	return issues
 
 
 static func allows_mode(mode: String, players: int) -> bool:
@@ -250,28 +266,35 @@ static func allows_draft_opening(result: Dictionary) -> bool:
 	)
 
 
-static func _opening_gaps(campaign: Dictionary, players: int, key: String) -> Array[String]:
-	var gaps: Array[String] = []
+static func _opening_battles(campaign: Dictionary, players: int, key: String) -> Array[Dictionary]:
+	var battles: Array[Dictionary] = []
 	var flow_value: Variant = campaign.get("flow", {})
-	if not flow_value is Dictionary: return gaps
+	if not flow_value is Dictionary: return battles
 	for node: Variant in flow_value.get("nodes", []):
 		if not node is Dictionary or str(node.get("kind", "")) != "encounter": continue
 		if opening_sides(node, players)[key] == 0:
-			gaps.append(str(node.get("name", node.get("id", "unnamed battle"))))
-	return gaps
+			battles.append(node)
+	return battles
+
+
+static func _battle_names(battles: Array[Dictionary]) -> Array[String]:
+	var names: Array[String] = []
+	for battle: Dictionary in battles:
+		names.append(str(battle.get("name", battle.get("id", "unnamed battle"))))
+	return names
 
 
 static func guidance(campaign: Dictionary, players: int, translate: Callable) -> String:
-	var first := _opening_gaps(campaign, players, "player_one")
+	var first := _battle_names(_opening_battles(campaign, players, "player_one"))
 	var notes: Array[String] = []
 	if not first.is_empty():
 		var key := "campaign.players.assign_solo" if players == 1 else "campaign.players.assign_one"
 		notes.append(translate.call(key, {"battles": ", ".join(first)}))
 	if players == 2:
-		var second := _opening_gaps(campaign, players, "player_two")
+		var second := _battle_names(_opening_battles(campaign, players, "player_two"))
 		if not second.is_empty():
 			notes.append(translate.call("campaign.players.assign_two", {"battles": ", ".join(second)}))
-	var opponents := _opening_gaps(campaign, players, "opponents")
+	var opponents := _battle_names(_opening_battles(campaign, players, "opponents"))
 	if not opponents.is_empty():
 		notes.append(translate.call("campaign.players.place_opponent", {"battles": ", ".join(opponents)}))
 	return "\n".join(notes)

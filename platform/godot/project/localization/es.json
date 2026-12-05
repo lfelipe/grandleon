@@ -1072,6 +1072,7 @@
     "campaign.review.close": "Cerrar",
     "campaign.review.source_ok": "El código fuente del proyecto se compila.",
     "campaign.review.source_issues": "El código fuente del proyecto requiere atención.",
+    "campaign.review.place_opponent": "Coloca un enemigo en el tablero al comienzo de {battles} en {players}P.",
     "campaign.review.route": "Escenas conectadas al inicio de la campaña · {reached} de {total}",
     "campaign.review.unattached": "Escena sin conexión · {name}",
     "campaign.review.show_node": "Mostrar en el esquema de campaña",
