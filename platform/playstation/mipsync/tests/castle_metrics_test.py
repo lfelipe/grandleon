@@ -8,7 +8,8 @@ import unittest
 
 from castle_metrics import (
     CPU_HZ, DISPLAY_OBSERVER, LEGACY_DISPLAY_OBSERVER, PHASES, RETRACE_CYCLES, SCHEMA, STILLS,
-    compare, read_ordered_packets, read_packet_types, read_presented_frames, read_renderer_cycles, read_timing,
+    compare, read_display_deadlines, read_ordered_packets, read_packet_types, read_presented_frames,
+    read_renderer_cycles, read_timing,
 )
 
 
@@ -72,6 +73,46 @@ class CastleMetricsTest(unittest.TestCase):
         })
         self.assertEqual(profile["phases"]["horizontal"][name]["calls"], 1)
         self.assertEqual(profile["phases"]["vertical"], {})
+
+    def test_display_deadlines_distinguish_packet_build_from_gpu_completion(self):
+        phases = {phase: {"window": [first, end], "intervals": 2}
+                  for phase, first, end in (("room", 10, 15), ("horizontal", 17, 23), ("vertical", 26, 31))}
+        events = [(tick * RETRACE_CYCLES, "vsync", tick, tick, 0, 0) for tick in range(32)]
+        swaps = []
+        for index, tick in enumerate((8, 10, 12, 14, 17, 20, 22, 26, 28, 30)):
+            arrival = tick * RETRACE_CYCLES
+            phase = next((name for name, data in phases.items()
+                          if data["window"][0] <= tick < data["window"][1]), "outside")
+            swaps.append((index, phase, arrival + 120, tick))
+            timings = {"clear": arrival - 2400, "submit": arrival - 1000, "ready": arrival - 100}
+            if tick == 20:
+                timings["clear"] = arrival - RETRACE_CYCLES - 250
+                timings["submit"] = arrival - RETRACE_CYCLES + 250
+            if tick == 26:
+                timings["clear"] = arrival - RETRACE_CYCLES - 1500
+                timings["submit"] = arrival - RETRACE_CYCLES - 500
+            for kind, cycle in timings.items():
+                step = cycle // RETRACE_CYCLES
+                events.append((cycle, kind, step, step, 0, 0))
+            events.append((arrival + 120, "display", tick, tick, tick - 2, 0))
+        self.write_csv("scroll-swaps.csv", ["index", "phase", "cycle", "update"], swaps)
+        header = ["event", "update", "retrace", "cycle", "image_tick", "mode"]
+        trace = [(kind, update, retrace, cycle, image, mode)
+                 for cycle, kind, update, retrace, image, mode in sorted(events)]
+        self.write_csv("display-deadlines.csv", header, trace)
+        summary = read_display_deadlines(self.capture, phases)["phases"]
+        self.assertEqual(summary["room"]["snapshot_ages"], {2: 3})
+        self.assertEqual(summary["horizontal"]["late_draws"], [
+            {"update": 17, "build_update": 16, "hold_retraces": 3,
+             "stage_at_last_miss": "before_build", "ready_delta_cycles": RETRACE_CYCLES - 100},
+            {"update": 20, "build_update": 18, "hold_retraces": 3,
+             "stage_at_last_miss": "building_packets", "ready_delta_cycles": RETRACE_CYCLES - 100},
+        ])
+        self.assertEqual(summary["vertical"]["late_draws"][0]["stage_at_last_miss"], "submitted")
+        self.write_csv("display-deadlines.csv", header,
+                       [row for row in trace if not (row[0] == "ready" and row[1] == 19)])
+        with self.assertRaisesRegex(ValueError, "display flip is missing"):
+            read_display_deadlines(self.capture, phases)
 
     def test_renderer_cycles_reject_duplicate_and_out_of_window_samples(self):
         name = "cache_world_visibility"

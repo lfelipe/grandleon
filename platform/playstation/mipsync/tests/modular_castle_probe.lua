@@ -57,6 +57,52 @@ local function phase_for_update(update)
   end
   return 'outside'
 end
+local deadline_record, deadline_submit, deadline_csv
+local draw_sync_address = tonumber(os.getenv('GRANDLEON_DEADLINE_DRAW_SYNC'))
+if draw_sync_address then
+  deadline_csv = assert(io.open('/out/display-deadlines.csv', 'wb'))
+  deadline_csv:write('event,update,retrace,cycle,image_tick,mode\n')
+  local retrace = pointer('GRANDLEON_DEADLINE_RETRACE', 'const uint32_t*')
+  local image_tick = pointer('GRANDLEON_DEADLINE_IMAGE_TICK', 'const int32_t*')
+  deadline_record = function(event, mode)
+    if start then
+      deadline_csv:write(string.format('%s,%d,%d,%.0f,%d,%d\n', event, frame-start,
+        tonumber(retrace[0]), tonumber(PCSX.getCPUCycles()), tonumber(image_tick[0]), mode or 0))
+    end
+  end
+  local awaiting_sync, sync_return = false, nil
+  local sync_returns = {}
+  deadline_submit = function()
+    assert(not awaiting_sync and not sync_return, 'previous submission did not reach GPU completion')
+    deadline_record('submit')
+    awaiting_sync = true
+  end
+  grandleon_clear_probe = PCSX.addBreakpoint(assert(tonumber(os.getenv('GRANDLEON_DEADLINE_CLEAR'))),
+    'Exec', 4, 'Observe ordering table clear', function()
+      deadline_record('clear')
+      return true
+    end)
+  grandleon_draw_sync_probe = PCSX.addBreakpoint(draw_sync_address, 'Exec', 4,
+    'Observe GPU completion after submission', function()
+      local registers = PCSX.getRegisters().GPR.n
+      if awaiting_sync and registers.a0 == 0 then
+        awaiting_sync = false
+        local address = tonumber(registers.ra)
+        sync_return = address
+        if not sync_returns[address] then
+          sync_returns[address] = PCSX.addBreakpoint(address, 'Exec', 4,
+            'Observe return from blocking GPU sync', function()
+              if sync_return == address then
+                deadline_record('ready')
+                sync_return = nil
+              end
+              return true
+            end)
+        end
+      end
+      return true
+    end)
+end
 local draw_buffer
 if tonumber(os.getenv('GRANDLEON_PRESENTED_DRAW_BUFFER')) then
   draw_buffer = pointer('GRANDLEON_PRESENTED_DRAW_BUFFER', 'const int32_t*')
@@ -80,6 +126,7 @@ if display_address then
         local elapsed = frame - start
         local label = phase_for_update(elapsed)
         swaps:write(string.format('%d,%s,%.0f,%d\n', swap_index, label, tonumber(PCSX.getCPUCycles()), elapsed))
+        if deadline_record then deadline_record('display', tonumber(PCSX.getRegisters().GPR.n.a1)) end
         swap_index = swap_index + 1
         if draw_buffer then
           local front = tonumber(PCSX.getRegisters().GPR.n.a0)
@@ -228,6 +275,7 @@ if submit_address then
         else
           packet_peak = math.max(packet_peak, used)
           packet_draws = packet_draws + 1
+          if deadline_submit then deadline_submit() end
           local update = frame - start
           if draw_buffer then
             local back = draw_buffer[0]
@@ -291,6 +339,7 @@ local function update()
     end
     if elapsed>=40 and elapsed<=move_at+220 and elapsed%2==0 then motion_due=true end
   end
+  if deadline_record then deadline_record('update') end
   assert(frame<2000, 'castle input scenario timed out')
   PCSX.getRegisters().GPR.n.a0=held
   PCSX.getRegisters().GPR.n.a1=0
@@ -311,6 +360,7 @@ local function capture_frame(name)
   out:writeMoveSlice(shot.data); out:close()
 end
 grandleon_room_vsync=PCSX.Events.createEventListener('GPU::Vsync',function()
+  if deadline_record then deadline_record('vsync') end
   if presented_update then
     capture_frame(string.format('presented-%03d',presented_update))
     presented_update=nil
@@ -324,6 +374,7 @@ grandleon_room_vsync=PCSX.Events.createEventListener('GPU::Vsync',function()
     capture_frame('castle-'..capture)
     local done=capture=='far-corner';capture=nil
     if done then
+      if deadline_csv then deadline_csv:close() end
       if swaps then swaps:close() end
       save_renderer_cycles()
       if packet_types then packet_types:close() end

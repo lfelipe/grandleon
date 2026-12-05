@@ -94,10 +94,23 @@ if [[ $ordered_packets == 1 ]]; then
     measure_args+=(--ordered-packets)
 fi
 presented_frames=${GRANDLEON_MEASURE_PS1_PRESENTED_FRAMES:-0}
+deadlines=${GRANDLEON_MEASURE_PS1_DEADLINES:-0}
+deadline_env=()
+if [[ $deadlines == 1 ]]; then
+    [[ $cue == game.cue ]] || { echo "display deadlines require a campaign export" >&2; exit 2; }
+    deadline_env=(
+        --env "GRANDLEON_DEADLINE_CLEAR=$(symbol '^ClearOTagR$')"
+        --env "GRANDLEON_DEADLINE_DRAW_SYNC=$(symbol '^DrawSync$')"
+        --env "GRANDLEON_DEADLINE_RETRACE=$(symbol '^_vblank_counter$')"
+        --env "GRANDLEON_DEADLINE_IMAGE_TICK=$(symbol '^s_image_tick([.]lto_priv[.][0-9]+)?$')"
+    )
+fi
 draw_buffer_address=
 if [[ $presented_frames == 1 ]]; then
     display_address=$(symbol '^grandleon_display_flip$')
     draw_buffer_address=$(symbol '^s_buffer([.]lto_priv[.][0-9]+)?$')
+elif [[ $deadlines == 1 ]]; then
+    display_address=$(symbol '^grandleon_display_flip$')
 elif [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || $packet_types == 1 || $ordered_packets == 1 || -n $baseline || -n $renderer_symbols ]]; then
     display_address=$(symbol '^grandleon_display_flip$' || symbol '^PutDispEnv$')
 fi
@@ -105,7 +118,8 @@ submit_address=
 packet_arena=
 packet_end_pointer=
 packet_capacity=
-if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || $packet_types == 1 || $ordered_packets == 1 || $presented_frames == 1 || -n $baseline || -n $renderer_symbols ]]; then
+if [[ ${GRANDLEON_MEASURE_PS1_PACKETS:-0} == 1 || $packet_types == 1 || $ordered_packets == 1 ||
+      $presented_frames == 1 || $deadlines == 1 || -n $baseline || -n $renderer_symbols ]]; then
     submit_address=$(symbol '^DrawOTag$')
     packet_arena=$(symbol '^grandleon_packet_arena([.]lto_priv[.][0-9]+)?$')
     packet_end_pointer=$(symbol '^s_next_packet([.]lto_priv[.][0-9]+)?$')
@@ -119,6 +133,7 @@ if [[ -n $display_address && -n $submit_address && $cue == game.cue ]]; then
     image=$image_id
 fi
 timeout --kill-after=10 180 docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+    "${deadline_env[@]}" \
     --env "GRANDLEON_DISPLAY_ADDRESS=$display_address" \
     --env "GRANDLEON_PRESENTED_DRAW_BUFFER=$draw_buffer_address" \
     --env "GRANDLEON_RENDERER_CYCLE_SYMBOLS=$renderer_symbols" \
@@ -188,6 +203,9 @@ if [[ $ordered_packets == 1 ]]; then
 fi
 if [[ $presented_frames == 1 ]]; then
     compgen -G "$output/presented-*.bin" > /dev/null
+fi
+if [[ $deadlines == 1 ]]; then
+    [[ -s "$output/display-deadlines.csv" ]]
 fi
 if [[ -n $image_id ]]; then
     python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" \

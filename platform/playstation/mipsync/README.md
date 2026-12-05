@@ -218,6 +218,15 @@ as `[update, index]`. Check whether a reported difference comes from unused
 packet padding or a different scene state at that update. This option can run
 alongside the opcode counts.
 
+Set `GRANDLEON_MEASURE_PS1_DEADLINES=1` on a campaign export to record GPU
+retraces, ordering-table clears, submissions, blocking `DrawSync` returns and
+display flips in `display-deadlines.csv`. The timing report measures snapshot
+age and the time spent building packets and waiting for GPU completion. For
+each hold of at least three retraces, `late_draws` identifies the stage at the
+last missed retrace. A positive `ready_delta_cycles` gives the extra time the
+frame needed before the game observed GPU completion. This option can run alongside packet
+and renderer profiling.
+
 The combat probe boots the CUE through the pinned BIOS-style PCSX-Redux
 interpreter, injects controller edges only at the public update boundary and
 requires real animated movement, Player 1 Attack and healing, Player 2 Wait,

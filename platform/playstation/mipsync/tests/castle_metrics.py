@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 """Report and compare PS1 Three Courts display submissions and memory use."""
 import argparse
-from collections import Counter
+from bisect import bisect_right
+from collections import Counter, deque
 import csv
 from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
 import re
+from statistics import median
 
 CPU_HZ = 33_868_800
 RETRACE_CYCLES = CPU_HZ // 60
@@ -100,6 +102,76 @@ def read_timing(capture):
             "holds_at_least_four_retraces": sum(count for retraces, count in hold_counts.items() if retraces >= 4),
         }
     return measured
+
+
+def read_display_deadlines(capture, phases):
+    path = capture / "display-deadlines.csv"
+    events = [(row["event"], int(row["update"]), int(row["retrace"]), int(row["cycle"]), int(row["image_tick"]))
+              for row in read_rows(path, ["event", "update", "retrace", "cycle", "image_tick", "mode"])]
+    kinds = {"update", "vsync", "clear", "submit", "ready", "display"}
+    require(all(kind in kinds for kind, *_ in events) and all(
+        a[1] <= b[1] and a[2] <= b[2] and a[3] <= b[3] for a, b in zip(events, events[1:])
+    ), "display deadline events are unknown or out of order")
+    vsync = [cycle for kind, _, _, cycle, _ in events if kind == "vsync"]
+    require(len(vsync) >= 2 and all(abs(b - a - RETRACE_CYCLES) < RETRACE_CYCLES // 1000
+                                   for a, b in zip(vsync, vsync[1:])), "invalid GPU retrace sequence")
+    swap_rows = read_rows(capture / "scroll-swaps.csv", ["index", "phase", "cycle", "update"])
+    require([(update, cycle) for kind, update, _, cycle, _ in events if kind == "display"] ==
+            [(int(row["update"]), int(row["cycle"])) for row in swap_rows],
+            "deadline display events disagree with the swap trace")
+
+    clear, submitted, previous_display = None, None, None
+    ready_draws = deque()
+    draws = {phase: [] for phase in PHASES}
+    for kind, update, retrace, cycle, image_tick in events:
+        if kind == "clear":
+            require(clear is None, "ordering table cleared twice before submission")
+            clear = (update, cycle)
+        elif kind == "submit":
+            require(clear is not None and submitted is None, "submission needs an ordering table and an idle GPU")
+            submitted = (*clear, cycle)
+            clear = None
+        elif kind == "ready":
+            require(submitted is not None, "GPU completion needs a submission")
+            ready_draws.append((*submitted, cycle))
+            submitted = None
+        elif kind == "display":
+            index = bisect_right(vsync, cycle) - 1
+            previous, previous_display = previous_display, (index, retrace)
+            if not ready_draws:
+                require(previous is None, "display flip is missing a completed GPU submission")
+                continue
+            build_update, clear_cycle, submit_cycle, ready_cycle = ready_draws.popleft()
+            phase = next((tag for tag, stats in phases.items()
+                          if stats["window"][0] <= update < stats["window"][1]), None)
+            if phase is None or previous is None:
+                continue
+            hold = index - previous[0]
+            age = retrace - image_tick
+            require(previous[0] >= 0 and hold == retrace - previous[1] and hold > 0 and age > 0,
+                    "display hold disagrees with the GPU retraces or uses an invalid snapshot tick")
+            late = None
+            if hold >= 3:
+                deadline = vsync[index - 1]
+                stage = next((label for label, edge in (("before_build", clear_cycle),
+                              ("building_packets", submit_cycle), ("submitted", ready_cycle))
+                              if edge >= deadline), "ready")
+                late = {"update": update, "build_update": build_update, "hold_retraces": hold,
+                        "stage_at_last_miss": stage, "ready_delta_cycles": ready_cycle - deadline}
+            draws[phase].append((age, submit_cycle - clear_cycle, ready_cycle - submit_cycle, late))
+
+    summary = {}
+    for phase, samples in draws.items():
+        require(len(samples) == phases[phase]["intervals"] + 1,
+                f"{phase} deadline trace needs every display sample")
+        ages, build_cycles, gpu_cycles, _ = zip(*samples)
+        summary[phase] = {
+            "draws": len(samples), "snapshot_ages": dict(sorted(Counter(ages).items())),
+            "median_packet_build_ms": round(median(build_cycles) * 1000 / CPU_HZ, 4),
+            "median_submission_to_ready_ms": round(median(gpu_cycles) * 1000 / CPU_HZ, 4),
+            "late_draws": [sample[3] for sample in samples if sample[3] is not None],
+        }
+    return {"trace_sha256": digest(path), "phases": summary}
 
 
 def read_renderer_cycles(path, phases):
@@ -299,6 +371,8 @@ def measure(capture, build, scene, emulator, *, ordered_packets=False):
     packet_types = capture / "packet-types.csv"
     if packet_types.is_file():
         result["packet_profile"] = read_packet_types(packet_types, result["phases"])
+    if (capture / "display-deadlines.csv").is_file():
+        result["display_deadlines"] = read_display_deadlines(capture, result["phases"])
     if ordered_packets:
         result["ordered_packets"] = read_ordered_packets(capture, result["phases"])
     if any(capture.glob("presented-*.bin")):
