@@ -2002,6 +2002,8 @@ Campaign Review now lists the Nintendo 64 budget issues across the selected camp
 
 In the Linux Creator window, Return on the focused map action previously removed the embedded dialog while Godot was still dispatching the keyboard event. Campaign Review now dispatches its row actions after that event. Separate 1,120×720 runs opened South Bank and Deep Crossing from the keyboard, preserved the imported source byte for byte and reported no viewport dispatch errors. The headless Outline regression failed on the previous code and passed with deferred actions. [Campaign Outline](../platform/godot/project/scripts/creator/campaign_editor.gd) · [Outline regression](../platform/godot/tests/campaign_editor_test.gd)
 
+Android 15 QA APK `4db95413af8ffa898ebc4ecd23f205742bf176ff35ee5287a07de5f2e3b1b24f` repeated the touchscreen report workflow at 1,280×800 and 160 dpi and at 2,400×1,080 and 420 dpi. Tapping Close and using the system edge Back gesture kept the unsaved edit in Campaign Outline. Scrolling and tapping the last action saved that edit and opened the Brazilian Portuguese catalog with the missing-message filter. The Godot logs reported no viewport dispatch errors. The injected Back key left the dialog open on the fresh emulator with both the earlier QA APK and this one. Tablet and phone report SHA-256 values are `26f9cf96b0a7ac16dd74476b3a331794da4587ff985f33e5ac7d9b24cdc99c28` and `b0552633db160c83b8398adc5c2e9434859e889084c16348b78d15b7157bf18f`. [Android UI driver](../platform/godot/tests/android_ui_driver.gd)
+
 ## Coverage map
 
 | Component area | Reviewed surfaces and follow-up |
