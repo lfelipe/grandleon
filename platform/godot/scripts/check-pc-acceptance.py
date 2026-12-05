@@ -92,7 +92,11 @@ def main():
     installed.add_argument("--archive", type=Path, help="Install and verify a Linux tar.gz or Windows ZIP download")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wine", type=Path, help="Run a Windows bundle under Wine")
+    parser.add_argument("--ui-timeout", type=int, default=90,
+                        help="Seconds to wait for a standalone player UI transition or automation reply")
     args = parser.parse_args()
+    if args.ui_timeout < 1:
+        parser.error("--ui-timeout must be positive")
     output = args.output.resolve()
     if output.exists():
         parser.error("Use a new output directory so old results cannot pass this run")
@@ -185,8 +189,8 @@ def main():
     process = subprocess.Popen(launch, cwd=game, env=environment, stdout=game_log,
                                stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
 
-    def wait_for(callback, description, timeout=90):
-        deadline = time.monotonic() + timeout
+    def wait_for(callback, description):
+        deadline = time.monotonic() + args.ui_timeout
         while time.monotonic() < deadline:
             value = callback()
             if value:
@@ -270,6 +274,7 @@ def main():
             "passed": True, "platform": "Windows" if windows else "Linux",
             "wine": bool(args.wine), "launcher_used": not bool(args.wine),
             "creator_copy_removed": not install.exists(),
+            "ui_timeout_seconds": args.ui_timeout,
             "exported_game": str(game), "victory": victory[0],
         }
         if tested_artifact is not None:

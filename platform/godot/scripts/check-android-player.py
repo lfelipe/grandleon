@@ -211,7 +211,7 @@ def main():
             for name, prop in properties.items()
         }
         result["device"]["emulated"] = (
-            result["device"]["hardware"] == "cutf_cvm"
+            result["device"]["hardware"] in ("cutf_cvm", "ranchu")
             or any(adb("shell", "getprop", prop).strip() == b"1"
                    for prop in ("ro.kernel.qemu", "ro.boot.qemu"))
         )
