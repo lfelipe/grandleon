@@ -29,10 +29,12 @@ which merged after the pin. Patches `0002` through `0010` merged in
 `0011` through `0016` merged in the stacked
 [Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11). The rebase
 preserves upstream's closed-form rotation and authored depth bias. The release
-pin still needs all 24 local patches. The last merged revision was checked
-with `0017` through `0023`, with `0018` refreshed for the upstream
-ordering-table offset. Patch `0024` was verified on the release pin.
-Two co-op measurements exceeded the release comparison's 3% cadence limit.
+builder carries patches `0001` through `0025` on `58dfc4db`. The current
+checkout also carries `0026`. The merged revision was checked with `0017`
+through `0026`, with `0018` refreshed for the upstream ordering-table
+offset. The earlier cadence failures cleared. The repeat revealed a
+longer co-op room hold in PCSX-Redux and a longer co-op Twin Gate hold
+in SwanStation, so the current checkout keeps the release pin.
 [Pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
 
 Patch `0011` lets campaign exports reuse
@@ -88,6 +90,12 @@ topology slot against the mesh, and reduces clipping and packet construction
 work. Together with the Grandleon display update, it raised Three Courts
 horizontal cadence by 10.14% solo and 12.66% with two players in PCSX-Redux.
 This patch is carried locally. [Normal export verification](../../docs/COMPONENT_BACKLOG.md#playstation-renderer-verification-through-the-normal-export)
+
+Patch `0025` reads scalar GTE projection values through CPU registers.
+Patch `0026` clamps both texture coordinates together when writing a
+packed GPU command. Both patches are carried locally.
+[Scalar projection measurements](../../docs/COMPONENT_BACKLOG.md#playstation-twin-gate-deadline-costs) ·
+[Texture coordinate measurements](../../docs/COMPONENT_BACKLOG.md#playstation-texture-coordinate-saturation)
 
 ## Verify the series
 
