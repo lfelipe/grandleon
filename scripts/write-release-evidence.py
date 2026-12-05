@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -172,6 +173,50 @@ def verify_manifest(path, search_roots, with_logs, selected_artifacts):
                 require_tested_artifacts(matches[0], recorded, manifest["artifacts"], targets, key)
             verified += 1
     print(f"Verified {verified} release files against {path}")
+    return manifest
+
+
+def write_support_zip(manifest_path, manifest, output):
+    if manifest.get("layout") != "relative":
+        raise ValueError("The support ZIP needs a relative-path release manifest")
+    root = manifest_path.parent.resolve()
+    contents = manifest_path.read_bytes()
+    if json.loads(contents) != manifest:
+        raise ValueError("The release manifest changed before preparing the support ZIP")
+    records = {}
+    direct = {
+        record["file"] for record in manifest["artifacts"].values()
+        if Path(record["file"]).parent == Path("downloads")
+    }
+    for group in ("artifacts", "notices", "checks"):
+        for record in manifest[group].values():
+            name = record["file"]
+            path = bundled_file(root, name)
+            if path == output.resolve():
+                raise ValueError("The support ZIP must be separate from the staged files")
+            if name not in direct:
+                records[name] = (path, record)
+    if manifest_path.resolve() == output.resolve():
+        raise ValueError("The support ZIP must be separate from the manifest")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    staging = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".release-support-", delete=False) as staged:
+            staging = Path(staged.name)
+        with ZipFile(staging, "w", compression=ZIP_DEFLATED) as archive:
+            archive.writestr(manifest_path.name, contents)
+            for name, (path, record) in sorted(records.items()):
+                archive.write(path, name)
+                with archive.open(name) as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if digest != record["sha256"] or stream.tell() != record["bytes"]:
+                        raise ValueError(f"Staged file changed while packaging {name}")
+        staging.replace(output)
+    finally:
+        if staging is not None:
+            staging.unlink(missing_ok=True)
+    print(f"Wrote support ZIP with {len(records) + 1} files to {output}")
 
 
 def main():
@@ -182,6 +227,8 @@ def main():
     parser.add_argument("--search-root", type=Path, action="append", default=[],
                         help="Also look for files in this directory when verifying")
     parser.add_argument("--with-logs", action="store_true", help="Verify check logs along with release files")
+    parser.add_argument("--support-zip", type=Path,
+                        help="Verify a relative-path candidate and pack its evidence for a flat release host")
     parser.add_argument("--verify-artifact", metavar="NAME=FILE", action="append", default=[],
                         help="Verify only the supplied artifact files against --verify. Repeat for more files")
     parser.add_argument("--relative-paths", action="store_true",
@@ -205,15 +252,20 @@ def main():
             parser.error("Evidence inputs require --output")
         if args.verify_artifact and (args.search_root or args.with_logs):
             parser.error("--verify-artifact cannot be combined with --search-root or --with-logs")
+        if args.support_zip and (args.search_root or args.verify_artifact):
+            parser.error("--support-zip cannot be combined with --search-root or --verify-artifact")
         try:
             selected_artifacts = named_values(args.verify_artifact, "--verify-artifact")
-            verify_manifest(args.verify, args.search_root, args.with_logs, selected_artifacts)
+            manifest = verify_manifest(args.verify, args.search_root, args.with_logs or args.support_zip is not None,
+                                       selected_artifacts)
+            if args.support_zip:
+                write_support_zip(args.verify, manifest, args.support_zip)
         except (OSError, ValueError) as error:
             parser.exit(1, f"Release evidence refused: {error}\n")
         return
 
-    if args.search_root or args.with_logs or args.verify_artifact:
-        parser.error("--search-root, --with-logs and --verify-artifact require --verify")
+    if args.search_root or args.with_logs or args.verify_artifact or args.support_zip:
+        parser.error("--search-root, --with-logs, --verify-artifact and --support-zip require --verify")
     if not (args.artifact and args.notice and args.toolchain):
         parser.error("--output requires --artifact, --notice and --toolchain")
     try:

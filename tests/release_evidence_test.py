@@ -276,6 +276,44 @@ class ReleaseEvidenceTest(unittest.TestCase):
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn("Invalid candidate path", refused.stderr)
 
+    def test_support_zip_follows_manifest_paths_and_restores_flat_downloads(self):
+        for original, relative in ((self.archive, "downloads/windows.zip"),
+                                   (self.notice, "source/NOTICE"),
+                                   (self.result, "replays/android/result.json")):
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            original.rename(target)
+        self.archive = self.root / "downloads/windows.zip"
+        self.notice = self.root / "source/NOTICE"
+        self.result = self.root / "replays/android/result.json"
+        unlisted = self.result.parent / "unlisted.txt"
+        unlisted.write_text("Only manifest entries belong in the support ZIP.", encoding="utf-8")
+        disc = self.root / "wsl/playstation/game.cue"
+        disc.parent.mkdir(parents=True)
+        disc.write_text('FILE "game.bin" BINARY\n', encoding="utf-8")
+        generated = self.generate("--relative-paths", "--artifact", f"wsl-cue={disc}")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+
+        support = self.root / "support.zip"
+        packaged = self.command("--verify", self.manifest, "--support-zip", support)
+        self.assertEqual(packaged.returncode, 0, packaged.stderr)
+        restored = self.root / "readback"
+        with zipfile.ZipFile(support) as archive:
+            self.assertCountEqual(archive.namelist(), [self.manifest.name, "source/NOTICE",
+                                                      "replays/android/result.json", "wsl/playstation/game.cue"])
+            archive.extractall(restored)
+        (restored / "downloads").mkdir()
+        (restored / "downloads/windows.zip").write_bytes(self.archive.read_bytes())
+        self.assertEqual((restored / self.manifest.name).read_bytes(), self.manifest.read_bytes())
+        verified = self.command("--verify", restored / self.manifest.name, "--with-logs")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+
+        original = support.read_bytes()
+        self.result.write_text("stale report", encoding="utf-8")
+        refused = self.command("--verify", self.manifest, "--support-zip", support)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(support.read_bytes(), original)
+
     def test_detached_downloads_use_the_explicit_files(self):
         android = self.root / "android.apk"
         android.write_bytes(b"Android archive")

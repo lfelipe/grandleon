@@ -115,17 +115,17 @@ python3 scripts/write-release-evidence.py --verify staging/release-evidence.json
 GitHub Releases uses a flat list of named assets. Upload the files under
 `downloads/` as individual assets, including the console field kit. Include
 the same `release-evidence.json` as a standalone asset and in a companion ZIP
-with `checks/`, `notices/` and `wsl-exports/`. The ZIP preserves the paths
-recorded in the manifest and keeps each WSL disc pair together.
+with the remaining files recorded in the manifest. The ZIP preserves their
+paths and keeps each WSL disc pair together.
 [GitHub release assets](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
-From the root of a verified candidate tree, create the companion ZIP in a
-fresh staging directory outside that tree.
+From a repository checkout, verify the relative-path candidate and create
+the companion ZIP in a fresh staging directory.
 
 ```bash
 asset_stage=$(mktemp -d)
-zip -qr "$asset_stage/grandleon-0.6.0-release-evidence.zip" \
-    release-evidence.json checks notices wsl-exports
+python3 scripts/write-release-evidence.py --verify staging/release-evidence.json \
+    --support-zip "$asset_stage/grandleon-0.6.0-release-evidence.zip"
 ```
 
 After publication, download the asset set into a fresh directory. Extract
