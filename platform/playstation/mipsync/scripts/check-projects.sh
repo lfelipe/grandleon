@@ -58,6 +58,7 @@ test "$(git -C "$work/mipsync" rev-parse HEAD)" = "$UPSTREAM_REVISION"
 
 python3 "$mipsync_dir/tests/project_plan_test.py"
 python3 "$mipsync_dir/tests/scene_generator_test.py"
+python3 "$mipsync_dir/tests/texture_compression_test.py"
 build_project() {
     name=$1
     project=$2
@@ -76,7 +77,18 @@ build_project() {
         "/src/$project" "/work/$name"
 }
 build_project demo games/demo/source/project.json
+cp -a "$work/demo/disc" "$work/demo-remaster"
+find "$work/demo-remaster" -type f -exec touch -t 203211021415.16 {} +
+"$docker" run --rm --network none --user "$(id -u):$(id -g)" \
+    --env TZ=Pacific/Auckland \
+    --volume "$work/demo-remaster:/disc" --workdir /disc "$toolchain" \
+    mkpsxiso -q -o game.bin -c game.cue disc.xml
+cmp "$work/demo/game.bin" "$work/demo-remaster/game.bin"
+cmp "$work/demo/game.cue" "$work/demo-remaster/game.cue"
 build_project steel games/steel_and_cedar/source/project.json
+for project in demo steel; do
+    python3 "$mipsync_dir/tests/verify-campaign-disc.py" "$work/$project"
+done
 
 update_address() {
     build=$1
@@ -95,7 +107,7 @@ GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
 GRANDLEON_UPDATE_ADDRESS=$steel_update \
 GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
     "$mipsync_dir/tests/run-project-launch-probe.sh" \
-    "$work/steel" "$work/steel-probe"
+    "$work/steel" "$work/steel-probe" "$work/demo-probe/project.mcd"
 GRANDLEON_PLAYSTATION_TOOLCHAIN_IMAGE=$toolchain \
 GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
     "$mipsync_dir/tests/run-audio-probe.sh" "$work/steel" "$work/steel-audio"

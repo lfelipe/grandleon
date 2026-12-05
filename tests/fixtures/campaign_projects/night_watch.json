@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.5.0",
+  "sourceLanguage": "en",
+  "packageId": "dc0742a5-a934-44cd-a774-241a934aafca",
+  "gameId": "night_watch",
+  "title": "Night Watch",
+  "contentRevision": "0.1.0",
+  "characterStyleId": "medieval",
+  "themeId": "temperate",
+  "defaultTurnOrder": "initiative",
+  "weaponTypes": [{"id": "blade", "name": "Blade"}],
+  "itemTypes": [],
+  "factions": [{"id": "watch", "name": "Watch"}, {"id": "raiders", "name": "Raiders"}],
+  "classes": [
+    {"id": "scout", "name": "Scout", "allowedWeaponTypeIds": ["blade"],
+      "baseStats": {"health": 15, "strength": 4, "defense": 0, "movement": 3, "speed": 12, "actionPoints": 2}},
+    {"id": "partner", "name": "Patrol", "allowedWeaponTypeIds": ["blade"],
+      "baseStats": {"health": 15, "strength": 4, "defense": 0, "movement": 3, "speed": 8, "actionPoints": 2}},
+    {"id": "guard", "name": "Guard", "allowedWeaponTypeIds": ["blade"],
+      "baseStats": {"health": 15, "strength": 4, "defense": 0, "movement": 3, "speed": 4, "actionPoints": 2}}
+  ],
+  "unitTypes": [
+    {"id": "watch_scout", "name": "Scout", "classId": "scout", "factionId": "watch", "startingWeaponIds": ["spear"]},
+    {"id": "watch_partner", "name": "Patrol", "classId": "partner", "factionId": "watch", "startingWeaponIds": ["spear"]},
+    {"id": "hidden_guard", "name": "Guard", "classId": "guard", "factionId": "raiders", "startingWeaponIds": ["spear"]}
+  ],
+  "weapons": [{"id": "spear", "name": "Spear", "weaponTypeId": "blade", "power": 1, "range": 2, "accuracy": 100}],
+  "items": [],
+  "maps": [{
+    "id": "courtyard", "name": "The Courtyard", "width": 8, "height": 6,
+    "terrain": [
+      "grass", "grass", "grass", "grass", "grass", "grass", "grass", "grass",
+      "grass", "grass", "grass", "grass", "grass", "grass", "grass", "grass",
+      "grass", "grass", "grass", "mountain", "grass", "grass", "grass", "grass",
+      "grass", "grass", "grass", "grass", "grass", "grass", "grass", "grass",
+      "grass", "grass", "grass", "grass", "grass", "grass", "grass", "grass",
+      "grass", "grass", "grass", "grass", "grass", "grass", "grass", "grass"
+    ]
+  }],
+  "objectives": [
+    {"id": "stop_guard", "name": "Stop the guard", "kind": "defeatTarget", "side": "first", "targetPlacementId": "guard"}
+  ],
+  "campaigns": [{
+    "id": "night_watch", "name": "Night Watch", "playerMode": "choice",
+    "roster": [
+      {"id": "scout", "name": "Scout", "unitTypeId": "watch_scout"},
+      {"id": "patrol", "name": "Patrol", "unitTypeId": "watch_partner"}
+    ],
+    "flow": {"contractVersion": "1.0.0", "entryNodeId": "courtyard", "nodes": [
+      {"id": "courtyard", "name": "The Courtyard", "kind": "encounter", "mapId": "courtyard",
+        "alliedSightRadius": 2, "objectiveIds": ["stop_guard"],
+        "placements": [
+          {"id": "scout", "memberId": "scout", "unitTypeId": "watch_scout", "side": "first", "x": 2, "y": 2},
+          {"id": "patrol", "memberId": "patrol", "unitTypeId": "watch_partner", "side": "first",
+            "player": 2, "minimumPlayers": 2, "x": 7, "y": 3},
+          {"id": "guard", "unitTypeId": "hidden_guard", "side": "second", "behavior": "hold", "x": 4, "y": 2}
+        ],
+        "transitions": [{"id": "gate_opened", "targetNodeId": "gate", "priority": 0}]
+      },
+      {"id": "gate", "name": "The Gate", "kind": "encounter", "mapId": "courtyard",
+        "alliedSightRadius": 2, "objectiveIds": ["stop_guard"],
+        "placements": [
+          {"id": "scout", "memberId": "scout", "unitTypeId": "watch_scout", "side": "first", "x": 1, "y": 4},
+          {"id": "patrol", "memberId": "patrol", "unitTypeId": "watch_partner", "side": "first",
+            "player": 2, "minimumPlayers": 2, "x": 7, "y": 3},
+          {"id": "guard", "unitTypeId": "hidden_guard", "side": "second", "behavior": "hold", "x": 4, "y": 4}
+        ],
+        "transitions": [{"id": "watch_over", "targetNodeId": "end", "priority": 0}]
+      },
+      {"id": "end", "name": "The Night Is Over", "kind": "terminal", "transitions": []}
+    ]}
+  }]
+}

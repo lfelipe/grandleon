@@ -2,11 +2,13 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
 const ArtLibrary = preload("res://scripts/art_library.gd")
 const HISTORY_LIMIT := 64
+const SCENE_TARGET_KINDS := ["story", "encounter", "terminal"]
 const BACKDROPS := [
 	"throne_hall", "night_camp", "deep_wood", "mountain_dusk",
 	"open_sea", "star_field", "crypt",
@@ -22,6 +24,9 @@ var project: Dictionary = {}
 var dialogues: Array = []
 var story_targets: Array[Dictionary] = []
 var scene_characters: Array[Dictionary] = []
+var preferred_story_target: Dictionary = {}
+var story_return_scene := ""
+var preview_players_hint := 1
 var dialogue_index := 0
 var line_index := 0
 var dirty := false
@@ -50,6 +55,8 @@ var save_button: Button
 var undo_button: Button
 var redo_button: Button
 var play_button: Button
+var preview_campaign_select: OptionButton
+var preview_player_select: OptionButton
 var previous_button: Button
 var next_button: Button
 var add_line_button: Button
@@ -69,6 +76,8 @@ var new_scene_character: OptionButton
 var new_scene_backdrop: OptionButton
 var new_scene_text: TextEdit
 var create_scene_button: Button
+var reuse_scene_button: Button
+var new_scene_feedback: Label
 var sequence_layer: Control
 var sequence_button: Button
 var sequence_story_select: OptionButton
@@ -91,16 +100,22 @@ var pending_delete_scene_id := ""
 
 
 func _ready() -> void:
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	art = ArtLibrary.new()
 	project_id = CreatorContext.project_id
+	preferred_story_target = CreatorContext.story_target.duplicate()
+	story_return_scene = CreatorContext.story_return_scene
+	preview_players_hint = CreatorContext.story_preview_players
 	_build_interface()
 	_load_project()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
+		var viewport := get_viewport()
 		if delete_scene_layer != null and delete_scene_layer.visible:
 			_close_delete_scene()
 		elif new_scene_layer != null and new_scene_layer.visible:
@@ -111,7 +126,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_more()
 		else:
 			_request_maps()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _load_project() -> void:
@@ -124,7 +139,7 @@ func _load_project() -> void:
 		return
 	source = str(loaded.source)
 	saved_source = source
-	if not _read_source():
+	if not _read_source(CreatorContext.dialogue_id):
 		return
 	title_label.text = _t("story.project_title", {
 		"project": str(project.get("title", _t("story.untitled_game"))).to_upper(),
@@ -137,6 +152,9 @@ func _load_project() -> void:
 	var diagnostic_focus: Dictionary = CreatorContext.take_diagnostic_focus()
 	if not diagnostic_focus.is_empty():
 		_apply_diagnostic_focus(diagnostic_focus)
+		return
+	if CreatorContext.take_story_action() == "create":
+		_open_new_scene()
 		return
 	if not dialogues.is_empty():
 		if not CreatorContext.dialogue_id.is_empty() and not _current_lines().is_empty():
@@ -174,21 +192,24 @@ func _apply_diagnostic_focus(diagnostic: Dictionary) -> void:
 	)
 
 
-func _read_source() -> bool:
+func _read_source(selected_scene := "") -> bool:
 	var parsed := JSON.new()
 	if parsed.parse(source) != OK or not parsed.data is Dictionary:
 		_set_status(_t("story.error.source_unreadable"), true)
 		return false
+	if selected_scene.is_empty():
+		selected_scene = str(_current_dialogue().get("id", ""))
 	project = parsed.data
 	var value: Variant = project.get("dialogues", [])
 	dialogues = value if value is Array else []
-	if not CreatorContext.dialogue_id.is_empty():
+	if not selected_scene.is_empty():
 		for index in dialogues.size():
 			var candidate: Variant = dialogues[index]
-			if candidate is Dictionary and str(candidate.get("id", "")) == CreatorContext.dialogue_id:
+			if candidate is Dictionary and str(candidate.get("id", "")) == selected_scene:
 				dialogue_index = index
 				break
 	_collect_story_options()
+	_refresh_preview_campaigns()
 	return true
 
 
@@ -224,14 +245,18 @@ func _collect_story_options() -> void:
 				_add_scene_character(
 					recruit_value, seen_characters, campaign_id, unit_names
 				)
-			if str(node.get("kind", "")) != "story":
+			var kind := str(node.get("kind", ""))
+			if kind not in SCENE_TARGET_KINDS:
 				continue
+			var label := str(node.get("name", node.get("id", _t("story.fallback.story"))))
+			match kind:
+				"encounter": label = _t("story.target.before_battle", {"battle": label})
+				"terminal": label = _t("story.target.ending", {"ending": label})
 			story_targets.append({
 				"campaign_id": campaign_id,
 				"node_id": str(node.get("id", "")),
-				"label": "%s  /  %s" % [
-					campaign_name, str(node.get("name", node.get("id", _t("story.fallback.story"))))
-				],
+				"kind": kind,
+				"label": "%s  /  %s" % [campaign_name, label],
 				"dialogue_ids": node.get("dialogueIds", []).duplicate(),
 			})
 	for unit_value: Variant in project.get("unitTypes", []):
@@ -943,9 +968,22 @@ func _open_new_scene() -> void:
 	new_scene_id_label.text = _t("story.new_scene.automatic_id")
 	new_scene_title.text = "New Scene %s" % scene_id.trim_prefix("scene_")
 	new_scene_text.text = "A new conversation begins."
-	new_scene_target.select(0)
-	_select_scene_target(0)
+	new_scene_feedback.text = ""
+	var target_index := 0
+	# Generic New Scene retains its existing story-moment default. Guided
+	# requests below select their exact story or battle-arrival target instead.
+	for index in story_targets.size():
+		if str(story_targets[index].get("kind", "")) == "story":
+			target_index = index
+			break
+	for index in story_targets.size():
+		if _story_target_key(story_targets[index]) == _story_target_key(preferred_story_target):
+			target_index = index
+			break
+	new_scene_target.select(target_index)
+	_select_scene_target(target_index)
 	new_scene_backdrop.select(0)
+	reuse_scene_button.disabled = dialogues.is_empty()
 	new_scene_layer.visible = true
 	new_scene_target.grab_focus()
 	call_deferred("_hide_new_scene_popups")
@@ -954,6 +992,7 @@ func _open_new_scene() -> void:
 func _select_scene_target(index: int) -> void:
 	if index < 0 or index >= story_targets.size():
 		return
+	preferred_story_target = story_targets[index].duplicate()
 	var campaign_id := str(story_targets[index].campaign_id)
 	for character_index in scene_characters.size():
 		var character: Dictionary = scene_characters[character_index]
@@ -1000,17 +1039,14 @@ func _create_new_scene() -> void:
 		"" if new_scene_backdrop.selected <= 0
 		else BACKDROPS[new_scene_backdrop.selected - 1]
 	)
-	var added: Dictionary = compiler.add_dialogue_scene(
-		source,
-		str(target.campaign_id),
-		str(target.node_id),
-		scene_id,
-		title,
-		backdrop,
-		str(character.speaker),
-		str(character.unit_type_id),
-		opening
-	)
+	var added: Dictionary
+	if str(target.get("kind", "story")) == "encounter":
+		added = _add_arrival_scene(target, scene_id, title, backdrop, character, opening)
+	else:
+		added = compiler.add_dialogue_scene(
+			source, str(target.campaign_id), str(target.node_id), scene_id,
+			title, backdrop, str(character.speaker), str(character.unit_type_id), opening
+		)
 	if not added.ok:
 		_set_status(_t("story.error.scene_not_created", {
 			"detail": _diagnostic_detail(added),
@@ -1036,18 +1072,56 @@ func _create_new_scene() -> void:
 	dialogue_select.grab_focus()
 
 
-func _open_sequence() -> void:
+func _add_arrival_scene(target: Dictionary, scene_id: String, title: String, backdrop: String, character: Dictionary, opening: String) -> Dictionary:
+	# Arrival dialogueIds already belong to any campaign node. Add a scene to
+	# that field without inventing a story node or rewriting incoming branches.
+	var candidate: Dictionary = project.duplicate(true)
+	var found := false
+	for adventure: Dictionary in candidate.get("campaigns", []):
+		if str(adventure.get("id", "")) != str(target.campaign_id): continue
+		for node: Dictionary in adventure.get("flow", {}).get("nodes", []):
+			if str(node.get("id", "")) != str(target.node_id) or str(node.get("kind", "")) != "encounter": continue
+			var ids: Array = node.get("dialogueIds", []).duplicate()
+			ids.append(scene_id)
+			node["dialogueIds"] = ids
+			found = true
+	if not found: return {"ok": false, "diagnostics": [{"code": "missing_reference"}]}
+	var scene := {
+		"id": scene_id, "name": title,
+		"cast": [{"speaker": str(character.speaker), "unitTypeId": str(character.unit_type_id)}],
+		"lines": [{"speaker": str(character.speaker), "text": opening}],
+	}
+	if not backdrop.is_empty(): scene["backgroundId"] = backdrop
+	var scenes: Array = candidate.get("dialogues", [])
+	scenes.append(scene)
+	candidate["dialogues"] = scenes
+	var candidate_source := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+	var checked: Dictionary = compiler.compile_source_json(candidate_source)
+	if not checked.get("ok", false): return checked
+	return {"ok": true, "source": candidate_source}
+
+
+func _reuse_new_scene() -> void:
+	if new_scene_target.selected < 0: return
+	preferred_story_target = story_targets[new_scene_target.selected].duplicate()
+	_close_new_scene()
+	_open_sequence(_story_target_key(preferred_story_target))
+
+
+func _open_sequence(preferred_key := "") -> void:
 	if not _commit_visible_line(false):
 		return
 	if story_targets.is_empty() or dialogues.is_empty():
 		_set_status(_t("story.error.sequence_needs_content"), true)
 		return
 	var current_id := str(_current_dialogue().get("id", ""))
-	var preferred_key := ""
-	for target: Dictionary in story_targets:
-		if current_id in target.get("dialogue_ids", []):
-			preferred_key = _story_target_key(target)
-			break
+	if preferred_key.is_empty() and not preferred_story_target.is_empty():
+		preferred_key = _story_target_key(preferred_story_target)
+	if preferred_key.is_empty():
+		for target: Dictionary in story_targets:
+			if current_id in target.get("dialogue_ids", []):
+				preferred_key = _story_target_key(target)
+				break
 	_refresh_sequence_stories(preferred_key)
 	_refresh_sequence_lists(current_id, current_id)
 	sequence_layer.visible = true
@@ -1108,6 +1182,7 @@ func _dialogue_name(dialogue_id: String) -> String:
 func _select_sequence_story(_index: int) -> void:
 	if sequence_refreshing:
 		return
+	preferred_story_target = _selected_sequence_target().duplicate()
 	_refresh_sequence_lists()
 
 
@@ -1264,7 +1339,7 @@ func _commit_story_sequence(
 			if (
 				node_value is Dictionary
 				and str(node_value.get("id", "")) == str(target.node_id)
-				and str(node_value.get("kind", "")) == "story"
+				and str(node_value.get("kind", "")) in SCENE_TARGET_KINDS
 			):
 				node_value["dialogueIds"] = ids.duplicate()
 				changed = true
@@ -1325,6 +1400,48 @@ func _integer_numbers(value: Variant) -> Variant:
 	return value
 
 
+func _refresh_preview_campaigns() -> void:
+	if preview_campaign_select == null:
+		return
+	var preferred := CreatorContext.campaign_id
+	preview_campaign_select.clear()
+	for value: Variant in project.get("campaigns", []):
+		if not value is Dictionary:
+			continue
+		preview_campaign_select.add_item(str(value.get("name", value.get("id", ""))))
+		preview_campaign_select.set_item_metadata(preview_campaign_select.item_count - 1, str(value.get("id", "")))
+		if str(value.get("id", "")) == preferred:
+			preview_campaign_select.select(preview_campaign_select.item_count - 1)
+	preview_campaign_select.disabled = preview_campaign_select.item_count <= 1
+	_select_preview_campaign(preview_campaign_select.selected)
+
+
+func _preview_campaign() -> Dictionary:
+	if preview_campaign_select == null or preview_campaign_select.selected < 0:
+		return {}
+	var identity := str(preview_campaign_select.get_selected_metadata())
+	for value: Variant in project.get("campaigns", []):
+		if value is Dictionary and str(value.get("id", "")) == identity:
+			return value
+	return {}
+
+
+func _select_preview_campaign(_index: int) -> void:
+	var selected := _preview_campaign()
+	CreatorContext.choose_campaign(str(selected.get("id", "")))
+	var previous := int(preview_player_select.get_selected_metadata()) if preview_player_select.selected >= 0 else preview_players_hint
+	preview_player_select.clear()
+	var mode := str(selected.get("playerMode", "one"))
+	for players: int in [1, 2]:
+		if (mode == "one" and players == 2) or (mode == "two" and players == 1):
+			continue
+		preview_player_select.add_item(_t("translations.preview.player_count", {"count": players}))
+		preview_player_select.set_item_metadata(preview_player_select.item_count - 1, players)
+		if players == previous:
+			preview_player_select.select(preview_player_select.item_count - 1)
+	preview_player_select.disabled = preview_player_select.item_count <= 1
+
+
 func _play_draft() -> void:
 	if not _commit_visible_line(false):
 		return
@@ -1337,22 +1454,45 @@ func _play_draft() -> void:
 			"detail": _diagnostic_detail(compiled),
 		}), true)
 		return
-	var campaigns: Array = project.get("campaigns", [])
-	if campaigns.is_empty() or not campaigns[0] is Dictionary:
+	var selected_campaign := _preview_campaign()
+	if selected_campaign.is_empty():
 		_set_status(_t("story.error.add_campaign"), true)
 		return
-	var campaign := str(campaigns[0].get("id", ""))
+	var campaign := str(selected_campaign.get("id", ""))
 	if campaign.is_empty():
 		_set_status(_t("story.error.campaign_id"), true)
 		return
+	var players := int(preview_player_select.get_selected_metadata())
+	var guidance := CampaignReadiness.guidance(selected_campaign, players, _t)
+	if not guidance.is_empty():
+		_set_status(guidance, true)
+		return
 	if dirty and not _save():
 		return
-	LaunchContext.stage_package(compiled.package, campaign, true)
+	_remember_story_context()
+	LaunchContext.stage_package(
+		compiled.package, campaign, true, players,
+		"res://story_editor.tscn", str(selected_campaign.get("name", ""))
+	)
 	get_tree().change_scene_to_file("res://main.tscn")
 
 
 func _request_maps() -> void:
 	_request_leave("maps")
+
+
+func _remember_story_context() -> void:
+	var dialogue_id := str(_current_dialogue().get("id", ""))
+	if preferred_story_target.is_empty():
+		CreatorContext.choose_dialogue(dialogue_id)
+		CreatorContext.story_return_scene = story_return_scene
+	else:
+		CreatorContext.request_story(
+			str(preferred_story_target.campaign_id), str(preferred_story_target.node_id),
+			dialogue_id, false, story_return_scene
+		)
+	if preview_player_select.selected >= 0:
+		CreatorContext.story_preview_players = int(preview_player_select.get_selected_metadata())
 
 
 func _request_projects() -> void:
@@ -1362,19 +1502,23 @@ func _request_projects() -> void:
 func _request_leave(destination: String) -> void:
 	if not _commit_visible_line(false):
 		return
-	if destination != "projects" and dirty and not _save():
-		return
-	if destination == "projects" and dirty and Time.get_ticks_msec() > discard_armed_until:
+	if destination != "projects" or CreatorContext.guided_workflow:
+		if dirty and not _save():
+			return
+	elif dirty and Time.get_ticks_msec() > discard_armed_until:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("story.error.unsaved_changes"), true)
 		return
-	if destination == "maps":
-		get_tree().change_scene_to_file("res://map_editor.tscn")
-	elif destination == "army":
-		get_tree().change_scene_to_file("res://army_editor.tscn")
-	else:
-		CreatorContext.clear()
-		get_tree().change_scene_to_file("res://creator.tscn")
+	match destination:
+		"maps":
+			_remember_story_context()
+			var fallback := "res://first_battle.tscn" if CreatorContext.guided_workflow else "res://map_editor.tscn"
+			get_tree().change_scene_to_file(story_return_scene if not story_return_scene.is_empty() else fallback)
+		"army":
+			get_tree().change_scene_to_file("res://army_editor.tscn")
+		_:
+			CreatorContext.clear()
+			get_tree().change_scene_to_file("res://creator.tscn")
 
 
 func _field_label(field: String) -> String:
@@ -1494,6 +1638,8 @@ func _update_actions() -> void:
 
 
 func _build_interface() -> void:
+	set_meta("mobile_editor_root", true)
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -1505,11 +1651,13 @@ func _build_interface() -> void:
 	title_label.size = Vector2(1760, 42)
 	add_child(title_label)
 	var subtitle := _label(_t("story.subtitle"), 34, Color("f2f7f9"))
+	subtitle.set_meta("mobile_editor_subtitle", true)
 	subtitle.position = Vector2(80, 84)
 	subtitle.size = Vector2(1760, 54)
 	add_child(subtitle)
 
 	var toolbar := HBoxContainer.new()
+	toolbar.set_meta("mobile_editor_toolbar", true)
 	toolbar.position = Vector2(80, 148)
 	toolbar.size = Vector2(1760, 62)
 	toolbar.add_theme_constant_override("separation", 12)
@@ -1520,12 +1668,28 @@ func _build_interface() -> void:
 	undo_button = _button(_t("story.undo"), 170, 58)
 	undo_button.pressed.connect(_undo)
 	toolbar.add_child(undo_button)
+	preview_campaign_select = OptionButton.new()
+	preview_campaign_select.custom_minimum_size = Vector2(220, 58)
+	preview_campaign_select.fit_to_longest_item = false
+	preview_campaign_select.clip_text = true
+	preview_campaign_select.tooltip_text = _t("translations.preview.campaign")
+	preview_campaign_select.item_selected.connect(_select_preview_campaign)
+	toolbar.add_child(preview_campaign_select)
+	preview_player_select = OptionButton.new()
+	preview_player_select.custom_minimum_size = Vector2(120, 58)
+	preview_player_select.tooltip_text = _t("translations.preview.players")
+	toolbar.add_child(preview_player_select)
 	play_button = _button(_t("story.test"), 270, 58)
 	play_button.tooltip_text = _t("story.test_tooltip")
 	play_button.pressed.connect(_play_draft)
 	toolbar.add_child(play_button)
-	var maps_button := _button(_t("story.back_map"), 230, 58)
-	maps_button.tooltip_text = _t("story.back_map_tooltip")
+	var back_key := "first_battle.back" if CreatorContext.guided_workflow and story_return_scene.is_empty() else "story.back_map"
+	if story_return_scene == "res://campaign_editor.tscn":
+		back_key = "story.back_outline"
+	var maps_button := _button(_t(back_key), 230, 58)
+	maps_button.tooltip_text = _t(
+		"story.back_outline_tooltip" if back_key == "story.back_outline" else "story.back_map_tooltip"
+	)
 	maps_button.pressed.connect(_request_maps)
 	toolbar.add_child(maps_button)
 	var more_button := _button(_t("story.more"), 190, 58)
@@ -1533,8 +1697,10 @@ func _build_interface() -> void:
 	toolbar.add_child(more_button)
 
 	var scene_panel := PanelContainer.new()
+	scene_panel.set_meta("mobile_editor_body", true)
 	scene_panel.position = Vector2(80, 232)
 	scene_panel.size = Vector2(500, 720)
+	scene_panel.set_meta("mobile_editor_bottom", scene_panel.position.y + scene_panel.size.y)
 	scene_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.48, 0.35, 0.72, 0.52))
 	)
@@ -1556,7 +1722,8 @@ func _build_interface() -> void:
 	dialogue_select.add_theme_font_size_override("font_size", 19)
 	dialogue_select.item_selected.connect(_select_dialogue_option)
 	scene_column.add_child(dialogue_select)
-	var scene_actions := HBoxContainer.new()
+	var scene_actions := BoxContainer.new()
+	scene_actions.set_meta("mobile_wrap_actions", true)
 	scene_actions.add_theme_constant_override("separation", 10)
 	scene_column.add_child(scene_actions)
 	new_scene_button = _button(_t("story.scene.add"), 205, 58)
@@ -1601,8 +1768,10 @@ func _build_interface() -> void:
 	preview.add_child(preview_caption)
 
 	var editor_panel := PanelContainer.new()
+	editor_panel.set_meta("mobile_editor_body", true)
 	editor_panel.position = Vector2(610, 232)
 	editor_panel.size = Vector2(1230, 720)
+	editor_panel.set_meta("mobile_editor_bottom", editor_panel.position.y + editor_panel.size.y)
 	editor_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("091721"), 18, Color(0.48, 0.35, 0.72, 0.42))
 	)
@@ -1612,7 +1781,8 @@ func _build_interface() -> void:
 	editor_panel.add_child(editor_column)
 	line_counter = _label(_t("story.line.label"), 18, Color("b58cff"))
 	editor_column.add_child(line_counter)
-	var navigation := HBoxContainer.new()
+	var navigation := BoxContainer.new()
+	navigation.set_meta("mobile_wrap_actions", true)
 	navigation.add_theme_constant_override("separation", 12)
 	editor_column.add_child(navigation)
 	previous_button = _button(_t("story.line.previous"), 250, 56)
@@ -1791,7 +1961,8 @@ func _build_new_scene_layer() -> void:
 	new_scene_title.max_length = 160
 	new_scene_title.add_theme_font_size_override("font_size", 20)
 	column.add_child(new_scene_title)
-	var pickers := HBoxContainer.new()
+	var pickers := BoxContainer.new()
+	pickers.set_meta("mobile_wrap_actions", true)
 	pickers.add_theme_constant_override("separation", 18)
 	column.add_child(pickers)
 	var target_column := VBoxContainer.new()
@@ -1829,12 +2000,19 @@ func _build_new_scene_layer() -> void:
 	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guidance.custom_minimum_size.y = 42
 	column.add_child(guidance)
-	var actions := HBoxContainer.new()
+	new_scene_feedback = _label("", 18, Color("ff7a83"))
+	new_scene_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(new_scene_feedback)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	create_scene_button = _button(_t("story.new_scene.create"), 340, 62)
 	create_scene_button.pressed.connect(_create_new_scene)
 	actions.add_child(create_scene_button)
+	reuse_scene_button = _button(_t("story.new_scene.reuse"), 340, 62)
+	reuse_scene_button.pressed.connect(_reuse_new_scene)
+	actions.add_child(reuse_scene_button)
 	var back := _button(_t("story.back"), 220, 62)
 	back.pressed.connect(_close_new_scene)
 	actions.add_child(back)
@@ -1875,7 +2053,8 @@ func _build_sequence_layer() -> void:
 	sequence_story_select.add_theme_font_size_override("font_size", 19)
 	sequence_story_select.item_selected.connect(_select_sequence_story)
 	column.add_child(sequence_story_select)
-	var columns := HBoxContainer.new()
+	var columns := BoxContainer.new()
+	columns.set_meta("mobile_wrap_actions", true)
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	columns.add_theme_constant_override("separation", 18)
 	column.add_child(columns)
@@ -1900,7 +2079,8 @@ func _build_sequence_layer() -> void:
 	sequence_attached_select.add_theme_font_size_override("font_size", 18)
 	sequence_attached_select.item_selected.connect(_refresh_sequence_actions)
 	order_column.add_child(sequence_attached_select)
-	var order_actions := HBoxContainer.new()
+	var order_actions := BoxContainer.new()
+	order_actions.set_meta("mobile_wrap_actions", true)
 	order_actions.add_theme_constant_override("separation", 8)
 	order_column.add_child(order_actions)
 	sequence_earlier_button = _button(_t("story.sequence.earlier"), 175, 56)
@@ -1998,7 +2178,8 @@ func _build_delete_scene_layer() -> void:
 	)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(note)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	confirm_delete_scene_button = _button(_t("story.delete.confirm"), 360, 62)
@@ -2014,6 +2195,19 @@ func _set_status(message: String, failure: bool) -> void:
 	status_label.add_theme_color_override(
 		"font_color", Color("ff7a83") if failure else Color("72e08f")
 	)
+	if new_scene_layer != null and new_scene_layer.visible and new_scene_feedback != null:
+		new_scene_feedback.text = message
+		new_scene_feedback.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+		if failure: _reveal_new_scene_feedback.call_deferred()
+
+
+func _reveal_new_scene_feedback() -> void:
+	await get_tree().process_frame
+	if not new_scene_layer.visible: return
+	var parent := new_scene_feedback.get_parent()
+	while parent != null and parent != self:
+		if parent is ScrollContainer: parent.ensure_control_visible(new_scene_feedback)
+		parent = parent.get_parent()
 
 
 func _t(message_id: String, values: Dictionary = {}) -> String:
@@ -2058,3 +2252,17 @@ func _panel(fill: Color, radius: int, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 18
 	style.content_margin_bottom = 18
 	return style
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)

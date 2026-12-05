@@ -138,7 +138,7 @@ func _capture_combat(output: String) -> bool:
 	var cinematic = CombatCinematic.new()
 	get_root().add_child(cinematic)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	if not cinematic.enqueue(
 		plan, terrain, 0, [Vector2(350, 450), Vector2(930, 450)]

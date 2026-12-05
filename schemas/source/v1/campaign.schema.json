@@ -9,6 +9,10 @@
     "name": {
       "$ref": "common.schema.json#/$defs/displayName"
     },
+    "inventoryMode": {
+      "type": "string", "enum": ["carried"],
+      "description": "Explicitly enables counted personal inventory and full-pack choices. Omission preserves legacy inventory behavior; opening or migrating a project never enables this."
+    },
     "playerMode": {
       "enum": [
         "one",
@@ -120,6 +124,69 @@
           "maxItems": 4096,
           "description": "Initial unit instances for an encounter. Order is not gameplay-significant."
         },
+        "hiddenItems": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Items found when an allied unit finishes a move on the authored tile.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["flagId", "x", "y"],
+            "oneOf": [
+              {"properties": {"itemId": true}, "required": ["itemId"]},
+              {"properties": {"weaponId": true}, "required": ["weaponId"]}
+            ],
+            "properties": {
+              "flagId": {"$ref": "common.schema.json#/$defs/stableId"},
+              "itemId": {"$ref": "common.schema.json#/$defs/stableId"},
+              "weaponId": {"$ref": "common.schema.json#/$defs/stableId"},
+              "x": {"type": "integer", "minimum": 0, "maximum": 255},
+              "y": {"type": "integer", "minimum": 0, "maximum": 255},
+              "glint": {"type": "boolean", "default": true}
+            }
+          }
+        },
+        "entryAreas": {
+          "type": "array",
+          "maxItems": 32,
+          "description": "One-time events when an allied unit finishes a move in a named area.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "tiles"],
+            "anyOf": [
+              {"properties": {"dialogueId": true}, "required": ["dialogueId"]},
+              {"properties": {"wavePlacementIds": true}, "required": ["wavePlacementIds"]}
+            ],
+            "properties": {
+              "id": {"$ref": "common.schema.json#/$defs/stableId"},
+              "name": {"$ref": "common.schema.json#/$defs/displayName"},
+              "tiles": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["x", "y"],
+                  "properties": {
+                    "x": {"type": "integer", "minimum": 0, "maximum": 255},
+                    "y": {"type": "integer", "minimum": 0, "maximum": 255}
+                  }
+                }
+              },
+              "dialogueId": {"$ref": "common.schema.json#/$defs/stableId"},
+              "wavePlacementIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {"$ref": "common.schema.json#/$defs/stableId"}
+              }
+            }
+          }
+        },
         "objectiveIds": {
           "type": "array",
           "items": {
@@ -174,6 +241,14 @@
         "deployment": {
           "$ref": "#/$defs/deploymentZone"
         },
+        "enemyLevel": {
+          "$ref": "#/$defs/unitLevel",
+          "description": "Default enemy level for this battle, including reinforcements. Defaults to level 1."
+        },
+        "enemyLevel2P": {
+          "$ref": "#/$defs/unitLevel",
+          "description": "Default for two players. If omitted, the ordinary battle level also applies in 2P."
+        },
         "moments": {
           "type": "array",
           "items": {
@@ -181,6 +256,18 @@
           },
           "maxItems": 32,
           "description": "Scenes that play during this encounter, in the order they are authored. Only an encounter node may carry them: a story node has no board for anything to happen on."
+        },
+        "shop": {
+          "$ref": "#/$defs/campaignShop"
+        },
+        "battleMerchant": {
+          "$ref": "#/$defs/battleMerchant"
+        },
+        "alliedSightRadius": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255,
+          "description": "Shared first-side sight in Manhattan steps. Heights block sight beyond their own tile. This mode supports movement, attacks and waiting on an ordinary legacy-inventory board. It requires a player with allied sight support."
         }
       },
       "required": [
@@ -204,7 +291,11 @@
                 "type": "array",
                 "maxItems": 0
               },
-              "deployment": false
+              "deployment": false,
+              "enemyLevel": false,
+              "enemyLevel2P": false,
+              "battleMerchant": false,
+              "alliedSightRadius": false
             }
           }
         },
@@ -335,6 +426,61 @@
         },
         "notes": {
           "$ref": "common.schema.json#/$defs/notes"
+        },
+        "weaponAffinityTypeIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 65535,
+          "items": {
+            "$ref": "common.schema.json#/$defs/stableId"
+          },
+          "description": "Personal weapon families, replacing class permissions. Omitted preserves legacy rules; empty permits no weapons."
+        },
+        "startingWeaponIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 65535,
+          "items": {
+            "$ref": "common.schema.json#/$defs/stableId"
+          },
+          "description": "Ordinary personal starting weapons in equipped-first order. Omitted inherits the role kit; an empty list adds no ordinary weapons."
+        },
+        "startingWeaponCopies": {
+          "type": "array",
+          "maxItems": 1024,
+          "description": "Individually tracked copies added to the starting pack at recruitment. Requires carried inventory. A copy ID is unique within the campaign.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"$ref": "common.schema.json#/$defs/stableId"},
+              "weaponId": {"$ref": "common.schema.json#/$defs/stableId"},
+              "uses": {"type": "integer", "minimum": 0, "maximum": 65535}
+            },
+            "required": ["id", "weaponId", "uses"],
+            "additionalProperties": false
+          }
+        },
+        "startingLevel": {
+          "type": "integer", "minimum": 1, "maximum": 99, "default": 1,
+          "description": "Level on the first stage or at recruitment, including the role’s leveled growth."
+        },
+        "fixedStartingStats": {
+          "type": "boolean", "default": false,
+          "description": "Use the role baseline and personal modifiers exactly, without rolling the role’s starting ranges."
+        },
+        "carryCapacity": {
+          "type": "integer", "minimum": 0, "maximum": 64,
+          "description": "Personal capacity in weapon and item copies, replacing the role capacity. Gold uses no slots. Omitted inherits the role; zero carries nothing. Retained on role changes. Requires campaign inventoryMode carried."
+        },
+        "defeatPolicy": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "permanent",
+            "withdraw",
+            "loseBattle"
+          ],
+          "description": "Inherit the game rule, die permanently, withdraw for later battles, or withdraw and trigger the battle defeat outcome."
         }
       },
       "required": [
@@ -360,6 +506,11 @@
       },
       "additionalProperties": false
     },
+    "unitLevel": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99
+    },
     "encounterPlacement": {
       "type": "object",
       "properties": {
@@ -368,7 +519,11 @@
         },
         "memberId": {
           "$ref": "common.schema.json#/$defs/stableId",
-          "description": "The roster member standing here, for a first-side placement in a campaign that authors a roster. The same member may stand on many boards under different placements, and is the same character on all of them. A second-side placement never names one."
+          "description": "The roster member standing here. Required for a first-side placement unless battleOnly is set. The same member may stand on many boards under different placements. A second-side placement never names one."
+        },
+        "battleOnly": {
+          "const": true,
+          "description": "Field a first-side unit from its archetype for this encounter only. Omit memberId and use a placement id distinct from every member in the campaign. It does not count toward the roster deployment cap."
         },
         "name": {
           "$ref": "common.schema.json#/$defs/displayName",
@@ -376,6 +531,14 @@
         },
         "unitTypeId": {
           "$ref": "common.schema.json#/$defs/stableId"
+        },
+        "level": {
+          "$ref": "#/$defs/unitLevel",
+          "description": "Overrides the battle level for this enemy and any repetitions of its wave. Level 1 uses the role's base stats."
+        },
+        "level2P": {
+          "$ref": "#/$defs/unitLevel",
+          "description": "Overrides the level of this enemy and its wave when two players participate."
         },
         "side": {
           "enum": [
@@ -419,10 +582,21 @@
           "type": "object",
           "description": "Where this same placement starts when two local players participate. Omitted means its ordinary x and y are used in both modes. This changes an opening layout without duplicating a persistent roster member or changing its identity.",
           "properties": {
-            "x": { "type": "integer", "minimum": 0, "maximum": 4095 },
-            "y": { "type": "integer", "minimum": 0, "maximum": 4095 }
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4095
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4095
+            }
           },
-          "required": ["x", "y"],
+          "required": [
+            "x",
+            "y"
+          ],
           "additionalProperties": false
         },
         "talk": {
@@ -432,7 +606,50 @@
             "flagId": {
               "$ref": "common.schema.json#/$defs/stableId",
               "description": "The world flag set to true when this character is talked off the board. A campaign transition reads it with a worldFlagEquals predicate. It is authored rather than derived because a battle-local character identity is a different number every time the character appears."
+            },
+            "replyFlagId": {
+              "$ref": "common.schema.json#/$defs/stableId",
+              "description": "The integer world flag that records the last final reply."
+            },
+            "nextReplyId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32768,
+              "description": "The next answer ID reserved for editing."
+            },
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "text", "answers"],
+                "properties": {
+                  "id": {"type": "integer", "minimum": 1, "maximum": 32767},
+                  "text": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "answers": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["id", "text"],
+                      "properties": {
+                        "id": {"type": "integer", "minimum": 1, "maximum": 32767},
+                        "text": {"type": "string", "minLength": 1, "maxLength": 240},
+                        "nextQuestionId": {"type": "integer", "minimum": 1, "maximum": 32767}
+                      }
+                    }
+                  }
+                }
+              }
             }
+          },
+          "dependentRequired": {
+            "replyFlagId": ["questions"],
+            "questions": ["replyFlagId"]
           },
           "required": [
             "flagId"
@@ -508,6 +725,17 @@
         "x",
         "y"
       ],
+      "if": {
+        "properties": {
+          "side": { "const": "first" }
+        }
+      },
+      "then": {
+        "properties": {
+          "level": false,
+          "level2P": false
+        }
+      },
       "additionalProperties": false
     },
     "campaignTransition": {
@@ -724,10 +952,93 @@
         },
         "minimumPlayers": {
           "type": "integer",
-          "enum": [2],
+          "enum": [
+            2
+          ],
           "description": "Plays this scene only when two local players participate. Omitted means the moment belongs to both variants. This keeps one campaign graph while allowing a second army's story beats to appear only in co-op."
         }
       }
+    },
+    "battleMerchant": {
+      "type": "object",
+      "description": "Optional on-map merchant for a carried-inventory encounter. The merchant's tile must be inside the map and clear of placements and deployment cells. The fixed offer sells one copy per purchase to an adjacent hero for shared gold. Its identity must be distinct from preparation shop offers on this node.",
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/stableId"},
+        "itemId": {"$ref": "common.schema.json#/$defs/stableId"},
+        "x": {"type": "integer", "minimum": 0, "maximum": 32767},
+        "y": {"type": "integer", "minimum": 0, "maximum": 32767},
+        "price": {"type": "integer", "minimum": 1, "maximum": 32767},
+        "stock": {"type": "integer", "minimum": 1, "maximum": 65535}
+      },
+      "required": ["id", "itemId", "x", "y", "price", "stock"],
+      "additionalProperties": false
+    },
+    "campaignShop": {
+      "type": "object",
+      "properties": {
+        "offers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/campaignShopOffer"
+          }
+        }
+      },
+      "required": [
+        "offers"
+      ],
+      "additionalProperties": false,
+      "description": "Optional shop before this battle. Only encounters in carried-inventory campaigns can offer shopping. Omission means no shop."
+    },
+    "campaignShopOffer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/stableId"
+        },
+        "itemId": {
+          "$ref": "common.schema.json#/$defs/stableId"
+        },
+        "weaponId": {
+          "$ref": "common.schema.json#/$defs/stableId"
+        },
+        "price": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32767,
+          "description": "Gold paid for one copy, taken from the company wallet only when the chosen hero can carry it."
+        },
+        "stock": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Copies available across the saved campaign. Omission is unlimited; zero is invalid. Keep the offer identity when editing to preserve purchased stock."
+        }
+      },
+      "required": [
+        "id",
+        "price"
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "itemId": {}
+          },
+          "required": [
+            "itemId"
+          ]
+        },
+        {
+          "properties": {
+            "weaponId": {}
+          },
+          "required": [
+            "weaponId"
+          ]
+        }
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -47,3 +47,26 @@ XDG_CONFIG_HOME="${state_dir}/config" \
 XDG_CACHE_HOME="${state_dir}/cache" \
     timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
     --script "${repo_root}/platform/godot/tests/army_editor_test.gd" "${@:2}"
+XDG_DATA_HOME="${state_dir}/data" \
+XDG_CONFIG_HOME="${state_dir}/config" \
+XDG_CACHE_HOME="${state_dir}/cache" \
+    timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/creator_preview_workflow_test.gd"
+
+XDG_DATA_HOME="${state_dir}/data" \
+XDG_CONFIG_HOME="${state_dir}/config" \
+XDG_CACHE_HOME="${state_dir}/cache" \
+    timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/mobile_personal_rules_test.gd"
+
+XDG_DATA_HOME="${state_dir}/data" \
+XDG_CONFIG_HOME="${state_dir}/config" \
+XDG_CACHE_HOME="${state_dir}/cache" \
+    timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/personal_rules_preview_test.gd"
+
+XDG_DATA_HOME="${state_dir}/data" \
+XDG_CONFIG_HOME="${state_dir}/config" \
+XDG_CACHE_HOME="${state_dir}/cache" \
+    timeout 90s "${godot_binary}" --headless --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/army_personal_feedback_test.gd"

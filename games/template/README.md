@@ -1,6 +1,8 @@
 # Grandleon game template
 
-An independently built mock game that keeps the package SDK honest: configured
+For a campaign you can make in the editor, start with [your first
+battle](../../docs/CREATING_A_GAME.md). This directory contains an independently built
+mock game that keeps the package SDK honest: configured
 separately from the engine, it discovers an installed `GrandleonPackageSdk`,
 compiles one definition in every required category, and writes a package
 without reaching into engine sources. The authoring source under `src/` is C++

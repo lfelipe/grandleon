@@ -8,6 +8,12 @@ project(
     LANGUAGES CXX
 )
 
+# Keep the engine's C++17 baseline when a compiler defaults to a newer mode.
+# Targets that require newer features still raise their own minimum.
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+    set(CMAKE_CXX_STANDARD 17)
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -44,6 +50,7 @@ option(
     "Build and boot the Nintendo 64 Pyrite projects as part of ctest"
     OFF
 )
+option(GRANDLEON_N64_WEAPON_CONDITION "Build weapon condition into the Nintendo 64 player" OFF)
 # Adds the Mipsync PlayStation project-export gate to the test suite. Off by
 # default because it needs a container runtime and builds two complete discs.
 option(
@@ -102,6 +109,10 @@ add_library(grandleon::core ALIAS grandleon_core)
 set_property(TARGET grandleon_core PROPERTY EXPORT_NAME core)
 
 target_compile_features(grandleon_core PUBLIC cxx_std_17)
+# Pyrite's exporter sets this alongside the same flag for Makefile.custom.
+if(NOT N64_TARGET OR GRANDLEON_N64_WEAPON_CONDITION)
+    target_compile_definitions(grandleon_core PUBLIC GRANDLEON_WEAPON_CONDITION)
+endif()
 target_include_directories(
     grandleon_core
     PUBLIC
@@ -225,7 +236,9 @@ target_compile_options(grandleon_package_runtime PRIVATE ${GRANDLEON_WARNING_FLA
 # still links only the portable core and the simulation still knows nothing
 # about a save. `engine/campaign_runtime/README.md` says why here.
 add_library(grandleon_campaign_runtime
+    engine/campaign_runtime/src/battle_experience.cpp
     engine/campaign_runtime/src/campaign_runtime.cpp
+    engine/campaign_runtime/src/content_validation.cpp
 )
 add_library(grandleon::campaign_runtime ALIAS grandleon_campaign_runtime)
 set_property(
@@ -252,6 +265,7 @@ target_compile_options(
 # the Nintendo 64 ROM both build it, so a new front end is a Presenter and
 # nothing else.
 add_library(grandleon_client
+    platform/client/src/battle_journal.cpp
     platform/client/src/roster.cpp
     platform/client/src/session.cpp
 )
@@ -282,6 +296,7 @@ target_compile_options(grandleon_client PRIVATE ${GRANDLEON_WARNING_FLAGS})
 # a reader will find it.
 add_library(grandleon_client_campaign
     platform/client/src/campaign_session.cpp
+    platform/client/src/merchant_journal.cpp
 )
 add_library(grandleon::client_campaign ALIAS grandleon_client_campaign)
 set_property(
@@ -317,6 +332,7 @@ endif()
 # same one. It sits below the presenter seam: platform/client never links it
 # and must never learn it exists.
 add_library(grandleon_view INTERFACE)
+target_link_libraries(grandleon_view INTERFACE grandleon::core)
 add_library(grandleon::view ALIAS grandleon_view)
 target_compile_features(grandleon_view INTERFACE cxx_std_17)
 target_include_directories(
@@ -411,6 +427,7 @@ include(cmake/GrandleonPlayStation.cmake)
 # and no engine library can link one. Nothing in `engine/` depends on it; a
 # desktop binary constructs one and hands the base-class reference along.
 add_library(grandleon_storage_filesystem
+    platform/storage/src/atomic_file.cpp
     platform/storage/src/filesystem_storage.cpp
 )
 add_library(grandleon::storage_filesystem ALIAS grandleon_storage_filesystem)
@@ -425,10 +442,13 @@ add_executable(grandleon_content_compile
 )
 target_link_libraries(
     grandleon_content_compile
-    PRIVATE grandleon::game_content
+    PRIVATE grandleon::game_content grandleon::storage_filesystem
 )
 target_compile_features(grandleon_content_compile PRIVATE cxx_std_17)
 target_compile_options(grandleon_content_compile PRIVATE ${GRANDLEON_WARNING_FLAGS})
+if(MINGW)
+    target_link_options(grandleon_content_compile PRIVATE -municode)
+endif()
 
 # Host side of the experimental Mipsync PlayStation path. It deliberately
 # emits a renderer-neutral scene manifest from a real package and a real
@@ -492,6 +512,39 @@ target_compile_options(
     grandleon_campaign_measure PRIVATE ${GRANDLEON_WARNING_FLAGS}
 )
 
+add_executable(grandleon_night_watch_trial EXCLUDE_FROM_ALL
+    tools/tactical_trials/night_watch.cpp
+)
+target_link_libraries(grandleon_night_watch_trial PRIVATE grandleon::simulation grandleon::storage_filesystem)
+target_compile_features(grandleon_night_watch_trial PRIVATE cxx_std_20)
+target_compile_options(grandleon_night_watch_trial PRIVATE ${GRANDLEON_WARNING_FLAGS})
+
+find_package(Threads QUIET)
+if(Threads_FOUND)
+    add_executable(grandleon_market_ford_trial EXCLUDE_FROM_ALL
+        tools/tactical_trials/market_ford.cpp
+        engine/simulation/src/encounter.cpp
+    )
+    target_include_directories(grandleon_market_ford_trial PRIVATE
+        engine/simulation/include
+        engine/campaign_runtime/include
+        engine/package_runtime/include
+    )
+    target_link_libraries(grandleon_market_ford_trial PRIVATE
+        grandleon::campaign grandleon::storage_filesystem Threads::Threads
+    )
+    target_compile_definitions(grandleon_market_ford_trial PRIVATE GRANDLEON_MARKET_FORD_TRIAL)
+    target_compile_features(grandleon_market_ford_trial PRIVATE cxx_std_20)
+    target_compile_options(grandleon_market_ford_trial PRIVATE ${GRANDLEON_WARNING_FLAGS})
+endif()
+
+add_executable(grandleon_worn_blade_trial EXCLUDE_FROM_ALL
+    tools/tactical_trials/worn_blade.cpp
+)
+target_link_libraries(grandleon_worn_blade_trial PRIVATE grandleon::simulation grandleon::storage_filesystem)
+target_compile_features(grandleon_worn_blade_trial PRIVATE cxx_std_20)
+target_compile_options(grandleon_worn_blade_trial PRIVATE ${GRANDLEON_WARNING_FLAGS})
+
 add_executable(grandleon_play
     platform/desktop/src/main.cpp
     platform/desktop/src/terminal_presenter.cpp
@@ -547,7 +600,7 @@ add_executable(grandleon_package_check
 )
 target_link_libraries(
     grandleon_package_check
-    PRIVATE grandleon::package_format
+    PRIVATE grandleon::campaign_runtime
 )
 target_compile_features(grandleon_package_check PRIVATE cxx_std_17)
 target_compile_options(grandleon_package_check PRIVATE ${GRANDLEON_WARNING_FLAGS})

@@ -11,6 +11,7 @@ inputs for libdragon's pinned ``mksprite`` or native PS1 CI4 arrays.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 import json
 from dataclasses import dataclass
 from functools import lru_cache
@@ -67,6 +68,10 @@ DIRECTIONAL_POSES = (
     ("south_idle", 4),
     ("south_move", 6),
 )
+N64_DIRECTIONAL_POSES = (
+    ("north_idle", 0), ("north_contact", 2), ("north_move", 3),
+    ("south_idle", 4), ("south_contact", 6), ("south_move", 7),
+)
 DIRECTIONAL_BANK = "directional_art.gdb"
 DIRECTIONAL_INDEX = "directional_art.json"
 
@@ -95,7 +100,7 @@ class Binding:
         return self.directional_source is not None and self.directional_mask is not None
 
 
-def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
+def unit_drawings(project: dict[str, object]) -> Iterator[tuple[object, tuple[Drawing, ...]]]:
     default_style = str(project.get("characterStyleId") or "medieval")
     default_figure = str(project.get("characterFigureId") or "first")
     factions = {
@@ -109,15 +114,25 @@ def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
         if isinstance(value, dict) and value.get("id")
     }
 
-    result: set[Drawing] = set()
     for unit in project.get("unitTypes", []):
         if not isinstance(unit, dict):
             continue
         style = str(unit.get("characterStyleId") or default_style)
         figure = str(unit.get("characterFigureId") or default_figure)
         class_id = str(unit.get("classId") or "")
-        words = f"{classes.get(class_id, class_id)} {unit.get('name', '')}".lower()
-        archetype = next((name for name in ARCHETYPES if name in words), "knight")
+        if "characterArchetypeId" in unit:
+            archetype = unit["characterArchetypeId"]
+            if not isinstance(archetype, str) or archetype not in ARCHETYPES:
+                raise ValueError(f"project asks for unknown character archetype {archetype!r}")
+        else:
+            # Match the native presentation resolver: class first, then unit
+            # name, and only then the legacy Knight default.
+            archetype = "knight"
+            for authored in (classes.get(class_id, ""), unit.get("name", "")):
+                found = next((name for name in ARCHETYPES if name in str(authored).lower()), None)
+                if found is not None:
+                    archetype = found
+                    break
         faction = unit.get("factionId")
         colours = (factions[str(faction)],) if faction is not None and str(faction) in factions else ("blue", "red")
         if style not in STYLES:
@@ -127,8 +142,11 @@ def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
         for colour in colours:
             if colour not in COLOURS:
                 raise ValueError(f"project asks for unknown faction colour {colour!r}")
-            result.add(Drawing(style, figure, archetype, colour))
-    return tuple(sorted(result))
+        yield unit.get("id"), tuple(Drawing(style, figure, archetype, colour) for colour in colours)
+
+
+def project_drawings(project: dict[str, object]) -> tuple[Drawing, ...]:
+    return tuple(sorted({drawing for _, options in unit_drawings(project) for drawing in options}))
 
 
 def project_resource(path: object) -> Path:
@@ -445,6 +463,12 @@ def write_n64(
                 filename = f"{view}_{drawing.stem}_{pose_name}.png"
                 rendered_frame(binding, drawing, pose_index, side).save(output / filename, optimize=True)
                 assets[view][pose_name] = filename
+        if binding.has_north_south:
+            assets["directional"] = {}
+            for pose_name, pose_index in N64_DIRECTIONAL_POSES:
+                filename = f"board_{drawing.stem}_{pose_name}.png"
+                rendered_directional_frame(binding, drawing, pose_index).save(output / filename, optimize=True)
+                assets["directional"][pose_name] = filename
         records.append({
             "style": STYLES.index(drawing.style),
             "figure": FIGURES.index(drawing.figure),
@@ -456,6 +480,7 @@ def write_n64(
             "assets": assets,
         })
     directional_count, directional_bytes = directional_budget(drawings, bindings)
+    drawing_indices = {drawing: index for index, drawing in enumerate(drawings)}
     manifest = {
         "format": "Grandleon project console cutouts v1",
         "boardSide": BOARD_SIDE,
@@ -466,7 +491,8 @@ def write_n64(
             "eastWest": "mirrored-native-right",
             "northSouth": "profile-authored",
             "availableDrawingCount": directional_count,
-            "generatedRuntimeEnabled": False,
+            "generatedRuntimeEnabled": True,
+            "runtimeEncoding": "project-resident-ci4-sprites",
             "projectedCi4Bytes": directional_bytes,
             "projectedFramesPerDrawing": DIRECTIONAL_POSE_COUNT,
             "bankFile": DIRECTIONAL_BANK,
@@ -478,6 +504,12 @@ def write_n64(
         },
         "poses": [name for name, _ in POSES],
         "drawings": records,
+        # Faction colours apply to both sides. Unfactioned units use the
+        # first drawing for allies and the last for opponents.
+        "unitTypeDrawings": {
+            identity: [drawing_indices[options[0]], drawing_indices[options[-1]]]
+            for identity, options in unit_drawings(project) if isinstance(identity, str)
+        },
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

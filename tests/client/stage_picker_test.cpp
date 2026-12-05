@@ -206,7 +206,8 @@ void the_stages_are_the_authored_boards_in_order() {
 void a_jump_stands_on_a_stage_and_keeps_it() {
     const pf::LoadedPackage package = compile_tarnholt();
     const client::PackageBoards boards{package};
-    storage::MemorySlotStorage device;
+    storage::MemorySlotStorage device{{1U << 20U, 1U << 20U, 1U}};
+    expect(device.write("occupied", {1}) == storage::StorageError::none, "the device has one occupied slot");
     client::CampaignSessionOptions options;
     // Asked for explicitly rather than left to the build: this executable
     // checks the picker, so it says so, and the same source checks it on a
@@ -233,6 +234,15 @@ void a_jump_stands_on_a_stage_and_keeps_it() {
     const std::vector<campaign::InventoryStack> store = session.store();
     expect(!company.empty(), "with a company to carry");
 
+    const auto before = session.save_bytes();
+    const auto refused_jump = session.jump_to_stage(coldgate);
+    expect(!refused_jump && !refused_jump.completion.advanced && !refused_jump.saved &&
+           refused_jump.error == client::CampaignSessionError::stage_save_failed &&
+           refused_jump.save == storage::StorageError::out_of_space &&
+           session.save_bytes() == before && session.standing().node.stable_id == fordlight &&
+           device.read("occupied").bytes == std::vector<std::uint8_t>{1},
+           "a failed stage checkpoint leaves progress and the existing slot intact");
+    expect(device.erase("occupied") == storage::StorageError::none, "clearing a slot makes retry possible");
     const client::StageJump jumped = session.jump_to_stage(coldgate);
     expect(
         static_cast<bool>(jumped),

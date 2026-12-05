@@ -1,0 +1,273 @@
+{
+  "schema": "grandleon.greywater.motion-study.v1",
+  "fixture": "Greywater Crossing, solo temperate art fixture with orchard and modular doorway",
+  "package_sha256": "aa27f33b50b891d4de85849aed88e0c84eca173d8e5880413eddd1b5ab93a42e",
+  "route": {
+    "players": 1,
+    "commands": [
+      {
+        "player": 1,
+        "name": "Mara",
+        "action": "move",
+        "x": 4,
+        "y": 2
+      },
+      {
+        "player": 1,
+        "name": "Mara",
+        "action": "attack",
+        "target": "Upper Bridge Guard"
+      }
+    ]
+  },
+  "lighting": "day",
+  "forecast": {
+    "actor": "Mara",
+    "target": "Upper Bridge Guard",
+    "actor_cell": [
+      4,
+      2
+    ],
+    "target_cell": [
+      5,
+      2
+    ],
+    "actor_hp": 13,
+    "target_hp": 7,
+    "damage": 5,
+    "counter": 1
+  },
+  "exchange": {
+    "actor_health_after": 12,
+    "target_health_after": 2
+  },
+  "capture_directory": "build/component-review/study06-motion.MDpsNE",
+  "scope": "Matched daytime replay clips for observer sessions. All retain their captured playback cadence. Material and animation choices require recognition data from players and further layouts.",
+  "players": {
+    "godot-small": {
+      "source": "Godot 4.7.2 Linux release player from source snapshot 6477c8a2cc54a26e4d720292a129dd3f78827dad. OpenGL Compatibility with Mesa llvmpipe.",
+      "linux_archive_sha256": "20831ec7bcec37fa62553b62f5d2a6fc1c41f60c971dc8dde7d4395dce702e67",
+      "clock": "Monotonic host time for combat sound cues and cinematic closure. Silent 30 Hz X11 video samples. The smaller 480x270 forecast is centered in the 480x320 window.",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/godot-small-full.mp4",
+            "sha256": "869d219ec1776b678a5b2e2842b8edf3ec9c76cff3ca792f387527e8fba71d7b",
+            "dimensions": [
+              480,
+              320
+            ],
+            "frames": 294,
+            "average_frame_rate": "30/1",
+            "seconds": 9.8
+          },
+          "timeline": {
+            "file": "godot-full/motion.json",
+            "sha256": "5e92a40ead6116cc92b7a594becec32a2da0a9905ec3b7f90ee9daa9047e8896"
+          },
+          "confirm_to_attack_impact_seconds": 2.802526,
+          "confirm_to_counter_impact_seconds": 4.907242,
+          "confirm_to_close_up_end_seconds": 7.04053
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/godot-small-reduced.mp4",
+            "sha256": "fd7d55d58e1b239d986fb2fc306ebe4566fa924dfcc6e66ea7c9eb7322e6232e",
+            "dimensions": [
+              480,
+              320
+            ],
+            "frames": 219,
+            "average_frame_rate": "30/1",
+            "seconds": 7.3
+          },
+          "timeline": {
+            "file": "godot-reduced/motion.json",
+            "sha256": "8889d2f9ff768b3aca7ab044a57494515985bb7edab9bc2afd660108c4dc4275"
+          },
+          "confirm_to_attack_impact_seconds": 2.016484,
+          "confirm_to_counter_impact_seconds": 3.328065,
+          "confirm_to_close_up_end_seconds": 4.485863
+        }
+      }
+    },
+    "godot-large": {
+      "source": "Godot 4.7.2 Linux release player from source snapshot 6477c8a2cc54a26e4d720292a129dd3f78827dad. OpenGL Compatibility with Mesa llvmpipe.",
+      "linux_archive_sha256": "20831ec7bcec37fa62553b62f5d2a6fc1c41f60c971dc8dde7d4395dce702e67",
+      "clock": "Monotonic host time for combat sound cues and cinematic closure. Silent 30 Hz X11 video samples. The smaller 480x270 forecast is centered in the 480x320 window.",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/godot-large-full.mp4",
+            "sha256": "77d89aab3669846cc861843b74157b19dca937ed035740e8bae8022aa31c6b67",
+            "dimensions": [
+              1280,
+              720
+            ],
+            "frames": 347,
+            "average_frame_rate": "30/1",
+            "seconds": 11.566667
+          },
+          "timeline": {
+            "file": "godot-large-full/motion.json",
+            "sha256": "3e736eb86fa2e6b54d67a4aa43a66215b9f062f5f78cfccdf279e4408f09d1dc"
+          },
+          "confirm_to_attack_impact_seconds": 3.711439,
+          "confirm_to_counter_impact_seconds": 5.875817,
+          "confirm_to_close_up_end_seconds": 8.227224
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/godot-large-reduced.mp4",
+            "sha256": "482d2ad03a2e23d756975f4a9ca31e7a940fbf78cd2a9558504a0799a64a8768",
+            "dimensions": [
+              1280,
+              720
+            ],
+            "frames": 257,
+            "average_frame_rate": "30/1",
+            "seconds": 8.566667
+          },
+          "timeline": {
+            "file": "godot-large-reduced/motion.json",
+            "sha256": "322acc30bc0b4c4433b02cdd5d0efd3374e4b97d4c63496fcfb37456088d8c49"
+          },
+          "confirm_to_attack_impact_seconds": 2.344603,
+          "confirm_to_counter_impact_seconds": 3.807934,
+          "confirm_to_close_up_end_seconds": 5.007029
+        }
+      }
+    },
+    "playstation": {
+      "source": "PCSX-Redux software GPU at commit a415a98e6c347b41ca5a1d3f23bbc4eb26059687, 320x240 display buffer",
+      "disc_sha256": "3a9d80954b7fa2671e3825b6fd95d8b750d3ca8e76e1febaf5b17fba73c1beac",
+      "clock": "33,868,800 Hz emulated CPU cycle clock sampled at each GPU VSync. The last native sample supplies the endpoint. Native repeated frames are retained.",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/ps1-full.mp4",
+            "sha256": "b345b30c7600871ed95ccafd1e5fed81868bdca1be1b28a54c8914e0d84467bb",
+            "dimensions": [
+              320,
+              240
+            ],
+            "frames": 258,
+            "average_frame_rate": "970905600/16179409",
+            "seconds": 4.299375
+          },
+          "run_log": {
+            "file": "ps1-day-full/run.log",
+            "sha256": "3f3ddd886573c496e384be126616092a81236a5f174cd53d27d05d8a5b629824"
+          },
+          "native_trace": {
+            "file": "ps1-day-full/motion.csv",
+            "sha256": "83bba6c91ef20c40c7948c04fdf42d2be588354e948244574578ca4261de8379"
+          },
+          "confirm_to_settled_seconds": 2.183016168272865,
+          "distinct_pictures_before_settle": 58,
+          "max_sample_clock_error_us": 0.3584282569874441
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/ps1-reduced.mp4",
+            "sha256": "10a98ed28f14249092a5296dd81026d3569bfdcbbcd1c38e518fa8b15ac898d7",
+            "dimensions": [
+              320,
+              240
+            ],
+            "frames": 258,
+            "average_frame_rate": "218453760/3640367",
+            "seconds": 4.299375
+          },
+          "run_log": {
+            "file": "ps1-day-reduced/run.log",
+            "sha256": "c9b12e6a1876a6fe8b224be26db442a00bb295502ab55a8bafe781df1e675793"
+          },
+          "native_trace": {
+            "file": "ps1-day-reduced/motion.csv",
+            "sha256": "bf5aca7c6279464cb0bde62f9dd9e355c9df1a6635fa983571648727aafb3146"
+          },
+          "confirm_to_settled_seconds": 2.183016079695767,
+          "distinct_pictures_before_settle": 15,
+          "max_sample_clock_error_us": 0.23345901537193822
+        }
+      },
+      "aligned_pre_settle_samples": 131,
+      "byte_identical_aligned_samples": 12
+    },
+    "nintendo64": {
+      "source": "ares v148 at commit 0aafd85789215e84e1e43415c07d4c88461b7899 in 4 MiB mode. Host window captured at 30 Hz and normalized to 640x480, then trimmed and resized to 320x240 for review. The native forecast still remains 640x240.",
+      "rom_sha256": "14801d1f57fb85c5f2249e645f0fda57eced6911db4c1e086cc6bb85697e69c9",
+      "clock": "Host video sampling with OpenAL and software emulation. Recorded times are presentation examples for this setup.",
+      "battle_hash": "16838040266199078370",
+      "conditions": {
+        "full": {
+          "clip": {
+            "file": "review/n64-full.mp4",
+            "sha256": "3a1be802feda27ccb8a12af582c5d81a50ade044dd6c21151032b03d9f2b73b2",
+            "dimensions": [
+              320,
+              240
+            ],
+            "frames": 585,
+            "average_frame_rate": "30/1",
+            "seconds": 19.5
+          },
+          "original_video": {
+            "file": "n64-full-long/ares/controller-film.mp4",
+            "sha256": "844b74bc58e988896a899503be90d2c7a29996ec51cbfe8d67c6f9d23a09e3be",
+            "dimensions": [
+              640,
+              480
+            ],
+            "frames": 840,
+            "average_frame_rate": "30/1",
+            "seconds": 28.0
+          },
+          "clip_start_in_original_seconds": 0.8,
+          "run_log": {
+            "file": "n64-full-long/ares/play.log",
+            "sha256": "04700062a846ac67fb3db03eedf085b74b934abf2ae2e1e8160fcbb305d34290"
+          },
+          "board_return": {
+            "file": "n64-full-long/ares/return.png",
+            "sha256": "0417e67005e4766ed677a44373b08e8311b24fdbecc6107f02b460891e4c21e7"
+          }
+        },
+        "reduced": {
+          "clip": {
+            "file": "review/n64-reduced.mp4",
+            "sha256": "35c822148fabf6d531118ba42cf494d41e6ec874ceb909c66c00cd404c3445b2",
+            "dimensions": [
+              320,
+              240
+            ],
+            "frames": 387,
+            "average_frame_rate": "30/1",
+            "seconds": 12.9
+          },
+          "original_video": {
+            "file": "n64-reduced-long/ares/controller-film.mp4",
+            "sha256": "c58667d1135a8cb4be3038a6ee1f6c4b2037f7247504ab08d1c1d805abed2184",
+            "dimensions": [
+              640,
+              480
+            ],
+            "frames": 840,
+            "average_frame_rate": "30/1",
+            "seconds": 28.0
+          },
+          "clip_start_in_original_seconds": 0.8,
+          "run_log": {
+            "file": "n64-reduced-long/ares/play.log",
+            "sha256": "15b319947d858eae08652ee56289ed198d799ade3946fb51b42438cc06c3dd27"
+          },
+          "board_return": {
+            "file": "n64-reduced-long/ares/return.png",
+            "sha256": "4dc4137beaed8cb3faea064ef964d87a43c0e0aecd6125da16b253d71dff4803"
+          }
+        }
+      }
+    }
+  }
+}

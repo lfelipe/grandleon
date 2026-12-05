@@ -1,0 +1,48 @@
+From d9da9941409c2407680829422512cb6d433a9c1e Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Mon, 30 Nov 2026 10:53:34 -0800
+Subject: [PATCH] Skip identity rotation and scale work on PlayStation
+
+---
+ templates/ps1/starter/runtime/mipsync_gte.c | 6 ++++++
+ templates/ps1/starter/runtime/render.c      | 3 ++-
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/templates/ps1/starter/runtime/mipsync_gte.c b/templates/ps1/starter/runtime/mipsync_gte.c
+index 25fd2df..40839fc 100644
+--- a/templates/ps1/starter/runtime/mipsync_gte.c
++++ b/templates/ps1/starter/runtime/mipsync_gte.c
+@@ -99,6 +99,10 @@ MATRIX* mipsync_gte_mul_matrix(const MATRIX* left, const MATRIX* right,
+ }
+ 
+ MATRIX* mipsync_gte_rot_matrix(const SVECTOR* rotation, MATRIX* out) {
++    if (rotation->vx == 0 && rotation->vy == 0 && rotation->vz == 0) {
++        *out = (MATRIX){{{ONE,0,0},{0,ONE,0},{0,0,ONE}}, {0,0,0}};
++        return out;
++    }
+     MATRIX x = {{{ONE,0,0},{0,0,0},{0,0,0}}, {0,0,0}};
+     MATRIX y = {{{0,0,0},{0,ONE,0},{0,0,0}}, {0,0,0}};
+     MATRIX z = {{{0,0,0},{0,0,0},{0,0,ONE}}, {0,0,0}};
+@@ -130,6 +134,8 @@ MATRIX* mipsync_gte_trans_matrix(MATRIX* matrix, const VECTOR* translation) {
+ }
+ 
+ MATRIX* mipsync_gte_scale_matrix(MATRIX* matrix, const VECTOR* scale) {
++    if (scale->vx == ONE && scale->vy == ONE && scale->vz == ONE)
++        return matrix;
+     int row;
+     for (row = 0; row < 3; ++row) {
+         matrix->m[row][0] = clamp_i16(((int64_t)matrix->m[row][0] * scale->vx) >> 12);
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 8c82481..daca15a 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -1415,7 +1415,8 @@ static void apply_scene_lighting(void) {
+ }
+ 
+ static int deg_to_gte(fix16_t deg) {
+-    return (int)((int64_t)deg * 4096 / (360 * 65536));
++    /* Cancel the common factor of 4096 before converting Q16 degrees. */
++    return deg / (360 * 16);
+ }
+ 
+ static int world_to_psx(fix16_t v) {

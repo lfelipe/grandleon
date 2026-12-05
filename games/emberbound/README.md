@@ -1,7 +1,7 @@
 # Emberbound: The Last Dawn
 
-This is Grandleon's included two-player campaign. The Godot home screen labels
-it **Emberbound: The Last Dawn — two-player included campaign**. It contains
+Emberbound is the two-player example campaign from Grandleon 0.3. The current included
+game is [Steel and Cedar](../steel_and_cedar/README.md). Emberbound contains
 five escalating battles, including the opening movement-and-attack tutorial
 and the final Regent Veyr boss fight.
 

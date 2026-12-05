@@ -74,6 +74,20 @@ func _run() -> void:
 	_expect("Cedar Watch opens in Map Editor", String(map_editor._current_map().id), "cedar_watch")
 	_expect("Cedar Watch setup remains tied to its battle", String(map_editor._current_encounter().node.id), "cedar_watch")
 	_expect("editor handoff does not rewrite campaign source", String(map_editor.source), campaign_source)
+	for authored_map: Dictionary in map_editor.project.maps:
+		var layout: Dictionary = map_editor._landmark_layout(int(authored_map.width), int(authored_map.height), authored_map.terrain)
+		_expect("placed landmarks have complete footprints on " + str(authored_map.name), layout.ok, true)
+		var recognized := 0
+		for feature: Dictionary in layout.features:
+			recognized += feature.cells.size()
+		var expected := 0
+		for tile: String in authored_map.terrain:
+			if tile in ["forest_orchard_tree", "farmland_orchard_tree", "paved_orchard_bell",
+				"paved_signal_beacon", "road_signal_beacon", "ruins_watch_ruin", "mountain_town_wall",
+				"mountain_village_house", "mountain_village_well", "mountain_abandoned_cart",
+				"mountain_watchtower", "mountain_walled_garden", "mountain_ancient_grove"]:
+				expected += 1
+		_expect("the editor recognizes every stamped demo tile on " + str(authored_map.name), recognized, expected)
 	var encounter: Dictionary = map_editor._current_encounter().node
 	var placements: Array = encounter.get("placements", [])
 	var rowan := _placement(placements, "rowan_watch")
@@ -89,11 +103,26 @@ func _run() -> void:
 	_expect("1P Rowan starts at the forward command court", map_editor._placement_preview_position(rowan), Vector2i(7, 6))
 	_expect("1P Tomas starts beside Rowan", map_editor._placement_preview_position(tomas), Vector2i(6, 6))
 
-	var two_player_index := _metadata_index(map_editor.experience_select, 2)
+	# Compare formations while looking at the same scrolled part of a large map.
+	var original_panel_size: Vector2 = map_editor.board_panel.size
+	map_editor.board_panel.size = Vector2(600, 400)
+	for frame in 5: await process_frame
+	map_editor.mobile_board_scroll.scroll_horizontal = 80
+	map_editor.mobile_board_scroll.scroll_vertical = 120
+	for frame in 3: await process_frame
+	var compared_scroll := Vector2i(map_editor.mobile_board_scroll.scroll_horizontal, map_editor.mobile_board_scroll.scroll_vertical)
+	_expect("comparison map can scroll horizontally", compared_scroll.x > 0, true)
+	_expect("comparison map can scroll vertically", compared_scroll.y > 0, true)
+	var two_player_index := 1 if map_editor.experience_tabs.get_tab_metadata(1) == 2 else -1
 	_expect("Map Editor offers an explicit 2P preview", two_player_index >= 0, true)
 	if two_player_index >= 0:
-		map_editor._select_experience_preview(two_player_index)
+		map_editor.experience_tabs.current_tab = two_player_index
 	_expect("Map Editor switches to the 2P variant", map_editor.preview_players, 2)
+	for frame in 5: await process_frame
+	_expect("switching formations preserves horizontal map position", map_editor.mobile_board_scroll.scroll_horizontal, compared_scroll.x)
+	_expect("switching formations preserves vertical map position", map_editor.mobile_board_scroll.scroll_vertical, compared_scroll.y)
+	map_editor.board_panel.size = original_panel_size
+
 	_expect("2P moves Rowan to the western front", map_editor._placement_preview_position(rowan), Vector2i(4, 5))
 	_expect("2P moves Tomas with Rowan", map_editor._placement_preview_position(tomas), Vector2i(4, 6))
 	_expect("2P adds Akari's separate eastern army", map_editor._placement_visible_in_preview(akari), true)
@@ -106,14 +135,14 @@ func _run() -> void:
 
 	var hold := _record_by_id(map_editor.project.get("objectives", []), "hold_watch")
 	var protect := _record_by_id(map_editor.project.get("objectives", []), "protect_rowan")
-	_expect("Watch remains a twenty-round defense", int(hold.get("rounds", 0)), 20)
+	_expect("Watch is a twelve-round relay defense", int(hold.get("rounds", 0)), 12)
 	_expect("Watch still protects Rowan's placement", String(protect.get("targetPlacementId", "")), "rowan")
 	_expect("Watch uses survival and commander objectives together", encounter.get("objectiveIds", []), ["hold_watch", "protect_rowan"])
 
 	map_editor._open_forces()
 	await process_frame
 	_expect("real Watch force setup opens", map_editor.forces_layer.visible, true)
-	_expect("force setup lists both opening threats and every arrival", map_editor.force_candidates.size(), 25)
+	_expect("force setup lists both opening threats and every arrival", map_editor.force_candidates.size(), 18)
 	var waves: Array[Dictionary] = []
 	var solo_rounds: Array[int] = []
 	var coop_rounds: Array[int] = []
@@ -132,18 +161,18 @@ func _run() -> void:
 			solo_rounds.append(round_number)
 		_expect("%s is one explicit editable arrival" % placement.id, arrival_value.has("every"), false)
 		_expect("%s has one explicit editable count" % placement.id, arrival_value.has("times"), false)
-	_expect("Watch exposes all 23 timed arrivals", waves.size(), 23)
-	_expect("1P arrivals span the defense", _sorted_unique(solo_rounds), [3, 5, 6, 7, 9, 11, 12, 13, 15, 17, 18, 19])
-	_expect("2P adds its own staggered pressure", _sorted_unique(coop_rounds), [4, 8, 9, 10, 12, 13, 14, 16, 18, 19])
-	_verify_force_draft(map_editor, "watch_wave_west_3", 3, "pursue", 1)
-	_verify_force_draft(map_editor, "watch_coop_south_18", 18, "hold", 2)
+	_expect("Watch exposes all sixteen timed arrivals", waves.size(), 16)
+	_expect("1P arrivals span the defense", _sorted_unique(solo_rounds), [2, 4, 6, 8, 9, 10, 11])
+	_expect("2P adds its own staggered pressure", _sorted_unique(coop_rounds), [3, 5, 6, 7, 8, 10, 11])
+	_verify_force_draft(map_editor, "watch_wave_west_2", 2, "pursue", 1)
+	_verify_force_draft(map_editor, "watch_coop_south_11", 11, "hold", 2)
 	_expect("read-only preview and force audit preserve source", String(map_editor.source), campaign_source)
 	map_editor.queue_free()
 	await process_frame
 
 	if failures == 0:
 		print("Steel and Cedar real Campaign/Map Editor 1P, 2P, and survival setup passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 
 
 func _verify_force_draft(editor, placement_id: String, round_number: int, behavior: String, minimum_players: int) -> void:
@@ -154,7 +183,7 @@ func _verify_force_draft(editor, placement_id: String, round_number: int, behavi
 		editor._load_force_draft()
 		editor._update_forces_view()
 		_expect("%s opens as one arrival" % placement_id, editor.force_mode, "once")
-		_expect("%s keeps its authored round" % placement_id, editor.force_round, round_number)
+		_expect("%s keeps its authored round" % placement_id, int(editor.forces_round_input.value), round_number)
 		_expect("%s keeps its authored order" % placement_id, editor.force_behavior, behavior)
 		_expect(
 			"%s keeps its player scaling" % placement_id,

@@ -41,7 +41,7 @@ func _init(
 	).simplify_path()
 
 
-func availability(target: String) -> Dictionary:
+func probe(target: String) -> Dictionary:
 	if target not in TARGETS:
 		return _failure("target_unknown", "That console target is not supported.")
 	var payload_root := builders_root.path_join(target)
@@ -51,7 +51,11 @@ func availability(target: String) -> Dictionary:
 			"builder_not_installed",
 			"Install the optional %s builder payload." % _target_name(target)
 		)
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+	var file := FileAccess.open(manifest_path, FileAccess.READ)
+	if file == null or file.get_length() > 64 * 1024:
+		return _failure("builder_manifest_invalid", "The installed builder manifest is not readable.")
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
 	if not parsed is Dictionary:
 		return _failure("builder_manifest_invalid", "The installed builder manifest is not readable.")
 	var manifest: Dictionary = parsed
@@ -69,6 +73,21 @@ func availability(target: String) -> Dictionary:
 	var executable := payload_root.path_join(executable_name)
 	if not FileAccess.file_exists(executable) or _is_link(payload_root, executable_name):
 		return _failure("builder_executable_missing", "The installed builder executable is missing.")
+	return {
+		"ok": true, "root": payload_root, "version": version,
+		"executable": executable, "manifest": manifest,
+	}
+
+
+func availability(target: String) -> Dictionary:
+	var detected := probe(target)
+	if not detected.ok:
+		return detected
+	var manifest: Dictionary = detected.manifest
+	var payload_root: String = detected.root
+	var executable: String = detected.executable
+	var executable_name := executable.get_file()
+	var executable_hash := str(manifest.executableSha256).to_lower()
 	if _sha256_file(executable) != executable_hash:
 		return _failure("builder_integrity_failed", "The installed builder executable failed its checksum.")
 	var dependencies := str(manifest.get("dependencies", ""))
@@ -106,7 +125,7 @@ func availability(target: String) -> Dictionary:
 		if (
 			argument.contains("\n")
 			or argument.contains("\r")
-			or argument.contains(String.chr(0))
+			or argument.to_utf8_buffer().has(0)
 			or argument.contains("/")
 			or argument.contains("\\")
 			or argument.contains(":")
@@ -117,15 +136,15 @@ func availability(target: String) -> Dictionary:
 	if not requirements_value is Array or requirements_value != ["bubblewrap"]:
 		return _failure("builder_manifest_invalid", "The builder system requirements are invalid.")
 	if not _system_requirement_available("bubblewrap"):
-		return _failure(
-			"builder_system_dependency_missing",
-			"This Linux installation does not provide Bubblewrap for isolated console builds."
-		)
+		var detail := "Install Bubblewrap for isolated console builds."
+		if OS.get_name() == "Windows":
+			detail = "Install WSL 2 and Bubblewrap in the default Linux distribution."
+		return _failure("builder_system_dependency_missing", detail)
 	return {
 		"ok": true,
 		"target": target,
 		"name": _target_name(target),
-		"version": version,
+		"version": detected.version,
 		"root": payload_root,
 		"executable": executable,
 		"arguments": arguments,
@@ -143,7 +162,7 @@ func active_target() -> String:
 func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 	if busy():
 		return _failure("builder_busy", "A console build is already running.")
-	var available := availability(target)
+	var available := probe(target)
 	if not available.ok:
 		return available
 	if compiler == null:
@@ -177,6 +196,9 @@ func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 	var ready := CampaignReadiness.playable_export(project, campaign_id)
 	if not ready.ok:
 		return ready
+	if library.has_unsupported_player_assets(project_id):
+		return _failure("unsupported_assets",
+			"Console game export uses built-in artwork and sound. Export the editable project to keep custom files.")
 	var checked: Dictionary = compiler.compile_source_json(str(loaded.source))
 	if not checked.ok:
 		return {
@@ -185,6 +207,10 @@ func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 			"message": "Fix the campaign errors before building a console game.",
 			"diagnostics": checked.diagnostics,
 		}
+	if target == "nintendo64":
+		var preflight := CampaignReadiness.nintendo64_limits(project, campaign_id)
+		if not preflight.ok:
+			return preflight
 	if DirAccess.make_dir_recursive_absolute(export_root) != OK:
 		return _failure("export_directory_failed", "The console export directory could not be created.")
 	var request_root := export_root.path_join(".request-%s" % _random_token())
@@ -216,12 +242,6 @@ func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 		_remove_tree(request_root)
 		return _failure("write_failed", "The console build request could not be staged.")
 	var game_id := str(project.get("gameId", "game"))
-	var arguments: Array[String] = available.arguments.duplicate()
-	arguments.append_array([
-		"--request", request_path,
-		"--source", source_path,
-		"--output", output_root,
-	])
 	_active = {
 		"target": target,
 		"version": str(available.version),
@@ -237,7 +257,7 @@ func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 		],
 	}
 	_thread = Thread.new()
-	var started := _thread.start(_run_builder.bind(str(available.executable), arguments))
+	var started := _thread.start(_run_verified_builder.bind(target, str(available.version), request_root))
 	if started != OK:
 		_thread = null
 		_remove_tree(request_root)
@@ -247,7 +267,7 @@ func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 		"ok": true,
 		"running": true,
 		"target": target,
-		"message": "%s BUILD STARTED" % _target_name(target).to_upper(),
+		"message": _target_name(target),
 	}
 
 
@@ -276,19 +296,80 @@ func poll() -> Dictionary:
 	_thread = null
 	var active := _active.duplicate(true)
 	_active.clear()
+	if worker is Dictionary and worker.has("ok") and not worker.ok:
+		_remove_tree(str(active.request_root))
+		return worker
 	if not worker is Dictionary or int(worker.get("exit_code", -1)) != 0:
-		var detail := "BUILDER EXITED WITHOUT AN ARTIFACT"
-		if worker is Dictionary and not str(worker.get("output", "")).strip_edges().is_empty():
-			detail = str(worker.output).strip_edges().left(240).to_upper()
+		var output := str(worker.get("output", "")) if worker is Dictionary else ""
+		var detail := _builder_failure_detail(output, active.private_markers)
 		_remove_tree(str(active.request_root))
 		return _failure("builder_failed", detail)
 	return _finish(active)
 
 
-func _run_builder(executable: String, arguments: Array[String]) -> Dictionary:
+func _builder_failure_detail(output: String, private_markers: Array) -> String:
+	const DIAGNOSTIC_PREFIX := "GRANDLEON_CONSOLE_DIAGNOSTIC "
+	var lines := output.split("\n", false)
+	for index in range(lines.size() - 1, -1, -1):
+		var line := lines[index].strip_edges()
+		if not line.begins_with(DIAGNOSTIC_PREFIX):
+			continue
+		var decoded: Variant = JSON.parse_string(line.trim_prefix(DIAGNOSTIC_PREFIX))
+		if decoded is String:
+			var message := str(decoded).replace("\r", " ").replace("\n", " ").strip_edges()
+			if not message.is_empty() and not _text_contains_private_marker(message, private_markers):
+				return message.left(240)
+	var fallback := ""
+	for raw_line: String in lines:
+		var preview := raw_line.strip_edges()
+		var folded := preview.to_lower()
+		if folded.contains("no space left on device"):
+			return "The console builder ran out of disk space."
+		if preview.is_empty() or preview.begins_with(DIAGNOSTIC_PREFIX) or _text_contains_private_marker(preview, private_markers):
+			continue
+		if folded.contains("error:") or folded.begins_with("cmake error"):
+			return preview.left(240)
+		if fallback.is_empty() and not preview.begins_with("-- ") and not preview.begins_with("["):
+			fallback = preview
+	return fallback.left(240) if not fallback.is_empty() else "The builder exited without an artifact."
+
+
+func _run_verified_builder(target: String, expected_version: String, request_root: String) -> Dictionary:
+	var available := availability(target)
+	if not available.ok:
+		return available
+	if str(available.version) != expected_version:
+		return _failure("builder_changed", "The builder changed after the build was requested. Start the build again.")
+	return _run_builder(str(available.executable), available.arguments, request_root)
+
+
+func _run_builder(executable: String, builder_arguments: Array[String], request_root: String) -> Dictionary:
 	var output: Array = []
-	var exit_code := OS.execute(executable, arguments, output, true, false)
+	var program := executable
+	var arguments: Array[String] = []
+	if OS.get_name() == "Windows":
+		program = _wsl_executable()
+		var project_root := ProjectSettings.globalize_path("res://").trim_suffix("/")
+		# Keep translated paths inside WSL because Windows decodes Linux process output.
+		arguments.append_array([
+			"--cd", project_root.replace("/", "\\"), "--exec", "/bin/sh",
+			"./scripts/creator/console-builder-wsl.sh", "--windows-paths",
+			executable.replace("/", "\\"), request_root.replace("/", "\\"),
+		])
+		arguments.append_array(builder_arguments)
+	else:
+		arguments.append_array(builder_arguments)
+		arguments.append_array([
+			"--request", request_root.path_join("request.json"),
+			"--source", request_root.path_join("project.json"),
+			"--output", request_root.path_join("output"),
+		])
+	var exit_code := OS.execute(program, arguments, output, true, false)
 	return {"exit_code": exit_code, "output": "\n".join(output)}
+
+
+func _wsl_executable() -> String:
+	return OS.get_environment("SystemRoot").path_join("System32/wsl.exe")
 
 
 func _finish(active: Dictionary) -> Dictionary:
@@ -469,8 +550,16 @@ func _safe_warnings(value: Variant, private_markers: Array) -> Array[String]:
 func _text_contains_private_marker(text: String, markers: Array) -> bool:
 	for value: Variant in markers:
 		var marker := str(value)
-		if marker.length() >= 4 and (text.contains(marker) or text.contains(marker.replace("\\", "/"))):
+		if marker.length() < 4:
+			continue
+		var portable := marker.replace("\\", "/")
+		if text.contains(marker) or text.contains(portable):
 			return true
+		if portable.substr(1, 2) == ":/":
+			var wsl := "/mnt/%s/%s" % [portable.left(1).to_lower(), portable.substr(3)]
+			var folded := text.to_lower().replace("\\", "/")
+			if folded.contains(wsl.to_lower()) or folded.contains(portable.to_lower()):
+				return true
 	return false
 
 
@@ -555,10 +644,18 @@ func _sha256_file(path: String) -> String:
 	if file == null:
 		return ""
 	var context := HashingContext.new()
-	context.start(HashingContext.HASH_SHA256)
-	while file.get_position() < file.get_length():
-		context.update(file.get_buffer(1024 * 1024))
-	file.close()
+	if context.start(HashingContext.HASH_SHA256) != OK:
+		return ""
+	var length := file.get_length()
+	var remaining := length
+	while remaining > 0:
+		var count := mini(remaining, 1024 * 1024)
+		var bytes := file.get_buffer(count)
+		if bytes.size() != count or context.update(bytes) != OK:
+			return ""
+		remaining -= count
+	if file.get_length() != length:
+		return ""
 	return context.finish().hex_encode()
 
 
@@ -684,7 +781,14 @@ func _target_name(target: String) -> String:
 
 
 func _system_requirement_available(requirement: String) -> bool:
-	if requirement != "bubblewrap" or OS.get_name() != "Linux":
+	if requirement != "bubblewrap":
+		return false
+	if OS.get_name() == "Windows":
+		var wsl := _wsl_executable()
+		return FileAccess.file_exists(wsl) and OS.execute(
+			wsl, ["--exec", "/bin/sh", "-c", "test -x /usr/bin/bwrap || test -x /bin/bwrap"], [], false
+		) == 0
+	if OS.get_name() != "Linux":
 		return false
 	for path: String in ["/usr/bin/bwrap", "/bin/bwrap"]:
 		if (
@@ -719,10 +823,12 @@ func _write_text(path: String, value: String) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(value)
+	var bytes := value.to_utf8_buffer()
+	var stored := file.store_buffer(bytes)
 	file.flush()
+	var complete := stored and file.get_error() == OK and file.get_length() == bytes.size()
 	file.close()
-	return true
+	return complete
 
 
 func _remove_tree(path: String) -> void:

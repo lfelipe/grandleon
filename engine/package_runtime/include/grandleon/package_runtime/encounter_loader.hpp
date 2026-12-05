@@ -3,6 +3,7 @@
 
 #include <grandleon/package_format/package.hpp>
 #include <grandleon/package_runtime/specificity.hpp>
+#include <grandleon/package_runtime/member_rules.hpp>
 #include <grandleon/simulation/encounter.hpp>
 #include <grandleon/tactics/policy.hpp>
 
@@ -55,14 +56,13 @@ struct PlacementIdentity final {
     std::uint64_t source_key_id{};
 };
 
-// What has to happen on the board for a moment's scene to play. The three a
-// battle reports events for: the board being drawn, a character talked off it,
-// and a character defeated. Leaving and dying are different facts and are
-// reported by different events, so they are different triggers here.
+// When to play a scene on the board. Entry-area scenes use the trigger's
+// own record so the simulation and exporters can share the same area event.
 enum class MomentTrigger : std::uint8_t {
     stage_opens = 1,
     character_talked = 2,
     character_falls = 3,
+    area_entered = 4,
 };
 
 // A scene played while a battle is on, and its occasion.
@@ -187,6 +187,8 @@ struct EncounterLoadResult final {
     // conformance replay, a rosterless playtest or a console ROM without a
     // campaign loads, which is why none of them moves.
     bool company_endures{false};
+    std::vector<MemberRules> member_rules;
+    bool company_permanent_loss{false};
 
     [[nodiscard]] explicit operator bool() const noexcept {
         return error == EncounterLoadError::none;
@@ -206,6 +208,23 @@ struct EncounterLoadOptions final {
     const package_format::LoadedPackage& package,
     std::uint64_t encounter_id,
     const EncounterLoadOptions& options = {}
+);
+
+// Resolve only equipment actually carried after a roster join, including its
+// weapon-family advantages. No full-game registry is allocated.
+[[nodiscard]] bool resolve_carried_equipment(
+    const package_format::LoadedPackage& package,
+    simulation::EncounterDefinition& definition
+);
+// Targets that compile each stage into its own executable must retain the
+// game's equipment definitions: a character can bring loot from another map.
+[[nodiscard]] bool resolve_equipment_library(
+    const package_format::LoadedPackage& package,
+    simulation::EncounterDefinition& definition
+);
+[[nodiscard]] bool load_weapon_definition(
+    const package_format::LoadedPackage& package, std::uint64_t weapon_id,
+    simulation::WeaponDefinition& weapon
 );
 
 }  // namespace grandleon::package_runtime

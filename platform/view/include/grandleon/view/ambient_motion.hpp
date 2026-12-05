@@ -37,4 +37,13 @@ struct IdlePose final {
     };
 }
 
+// In full motion, flash once per four seconds at 30 Hz. The authored
+// identity shifts the phase without advancing the battle's random state.
+[[nodiscard]] constexpr bool discovery_glint(
+    std::uint32_t tick, std::uint64_t flag, bool reduced_motion
+) noexcept {
+    const auto seed = static_cast<std::uint32_t>(flag ^ (flag >> 32U));
+    return reduced_motion || (tick + seed) % 120U < 9U;
+}
+
 }  // namespace grandleon::view

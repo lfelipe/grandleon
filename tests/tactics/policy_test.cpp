@@ -3,6 +3,7 @@
 
 #include <grandleon/simulation/encounter.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <string_view>
@@ -175,38 +176,70 @@ void step_toward_breaks_distance_ties_by_cell_index() {
     );
 }
 
-void patrol_takes_its_leg_from_the_activation_count() {
+void patrol_uses_accepted_waypoints_in_every_turn_order() {
     sim::EncounterDefinition definition{
-        8, 4, {unit(10, sim::Side::first, {4, 0}, 1),
+        8, 4, {unit(10, sim::Side::first, {0, 0}, 1),
+               unit(11, sim::Side::first, {3, 3}),
                unit(20, sim::Side::second, {7, 3})}, {}, {}};
     const std::vector<sim::Position> patrol{{0, 0}, {7, 0}};
-    auto snapshot = snapshot_of(definition);
+    definition.units.front().patrol_route = patrol;
+    for (const auto order :
+         {sim::TurnOrder::alternating, sim::TurnOrder::side_blocks, sim::TurnOrder::initiative}) {
+        definition.turn_order = order;
+        auto played = sim::create_encounter(definition);
+        auto replay = sim::create_encounter(definition);
+        expect(played && replay, "patrol and its replay can start");
+        if (!played || !replay) continue;
+        unsigned complete_legs = 0U;
+        unsigned other_activations = 0U;
+        bool ally_next = false;
+        for (unsigned n = 0; n < 100U && complete_legs < 3U; ++n) {
+            const auto& snapshot = played.encounter.snapshot();
+            auto actor = snapshot.active_unit_id;
+            if (actor == 0 && order == sim::TurnOrder::alternating &&
+                snapshot.active_side == sim::Side::first) {
+                actor = ally_next ? 11 : 10;
+                ally_next = !ally_next;
+            }
+            if (actor == 0) {
+                const auto ready = std::find_if(snapshot.units.begin(), snapshot.units.end(),
+                    [&](const sim::UnitSnapshot& unit) {
+                        return unit.side == snapshot.active_side && !unit.has_acted;
+                    });
+                if (ready == snapshot.units.end()) break;
+                actor = ready->id;
+            }
+            sim::Command command{sim::CommandType::wait, actor};
+            if (actor == 10) {
+                command = tac::decide(snapshot, actor, tac::Behavior::patrol, patrol).command;
+                if (command.type == sim::CommandType::move &&
+                    command.destination == patrol[(complete_legs + 1U) % patrol.size()]) {
+                    ++complete_legs;
+                }
+            } else {
+                ++other_activations;
+            }
+            const bool accepted = static_cast<bool>(played.encounter.apply(command));
+            expect(accepted, "the engine accepts the patrol fixture's legal command");
+            if (!accepted) break;
+            expect(static_cast<bool>(replay.encounter.apply(command)) &&
+                       replay.encounter.canonical_hash() == played.encounter.canonical_hash(),
+                   "replaying accepted commands reconstructs patrol progress");
+        }
+        expect(complete_legs == 3U && other_activations > 0U,
+               "a patroller completes ordered legs while other units have turns");
+    }
 
-    snapshot.activation_count = 0;
-    auto plan = tac::decide(snapshot, 10, tac::Behavior::patrol, patrol);
-    expect(
-        plan.actionable && plan.command.type == sim::CommandType::move &&
-            plan.command.destination == sim::Position{3, 0},
-        "an even activation count walks the first leg"
-    );
-
-    snapshot.activation_count = 1;
-    plan = tac::decide(snapshot, 10, tac::Behavior::patrol, patrol);
-    expect(
-        plan.actionable && plan.command.type == sim::CommandType::move &&
-            plan.command.destination == sim::Position{5, 0},
-        "an odd activation count walks the second leg"
-    );
-
+    definition.turn_order = sim::TurnOrder::alternating;
+    const auto snapshot = snapshot_of(definition);
     expect(
         tac::decide(snapshot, 10, tac::Behavior::patrol, {})
                 .command.type == sim::CommandType::wait,
         "a patrol without points waits"
     );
 
-    snapshot.activation_count = 0;
     expect(
-        tac::decide(snapshot, 10, tac::Behavior::patrol, {{4, 0}})
+        tac::decide(snapshot, 10, tac::Behavior::patrol, {{0, 0}})
                 .command.type == sim::CommandType::wait,
         "a patrol already standing on its goal waits"
     );
@@ -783,6 +816,23 @@ void a_second_weapon_reaches_what_the_first_cannot() {
             sim::CommandType::move,
         "the weapon-free overload keeps the pre-choice behaviour"
     );
+
+    definition.weapons[1].maximum_reach = 2;
+    expect(
+        tac::decide(snapshot_of(definition), 10, tac::Behavior::hold, {}, {}, definition.weapons)
+                .command.type == sim::CommandType::wait,
+        "the holding unit waits when its reserve weapon cannot reach"
+    );
+    definition.units[0].reach_bonus = 1;
+    const auto trained = tac::decide(
+        snapshot_of(definition), 10, tac::Behavior::hold, {}, {}, definition.weapons
+    );
+    expect(
+        trained.command.type == sim::CommandType::attack &&
+            trained.command.weapon_id == 71,
+        "a holding unit uses its personal reach bonus with a reserve weapon"
+    );
+    engine_accepts(definition, trained.command, "the engine accepts the widened bow shot");
 }
 
 void the_weapon_that_removes_more_health_is_chosen() {
@@ -1123,6 +1173,29 @@ void a_goal_with_no_way_round_is_still_approached() {
     engine_accepts(definition, plan.command, "the engine accepts the approach");
 }
 
+void a_pursuer_chooses_an_approachable_enemy_before_an_isolated_one() {
+    constexpr std::uint16_t width = 7;
+    constexpr std::uint16_t height = 6;
+    sim::EncounterDefinition definition{
+        width, height,
+        {unit(10, sim::Side::first, {2, 2}, 2),
+         unit(20, sim::Side::second, {4, 2}),
+         unit(31, sim::Side::second, {0, 4}),
+         unit(30, sim::Side::second, {0, 0})},
+        {},
+        {}
+    };
+    definition.terrain.assign(static_cast<std::size_t>(width) * height, sim::Terrain::open);
+    for (std::uint16_t y = 0; y < height; ++y) {
+        definition.terrain[static_cast<std::size_t>(y) * width + 3] = sim::Terrain::heights;
+    }
+    const auto plan = tac::decide(snapshot_of(definition), 10, tac::Behavior::pursue, {});
+    expect(plan.actionable && plan.command.type == sim::CommandType::move &&
+           plan.command.destination == sim::Position{2, 0},
+           "pursuit leaves the wall and closes on a reachable opponent");
+    engine_accepts(definition, plan.command, "the engine accepts the retargeted move");
+}
+
 void a_character_off_the_board_gets_no_plan() {
     sim::EncounterDefinition definition{
         6, 3,
@@ -1173,7 +1246,7 @@ int main() {
     hold_waits_when_nothing_is_in_reach();
     pursue_steps_toward_the_nearest_enemy();
     step_toward_breaks_distance_ties_by_cell_index();
-    patrol_takes_its_leg_from_the_activation_count();
+    patrol_uses_accepted_waypoints_in_every_turn_order();
     patrol_toward_an_occupied_goal_still_closes_or_waits();
     a_cast_that_beats_the_weapon_is_chosen();
     a_weapon_that_beats_the_cast_keeps_striking();
@@ -1205,6 +1278,7 @@ int main() {
     a_departed_character_is_neither_struck_nor_chased();
     a_wall_is_walked_around_rather_than_stared_at();
     a_goal_with_no_way_round_is_still_approached();
+    a_pursuer_chooses_an_approachable_enemy_before_an_isolated_one();
     a_character_off_the_board_gets_no_plan();
     return failures == 0 ? 0 : 1;
 }

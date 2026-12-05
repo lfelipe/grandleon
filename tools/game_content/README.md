@@ -16,7 +16,7 @@ reason.
 ```sh
 npm run --prefix tools/source_schema validate -- path/to/project.json
 ./build/grandleon_content_compile path/to/project.json output.gpk
-./build/grandleon_package_check output.gpk
+./build/grandleon_package_check --campaign output.gpk
 ```
 
 It reads exactly one source version and migrates nothing. That version is
@@ -40,6 +40,9 @@ items, abilities, maps with terrain passability and movement cost, factions,
 objectives, campaign encounter placements, dialogue, story nodes, conditional
 transitions, and the project's presentation choices. Encounter placements use
 `{id, unitTypeId, side, x, y}`.
+
+A missing boolean world flag compares as false. Integer comparisons require a
+recorded value, so an unanswered question cannot match a numeric reply.
 
 The compiler refuses anything the runtime cannot execute rather than dropping
 it, so an apparently valid package never silently loses gameplay. What it

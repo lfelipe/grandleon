@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <grandleon/core/battle_merchant.hpp>
 #include <grandleon/core/random.hpp>
+#include <grandleon/core/content_identity.hpp>
+#include <grandleon/core/hidden_item.hpp>
+#include <grandleon/core/role_matchups.hpp>
+#include <grandleon/core/starting_stats.hpp>
+#ifdef GRANDLEON_WEAPON_CONDITION
+#include <grandleon/core/weapon_condition.hpp>
+#endif
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace grandleon::simulation {
@@ -50,6 +62,8 @@ enum class Terrain : std::uint8_t {
     open = 0,
     water = 1,
     heights = 2,
+    // Computed for an occupied merchant tile. Never an authored ground kind.
+    merchant = 3,
 };
 
 // What a unit may enter beyond open ground, as a set of bits on
@@ -60,7 +74,8 @@ inline constexpr std::uint8_t crossing_water = 1U << 0U;
 inline constexpr std::uint8_t crossing_heights = 1U << 1U;
 // Flight, and deliberately the high bit: a flier crosses every terrain there
 // is, including any appended below this bit later, so "flying" keeps meaning
-// what an author meant by it when the vocabulary grows.
+// what an author meant by it when the vocabulary grows. An occupied merchant
+// tile remains unavailable to every unit.
 //
 // The same promise about price: **a flier pays one everywhere.** Marsh and
 // snow are underfoot facts, and nothing underfoot slows somebody who is not
@@ -75,12 +90,11 @@ inline constexpr std::uint8_t crossing_every = 1U << 7U;
     Terrain terrain,
     std::uint8_t crossings
 ) noexcept {
-    if (terrain == Terrain::open) return true;
-    if ((crossings & crossing_every) != 0U) return true;
     switch (terrain) {
-        case Terrain::water: return (crossings & crossing_water) != 0U;
-        case Terrain::heights: return (crossings & crossing_heights) != 0U;
+        case Terrain::water: return (crossings & (crossing_water | crossing_every)) != 0U;
+        case Terrain::heights: return (crossings & (crossing_heights | crossing_every)) != 0U;
         case Terrain::open: return true;
+        case Terrain::merchant: return false;
     }
     return false;
 }
@@ -225,6 +239,7 @@ enum class ObjectiveKind : std::uint8_t {
     // the objectives are asked a second time when a turn advance moved the
     // round. See `EncounterSnapshot::round` for what a round is.
     survive_rounds = 3,
+    reach_tiles = 4,
 };
 
 // `side` is the side the objective belongs to: satisfying it favours that side,
@@ -243,6 +258,8 @@ struct ObjectiveDefinition final {
     // Both are `invalid_objective` rather than a silently corrected or ignored
     // half, on the standard a half-authored drop already sets.
     std::uint32_t round_count{};
+    // The named ally wins by finishing a move on any of these cells.
+    std::vector<Position> exit_tiles{};
 };
 
 enum class ObjectiveState : std::uint8_t {
@@ -286,6 +303,32 @@ enum class TurnOrder : std::uint8_t {
     // All units interleaved by speed, regardless of side. The engine names the
     // actor here, because a speed order across sides is the whole rule.
     initiative = 2,
+};
+
+enum class InventoryMode : std::uint8_t { legacy = 0, carried = 1 };
+
+// Possession is distinct from usable weapon choices. Each copy takes one slot.
+struct CarriedStack final {
+    core::ContentCategory category{core::ContentCategory::item};
+    ContentId content_id{};
+    std::uint16_t quantity{1};
+};
+[[nodiscard]] constexpr bool operator==(const CarriedStack& a, const CarriedStack& b) noexcept {
+    return a.category == b.category && a.content_id == b.content_id && a.quantity == b.quantity;
+}
+#ifdef GRANDLEON_WEAPON_CONDITION
+// Zero selects the equipped or automatic copy. This selector names an
+// ordinary copy in a stack that also has individually tracked weapons.
+inline constexpr std::uint64_t ordinary_weapon_copy = UINT64_MAX;
+using core::WeaponCondition;
+#endif
+struct GroundItem final {
+    std::uint64_t id{};
+    Position position{};
+    CarriedStack stack;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    WeaponCondition condition{};
+#endif
 };
 
 struct UnitDefinition final {
@@ -463,7 +506,30 @@ struct UnitDefinition final {
     // to player one for the first side and to nobody for the second. This is
     // input routing rather than a battle rule and is not canonical state.
     std::uint8_t local_player{};
+    // Defeat of this arrived character ends its side's battle before other goals.
+    bool defeat_ends_battle{false};
+    // Sparse carried-inventory extension; legacy encounters do not use it.
+    std::vector<CarriedStack> carried_inventory{};
+    std::uint16_t carry_capacity{};
+    bool states_carry_capacity{false};
+    std::vector<ContentId> weapon_affinities{};
+    bool states_weapon_affinities{false};
+    std::uint16_t drop_gold{};
+    ContentId drop_weapon_id{};
+    std::uint8_t drop_weapon_chance{};
+    // Campaign loss policy: permanent casualties leave their owned equipment
+    // at their tile; recoverable characters retain their personal pack.
+    bool drop_inventory_on_defeat{false};
+    core::StartingStatRanges enemy_stat_ranges{};
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+    std::vector<Position> patrol_route{};
+#endif
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::vector<WeaponCondition> weapon_condition{};
+#endif
 };
+
+void apply_stat_offsets(UnitDefinition& unit, const core::StartingStatOffsets& offsets) noexcept;
 
 // The most arrivals one authored character may make. A bound rather than a
 // taste: the recurrence is expanded into real characters, so a wave with no
@@ -516,6 +582,21 @@ inline constexpr std::int16_t maximum_stat = 16383;
 // so the number is bounded here, at creation, where an author can be told. No
 // battle runs thirty-two thousand rounds.
 inline constexpr std::uint32_t maximum_arrival_round = 32767;
+
+struct TalkReply final {
+    UnitId target{};
+    ContentId flag{};
+    std::vector<std::uint16_t> answers;
+};
+
+// An allied unit ending a move in one of these tiles can open a scene,
+// release a wave, or do both. Each record is consumed once per attempt.
+struct EntryArea final {
+    ContentId id{};
+    std::vector<Position> tiles;
+    ContentId dialogue_id{};
+    std::vector<UnitId> arrivals;
+};
 
 struct EncounterDefinition final {
     std::uint16_t width{};
@@ -583,7 +664,24 @@ struct EncounterDefinition final {
     // authoring time, where the author is, rather than a rule this module keeps
     // a second copy of.
     std::vector<Position> deployment_tiles;
+    InventoryMode inventory_mode{InventoryMode::legacy};
+    std::vector<TalkReply> talk_replies{};
+    std::vector<core::HiddenItem> hidden_items{};
+    std::vector<EntryArea> entry_areas{};
+    core::RoleMatchups role_matchups{};
+    std::uint64_t starting_stat_seed{};
+    std::optional<core::BattleMerchant> battle_merchant{};
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+    // A nonzero radius enables shared first-side sight. Distance is
+    // Manhattan and heights block rays beyond their own tile.
+    std::uint8_t allied_sight_radius{};
+#endif
+
 };
+
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+[[nodiscard]] bool valid_allied_sight_rules(const EncounterDefinition& definition) noexcept;
+#endif
 
 enum class CreateError : std::uint8_t {
     none = 0,
@@ -632,6 +730,10 @@ enum class CreateError : std::uint8_t {
     // out of the engine rather than restating them, so renumbering a value
     // would re-mean an existing refusal.
     invalid_weapon_type,
+    invalid_inventory,
+    invalid_role_matchups,
+    unsupported_sight_rules,
+
 };
 
 [[nodiscard]] std::string_view error_name(CreateError error) noexcept;
@@ -847,7 +949,36 @@ struct UnitSnapshot final {
     // the simulation never does, so it is deliberately absent from the
     // canonical hash.
     std::uint8_t local_player{};
+    // Defeat of this arrived character ends its side's battle before other goals.
+    bool defeat_ends_battle{false};
+    // Sparse carried-inventory extension; legacy encounters do not use it.
+    std::vector<CarriedStack> carried_inventory{};
+    std::uint16_t carry_capacity{};
+    bool states_carry_capacity{false};
+    std::vector<ContentId> weapon_affinities{};
+    bool states_weapon_affinities{false};
+    std::uint16_t drop_gold{};
+    ContentId drop_weapon_id{};
+    std::uint8_t drop_weapon_chance{};
+    // Campaign loss policy: permanent casualties leave their owned equipment
+    // at their tile; recoverable characters retain their personal pack.
+    bool drop_inventory_on_defeat{false};
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+    // The first still-pending waypoint in the authored patrol.
+    std::uint16_t patrol_waypoint{};
+#endif
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::vector<WeaponCondition> weapon_condition{};
+#endif
 };
+
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+// Skip consecutive waypoints at the unit's current cell without advancing
+// another unit's route or changing the snapshot during a policy query.
+[[nodiscard]] std::size_t next_patrol_waypoint(
+    const std::vector<Position>& route, Position current, std::size_t waypoint
+) noexcept;
+#endif
 
 // Whether a character is still this battle's to lose: alive, and not talked off
 // the board.
@@ -855,7 +986,7 @@ struct UnitSnapshot final {
 // It is deliberately *not* about tiles: a character marching towards a board it
 // has not reached yet answers true. "Does this side still have anybody" and
 // "who is standing where" are two questions the moment waves can arrive.
-// `defeat_all_opponents` and the elimination backstop read this one.
+// Elimination also checks whether an entry-gated ally can still be called in.
 [[nodiscard]] constexpr bool in_the_battle(const UnitSnapshot& unit) noexcept {
     return unit.health > 0 && !unit.departed;
 }
@@ -940,6 +1071,10 @@ struct DropRecord final {
     return lhs.unit_id == rhs.unit_id && lhs.claimant_id == rhs.claimant_id &&
            lhs.item_id == rhs.item_id;
 }
+
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+enum class SightTile : std::uint8_t { unseen, remembered, visible };
+#endif
 
 struct EncounterSnapshot final {
     std::uint16_t width{};
@@ -1042,7 +1177,30 @@ struct EncounterSnapshot final {
     // is refused as `wrong_phase`, no activation has begun, and nothing has
     // drawn from any random stream.
     bool deploying{false};
+    InventoryMode inventory_mode{InventoryMode::legacy};
+    std::vector<GroundItem> ground_items;
+    std::uint64_t next_ground_item_id{1};
+    // Victory is decided; optional local equipment collection remains open.
+    bool collecting_loot{false};
+    std::vector<core::HiddenItem> hidden_items{};
+    std::vector<EntryArea> entry_areas{};
+    core::RoleMatchups role_matchups{};
+    std::optional<core::BattleMerchant> battle_merchant{};
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+    std::uint8_t allied_sight_radius{};
+    // Public snapshots already carry the observer's sight. Queries on
+    // them cannot infer sight through terrain the projection removed.
+    std::vector<SightTile> player_sight;
+    std::vector<std::uint64_t> player_terrain;
+#endif
+
 };
+
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+// Current sight from standing allies, in row-major order. An unrestricted
+// encounter returns an empty mask. Clients keep explored terrain separately.
+[[nodiscard]] std::vector<std::uint8_t> allied_sight(const EncounterSnapshot& snapshot);
+#endif
 
 // What a cell costs in `movement_field` when no walk within the allowance
 // arrives at it. Distinct from every payable total, because the allowance is a
@@ -1105,6 +1263,7 @@ inline constexpr std::uint32_t unreachable_cost = 0xFFFFFFFFU;
 // the answer this constant gives for free.
 inline constexpr std::uint32_t talk_reach = 1;
 
+// Accepted commands are stored in native battle checkpoints. Append new values.
 enum class CommandType : std::uint8_t {
     move = 0,
     attack,
@@ -1135,6 +1294,14 @@ enum class CommandType : std::uint8_t {
     // `UnitSnapshot::departed`; the short version is that leaving and dying are
     // two different facts and nothing here confuses them.
     talk,
+    pick_up,
+    drop_carried,
+    exchange_carried,
+    finish_collection,
+    // The campaign host authorizes payment and stock. The battle resolves the
+    // authored offer, adjacency, action cost and delivery into the live pack.
+    receive_purchase,
+
 };
 
 struct Command final {
@@ -1142,6 +1309,7 @@ struct Command final {
     UnitId unit_id{};
     Position destination{};
     UnitId target_id{};
+    // A talk uses this existing command field for its final reply ID.
     ContentId ability_id{};
     // Which carried weapon an attack uses. Zero means the weapon in hand, so a
     // command written before weapons could be chosen means what it always did.
@@ -1150,6 +1318,14 @@ struct Command final {
     // here the way there is for a weapon: nothing is "in hand" among what a
     // character carries in its pack, so a use naming nothing is `unknown_item`.
     ContentId item_id{};
+    std::uint64_t ground_item_id{};
+    core::ContentCategory carried_category{core::ContentCategory::item};
+    ContentId carried_content_id{};
+    ContentId offer_id{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::uint64_t weapon_copy_id{};
+#endif
+
 };
 
 enum class CommandError : std::uint8_t {
@@ -1266,6 +1442,17 @@ enum class CommandError : std::uint8_t {
     // be countered and be buried, undoing at the one surface a client drives
     // the whole distinction `UnitSnapshot::departed` exists to keep.
     departed_unit,
+    inventory_disabled,
+    inventory_full,
+    unknown_ground_item,
+    ground_out_of_reach,
+    unavailable_inventory,
+    invalid_inventory,
+    purchase_wrong_seat,
+    purchase_sold_out,
+    purchase_insufficient_gold,
+    checkpoint_failed,
+
 };
 
 [[nodiscard]] std::string_view error_name(CommandError error) noexcept;
@@ -1362,6 +1549,13 @@ enum class EventType : std::uint8_t {
     // absence of damage, a departure is an event rather than a health total
     // that did not move, and holding on is an event for the same reason.
     unit_endured,
+    inventory_picked_up,
+    inventory_dropped,
+    gold_gained,
+    hidden_item_found,
+    area_entered,
+    inventory_purchased,
+
 };
 
 struct Event final {
@@ -1377,6 +1571,17 @@ struct Event final {
     // `related_unit_id`: a unit identifier and a content identifier are two
     // different namespaces and sharing a field would make them one.
     ContentId content_id{};
+    core::ContentCategory content_category{};
+    std::uint64_t ground_item_id{};
+    ContentId world_flag{};
+    std::uint16_t reply{};
+    // For unit_damaged, the part of amount beyond the target's HP floor.
+    // Keep amount as the full strike value for existing clients and logs.
+    std::int16_t excess_damage{};
+
+    [[nodiscard]] constexpr std::int16_t applied_damage() const noexcept {
+        return static_cast<std::int16_t>(amount - excess_damage);
+    }
 };
 
 struct CommandResult final {
@@ -1444,7 +1649,7 @@ struct AttackForecast final {
     // it. One hundred means certain, and a certain strike draws no number at
     // all.
     std::uint8_t hit_chance{100};
-    // What the target loses **when the strike lands**. Zero is taken on a miss.
+    // Strike damage on a hit. The HP floor is reflected in target_health_after.
     std::int16_t damage{};
     std::int16_t target_health_after{};
     bool lethal{};
@@ -1478,6 +1683,12 @@ struct AttackForecast final {
     // which need not be the weapon the attack was made with. Meaningless when
     // `counter` is false, and left at `none` there.
     WeaponLean counter_lean{WeaponLean::none};
+    std::int16_t role_damage{};
+    std::int16_t counter_role_damage{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    WeaponCondition strike_condition{};
+    WeaponCondition counter_condition{};
+#endif
 
     [[nodiscard]] explicit operator bool() const noexcept {
         return error == CommandError::none;
@@ -1577,6 +1788,9 @@ struct AbilityForecast final {
     UnitId target_id,
     const std::vector<WeaponDefinition>& weapons,
     ContentId weapon_id
+#ifdef GRANDLEON_WEAPON_CONDITION
+    , std::uint64_t weapon_copy_id = 0
+#endif
 ) noexcept;
 
 // What spending one carried item would do, before it is committed. The same
@@ -1682,6 +1896,17 @@ struct TalkForecast final {
     UnitId unit_id
 );
 
+struct MovementRoute final {
+    std::vector<Position> tiles; // After the origin, through the destination.
+    std::uint8_t cost{};
+};
+
+// A cheapest walk to a legal destination. Allies can be crossed, but the
+// destination must be free. Return an empty route for an unavailable move.
+[[nodiscard]] MovementRoute movement_route(
+    const EncounterSnapshot& snapshot, UnitId unit_id, Position destination
+);
+
 // Every tile the named character could be deployed to, on exactly the terms
 // `reachable_tiles` answers the move rule on: a tile is in the result precisely
 // when a `deploy` command naming it would be accepted, so no client decides for
@@ -1692,6 +1917,13 @@ struct TalkForecast final {
 // `on_board`. The tile a character is already
 // standing on is in the result, because standing where you already stand is
 // accepted. Row-major order, like every other tile list this engine returns.
+
+// The next three initiative actors if the standing units and speeds stay the
+// same. Zero fills unused slots. Stop at a round boundary that may bring in
+// reinforcements. Callers apply their own presentation visibility.
+[[nodiscard]] std::array<UnitId, 3> upcoming_initiative(
+    const EncounterSnapshot& snapshot
+) noexcept;
 
 // Whether the player arranges this character before the first activation.
 //
@@ -1781,6 +2013,15 @@ struct TalkForecast final {
     const std::vector<AbilityDefinition>& abilities
 );
 
+// The same threat calculation for one standing unit. The front end decides
+// whether the unit and marked cells are visible to the player.
+[[nodiscard]] std::vector<Position> unit_threat_tiles(
+    const EncounterSnapshot& snapshot,
+    UnitId unit_id,
+    const std::vector<WeaponDefinition>& weapons,
+    const std::vector<AbilityDefinition>& abilities
+);
+
 // The same warning, asked only about the tiles a caller already has in hand.
 //
 // **This is the shape a board being played actually needs.** A client lights
@@ -1833,9 +2074,7 @@ enum class Gesture : std::uint8_t {
 };
 
 // A gesture with whatever identity the player picked it by. This is a client's
-// own aiming state said in the engine's words: a client holds exactly these
-// three values between choosing a menu row and pressing confirm, so it hands
-// them over instead of turning them into a rule of its own.
+// aiming state passed to the engine between choosing a menu row and confirming.
 struct AimedGesture final {
     Gesture kind{Gesture::walk};
     // Which weapon a strike drew. Zero is the weapon in hand, exactly as an
@@ -1843,6 +2082,10 @@ struct AimedGesture final {
     ContentId weapon_id{};
     // Which ability a cast named. Read only for `cast`.
     ContentId ability_id{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    // An optional selection of a particular carried copy for a strike.
+    std::uint64_t weapon_copy_id{};
+#endif
 };
 
 // Whether this character could make that gesture at all right now, whatever it
@@ -2017,6 +2260,8 @@ private:
         Side mover
     ) const;
     void evaluate_objectives(const UnitSnapshot& actor, CommandResult& result);
+    void start_collection_if_available(CommandResult& result);
+    void discover_hidden_item(UnitSnapshot& actor, CommandResult& result);
     // Advances to whoever the turn order says acts next. Alternating order
     // simply hands the turn to the other side and lets the caller choose.
     // Where the advance closes a round it lands whatever the new round brings,
@@ -2025,7 +2270,8 @@ private:
     void begin_next_activation(Side previous, CommandResult& result);
     // Stands every character whose arrival round is the round now in progress
     // on the board, on its authored tile or the nearest one it could stand on.
-    void land_arrivals(CommandResult& result);
+    void land_arrivals(CommandResult& result, const std::vector<UnitId>* only = nullptr);
+    void enter_areas(const UnitSnapshot& actor, CommandResult& result);
 
     EncounterSnapshot state_;
     // Whether this encounter gives the round count consequence: a
@@ -2038,6 +2284,10 @@ private:
     std::vector<WeaponDefinition> weapons_;
     std::vector<ItemDefinition> items_;
     std::vector<ObjectiveDefinition> objectives_;
+    std::vector<TalkReply> talk_replies_;
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+    std::vector<std::pair<UnitId, std::vector<Position>>> patrol_routes_;
+#endif
 };
 
 struct Encounter::CreateResult final {

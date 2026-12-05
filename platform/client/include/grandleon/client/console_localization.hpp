@@ -88,6 +88,10 @@ enum class Message : std::uint8_t {
     company_store,
     nothing_but_carry,
     levels,
+    level_up,
+    battle_rewards,
+    return_supply,
+    role_modifier,
     fell,
     joined,
     company_buries,
@@ -104,6 +108,10 @@ enum class Message : std::uint8_t {
     settings,
     resume,
     close_view,
+    board_zoom,
+    zoom_close,
+    zoom_normal,
+    zoom_wide,
     reduced_motion,
     show_fps,
     audio,
@@ -121,6 +129,7 @@ enum class Message : std::uint8_t {
     progress_saved,
     start_campaign,
     no_save,
+    retry_save,
     menu,
     opponent_turn,
     character_actions,
@@ -156,19 +165,46 @@ enum class Message : std::uint8_t {
     company_regroup,
     memory_card,
     save_unavailable,
+    save_damaged,
     cross_confirm,
     circle_back,
     start_menu,
+    combat_playback_help,
     cross_circle_return,
     ready,
     out_of_range,
     choose_enemy,
+    pin_threat,
+    unpin_threat,
+    initiative_next,
+    initiative_unit,
+    scout,
+    unexplored,
+    open_ground,
+    water_ground,
+    high_ground,
+    retry_battle,
+    accept_defeat,
     choose_target,
     target_down,
     ability_spent,
     finish_turn,
     action_refused,
     presentation_options,
+    shop_navigation, shop_actions, shop_buy, shop_edit, shop_no_heroes, shop_reserve,
+    shop, shop_footer, buy_one, price, stock, sold_out, unlimited_stock, choose_hero,
+    not_in_battle, insufficient_gold, shop_unavailable, purchase_complete,
+    gold, collect_equipment, pack, pick_up, exchange, leave, drop, finish_collection,
+    pack_full, pack_empty, pack_capacity, use_item, found_equipment,
+    enemies_defeated, allies_fallen, hidden_finds, conversations,
+    cost,
+    affected_units,
+    weapon_uses,
+    counter_short,
+    ordinary_weapon,
+    history,
+    no_visible_history,
+    hp_lost,
 };
 
 enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
@@ -201,6 +237,103 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
 ) noexcept {
     const Language selected = interface_language(language);
     switch (message) {
+        case Message::shop_navigation:
+            return selected == Language::spanish ? "^v OBJETO  <> HÉROE"
+                 : selected == Language::portuguese_brazil ? "^v ITEM  <> HERÓI" : "^v ITEM  <> HERO";
+        case Message::shop_actions:
+            return selected == Language::spanish ? "A ELEGIR  B ATRÁS  START LISTO"
+                 : selected == Language::portuguese_brazil ? "A ESCOLHER B VOLTAR START PRONTO" : "A SELECT  B BACK  START READY";
+        case Message::shop_buy:
+            return selected == Language::spanish || selected == Language::portuguese_brazil ? "COMPRAR" : "BUY";
+        case Message::shop_edit:
+            return selected == Language::spanish || selected == Language::portuguese_brazil ? "EDITAR" : "EDIT";
+        case Message::shop_no_heroes:
+            return selected == Language::spanish ? "SIN PERSONAJES"
+                 : selected == Language::portuguese_brazil ? "SEM HERÓIS" : "NO HEROES";
+        case Message::shop_reserve:
+            return selected == Language::spanish || selected == Language::portuguese_brazil ? "RESERVA" : "RESERVE";
+        case Message::shop:
+            return selected == Language::spanish ? "TIENDA"
+                 : selected == Language::portuguese_brazil ? "LOJA" : "SHOP";
+        case Message::shop_footer:
+            return selected == Language::spanish ? "A ELEGIR  START CONTINUAR"
+                 : selected == Language::portuguese_brazil ? "A ESCOLHER  START CONTINUAR" : "A CHOOSE  START CONTINUE";
+        case Message::buy_one:
+            return selected == Language::spanish ? "COMPRAR UNO"
+                 : selected == Language::portuguese_brazil ? "COMPRAR UM" : "BUY ONE";
+        case Message::price:
+            return selected == Language::spanish ? "PRECIO"
+                 : selected == Language::portuguese_brazil ? "PREÇO" : "PRICE";
+        case Message::stock:
+            return selected == Language::spanish ? "STOCK"
+                 : selected == Language::portuguese_brazil ? "ESTOQUE" : "STOCK";
+        case Message::sold_out:
+            return selected == Language::spanish ? "AGOTADO"
+                 : selected == Language::portuguese_brazil ? "ESGOTADO" : "SOLD OUT";
+        case Message::unlimited_stock:
+            return selected == Language::spanish ? "SIN LIMITE"
+                 : selected == Language::portuguese_brazil ? "SEM LIMITE" : "UNLIMITED";
+        case Message::choose_hero:
+            return selected == Language::spanish ? "ELIGE PERSONAJE"
+                 : selected == Language::portuguese_brazil ? "ESCOLHA O HERÓI" : "CHOOSE HERO";
+        case Message::not_in_battle:
+            return selected == Language::spanish ? "FUERA DE BATALLA"
+                 : selected == Language::portuguese_brazil ? "FORA DA BATALHA" : "NOT IN BATTLE";
+        case Message::insufficient_gold:
+            return selected == Language::spanish ? "FALTA ORO"
+                 : selected == Language::portuguese_brazil ? "OURO INSUFICIENTE" : "NOT ENOUGH GOLD";
+        case Message::shop_unavailable:
+            return selected == Language::spanish ? "COMPRA NO DISPONIBLE"
+                 : selected == Language::portuguese_brazil ? "COMPRA INDISPONÍVEL" : "PURCHASE UNAVAILABLE";
+        case Message::purchase_complete:
+            return selected == Language::spanish ? "COMPRADO"
+                 : selected == Language::portuguese_brazil ? "COMPRADO" : "PURCHASED";
+        case Message::gold:
+            return selected == Language::spanish ? "ORO"
+                 : selected == Language::portuguese_brazil ? "OURO" : "GOLD";
+        case Message::collect_equipment:
+            return selected == Language::spanish ? "RECOGE EQUIPO"
+                 : selected == Language::portuguese_brazil ? "RECOLHA EQUIPAMENTO" : "COLLECT EQUIPMENT";
+        case Message::pack:
+            return selected == Language::spanish ? "BOLSA"
+                 : selected == Language::portuguese_brazil ? "MOCHILA" : "PACK";
+        case Message::pick_up:
+            return selected == Language::spanish ? "RECOGER"
+                 : selected == Language::portuguese_brazil ? "RECOLHER" : "PICK UP";
+        case Message::exchange:
+            return selected == Language::spanish ? "CAMBIAR"
+                 : selected == Language::portuguese_brazil ? "TROCAR" : "EXCHANGE";
+        case Message::leave:
+            return selected == Language::spanish ? "DEJAR"
+                 : selected == Language::portuguese_brazil ? "DEIXAR" : "LEAVE";
+        case Message::drop:
+            return selected == Language::spanish ? "SOLTAR UNO"
+                 : selected == Language::portuguese_brazil ? "LARGAR UM" : "DROP ONE";
+        case Message::finish_collection:
+            return selected == Language::spanish ? "CONTINUAR"
+                 : selected == Language::portuguese_brazil ? "CONTINUAR" : "CONTINUE";
+        case Message::pack_full:
+            return selected == Language::spanish ? "BOLSA LLENA"
+                 : selected == Language::portuguese_brazil ? "MOCHILA CHEIA" : "PACK FULL";
+        case Message::found_equipment:
+            return selected == Language::spanish ? "HALLAZGO"
+                 : selected == Language::portuguese_brazil ? "ACHADO" : "FOUND";
+        case Message::pack_empty:
+            return selected == Language::spanish ? "VACÍO"
+                 : selected == Language::portuguese_brazil ? "VAZIO" : "EMPTY";
+        case Message::pack_capacity:
+            return selected == Language::spanish ? "BOLSA"
+                 : selected == Language::portuguese_brazil ? "MOCHILA" : "PACK";
+        case Message::weapon_uses:
+            return selected == Language::english ? "USES" : "USOS";
+        case Message::counter_short:
+            return selected == Language::english ? "COUNTER" : "CONTRA";
+        case Message::ordinary_weapon:
+            return selected == Language::spanish ? "NORMAL"
+                 : selected == Language::portuguese_brazil ? "COMUM" : "STANDARD";
+        case Message::use_item:
+            return selected == Language::spanish ? "USAR"
+                 : selected == Language::portuguese_brazil ? "USAR" : "USE";
         case Message::campaign_tagline:
             return selected == Language::spanish ? "UNA NUEVA AVENTURA"
                  : selected == Language::portuguese_brazil ? "UMA NOVA AVENTURA"
@@ -509,6 +642,22 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "NIVELES"
                  : selected == Language::portuguese_brazil ? "NÍVEIS"
                  : "LEVELS";
+        case Message::level_up:
+            return selected == Language::spanish ? "NIVEL"
+                 : selected == Language::portuguese_brazil ? "NÍVEL"
+                 : "LEVEL";
+        case Message::battle_rewards:
+            return selected == Language::spanish ? "RECOMPENSAS"
+                 : selected == Language::portuguese_brazil ? "RECOMPENSAS"
+                 : "BATTLE REWARDS";
+        case Message::return_supply:
+            return selected == Language::spanish ? "DEVOLVER"
+                 : selected == Language::portuguese_brazil ? "DEVOLVER"
+                 : "RETURN";
+        case Message::role_modifier:
+            return selected == Language::spanish ? "ROL"
+                 : selected == Language::portuguese_brazil ? "FUNÇÃO"
+                 : "ROLE";
         case Message::fell:
             return selected == Language::spanish ? "CAÍDOS"
                  : selected == Language::portuguese_brazil ? "CAÍDOS"
@@ -577,6 +726,18 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "VISTA CERCANA"
                  : selected == Language::portuguese_brazil ? "VISTA DE PERTO"
                  : "CLOSE VIEW";
+        case Message::board_zoom:
+            return selected == Language::spanish ? "ZOOM TABLERO"
+                 : selected == Language::portuguese_brazil ? "ZOOM DO MAPA"
+                 : "BOARD ZOOM";
+        case Message::zoom_close:
+            return selected == Language::english ? "CLOSE" : selected == Language::spanish ? "CERCA" : "PERTO";
+        case Message::zoom_normal:
+            return "NORMAL";
+        case Message::zoom_wide:
+            return selected == Language::spanish ? "AMPLIO"
+                 : selected == Language::portuguese_brazil ? "AMPLO"
+                 : "WIDE";
         case Message::reduced_motion:
             return selected == Language::spanish ? "MOVIMIENTO REDUCIDO"
                  : selected == Language::portuguese_brazil ? "MOVIMENTO REDUZIDO"
@@ -642,6 +803,10 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "NO HAY PARTIDA GUARDADA"
                  : selected == Language::portuguese_brazil ? "NENHUM SAVE NO CARTUCHO"
                  : "NO SAVE ON CARTRIDGE";
+        case Message::retry_save:
+            return selected == Language::spanish ? "ERROR AL GUARDAR. A REINTENTAR"
+                 : selected == Language::portuguese_brazil ? "ERRO AO SALVAR. A TENTAR DE NOVO"
+                 : "SAVE FAILED. A RETRY";
         case Message::menu:
             return selected == Language::spanish ? "MENÚ"
                  : selected == Language::portuguese_brazil ? "MENU"
@@ -726,6 +891,18 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "RESTAURADO"
                  : selected == Language::portuguese_brazil ? "RECUPERADO"
                  : "RESTORED";
+        case Message::history:
+            return selected == Language::spanish ? "HISTORIAL"
+                 : selected == Language::portuguese_brazil ? "HISTÓRICO"
+                 : "HISTORY";
+        case Message::no_visible_history:
+            return selected == Language::spanish ? "SIN RESULTADOS VISIBLES"
+                 : selected == Language::portuguese_brazil ? "SEM RESULTADOS VISÍVEIS"
+                 : "NO VISIBLE RESULTS YET";
+        case Message::hp_lost:
+            return selected == Language::spanish ? "PS PERDIDOS"
+                 : selected == Language::portuguese_brazil ? "PV PERDIDOS"
+                 : "HP LOST";
         case Message::encounter_clear:
             return selected == Language::spanish ? "COMBATE SUPERADO"
                  : selected == Language::portuguese_brazil ? "BATALHA CONCLUÍDA"
@@ -778,10 +955,22 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "TARJETA DE MEMORIA"
                  : selected == Language::portuguese_brazil ? "CARTÃO DE MEMORIA"
                  : "MEMORY CARD";
+        case Message::cost:
+            return selected == Language::spanish ? "COSTE"
+                 : selected == Language::portuguese_brazil ? "CUSTO"
+                 : "COST";
+        case Message::affected_units:
+            return selected == Language::spanish ? "AFECTADOS"
+                 : selected == Language::portuguese_brazil ? "AFETADOS"
+                 : "AFFECTED";
         case Message::save_unavailable:
             return selected == Language::spanish ? "PARTIDA NO DISPONIBLE"
                  : selected == Language::portuguese_brazil ? "SAVE INDISPONÍVEL"
                  : "SAVE DATA IS NOT AVAILABLE";
+        case Message::save_damaged:
+            return selected == Language::spanish ? "PARTIDA DAÑADA"
+                 : selected == Language::portuguese_brazil ? "SAVE DANIFICADO"
+                 : "SAVE DATA DAMAGED";
         case Message::cross_confirm:
             return selected == Language::spanish ? "CRUZ  CONFIRMAR"
                  : selected == Language::portuguese_brazil ? "X  CONFIRMAR"
@@ -794,6 +983,10 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "START  MENÚ"
                  : selected == Language::portuguese_brazil ? "START  MENU"
                  : "START  MENU";
+        case Message::combat_playback_help:
+            return selected == Language::spanish ? "R1 RÁPIDO / O SALTAR"
+                 : selected == Language::portuguese_brazil ? "R1 RÁPIDO / O PULAR"
+                 : "R1 FAST / O SKIP COMBAT";
         case Message::cross_circle_return:
             return selected == Language::spanish ? "CRUZ O CÍRCULO PARA VOLVER"
                  : selected == Language::portuguese_brazil ? "X OU CÍRCULO PARA VOLTAR"
@@ -810,6 +1003,41 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "ELIGE UN ENEMIGO"
                  : selected == Language::portuguese_brazil ? "ESCOLHA UM INIMIGO"
                  : "CHOOSE AN ENEMY";
+        case Message::initiative_next:
+            return selected == Language::spanish ? "SIGUIENTE"
+                 : selected == Language::portuguese_brazil ? "A SEGUIR" : "NEXT";
+        case Message::initiative_unit:
+            return selected == Language::spanish ? "Unidad"
+                 : selected == Language::portuguese_brazil ? "Unidade" : "Unit";
+        case Message::pin_threat:
+            return selected == Language::spanish ? "FIJAR AMENAZA"
+                 : selected == Language::portuguese_brazil ? "FIXAR AMEAÇA"
+                 : "PIN THREAT";
+        case Message::unpin_threat:
+            return selected == Language::spanish ? "SOLTAR AMENAZA"
+                 : selected == Language::portuguese_brazil ? "SOLTAR AMEAÇA"
+                 : "UNPIN THREAT";
+        case Message::scout:
+            return selected == Language::spanish ? "EXPLORAR"
+                 : selected == Language::portuguese_brazil ? "EXPLORAR" : "SCOUT";
+        case Message::unexplored:
+            return selected == Language::spanish ? "SIN EXPLORAR"
+                 : selected == Language::portuguese_brazil ? "NÃO EXPLORADO" : "UNEXPLORED";
+        case Message::open_ground:
+            return selected == Language::spanish ? "TIERRA FIRME"
+                 : selected == Language::portuguese_brazil ? "TERRA FIRME" : "OPEN GROUND";
+        case Message::water_ground:
+            return selected == Language::spanish ? "AGUA"
+                 : selected == Language::portuguese_brazil ? "ÁGUA" : "WATER";
+        case Message::high_ground:
+            return selected == Language::spanish ? "ALTURA"
+                 : selected == Language::portuguese_brazil ? "ALTURA" : "HIGH GROUND";
+        case Message::retry_battle:
+            return selected == Language::spanish ? "REINTENTAR BATALLA"
+                 : selected == Language::portuguese_brazil ? "TENTAR DE NOVO" : "RETRY BATTLE";
+        case Message::accept_defeat:
+            return selected == Language::spanish ? "ACEPTAR DERROTA"
+                 : selected == Language::portuguese_brazil ? "ACEITAR DERROTA" : "ACCEPT DEFEAT";
         case Message::choose_target:
             return selected == Language::spanish ? "ELIGE UN OBJETIVO"
                  : selected == Language::portuguese_brazil ? "ESCOLHA UM ALVO"
@@ -830,6 +1058,22 @@ enum class Language : std::uint8_t { english, spanish, portuguese_brazil };
             return selected == Language::spanish ? "ACCIÓN RECHAZADA"
                  : selected == Language::portuguese_brazil ? "AÇÃO RECUSADA"
                  : "ACTION REFUSED";
+        case Message::enemies_defeated:
+            return selected == Language::spanish ? "ENEMIGOS DERROTADOS"
+                 : selected == Language::portuguese_brazil ? "INIMIGOS DERROTADOS"
+                 : "ENEMIES DEFEATED";
+        case Message::allies_fallen:
+            return selected == Language::spanish ? "ALIADOS CAÍDOS"
+                 : selected == Language::portuguese_brazil ? "ALIADOS CAÍDOS"
+                 : "ALLIES FALLEN";
+        case Message::hidden_finds:
+            return selected == Language::spanish ? "HALLAZGOS OCULTOS"
+                 : selected == Language::portuguese_brazil ? "ACHADOS OCULTOS"
+                 : "HIDDEN FINDS";
+        case Message::conversations:
+            return selected == Language::spanish ? "CONVERSACIONES"
+                 : selected == Language::portuguese_brazil ? "CONVERSAS"
+                 : "CONVERSATIONS";
         case Message::presentation_options:
             return selected == Language::spanish ? "OPCIONES DE PRESENTACIÓN"
                  : selected == Language::portuguese_brazil ? "OPÇÕES DE APRESENTAÇÃO"

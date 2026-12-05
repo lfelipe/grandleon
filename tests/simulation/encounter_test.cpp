@@ -481,6 +481,65 @@ std::uint64_t hit_draws(const sim::EncounterSnapshot& snapshot) {
     ];
 }
 
+void generated_role_exchanges_match_forecasts() {
+    for (std::uint64_t seed = 1; seed <= 64; ++seed) {
+        const bool endures = seed % 2 == 0;
+        const auto accuracy = static_cast<std::uint8_t>(seed % 3 == 0 ? 100 : 50);
+        auto definition = chancy(seed, accuracy, 65);
+        definition.units.front().endures = endures;
+        definition.role_matchups = {2, {{100, 200}}};
+        auto created = sim::create_encounter(definition);
+        expect(static_cast<bool>(created), "generated role exchange opens");
+        if (!created) return;
+        auto& encounter = created.encounter;
+        const auto before = encounter.snapshot();
+        const auto hash = encounter.canonical_hash();
+
+        const auto invalid = sim::forecast_attack(before, 10, 10);
+        const auto rejected = encounter.apply({sim::CommandType::attack, 10, {}, 10});
+        expect(invalid.error == sim::CommandError::friendly_target &&
+                   rejected.error == invalid.error && rejected.events.empty(),
+               "rejected prediction and command agree");
+        const auto forecast = sim::forecast_attack(before, 10, 20);
+        expect(forecast && forecast.role_damage == 2 && forecast.damage == 5 &&
+                   forecast.lethal == !endures &&
+                   forecast.counter == (endures || accuracy != 100) &&
+                   (!forecast.counter || (forecast.counter_role_damage == -2 &&
+                                          forecast.counter_damage == 1)),
+               "role damage and the named character's health floor price both blows");
+        expect(encounter.canonical_hash() == hash &&
+                   encounter.snapshot().random.positions == before.random.positions,
+               "rejection and preview preserve the canonical state and every stream");
+
+        auto expected_random = before.random;
+        const bool hit = expected_random.roll_chance(
+            grandleon::core::RandomStream::hit, forecast.hit_chance, 100);
+        const bool answers = forecast.counter && !(hit && forecast.lethal);
+        const bool counter_hit = answers && expected_random.roll_chance(
+            grandleon::core::RandomStream::hit, forecast.counter_chance, 100);
+        const auto result = encounter.apply({sim::CommandType::attack, 10, {}, 20});
+        expect(static_cast<bool>(result), "generated role exchange commits");
+        const auto after = encounter.snapshot();
+        expect(after.random.positions == expected_random.positions,
+               "the exchange uses exactly the predicted hit draws");
+        expect(unit(after, 20)->health == (hit ? forecast.target_health_after : 4) &&
+                   unit(after, 10)->health == (counter_hit ? forecast.attacker_health_after : 6),
+               "the attack and counter spend the forecast health");
+        std::vector<std::pair<sim::UnitId, std::int16_t>> blows;
+        for (const auto& event : result.events) {
+            if (event.type == sim::EventType::attack_missed ||
+                event.type == sim::EventType::unit_damaged) {
+                blows.emplace_back(event.unit_id, event.amount);
+            }
+        }
+        std::vector<std::pair<sim::UnitId, std::int16_t>> expected_blows{
+            {20, hit ? forecast.damage : 0},
+        };
+        if (answers) expected_blows.emplace_back(10, counter_hit ? forecast.counter_damage : 0);
+        expect(blows == expected_blows, "event amounts and order match the offered exchange");
+    }
+}
+
 void attacks_land_or_miss_by_the_stated_chance() {
     // Two seeds, chosen because they make the first two numbers of the hit
     // stream fall on opposite sides of a half chance: seed 1 rolls 26 then 88,
@@ -1004,6 +1063,12 @@ void initiative_order_runs_fastest_first() {
         created.encounter.snapshot().active_unit_id == 11,
         "the fastest unit opens the round"
     );
+    const auto opening = created.encounter.snapshot();
+    const auto preview = sim::upcoming_initiative(opening);
+    expect(preview == std::array<sim::UnitId, 3>{20, 10, 11},
+        "preview excludes the current activation and continues into the next round");
+    expect(sim::canonical_hash(created.encounter.snapshot()) == sim::canonical_hash(opening),
+        "an initiative preview does not change the encounter");
     expect(
         static_cast<bool>(created.encounter.apply(
             {sim::CommandType::wait, 11, {}, 0, 0}
@@ -1013,9 +1078,12 @@ void initiative_order_runs_fastest_first() {
     // Speed five is next, and it belongs to the other side: initiative
     // interleaves rather than alternating.
     expect(
-        created.encounter.snapshot().active_unit_id == 20,
+        created.encounter.snapshot().active_unit_id == preview[0],
         "the second fastest acts next regardless of side"
     );
+    expect(sim::upcoming_initiative(created.encounter.snapshot()) ==
+               std::array<sim::UnitId, 3>{10, 11, 20},
+        "the preview advances when the next unit takes over");
     expect(
         static_cast<bool>(created.encounter.apply(
             {sim::CommandType::wait, 20, {}, 0, 0}
@@ -1023,7 +1091,7 @@ void initiative_order_runs_fastest_first() {
         "the second fastest acts"
     );
     expect(
-        created.encounter.snapshot().active_unit_id == 10,
+        created.encounter.snapshot().active_unit_id == preview[1],
         "the slowest closes the round"
     );
     expect(
@@ -1042,9 +1110,32 @@ void initiative_order_runs_fastest_first() {
         "a completed pass starts a new round"
     );
     expect(
-        created.encounter.snapshot().active_unit_id == 11,
+        created.encounter.snapshot().active_unit_id == preview[2],
         "the new round opens with the fastest again"
     );
+
+    auto uncertain = opening;
+    auto reinforcement = uncertain.units.back();
+    reinforcement.id = 21;
+    reinforcement.arrived = false;
+    reinforcement.arrival_round = 2;
+    uncertain.units.push_back(reinforcement);
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{20, 10, 0},
+        "the preview stops before a round that may change the standing units");
+    uncertain.units.front().departed = true;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{20, 0, 0},
+        "a departed unit never appears in the preview");
+    uncertain.deploying = true;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{},
+        "the preview is hidden while deploying");
+    uncertain = opening;
+    uncertain.outcome = sim::Outcome::first_side_won;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{},
+        "the preview is hidden after battle");
+    uncertain = opening;
+    uncertain.turn_order = sim::TurnOrder::side_blocks;
+    expect(sim::upcoming_initiative(uncertain) == std::array<sim::UnitId, 3>{},
+        "free selection under side blocks never publishes an initiative preview");
 }
 
 void side_blocks_run_one_side_at_a_time() {
@@ -1530,6 +1621,38 @@ void the_better_weapon_is_worth_the_advantage() {
         );
     }
 
+    {
+        auto definition = board(902, 901);
+        definition.weapons[0].accuracy = 100;
+        definition.weapons[1].accuracy = 100;
+        definition.weapons.push_back({503, 3, 1, 1, 100, 901});
+        definition.units[0].weapon_ids.push_back(503);
+        definition.role_matchups = {2, {{100, 200}}};
+        auto match = sim::create_encounter(definition);
+        expect(static_cast<bool>(match), "role matchups open alongside weapon-family settings");
+        const auto snapshot = match.encounter.snapshot();
+        const auto primary = sim::forecast_attack(snapshot, 10, 20, definition.weapons, 501);
+        const auto alternate = sim::forecast_attack(snapshot, 10, 20, definition.weapons, 503);
+        expect(primary.damage == 9 && primary.role_damage == 2 && primary.hit_chance == 100 &&
+            primary.counter && primary.counter_damage == 5 && primary.counter_role_damage == -2 &&
+            alternate.damage == primary.damage && alternate.counter_damage == primary.counter_damage,
+            "an exported role edge sets damage for both sides of the exchange regardless of weapon");
+        sim::Command attack{sim::CommandType::attack, 10, {}, 20};
+        attack.weapon_id = 503;
+        const auto exchange = match.encounter.apply(attack);
+        const auto final = match.encounter.snapshot();
+        expect(exchange && final.units[0].health == 15 && final.units[1].health == 11,
+            "role forecasts match the damage spent by an attack and its counter");
+        definition.role_matchups.pairs = {{300, 400}};
+        auto neutral = sim::create_encounter(definition);
+        const auto even = sim::forecast_attack(neutral.encounter.snapshot(), 10, 20);
+        expect(even.damage == 7 && even.role_damage == 0 && even.hit_chance == 100,
+            "unlisted role pairs are neutral while role matchups are active");
+        definition.role_matchups.pairs = {{100, 200}, {200, 100}};
+        expect(sim::create_encounter(definition).error == sim::CreateError::invalid_role_matchups,
+            "the runtime rejects contradictory directions for the same role pair");
+    }
+
     // A blow can never be driven below one by the advantage: a spear meeting
     // the weapon it beats still hurts.
     {
@@ -1729,6 +1852,24 @@ void a_narrowed_danger_zone_is_the_zone_it_narrows() {
     const std::vector<sim::Position> whole =
         sim::danger_tiles(snapshot, sim::Side::second, weapons, abilities);
     expect(!whole.empty(), "the opposing side threatens something");
+    const auto single = sim::unit_threat_tiles(snapshot, 10, weapons, abilities);
+    const auto far = sim::unit_threat_tiles(snapshot, 20, weapons, abilities);
+    expect(!single.empty() && !far.empty() && single != far && single.size() < whole.size(),
+        "individual enemies mark their own threat rather than the whole opposing side");
+    expect(std::all_of(single.begin(), single.end(), [&whole](sim::Position cell) {
+        return std::find(whole.begin(), whole.end(), cell) != whole.end();
+    }), "an individual threat uses the same rules as the side-wide warning");
+    expect(sim::unit_threat_tiles(snapshot, 99, weapons, abilities).empty(),
+        "an absent unit has no threat");
+    auto changed = snapshot;
+    auto enemy = std::find_if(changed.units.begin(), changed.units.end(),
+        [](const sim::UnitSnapshot& value) { return value.id == 10; });
+    enemy->has_moved = true;
+    expect(sim::unit_threat_tiles(changed, 10, weapons, abilities).size() < single.size(),
+        "an individual threat shrinks after movement");
+    enemy->has_acted = true;
+    expect(sim::unit_threat_tiles(changed, 10, weapons, abilities).empty(),
+        "a spent unit has no threat until its next round");
 
     // Asked about the whole board, the narrowed answer is the whole answer.
     std::vector<sim::Position> every_tile;
@@ -1889,6 +2030,7 @@ void a_cast_forecast_is_what_the_cast_delivers() {
     expect(static_cast<bool>(created), "the blast board is valid content");
     if (!created) return;
     const auto before = created.encounter.snapshot();
+    const auto hash = created.encounter.canonical_hash();
     const sim::Position centre{3, 2};
     const auto& abilities = created.encounter.abilities();
 
@@ -1932,6 +2074,9 @@ void a_cast_forecast_is_what_the_cast_delivers() {
             !on_enduring.lethal,
         "a character who endures is forecast as left standing"
     );
+    expect(created.encounter.canonical_hash() == hash &&
+               created.encounter.snapshot().random.positions == before.random.positions,
+           "all area forecasts leave state and random streams untouched");
 
     // And now the promise. The cast is committed and every forecast above has
     // to be what it spent.
@@ -1940,6 +2085,8 @@ void a_cast_forecast_is_what_the_cast_delivers() {
     );
     expect(static_cast<bool>(result), "the cast is accepted");
     const auto after = created.encounter.snapshot();
+    expect(after.random.positions == before.random.positions,
+           "the certain area cast spends no random draws");
     for (const sim::UnitId who : {sim::UnitId{1}, sim::UnitId{2}, sim::UnitId{3},
                                   sim::UnitId{4}, sim::UnitId{5}}) {
         const auto predicted = forecast_of(who);
@@ -1953,6 +2100,12 @@ void a_cast_forecast_is_what_the_cast_delivers() {
             landed->health == predicted.target_health_after,
             "the health a cast leaves is the health its forecast showed"
         );
+        const auto damage = std::find_if(result.events.begin(), result.events.end(),
+            [who](const sim::Event& event) {
+                return event.unit_id == who && event.type == sim::EventType::unit_damaged;
+            });
+        expect((damage == result.events.end() ? 0 : damage->amount) == predicted.damage,
+               "each area target's damage event matches its forecast");
     }
 }
 
@@ -2183,6 +2336,9 @@ void initiative_breaks_speed_ties_by_identifier_across_sides() {
     };
     auto created = sim::create_encounter(tied);
     expect(static_cast<bool>(created), "tied-speed encounter is valid");
+    expect(sim::upcoming_initiative(created.encounter.snapshot()) ==
+               std::array<sim::UnitId, 3>{11, 20, 21},
+        "the preview inherits the scheduler's identifier tie-break across sides");
     const sim::UnitId expected[] = {10, 11, 20, 21};
     for (const sim::UnitId id : expected) {
         expect(
@@ -2331,6 +2487,27 @@ void restore_heals_enemies_in_the_area() {
         unit(created.encounter.snapshot(), 20)->health == 9,
         "the healed enemy is back at maximum"
     );
+}
+
+void a_required_unit_defeat_ends_a_battle_with_default_objectives() {
+    sim::EncounterDefinition board{3, 1, {
+        {10, 100, sim::Side::first, {0, 0}, 10, 10},
+        {20, 200, sim::Side::second, {1, 0}, 1, 1},
+        {30, 200, sim::Side::second, {2, 0}, 10, 1},
+    }};
+    board.units[1].defeat_ends_battle = true;
+    auto created = sim::create_encounter(board);
+    expect(bool(created), "default objectives allow a required unit");
+    if (!created) return;
+
+    const auto hit = created.encounter.apply({sim::CommandType::attack, 10, {}, 20});
+    const auto snapshot = created.encounter.snapshot();
+    expect(bool(hit) && unit(snapshot, 20)->health == 0 && unit(snapshot, 30)->health > 0,
+           "the required unit falls while its ally survives");
+    expect(snapshot.outcome == sim::Outcome::first_side_won && !hit.events.empty() &&
+           hit.events.back().type == sim::EventType::encounter_completed &&
+           hit.events.back().outcome == sim::Outcome::first_side_won,
+           "defeating the required unit completes the encounter for the attacking side");
 }
 
 // A battle is not won while an opponent is standing, and the last one is the
@@ -3979,12 +4156,12 @@ void a_character_who_endures_is_left_standing() {
         snapshot.outcome == sim::Outcome::ongoing,
         "and the battle is not over, because nobody was eliminated"
     );
-    // The damage event says what was struck for, raw, exactly as an overkill
-    // against anybody else does; the health total is where the floor shows. And
-    // an event says the floor is what stopped it, immediately afterwards.
+    // Keep the raw strike and the HP it actually removed, then report Endurance.
     expect(
         struck.events.size() >= 2 &&
             struck.events[0].type == sim::EventType::unit_damaged &&
+            struck.events[0].amount > 3 &&
+            struck.events[0].applied_damage() == 2 &&
             struck.events[1].type == sim::EventType::unit_endured &&
             struck.events[1].unit_id == 10U &&
             struck.events[1].related_unit_id == 20U,
@@ -4001,6 +4178,18 @@ void a_character_who_endures_is_left_standing() {
         ),
         "and nobody was defeated"
     );
+    expect(
+        static_cast<bool>(created.encounter.apply({sim::CommandType::wait, 10, {}, 0})),
+        "the survivor at one health passes the turn back"
+    );
+    const auto at_floor = created.encounter.apply({sim::CommandType::attack, 20, {}, 10});
+    expect(
+        static_cast<bool>(at_floor) && at_floor.events.size() >= 2 &&
+            at_floor.events[0].type == sim::EventType::unit_damaged &&
+            at_floor.events[0].amount > 0 && at_floor.events[0].applied_damage() == 0 &&
+            at_floor.events[1].type == sim::EventType::unit_endured,
+        "a hit at the Endurance floor loses no HP and still reports a landed strike"
+    );
 
     // The same board without the floor is the board this engine always had.
     auto ordinary = sim::create_encounter(enduring_definition(false));
@@ -4014,8 +4203,11 @@ void a_character_who_endures_is_left_standing() {
         {sim::CommandType::attack, 20, {}, 10}
     );
     expect(
-        unit(ordinary.encounter.snapshot(), 10)->health == 0,
-        "a character who does not endure still reaches zero"
+        unit(ordinary.encounter.snapshot(), 10)->health == 0 &&
+            !felled.events.empty() && felled.events[0].type == sim::EventType::unit_damaged &&
+            felled.events[0].amount == struck.events[0].amount &&
+            felled.events[0].applied_damage() == 3,
+        "overkill against an ordinary character reports the full strike and three HP lost"
     );
     expect(
         std::any_of(
@@ -4570,8 +4762,31 @@ void ground_can_be_slow_without_being_shut() {
                 static_cast<bool>(result) == offered(tile.x, tile.y),
                 "the priced reach query and the move rule agree on every tile"
             );
+            expect(sim::movement_route(snapshot, 1, tile).tiles.empty() != offered(x, y),
+                   "route endpoints agree with the same reach query");
         }
     }
+}
+
+void a_priced_route_can_detour_through_an_ally() {
+    auto definition = priced_definition();
+    definition.units[0].movement = 6;
+    definition.movement_cost[12] = 9;
+    definition.movement_cost[7] = 1;
+    auto ally = definition.units.front();
+    ally.id = 2;
+    ally.position = {2, 1};
+    definition.units.push_back(ally);
+    auto created = sim::create_encounter(definition);
+    expect(static_cast<bool>(created), "the priced detour fixture is valid");
+    const auto snapshot = created.encounter.snapshot();
+    const auto route = sim::movement_route(snapshot, 1, {3, 2});
+    expect(route.cost == 5 && route.tiles.size() == 5 && route.tiles.back() == sim::Position{3, 2},
+           "the route takes the five-step detour around the expensive shortcut");
+    expect(std::find(route.tiles.begin(), route.tiles.end(), ally.position) != route.tiles.end(),
+           "the route can cross an ally on passable ground");
+    expect(sim::movement_route(snapshot, 1, ally.position).tiles.empty(),
+           "an ally's tile is never a route destination");
 }
 
 void a_board_with_no_price_plays_as_it_always_did() {
@@ -6117,6 +6332,52 @@ sim::ObjectiveDefinition survive(sim::Side side, std::uint32_t rounds) {
     return value;
 }
 
+void an_escort_requires_the_named_unit_to_reach_safety() {
+    auto definition = rounds_definition();
+    definition.turn_order = sim::TurnOrder::side_blocks;
+    definition.units.front().health = 1;
+    definition.units.back().movement = 6;
+    auto guard = definition.units.back();
+    guard.id = 11;
+    guard.position = {2, 1};
+    guard.action_points = 2;
+    definition.units.push_back(guard);
+    sim::ObjectiveDefinition objective;
+    objective.id = 1;
+    objective.kind = sim::ObjectiveKind::reach_tiles;
+    objective.target_unit_id = 10;
+    objective.exit_tiles = {{3, 0}, {3, 2}};
+    definition.objectives = {objective};
+
+    auto escorted = sim::create_encounter(definition);
+    expect(static_cast<bool>(escorted), "two distinct passable escort exits are valid");
+    if (!escorted) return;
+    expect(static_cast<bool>(escorted.encounter.apply({sim::CommandType::move, 11, {3, 0}})) &&
+               escorted.encounter.snapshot().outcome == sim::Outcome::ongoing,
+           "another ally reaching an exit cannot complete the escort");
+    expect(static_cast<bool>(escorted.encounter.apply({sim::CommandType::attack, 11, {}, 20})) &&
+               escorted.encounter.snapshot().outcome == sim::Outcome::ongoing,
+           "the witness still has to reach safety after every opponent falls");
+    expect(static_cast<bool>(escorted.encounter.apply({sim::CommandType::move, 10, {3, 2}})) &&
+               escorted.encounter.snapshot().outcome == sim::Outcome::first_side_won,
+           "an escort can finish by using the other exit");
+
+    definition.units.front().position = {1, 1};
+    definition.units[1].health = 1;
+    auto lost = sim::create_encounter(definition);
+    expect(static_cast<bool>(lost), "a threatened witness still starts the battle");
+    if (!lost) return;
+    for (const sim::UnitId id : {10U, 11U}) {
+        expect(static_cast<bool>(lost.encounter.apply({sim::CommandType::wait, id})), "the unprotected company waits");
+    }
+    expect(static_cast<bool>(lost.encounter.apply({sim::CommandType::attack, 20, {}, 10})) &&
+               lost.encounter.snapshot().outcome == sim::Outcome::second_side_won,
+           "losing the witness loses the encounter even with another ally standing");
+    definition.objectives.front().exit_tiles = {{4, 1}};
+    expect(sim::create_encounter(definition).error == sim::CreateError::invalid_objective,
+           "an exit outside the playable board is refused");
+}
+
 // One turn for each side, which is one round under alternating order.
 void pass(sim::Encounter& encounter, sim::UnitId first, sim::UnitId second) {
     expect(
@@ -6299,6 +6560,50 @@ void surviving_with_nobody_left_is_failing() {
         created.encounter.snapshot().outcome == sim::Outcome::second_side_won,
         "and the other side has won"
     );
+}
+
+void only_reserves_able_to_arrive_keep_allies_in_battle() {
+    sim::EncounterDefinition authored{
+        4, 1,
+        {
+            {10, 100, sim::Side::first, {0, 0}, 1, 1, 0, 0},
+            {20, 200, sim::Side::second, {1, 0}, 6, 9, 0, 0},
+            {30, 100, sim::Side::first, {3, 0}, 6, 3, 0, 0},
+        },
+    };
+    const auto after_last_defeat = [&authored]() {
+        auto created = sim::create_encounter(authored);
+        expect(static_cast<bool>(created), "the reserve scenario is playable");
+        if (!created) return sim::EncounterSnapshot{};
+        expect(static_cast<bool>(created.encounter.apply({sim::CommandType::wait, 10})),
+            "the opening ally ends their action");
+        expect(static_cast<bool>(created.encounter.apply({sim::CommandType::attack, 20, {}, 10})),
+            "the opponent defeats the only deployed ally");
+        return created.encounter.snapshot();
+    };
+    for (const auto order :
+         {sim::TurnOrder::alternating, sim::TurnOrder::side_blocks, sim::TurnOrder::initiative}) {
+        authored.turn_order = order;
+        authored.units.back().arrival_round = 0;
+        authored.entry_areas = {{99, {{2, 0}}, 0, {30}}};
+        for (const auto& objective : {
+                sim::ObjectiveDefinition{1, sim::ObjectiveKind::defeat_all_opponents, sim::Side::first},
+                survive(sim::Side::first, 2),
+            }) {
+            authored.objectives = {objective};
+            const auto stranded = after_last_defeat();
+            expect(stranded.outcome == sim::Outcome::second_side_won &&
+                    !stranded.objectives.empty() &&
+                    stranded.objectives.front().state == sim::ObjectiveState::failed,
+                "a reserve behind an unopened entry cannot prevent immediate defeat");
+        }
+        authored.entry_areas.clear();
+        authored.units.back().arrival_round = 2;
+        const auto incoming = after_last_defeat();
+        const auto* reserve = unit(incoming, 30);
+        expect(incoming.outcome == sim::Outcome::ongoing && reserve && reserve->arrived,
+            "a scheduled reserve arrives and keeps the player's battle going");
+    }
 }
 
 void a_survive_count_is_authored_with_its_kind() {
@@ -7308,6 +7613,177 @@ void area_tiles_cover_what_a_cast_catches() {
     }
 }
 
+sim::EncounterDefinition sight_definition() {
+    auto board = definition();
+    board.terrain.assign(12U, sim::Terrain::open);
+    board.terrain[5] = sim::Terrain::heights;
+    board.allied_sight_radius = 2U;
+    for (auto& actor : board.units) {
+        actor.maximum_reach = 2U;
+        actor.health = 20;
+    }
+    board.units.back().movement = 3U;
+    board.units.back().action_points = 2U;
+    return board;
+}
+
+void sight_limits_strikes_and_refusals() {
+    auto created = sim::create_encounter(sight_definition());
+    expect(static_cast<bool>(created), "the sight encounter opens");
+    const auto before = created.encounter.snapshot();
+    const auto initial_hash = created.encounter.canonical_hash();
+    const auto visible = sim::allied_sight(before);
+    expect(visible.size() == 12U && visible[5] && !visible[6],
+           "an opaque tile is visible and conceals a unit behind it");
+
+    const sim::AimedGesture strike{sim::Gesture::strike};
+    expect(sim::aimable_tiles(before, 10, strike, {}, {}).empty(),
+           "an in-range concealed opponent cannot be aimed at");
+    for (const auto target : {20U, 99U}) {
+        expect(sim::forecast_attack(before, 10, target).error == sim::CommandError::unknown_target &&
+               created.encounter.apply({sim::CommandType::attack, 10, {}, target}).error ==
+                   sim::CommandError::unknown_target,
+               "a concealed attack target and an absent target earn the same refusal");
+        expect(created.encounter.apply({sim::CommandType::wait, target}).error ==
+                   sim::CommandError::unknown_unit,
+               "a concealed actor and an absent actor earn the same refusal");
+    }
+    for (const auto tile : {sim::Position{2, 1}, sim::Position{3, 1}}) {
+        expect(created.encounter.apply({sim::CommandType::move, 10, tile}).error ==
+                   sim::CommandError::invalid_destination,
+               "hidden occupancy cannot change a move refusal");
+    }
+    expect(created.encounter.canonical_hash() == initial_hash,
+           "refused sight commands preserve all native state");
+
+    const sim::Position revealed_from{1, 0};
+    const auto route = sim::movement_route(before, 10, revealed_from);
+    expect(route.tiles == std::vector<sim::Position>{{0, 0}, revealed_from},
+           "the route preview walks beside the opaque tile");
+    expect(static_cast<bool>(created.encounter.apply({sim::CommandType::move, 10, revealed_from})),
+           "execution accepts the same visible route");
+    const auto after = created.encounter.snapshot();
+    expect(sim::aimable_tiles(after, 10, strike, {}, {}) == std::vector<sim::Position>{{2, 1}} &&
+           static_cast<bool>(sim::forecast_attack(after, 10, 20)) &&
+           static_cast<bool>(created.encounter.apply({sim::CommandType::attack, 10, {}, 20})),
+           "revealing a unit restores its aim tile, forecast and attack");
+}
+
+void flying_cannot_cross_a_gap_between_allies_sight() {
+    auto board = sight_definition();
+    board.width = 6;
+    board.height = 4;
+    board.terrain.assign(24U, sim::Terrain::open);
+    board.terrain[7] = sim::Terrain::heights;
+    board.allied_sight_radius = 1U;
+    board.units.front().position = {5, 3};
+    board.units.back().crossings = sim::crossing_every;
+    board.units.back().movement = 5U;
+    auto partner = board.units.back();
+    partner.id = 11;
+    partner.position = {4, 1};
+    partner.local_player = 2U;
+    board.units.push_back(partner);
+    auto isolated = sim::create_encounter(board);
+    expect(static_cast<bool>(isolated), "the two-seat flight encounter opens");
+    const auto island = isolated.encounter.snapshot();
+    const auto shared = sim::allied_sight(island);
+    const sim::Position beyond{3, 1};
+    const auto reachable = sim::reachable_tiles(island, 10);
+    expect(shared.size() == 24U && shared[7] && !shared[8] && shared[9] &&
+           std::find(reachable.begin(), reachable.end(), beyond) == reachable.end() &&
+           sim::movement_route(island, 10, beyond).tiles.empty() &&
+           isolated.encounter.apply({sim::CommandType::move, 10, beyond}).error ==
+               sim::CommandError::invalid_destination,
+           "a flying unit cannot cross unseen ground to land in the other seat's sight");
+    expect(bool(isolated.encounter.apply({sim::CommandType::move, 10, {1, 1}})),
+           "the same flying unit can enter a height inside allied sight");
+
+    board.allied_sight_radius = 0U;
+    auto unrestricted = sim::create_encounter(board);
+    expect(static_cast<bool>(unrestricted.encounter.apply({sim::CommandType::move, 10, beyond})),
+           "the same flight succeeds under the normal movement rules");
+}
+
+void sight_limits_threats_and_counters() {
+    auto board = sight_definition();
+    board.units.back().accuracy = 80U;
+    auto partner = board.units.back();
+    partner.id = 11;
+    partner.position = {2, 0};
+    partner.local_player = 2U;
+    for (const bool reveal : {false, true}) {
+        auto scene = board;
+        if (reveal) scene.units.push_back(partner);
+        auto created = sim::create_encounter(scene);
+        expect(static_cast<bool>(created.encounter.apply({sim::CommandType::wait, 10})),
+               "the ally passes control to the opposing side");
+        const auto before = created.encounter.snapshot();
+        const auto incoming = sim::forecast_attack(before, 20, 10);
+        const auto result = created.encounter.apply({sim::CommandType::attack, 20, {}, 10});
+        const auto after = created.encounter.snapshot();
+        const auto hit_stream = static_cast<std::size_t>(grandleon::core::RandomStream::hit);
+        expect(incoming && incoming.counter == reveal && result &&
+               unit(after, 10)->health < unit(before, 10)->health,
+               "the enemy can strike and the ally only counters when either seat sees it");
+        expect(after.random.positions[hit_stream] == before.random.positions[hit_stream] +
+                   (reveal ? 1U : 0U),
+               "a concealed attack consumes no counter roll");
+    }
+
+    auto guard = board.units.front();
+    guard.id = 30U;
+    guard.position = {1, 0};
+    guard.action_points = 2U;
+    guard.movement = 3U;
+    board.units.push_back(guard);
+    auto variant = board;
+    variant.units.front().position = {3, 1};
+    const auto first = sim::create_encounter(board).encounter.snapshot();
+    const auto second = sim::create_encounter(variant).encounter.snapshot();
+    const auto full = sim::danger_tiles(first, sim::Side::second);
+    const auto known = sim::unit_threat_tiles(first, 30, {}, {});
+    expect(!known.empty() && full == known && sim::unit_threat_tiles(first, 20, {}, {}).empty(),
+           "visible opponents contribute and concealed opponents threaten no presented tiles");
+    expect(full == sim::danger_tiles(second, sim::Side::second) &&
+           full == sim::danger_tiles(second, sim::Side::second, {}, {}) &&
+           full == sim::danger_tiles(second, sim::Side::second, {}, {}, full),
+           "full, equipment-aware and narrowed threat queries hide concealed occupancy");
+}
+
+void sight_refuses_unsupported_actions_and_rules() {
+    auto board = sight_definition();
+    auto created = sim::create_encounter(board);
+    const auto view = created.encounter.snapshot();
+    const auto starting_hash = created.encounter.canonical_hash();
+    for (const auto action : {sim::CommandType::ability, sim::CommandType::use_item,
+                              sim::CommandType::talk, sim::CommandType::deploy,
+                              sim::CommandType::begin_battle, sim::CommandType::pick_up,
+                              sim::CommandType::drop_carried, sim::CommandType::exchange_carried,
+                              sim::CommandType::finish_collection, sim::CommandType::receive_purchase}) {
+        expect(created.encounter.apply({action, 10}).error == sim::CommandError::invalid_command,
+               "unsupported commands fail at the native command boundary");
+    }
+    expect(sim::forecast_ability(view, 10, 42, {1, 0}, 20, {}).error == sim::CommandError::invalid_command &&
+           sim::forecast_item(view, 10, 20, {}, 42).error == sim::CommandError::invalid_command &&
+           sim::forecast_talk(view, 10, 20).error == sim::CommandError::invalid_command &&
+           !sim::gesture_available(view, 10, {sim::Gesture::cast}, {}, {}) &&
+           !sim::gesture_available(view, 10, {sim::Gesture::talk}, {}, {}) &&
+           sim::area_tiles(view, 42, {1, 0}, {}).empty() &&
+           created.encounter.canonical_hash() == starting_hash,
+           "unsupported queries and actions cannot reveal a target or change the battle");
+    board.allied_sight_radius = 1U;
+    expect(sim::create_encounter(board).encounter.canonical_hash() != starting_hash,
+           "the profile's radius belongs to the canonical state");
+    board.deployment_tiles.push_back({0, 1});
+    expect(sim::create_encounter(board).error == sim::CreateError::unsupported_sight_rules,
+           "an encounter cannot enable sight with unsupported deployment");
+    board.deployment_tiles.clear();
+    board.inventory_mode = sim::InventoryMode::carried;
+    expect(sim::create_encounter(board).error == sim::CreateError::unsupported_sight_rules,
+           "an encounter cannot enable sight with unsupported loot collection");
+}
+
 }  // namespace
 
 int main() {
@@ -7318,6 +7794,7 @@ int main() {
     resolves_combat_and_objective();
     enforces_attack_rules_and_minimum_damage();
     forecasts_a_chance_and_the_numbers_behind_it();
+    generated_role_exchanges_match_forecasts();
     attacks_land_or_miss_by_the_stated_chance();
     the_hit_chance_folds_both_units_into_one_number();
     the_folded_chance_is_the_one_apply_rolls_against();
@@ -7347,6 +7824,7 @@ int main() {
     restore_skips_full_health_targets();
     restore_heals_the_wounded_up_to_maximum();
     restore_heals_enemies_in_the_area();
+    a_required_unit_defeat_ends_a_battle_with_default_objectives();
     a_battle_is_not_won_while_an_opponent_stands();
     a_blast_spares_the_caster_and_its_own_side();
     a_wiped_out_side_fails_its_own_objective();
@@ -7365,6 +7843,7 @@ int main() {
     terrain_is_validated_and_canonical();
     terrain_narrows_the_danger_zone();
     ground_can_be_slow_without_being_shut();
+    a_priced_route_can_detour_through_an_ally();
     a_board_with_no_price_plays_as_it_always_did();
     price_narrows_the_danger_zone();
     a_flier_pays_one_everywhere();
@@ -7431,7 +7910,9 @@ int main() {
     a_round_is_one_pass_through_the_turn_order();
     surviving_is_won_as_the_round_closes();
     surviving_with_nobody_left_is_failing();
+    only_reserves_able_to_arrive_keep_allies_in_battle();
     a_survive_count_is_authored_with_its_kind();
+    an_escort_requires_the_named_unit_to_reach_safety();
     a_wave_arrives_on_the_round_it_was_authored_for();
     a_wave_arrives_again_and_again();
     two_waves_listed_either_way_are_one_battle();
@@ -7454,5 +7935,9 @@ int main() {
     aimable_tiles_refuse_what_the_character_cannot_do();
     a_gesture_is_available_apart_from_what_it_can_reach();
     area_tiles_cover_what_a_cast_catches();
+    sight_limits_strikes_and_refusals();
+    flying_cannot_cross_a_gap_between_allies_sight();
+    sight_limits_threats_and_counters();
+    sight_refuses_unsupported_actions_and_rules();
     return failures == 0 ? 0 : 1;
 }

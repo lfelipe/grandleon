@@ -26,6 +26,11 @@
       "items": { "$ref": "common.schema.json#/$defs/stableId" },
       "uniqueItems": true
     },
+    "characterArchetypeId": {
+      "type": "string",
+      "enum": ["knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast"],
+      "description": "Visual archetype, independent of the character's or class's display name. Changes appearance only. When omitted, existing projects retain class-name then unit-name inference and the knight fallback. Cloning a role records the template's resolved archetype so custom names preserve its appearance."
+    },
     "characterStyleId": {
       "type": "string",
       "enum": ["medieval", "scifi", "mythical", "nature", "sengoku", "undead", "pirates"],
@@ -37,6 +42,50 @@
       "enum": ["first", "second"],
       "description": "The body this character alone is drawn with, overriding the game's. 'first' is drawn male and 'second' female. Every figure draws every archetype in every style, so a figure is free to combine with any style: a mage drawn at the second figure is the same mage. Choosing one changes no stat, no reach and no rule. Omit it and the character follows the game's characterFigureId, which is what every character did before this field existed.",
       "$comment": "Same menu, same order, as project.schema.json's characterFigureId."
+    },
+    "startingStats": {
+      "type": "object",
+      "description": "Optional offsets around the class baseline, rolled independently for each stat.",
+      "additionalProperties": false,
+      "properties": {
+        "varyEnemies": {
+          "type": "boolean",
+          "default": false
+        },
+        "health": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "strength": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "defense": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "resistance": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "movement": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "actionPoints": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "skill": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "luck": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "evasion": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "magic": {
+          "$ref": "#/$defs/startingRange"
+        },
+        "speed": {
+          "$ref": "#/$defs/startingRange"
+        }
+      }
     },
     "growthRates": { "$ref": "common.schema.json#/$defs/growthRates" },
     "experienceAward": {
@@ -53,6 +102,13 @@
       "description": "How much lifetime experience one of these needs for each level. Level is 1 + experience / experiencePerLevel, capped at 99. Omitted means 100.",
       "default": 100
     },
+    "healingExperience": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "XP a roster member of this type earns once per activation for restoring missing health to another ally, paid after the battle. Omitted or zero disables the reward.",
+      "default": 0
+    },
     "dropItemId": {
       "$ref": "common.schema.json#/$defs/stableId",
       "description": "What one of these leaves behind when it falls. Authored together with dropChance or not at all: a drop with no chance of falling is refused, so 'leaves nothing' has one spelling."
@@ -64,9 +120,36 @@
       "description": "How often the drop falls, as a whole percentage rolled at the moment of defeat. The authored number is the rolled number. 100 always drops and rolls nothing. Authored together with dropItemId or not at all.",
       "default": 0
     },
+    "carryCapacity": {
+      "type": "integer", "minimum": 0, "maximum": 64,
+      "description": "Maximum carried weapon and item copies, including the weapon in hand. Gold uses no slots. Omitted is unlimited; zero carries nothing. Every campaign using this archetype must explicitly enable carried inventories. A member may override this capacity."
+    },
+    "dropGold": {
+      "type": "integer", "minimum": 1, "maximum": 32767,
+      "description": "Guaranteed gold left when defeated. Added to the shared campaign wallet after battle when claimed by a roster hero. Omit for no gold; independent of item and weapon drops."
+    },
+    "dropWeaponId": {
+      "$ref": "common.schema.json#/$defs/stableId",
+      "description": "One weapon left when defeated, authored together with dropWeaponChance. Collected into a unit's carried inventory in a campaign using inventoryMode carried; independent of what the enemy carries."
+    },
+    "dropWeaponChance": {
+      "type": "integer", "minimum": 1, "maximum": 100,
+      "description": "Whole percentage chance of the weapon drop. 100 always drops without rolling. Authored together with dropWeaponId."
+    },
     "notes": { "$ref": "common.schema.json#/$defs/notes" },
     "extensions": { "$ref": "common.schema.json#/$defs/extensions" }
   },
   "required": ["id", "name", "classId"],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "startingRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minDelta", "maxDelta"],
+      "properties": {
+        "minDelta": { "type": "integer", "minimum": -999, "maximum": 999 },
+        "maxDelta": { "type": "integer", "minimum": -999, "maximum": 999 }
+      }
+    }
+  }
 }

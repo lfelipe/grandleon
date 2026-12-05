@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <grandleon/core/starting_stats.hpp>
 #include <grandleon/package_format/package.hpp>
 #include <grandleon/package_runtime/specificity.hpp>
-#include <grandleon/simulation/encounter.hpp>
+#include <grandleon/package_runtime/member_rules.hpp>
+#include <grandleon/package_runtime/shop.hpp>
+#include <grandleon/simulation/battle_route_flags.hpp>
 
 #include <cstdint>
 #include <string_view>
@@ -72,6 +75,7 @@ struct CampaignNode final {
     std::uint64_t unconditional_target_id{};
     bool has_unconditional_target{false};
     std::vector<CampaignBranch> branches;
+    std::vector<ShopOffer> shop_offers;
 };
 
 // One character the authored company holds.
@@ -92,15 +96,16 @@ struct CampaignMember final {
     // whoever assembled it. A pointer captured while it was decoded would be
     // pointing into a freed buffer after either, while an offset resolved
     // against `byte_data()` at the moment of asking is right in both cases.
-    // Nothing is copied out of the package, so a decoded campaign still costs
-    // no allocation and this header still pulls in no `std::string`, which is
-    // what both consoles need of it.
+    // Names are never copied out of the package and require no allocation.
+    // Personal rule lists below allocate only when explicitly authored.
     std::uint32_t name_offset{};
     std::uint16_t name_size{};
     // Optional author permission to replace the default name. Missing from an
     // older package, or omitted for this member, means false. Last so existing
     // positional aggregate initializers retain their meaning.
     bool player_nameable{false};
+    MemberRules rules;
+    core::CharacterStart start{};
 
     // The name, read out of the package it was decoded from. Empty for a
     // member with no name, and empty when the package handed in is not the one
@@ -152,6 +157,17 @@ enum class LocalPlayerMode : std::uint8_t {
 [[nodiscard]] std::string_view local_player_mode_name(
     LocalPlayerMode mode
 ) noexcept;
+
+// A zero request selects the authored default. A zero result means that
+// the requested player count is unavailable.
+[[nodiscard]] constexpr std::uint8_t select_local_player_count(
+    LocalPlayerMode mode, std::uint8_t requested
+) noexcept {
+    if (requested == 0) return mode == LocalPlayerMode::two ? 2 : 1;
+    if (requested == 1 && mode != LocalPlayerMode::two) return 1;
+    if (requested == 2 && mode != LocalPlayerMode::one) return 2;
+    return 0;
+}
 
 // What this campaign does with a character who falls in battle.
 //
@@ -228,6 +244,8 @@ struct CampaignDefinition final {
     // campaign policy; their loader fallback infers `choice` when one of this
     // campaign's encounters has Player 2 ownership and `one` otherwise.
     LocalPlayerMode player_mode{LocalPlayerMode::one};
+    simulation::InventoryMode inventory_mode{simulation::InventoryMode::legacy};
+
 };
 
 enum class CampaignError : std::uint8_t {
@@ -277,12 +295,19 @@ public:
         const std::vector<simulation::ObjectiveResult>& objectives
     ) noexcept;
 
+    [[nodiscard]] CampaignError advance_after(
+        simulation::Outcome outcome,
+        const std::vector<simulation::ObjectiveResult>& objectives,
+        const std::vector<simulation::Event>& events
+    );
+
     // Advances past a story node, which has no outcome to evaluate.
     [[nodiscard]] CampaignError advance_story() noexcept;
 
 private:
     CampaignDefinition definition_;
     std::size_t current_index_{};
+    std::vector<simulation::BattleRouteFlag> route_flags_;
 };
 
 }  // namespace grandleon::package_runtime

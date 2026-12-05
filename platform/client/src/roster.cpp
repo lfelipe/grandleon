@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/client/presenter.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -11,6 +12,12 @@ void Roster::rebuild(const simulation::EncounterSnapshot& snapshot) {
     order_.reserve(snapshot.units.size());
     for (const simulation::UnitSnapshot& unit : snapshot.units) {
         order_.push_back(unit.id);
+    }
+}
+
+void Roster::remember_visible(const simulation::EncounterSnapshot& snapshot) {
+    for (const auto& unit : snapshot.units) {
+        if (std::find(order_.begin(), order_.end(), unit.id) == order_.end()) order_.push_back(unit.id);
     }
 }
 

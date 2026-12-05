@@ -3,7 +3,9 @@ class_name GrandleonCombatCinematic
 extends Control
 
 const ArtLibrary = preload("res://scripts/art_library.gd")
+const BackdropMotes = preload("res://scripts/backdrop_motes.gd")
 const BackdropPackResolver = preload("res://scripts/conversation_backdrop_resolver.gd")
+const MobileLayout = preload("res://scripts/mobile_layout.gd")
 const TERRAIN_COLOURS := [
 	Color("287da3"), Color("a8845b"), Color("3f8151"), Color("75838a"),
 	Color("b89a62"), Color("d6e4e6"), Color("486f5b"), Color("789568"),
@@ -42,7 +44,6 @@ signal combat_sound(beat: Dictionary, action: String, content_id: int, impact: b
 var art = ArtLibrary.new()
 var backdrop_resolver = BackdropPackResolver.new()
 var motion_mode := "full"
-var camera_impulse_enabled := true
 var text_scale := 1.0
 var capture_hud_mode := false
 var _translate: Callable
@@ -53,6 +54,7 @@ var _terrain: Array = []
 var _theme := 0
 var _beat_index := 0
 var _elapsed := 0.0
+var _backdrop_elapsed := 0.0
 var _sound_launched := false
 var _sound_impacted := false
 var _fast_forward := false
@@ -87,13 +89,12 @@ func _ready() -> void:
 
 func configure(
 	profile: Dictionary, new_text_scale: float, new_motion_mode: String,
-	new_camera_impulse_enabled: bool, new_translate := Callable(),
+	new_translate := Callable(),
 	new_control_labels: Dictionary = {}
 ) -> void:
 	art.configure_profile(profile)
 	text_scale = clampf(new_text_scale, 1.0, 1.20)
 	motion_mode = new_motion_mode if new_motion_mode in ["full", "reduced"] else "full"
-	camera_impulse_enabled = new_camera_impulse_enabled
 	_translate = new_translate
 	_control_labels = {
 		"confirm": String(new_control_labels.get("confirm", "CONFIRM")),
@@ -103,9 +104,16 @@ func configure(
 	_update_labels()
 
 
+func set_text_scale(value: float) -> void:
+	text_scale = clampf(value, 1.0, 1.20)
+	_update_font_sizes()
+	_update_labels()
+
+
 func set_capture_hud_mode(value: bool) -> void:
 	capture_hud_mode = value
 	_apply_capture_hud_visibility()
+	queue_redraw()
 
 
 func capture_hud_state() -> Dictionary:
@@ -190,6 +198,14 @@ func stage_render_state() -> Dictionary:
 		return {}
 	var actor_slot := _stage_slot(int(beat.get("actor_id", 0)))
 	var target_slot := _stage_slot(int(beat.get("target_id", 0)))
+	var viewport_size := get_viewport_rect().size
+	var tile_delta := Vector2i(
+		int(_stage_left_unit.get("x", 0)) - int(_stage_right_unit.get("x", 0)),
+		int(_stage_left_unit.get("y", 0)) - int(_stage_right_unit.get("y", 0))
+	)
+	var adjacent := absi(tile_delta.x) + absi(tile_delta.y) == 1
+	var spacing := viewport_size.x * (0.15 if adjacent else 0.205)
+	var ground := Vector2(viewport_size.x * 0.5, viewport_size.y * 0.67)
 	return {
 		"beat_index": _beat_index,
 		"left_unit_id": int(_stage_left_unit.get("id", 0)),
@@ -197,7 +213,10 @@ func stage_render_state() -> Dictionary:
 		"actor_slot": actor_slot,
 		"target_slot": target_slot,
 		"impact_slot": target_slot,
+		"left_ground": ground - Vector2(spacing, 0),
+		"right_ground": ground + Vector2(spacing, 0),
 		"restored": bool(beat.get("restored", false)),
+		"ambient_motion": motion_mode == "full" and not _capture_backdrop_layers.is_empty(),
 	}
 
 
@@ -252,6 +271,7 @@ func clear() -> void:
 func _process(delta: float) -> void:
 	if _current.is_empty() or _playback_paused:
 		return
+	_backdrop_elapsed += delta
 	var presentation_delta := delta * (3.0 if _fast_forward else 1.0)
 	if _phase == PHASE_ENTERING:
 		_transition_elapsed += presentation_delta
@@ -313,6 +333,7 @@ func _start_next() -> void:
 	_theme = int(_current.get("theme", 0))
 	if not _capture_backdrop_forced:
 		_apply_backdrop_selection(_current.get("backdrop", {}))
+	_backdrop_elapsed = 0.0
 	_focus_points.clear()
 	for value: Variant in _current.get("focus_points", []):
 		if value is Vector2:
@@ -575,17 +596,24 @@ func _label(font_size: int, colour: Color) -> Label:
 func _update_font_sizes() -> void:
 	for label: Label in [_headline, _result, _actor_name, _target_name, _hint]:
 		if label != null:
+			var base := float(label.get_meta("base_font_size", 16))
+			if OS.has_feature("android"):
+				base = maxf(base, 16 * MobileLayout.units_per_dp(get_viewport()))
 			label.add_theme_font_size_override(
 				"font_size",
-				roundi(float(label.get_meta("base_font_size", 16)) * text_scale)
+				roundi(base * text_scale)
 			)
 
 
 func _update_labels() -> void:
 	var beat := _beat()
-	if beat.is_empty():
+	var render_state := stage_render_state()
+	if render_state.is_empty():
 		return
 	var viewport_size := get_viewport_rect().size
+	var caption_width := viewport_size.x * 0.30
+	var left_x: float = render_state.left_ground.x - caption_width * 0.5
+	var right_x: float = render_state.right_ground.x - caption_width * 0.5
 	_headline.position = Vector2(viewport_size.x * 0.25, 35)
 	_headline.size = Vector2(viewport_size.x * 0.5, 58)
 	_headline.text = (
@@ -594,16 +622,23 @@ func _update_labels() -> void:
 		else _text("player.cinematic.ability") if String(_current.plan.get("action", "")) == "ability"
 		else _text("player.cinematic.attack")
 	)
-	_actor_name.position = Vector2(viewport_size.x * 0.12, viewport_size.y - 150)
-	_actor_name.size = Vector2(viewport_size.x * 0.30, 44)
+	_actor_name.position = Vector2(left_x, viewport_size.y - 150)
+	_actor_name.size = Vector2(caption_width, 44)
 	_actor_name.text = String(_stage_left_unit.get("name", "Unit"))
-	_target_name.position = Vector2(viewport_size.x * 0.58, viewport_size.y - 150)
-	_target_name.size = Vector2(viewport_size.x * 0.30, 44)
+	_target_name.position = Vector2(right_x, viewport_size.y - 150)
+	_target_name.size = Vector2(caption_width, 44)
 	_target_name.text = String(_stage_right_unit.get("name", "Unit"))
-	var render_state := stage_render_state()
-	var result_x := 0.12 if String(render_state.get("target_slot", "right")) == "left" else 0.58
-	_result.position = Vector2(viewport_size.x * result_x, viewport_size.y * 0.24)
-	_result.size = Vector2(viewport_size.x * 0.30, 80)
+	if OS.has_feature("android"):
+		var safe := MobileLayout.current_rect(get_viewport())
+		var density := MobileLayout.units_per_dp(get_viewport())
+		var controls_top := safe.end.y - 8
+		var name_height := maxf(64, ceilf(24 * density * text_scale))
+		for label: Label in [_actor_name, _target_name]:
+			label.position.y = controls_top - name_height - 16
+			label.size.y = name_height
+	var result_x := left_x if String(render_state.target_slot) == "left" else right_x
+	_result.position = Vector2(result_x, viewport_size.y * 0.24)
+	_result.size = Vector2(caption_width, 80)
 	var progress := _progress()
 	_result.visible = progress >= 0.52
 	if bool(beat.get("restored", false)):
@@ -612,12 +647,13 @@ func _update_labels() -> void:
 		})
 		_result.add_theme_color_override("font_color", Color("7ff0a6"))
 	elif bool(beat.get("landed", false)):
-		_result.text = _text("player.cinematic.damage", {
-			"amount": int(beat.get("damage", 0)),
-		})
+		var hp_lost := int(beat.get("hp_lost", beat.get("damage", 0)))
+		var held_on := bool(beat.get("endured", false))
+		_result.text = _text("player.cinematic.held_on") if hp_lost == 0 and held_on else \
+			_text("player.cinematic.damage", {"amount": hp_lost})
 		if bool(beat.get("defeated", false)) and progress >= 0.78:
 			_result.text += "  " + _text("player.cinematic.defeated")
-		elif bool(beat.get("endured", false)) and progress >= 0.78:
+		elif held_on and hp_lost > 0 and progress >= 0.78:
 			_result.text += "  " + _text("player.cinematic.held_on")
 		if not beat.get("special_results", []).is_empty() and progress >= 0.88:
 			_result.text += "  ·  " + _text("player.cinematic.item_found")
@@ -659,12 +695,13 @@ func _text(message_id: String, values: Dictionary = {}) -> String:
 func _apply_capture_hud_visibility() -> void:
 	for label: Label in [_headline, _actor_name, _target_name, _hint]:
 		if label != null:
-			label.visible = not capture_hud_mode
+			label.visible = not capture_hud_mode and not (label == _hint and OS.has_feature("android"))
 
 
 func _draw() -> void:
 	var beat := _beat()
-	if beat.is_empty():
+	var render_state := stage_render_state()
+	if render_state.is_empty():
 		return
 	var viewport_size := get_viewport_rect().size
 	var stage_context := _stage_right_unit
@@ -680,41 +717,66 @@ func _draw() -> void:
 	else:
 		_draw_capture_backdrop(viewport_size)
 		_draw_capture_floor_strip(viewport_size)
+		if render_state.ambient_motion:
+			BackdropMotes.draw_motes(self, viewport_size, _backdrop_elapsed)
 	var progress := _progress()
-	var render_state := stage_render_state()
-	var actor_slot := String(render_state.get("actor_slot", "left"))
-	var target_slot := String(render_state.get("target_slot", "right"))
-	var zoom := 1.0
-	var pan := Vector2.ZERO
-	if motion_mode == "full":
-		zoom = lerpf(0.88, 1.0, smoothstep(0.0, 0.18, progress))
-		if progress >= 0.48:
-			zoom += sin(clampf((progress - 0.48) / 0.18, 0.0, 1.0) * PI) * 0.075
-		var pan_direction := 1.0 if actor_slot == "left" else -1.0
-		pan.x = lerpf(-viewport_size.x * 0.025, viewport_size.x * 0.03, progress) * pan_direction
-		if camera_impulse_enabled and progress >= 0.54 and progress <= 0.64:
-			pan += Vector2(sin(progress * 173.0), cos(progress * 137.0)) * 7.0
-	var centre := viewport_size * 0.5 + pan
-	var left_at := centre + Vector2(-viewport_size.x * 0.205, viewport_size.y * 0.17) * zoom
-	var right_at := centre + Vector2(viewport_size.x * 0.205, viewport_size.y * 0.17) * zoom
-	var handoff_scale := zoom
-	var landed := bool(beat.get("landed", false))
+	var actor_slot := String(render_state.actor_slot)
+	var target_slot := String(render_state.target_slot)
+	var left_at: Vector2 = render_state.left_ground
+	var right_at: Vector2 = render_state.right_ground
+	var struck := bool(beat.get("landed", false)) and not bool(beat.get("restored", false))
 	var defeated := bool(beat.get("defeated", false))
 	_draw_actor(
 		_stage_left_unit, left_at, true, progress,
-		actor_slot == "left", landed and target_slot == "left",
-		defeated and target_slot == "left", handoff_scale
+		actor_slot == "left", struck and target_slot == "left",
+		defeated and target_slot == "left"
 	)
 	_draw_actor(
 		_stage_right_unit, right_at, false, progress,
-		actor_slot == "right", landed and target_slot == "right",
-		defeated and target_slot == "right", handoff_scale
+		actor_slot == "right", struck and target_slot == "right",
+		defeated and target_slot == "right"
 	)
-	_draw_impact(
-		viewport_size, beat, progress,
-		left_at if target_slot == "left" else right_at, zoom
-	)
+	var actor_ground := left_at if actor_slot == "left" else right_at
+	var target_ground := left_at if target_slot == "left" else right_at
+	_draw_trajectory(viewport_size, beat, progress, actor_ground, target_ground)
+	var impact_ground := target_ground
+	if not bool(beat.get("landed", false)) and String(beat.get("presentation_cue", "")) in ["bow", "arcane"]:
+		impact_ground.y -= viewport_size.y * 0.095
+	_draw_impact(viewport_size, beat, progress, impact_ground)
 	_draw_cinematic_frame(viewport_size)
+	if not capture_hud_mode:
+		_draw_fighter_health(_actor_name, _stage_left_unit, beat, target_slot == "left", progress)
+		_draw_fighter_health(_target_name, _stage_right_unit, beat, target_slot == "right", progress)
+
+
+func _display_health(unit: Dictionary, beat: Dictionary, is_target: bool, progress: float) -> int:
+	var hp := int(unit.get("health", 0))
+	if not is_target or progress < 0.48: return hp
+	var after := int(beat.get("hp_after", hp))
+	if motion_mode == "reduced": return after
+	return roundi(lerpf(hp, after, smoothstep(0.48, 0.68, progress)))
+
+
+func _draw_fighter_health(caption: Label, unit: Dictionary, beat: Dictionary, is_target: bool, progress: float) -> void:
+	var maximum := int(unit.get("maximum_health", 0))
+	if maximum <= 0: return
+	var hp := clampi(_display_health(unit, beat, is_target, progress), 0, maximum)
+	var width := minf(caption.size.x * 0.76, 240 * text_scale)
+	var height := clampf(width * 0.055, 7, 15)
+	var at := caption.position + Vector2((caption.size.x - width) * 0.5, -height - 4)
+	var bg := Color("111c25")
+	var tint := Color("ef8c81") if unit.get("side", "") != "first" else (
+		Color("efc86d") if int(unit.get("player", 1)) == 2 else Color("79d2e4"))
+	draw_rect(Rect2(at - Vector2.ONE * 2, Vector2(width + 4, height + 4)), bg)
+	draw_rect(Rect2(at, Vector2(width, height)), Color("36434c"))
+	if hp > 0:
+		draw_rect(Rect2(at, Vector2(maxf(1, width * hp / maximum), height)), tint)
+	var font := ThemeDB.fallback_font
+	var font_size := roundi(clampf(width * 0.10, 13, 24))
+	var text := "%d / %d" % [hp, maximum]
+	var baseline := at + Vector2(0, -4)
+	draw_string_outline(font, baseline, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, 4, bg)
+	draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, Color.WHITE)
 
 
 func _draw_cinematic_frame(viewport_size: Vector2) -> void:
@@ -833,8 +895,8 @@ func _draw_capture_floor_strip(size: Vector2) -> void:
 
 
 func _draw_actor(
-	unit: Dictionary, offset: Vector2, faces_right: bool, progress: float,
-	is_actor: bool, struck: bool, defeated: bool, view_scale: float
+	unit: Dictionary, ground: Vector2, faces_right: bool, progress: float,
+	is_actor: bool, struck: bool, defeated: bool
 ) -> void:
 	var state := "idle"
 	if is_actor and progress >= 0.12 and progress < 0.66:
@@ -858,31 +920,28 @@ func _draw_actor(
 		float(frame / columns) * cell_size.y,
 		cell_size.x, cell_size.y
 	)
-	var scale := minf(560.0 / maxf(1.0, cell_size.x), 560.0 / maxf(1.0, cell_size.y)) * view_scale
+	var viewport_size := get_viewport_rect().size
+	var span := minf(560.0, minf(viewport_size.y * 0.52, absf(viewport_size.x * 0.5 - ground.x) * 1.9))
+	var scale := span / maxf(1.0, maxf(cell_size.x, cell_size.y))
 	var dimensions := cell_size * scale
 	var pivot := Vector2(info.pivot)
 	var native_right := bool(info.get("faces_right", true))
 	var flip := bool(info.get("directional_flip", true)) and native_right != faces_right
 	if flip:
 		pivot.x = 1.0 - pivot.x
-	var lunge := 0.0
-	if is_actor and motion_mode == "full":
-		lunge = sin(clampf((progress - 0.12) / 0.52, 0.0, 1.0) * PI) * 82.0
-	var recoil := 0.0
-	if struck and progress >= 0.52 and motion_mode == "full":
-		recoil = sin(clampf((progress - 0.52) / 0.32, 0.0, 1.0) * PI) * 42.0
-	var facing_direction := 1.0 if faces_right else -1.0
-	var ground := offset + Vector2(
-		lunge * facing_direction - recoil * facing_direction, 0.0
-	) * view_scale
-	_draw_oval(
-		ground + Vector2(0, 4), Vector2(dimensions.x * 0.30, 22 * view_scale),
-		Color(0.01, 0.02, 0.025, 0.48)
-	)
-	draw_set_transform(ground, 0.0, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
+	# Keep the sprite and its shadow on the same ground point throughout the exchange.
+	var lean := 0.0
+	if struck and motion_mode == "full":
+		var recoil := smoothstep(0.49, 0.55, progress) * (1.0 - smoothstep(0.55, 0.74, progress))
+		lean = deg_to_rad(5.0) * recoil * (-1.0 if faces_right else 1.0)
 	var alpha := 1.0
 	if defeated and progress >= 0.76:
 		alpha = 1.0 - clampf((progress - 0.76) / 0.24, 0.0, 0.82)
+	_draw_oval(
+		ground + Vector2(0, span * 0.007), Vector2(dimensions.x * 0.30, span * 0.04),
+		Color(0.01, 0.02, 0.025, 0.48 * alpha)
+	)
+	draw_set_transform(ground, lean, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
 	var destination := Rect2(-pivot * dimensions, dimensions)
 	draw_texture_rect_region(texture, destination, source, Color(1, 1, 1, alpha))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -894,22 +953,57 @@ func _draw_oval(at: Vector2, radius: Vector2, colour: Color) -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+func _draw_trajectory(size: Vector2, beat: Dictionary, progress: float,
+		actor_ground: Vector2, target_ground: Vector2) -> void:
+	var cue := String(beat.get("presentation_cue", ""))
+	if cue not in ["bow", "arcane", "healing"] or motion_mode == "reduced" or progress < 0.22 or progress > 0.48:
+		return
+	var t := (progress - 0.22) / 0.26
+	var start := actor_ground - Vector2(0, size.y * 0.15)
+	var end := target_ground - Vector2(0, size.y * (0.14 if bool(beat.get("landed", false)) else 0.235))
+	var tip := start.lerp(end, t) - Vector2(0, sin(t * PI) * size.y * 0.09)
+	var tangent := (end - start - Vector2(0, cos(t * PI) * size.y * 0.09 * PI)).normalized()
+	var thickness := maxf(2.0, size.y * 0.005)
+	if cue == "bow":
+		var back := tip - tangent * size.y * 0.035
+		draw_line(back, tip, Color("e5c78e"), thickness)
+		var normal := tangent.orthogonal() * thickness
+		draw_colored_polygon(PackedVector2Array([tip, tip - tangent * thickness * 2.5 + normal,
+			tip - tangent * thickness * 2.5 - normal]), Color("fcf4dd"))
+	else:
+		var colour := Color("7af5ae") if cue == "healing" else Color("a3c0ff")
+		for index in range(4, -1, -1):
+			draw_circle(tip - tangent * thickness * 2.0 * index, thickness * (1.8 - 0.22 * index),
+				Color(colour, 0.95 - 0.16 * index))
+
+
 func _draw_impact(
 	size: Vector2, beat: Dictionary, progress: float,
-	target_ground: Vector2, view_scale: float
+	target_ground: Vector2
 ) -> void:
 	if progress < 0.48 or progress > 0.76:
 		return
 	var phase := clampf((progress - 0.48) / 0.28, 0.0, 1.0)
-	var at := target_ground + Vector2(0.0, -size.y * 0.14 * view_scale)
+	var at := target_ground + Vector2(0.0, -size.y * 0.14)
 	var restored := bool(beat.get("restored", false))
+	var landed := bool(beat.get("landed", false))
 	var colour := (
 		Color("7ff0a6") if restored
-		else Color("fff0b0") if bool(beat.get("landed", false))
+		else Color("fff0b0") if landed
 		else Color("d8edf2")
 	)
 	colour.a = 1.0 - phase
-	var radius := lerpf(28.0, 135.0, phase) * view_scale
+	if motion_mode == "reduced":
+		var radius := clampf(size.y * 0.025, 8.0, 22.0)
+		if restored:
+			draw_line(at - Vector2(radius, 0), at + Vector2(radius, 0), colour, 4.0)
+			draw_line(at - Vector2(0, radius), at + Vector2(0, radius), colour, 4.0)
+		else:
+			draw_arc(at, radius, 0.0, TAU, 20, colour, 3.0, true)
+			if landed:
+				draw_circle(at, radius * 0.36, colour)
+		return
+	var radius := lerpf(28.0, 135.0, phase)
 	if restored:
 		draw_arc(at, radius * 0.72, 0.0, TAU, 30, colour, 9.0)
 		for ray in 6:
@@ -919,11 +1013,33 @@ func _draw_impact(
 				at + direction * radius * 0.72,
 				colour, 7.0
 			)
-	elif bool(beat.get("landed", false)):
-		draw_arc(at, radius, -1.5, 1.2, 28, colour, 14.0)
-		draw_line(at + Vector2(-radius * 0.6, radius * 0.5), at + Vector2(radius * 0.65, -radius * 0.55), colour, 10.0)
+	elif landed:
+		var direction := 1.0 if String(beat.get("target_slot", "right")) == "right" else -1.0
+		match String(beat.get("presentation_cue", "")):
+			"bow":
+				for angle: float in [-0.58, 0.0, 0.58]:
+					var ray := Vector2(cos(angle) * direction, sin(angle))
+					draw_line(at + ray * radius * 0.16, at + ray * radius * 0.70, colour, 5.0, true)
+			"arcane":
+				var crystal := PackedVector2Array()
+				for i in 5:
+					crystal.append(at + Vector2.from_angle(i * PI * 0.5) * radius * 0.76)
+				draw_polyline(crystal, Color(Color("b9c9ff"), colour.a), 6.0, true)
+			"heavy":
+				for ring in [0.48, 0.88]:
+					_draw_oval_outline(at, Vector2(radius, radius * 0.45) * float(ring), colour)
+			_:
+				draw_arc(at, radius, PI - 1.2 if direction < 0 else -1.5, PI + 1.5 if direction < 0 else 1.2, 28, colour, 10.0)
+				draw_line(at + Vector2(-direction * radius * 0.6, radius * 0.5), at + Vector2(direction * radius * 0.65, -radius * 0.55), colour, 8.0)
 	else:
 		draw_arc(at, radius * 0.72, 0.0, TAU, 30, colour, 8.0)
+
+
+func _draw_oval_outline(at: Vector2, extent: Vector2, colour: Color) -> void:
+	var points := PackedVector2Array()
+	for i in 33:
+		points.append(at + Vector2.from_angle(TAU * i / 32.0) * extent)
+	draw_polyline(points, colour, 6.0, true)
 
 
 func _terrain_kind(x: int, y: int, fallback := 9) -> int:

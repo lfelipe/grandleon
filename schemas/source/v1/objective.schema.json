@@ -6,7 +6,7 @@
     "id": { "$ref": "common.schema.json#/$defs/stableId" },
     "name": { "$ref": "common.schema.json#/$defs/displayName" },
     "kind": {
-      "enum": ["defeatAllOpponents", "defeatTarget", "protectTarget", "surviveRounds"],
+      "enum": ["defeatAllOpponents", "defeatTarget", "protectTarget", "surviveRounds", "reachTiles"],
       "description": "How the objective is decided. Omitted means defeatAllOpponents. 'surviveRounds' is satisfied the moment the authored round completes, and failed when the objective's own side has nobody left in the battle."
     },
     "side": {
@@ -15,7 +15,7 @@
     },
     "targetPlacementId": {
       "$ref": "common.schema.json#/$defs/stableId",
-      "description": "Encounter placement the objective is about. Required by defeatTarget and protectTarget."
+      "description": "Encounter placement the objective is about. Required by defeatTarget, protectTarget, and reachTiles."
     },
     "rounds": {
       "type": "integer",
@@ -23,10 +23,29 @@
       "maximum": 65535,
       "description": "How many rounds a surviveRounds objective is about. A round is one pass through the turn order: everybody still standing having acted under sideBlocks and initiative, and one turn for each side under alternating. Required by surviveRounds and refused on every other kind, because a count nothing can read is a number an author meant something by."
     },
+    "exitTiles": {
+      "description": "A reachTiles goal is won when its named character finishes a move on one of these tiles. Losing the character loses the goal.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["x", "y"],
+        "additionalProperties": false,
+        "properties": {
+          "x": {"type": "integer", "minimum": 0, "maximum": 4095},
+          "y": {"type": "integer", "minimum": 0, "maximum": 4095}
+        }
+      }
+    },
     "scriptBindings": { "$ref": "common.schema.json#/$defs/scriptBindings" },
     "notes": { "$ref": "common.schema.json#/$defs/notes" },
     "extensions": { "$ref": "common.schema.json#/$defs/extensions" }
   },
   "required": ["id", "name"],
+  "if": {"required": ["kind"], "properties": {"kind": {"const": "reachTiles"}}},
+  "then": {"properties": {"targetPlacementId": true, "exitTiles": true}, "required": ["targetPlacementId", "exitTiles"]},
+  "else": {"properties": {"exitTiles": false}},
   "additionalProperties": false
 }

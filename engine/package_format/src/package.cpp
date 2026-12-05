@@ -2,6 +2,7 @@
 #include <grandleon/package_format/package.hpp>
 
 #include <grandleon/core/bounds.hpp>
+#include <grandleon/core/version.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -204,13 +205,35 @@ bool is_known_section(std::uint32_t type) {
         case SectionType::placement_two_player_positions:
         case SectionType::localizations:
         case SectionType::player_nameable_members:
+        case SectionType::currencies:
+        case SectionType::campaign_shops:
+        case SectionType::unit_loot:
+        case SectionType::campaign_inventory:
+        case SectionType::encounter_inventory:
+        case SectionType::member_rules:
         case SectionType::map_visual_visibility:
+        case SectionType::map_conversations:
+        case SectionType::hidden_items:
+        case SectionType::enemy_levels:
+        case SectionType::entry_areas:
+        case SectionType::battle_merchants:
+        case SectionType::allied_sight:
+        case SectionType::weapon_condition:
+        case SectionType::healing_experience:
+        case SectionType::role_matchups:
+        case SectionType::starting_stat_ranges:
+        case SectionType::character_starts:
             return true;
     }
     return false;
 }
 
 }  // namespace
+
+Version current_engine_version() noexcept {
+    const auto version = core::engine_version();
+    return {version.major, version.minor, version.patch};
+}
 
 std::string_view error_name(Error error) noexcept {
     switch (error) {
@@ -295,6 +318,9 @@ namespace {
             return true;
         case core::ContentCategory::weapon:
             type = SectionType::weapons;
+            return true;
+        case core::ContentCategory::currency:
+            type = SectionType::currencies;
             return true;
         case core::ContentCategory::item:
             type = SectionType::items;

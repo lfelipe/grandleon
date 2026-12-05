@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/campaign/graph.hpp>
 #include <grandleon/campaign/outcome.hpp>
+#include <grandleon/campaign/save.hpp>
+#include <grandleon/core/currency.hpp>
 #include <grandleon/campaign_runtime/campaign_runtime.hpp>
+#include <grandleon/campaign_runtime/content_validation.hpp>
 #include <grandleon/game_content/compiler.hpp>
 
 #include <grandleon/simulation/encounter.hpp>
@@ -185,6 +188,46 @@ pf::LoadedPackage compile_and_load(const gc::GameSource& authored) {
     return loaded.package;
 }
 
+void campaign_validation_checks_optional_boards_in_each_player_mode() {
+    auto source = game_source();
+    source.campaigns.front().player_mode = gc::LocalPlayerMode::choice;
+    const auto package = compile_and_load(source);
+    const auto checked = cr::check_campaign_content(package, tarnholt_campaign);
+    expect(static_cast<bool>(checked) && checked.encounters_checked == 2 &&
+           checked.player_configurations_checked == 4,
+           "campaign validation builds both battles for both player counts");
+
+    pf::PackageSource corrupt;
+    corrupt.game_id = package.game_id;
+    corrupt.content_revision = package.content_revision;
+    corrupt.required_engine = package.required_engine;
+    corrupt.target = package.target;
+    corrupt.required_features = package.required_features;
+    for (const auto& section : package.sections) {
+        pf::SectionSource copy{section.type, section.schema_major, section.schema_minor,
+                              section.flags, {}};
+        for (const auto& record : section.records) {
+            const auto* payload = package.byte_data() + record.payload_offset;
+            copy.records.push_back({record.stable_id, {payload, payload + record.payload_size}});
+            if (section.type == pf::SectionType::encounters &&
+                record.stable_id == watch_encounter) {
+                copy.records.back().payload.resize(1);
+            }
+        }
+        corrupt.sections.push_back(std::move(copy));
+    }
+    const auto loaded = pf::load_mock_package(
+        pf::write_mock_package(corrupt), {{0, 1, 0}, pf::TargetProfile::desktop}
+    );
+    expect(static_cast<bool>(loaded), "rewritten package still passes the envelope check");
+    if (!loaded) return;
+    const auto rejected = cr::check_campaign_content(loaded.package, tarnholt_campaign);
+    expect(!rejected && rejected.error == "encounter_invalid" &&
+           rejected.detail == "malformed_payload" && rejected.node_id == watch_node &&
+           rejected.record_id == watch_encounter && rejected.players == 1,
+           "deep validation locates a malformed encounter on the optional branch");
+}
+
 // The fixture with a capacity written onto one of its boards, as a
 // capacity-only deployment: the encounter says how many of the company may
 // come and nothing about where they stand, which is the shape that leaves the
@@ -218,7 +261,10 @@ campaign::DefinitionRef ref(
 // roster of characters who would take the field empty-handed. It is written the
 // way a client writes it, with `cr::starting_kit` in the batch that recruits
 // them, so that what these tests exercise is the loop the clients run.
-campaign::CampaignState full_roster(const pf::LoadedPackage& package) {
+campaign::CampaignState full_roster(
+    const pf::LoadedPackage& package,
+    sim::InventoryMode mode = sim::InventoryMode::legacy
+) {
     campaign::CampaignState state;
     std::vector<campaign::CampaignOutcomeOperation> founding{
         campaign::recruit_unit(
@@ -231,7 +277,7 @@ campaign::CampaignState full_roster(const pf::LoadedPackage& package) {
         campaign::set_availability(brand, campaign::Availability::available),
     };
     for (const campaign::PersistentEntityId member : {kestrel, brand}) {
-        const cr::StartingKit kit = cr::starting_kit(package, member, 60);
+        const cr::StartingKit kit = cr::starting_kit(package, member, 60, nullptr, mode);
         expect(static_cast<bool>(kit), "the unit type says what it starts with");
         founding.insert(
             founding.end(), kit.operations.begin(), kit.operations.end()
@@ -1259,6 +1305,64 @@ void a_narrowed_board_keeps_the_deployment_its_author_wrote() {
     );
 }
 
+void casualties_keep_the_authored_battle() {
+    auto authored = game_source();
+    authored.classes.front().base_stats.movement = 1;
+    auto& map = authored.maps.front();
+    map.terrain_kinds.assign(12, 9U);  // Grass, with one expensive forest tile.
+    map.terrain[1] = 2U;
+    map.terrain_kinds[1] = 2U;
+    map.surroundings.mode = gc::MapSurroundingMode::manual;
+    map.surroundings.depth = 1U;
+    map.surroundings.terrain.assign(18, 1U);
+    map.surroundings.terrain_kinds.assign(18, 9U);
+    map.visual_visibility = {1U, {5U, 6U}};
+    authored.dialogues.push_back({400U, "Opening", {{"Kestrel", "Hold the ford."}}});
+    authored.encounters.front().moments.push_back(
+        {300U, gc::MomentTrigger::stage_opens, 0U, 400U});
+    const pf::LoadedPackage package = compile_and_load(authored);
+    for (const auto availability : {campaign::Availability::dead,
+                                    campaign::Availability::retired}) {
+        campaign::CampaignState state = full_roster(package);
+        const auto operation = availability == campaign::Availability::dead
+            ? campaign::record_permanent_death(brand)
+            : campaign::set_availability(brand, availability);
+        expect(static_cast<bool>(campaign::apply_outcome(state,
+            campaign::make_outcome_batch(
+                {ref(package, core::ContentCategory::encounter, ford_encounter), 0U, 42U},
+                {operation}))), "a member is unavailable for this battle");
+
+        auto loaded = pr::load_encounter(package, ford_encounter);
+        const auto map_id = loaded.map_id;
+        loaded.definition.random_seed = 0xcafeU;  // Supplied by the campaign caller.
+        const auto joined = cr::join_campaign_roster(std::move(loaded), state, assignments());
+        expect(static_cast<bool>(joined), "the battle still accepts the remaining company");
+        if (!joined) continue;
+        const auto& board = joined.encounter;
+        expect(board.map_id == map_id && map_id != 0U,
+               "a casualty cannot remove the map's authored identity");
+        expect(board.surroundings.mode == pr::MapSurroundingMode::manual &&
+                   board.surroundings.colour == 0x07131dU && board.surroundings.depth == 1U &&
+                   board.surroundings.terrain == std::vector<std::uint64_t>(18, 1U),
+               "the non-playable scenery remains authored after an exclusion");
+        expect(board.visual_visibility.reveal_radius == 1U &&
+                   board.visual_visibility.hidden_cells == std::vector<std::uint32_t>{5U, 6U},
+               "covered castle rooms do not become visible after a casualty");
+        expect(board.moments.size() == 1U && board.moments.front().id == 300U &&
+                   board.moments.front().dialogue_id == 400U,
+               "the battle's opening conversation survives roster filtering");
+        expect(board.definition.random_seed == 0xcafeU,
+               "filtering the roster does not replace the battle's random seed");
+        const auto made = sim::create_encounter(board.definition);
+        expect(static_cast<bool>(made), "the filtered battle can be played");
+        if (made) {
+            const auto tiles = sim::reachable_tiles(made.encounter.snapshot(), 1000U);
+            expect(std::find(tiles.begin(), tiles.end(), sim::Position{1, 0}) == tiles.end(),
+                   "expensive terrain still costs two steps when only one is available");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The store
 // ---------------------------------------------------------------------------
@@ -1431,6 +1535,119 @@ void a_defeat_pays_the_member_who_caused_it() {
             worthless.level_ups.empty(),
         "an unauthored award pays nothing and records nothing"
     );
+}
+
+void healing_pays_once_per_activation_to_the_caster() {
+    auto authored = game_source();
+    authored.unit_types.front().healing_experience = 25;
+    const auto package = compile_and_load(authored);
+    const auto state = full_roster(package);
+    const auto board = cr::load_encounter_for_campaign(
+        package, ford_encounter, state, assignments()
+    );
+    expect(static_cast<bool>(board), "the healing XP battle opens");
+    if (!board) return;
+    const auto heal = [](sim::UnitId target, std::int16_t amount) {
+        return sim::Event{sim::EventType::unit_restored, target, 1000, {}, amount};
+    };
+    const std::vector<sim::Event> events{
+        {sim::EventType::activation_ended, 1000},
+        heal(1000, 2), heal(1002, 2), heal(1001, 0),
+        heal(1001, 2), heal(1001, 1),
+        {sim::EventType::activation_ended, 1000},
+        {sim::EventType::activation_ended, 1000},
+        heal(1001, 1),
+        felled(1002, 1001),
+    };
+    std::vector<sim::Event> retained;
+    std::vector<sim::Event> without_healing_rewards;
+    for (const auto& event : events) {
+        if (cr::retain_experience_event(retained, event, true)) {
+            retained.push_back(event);
+        }
+        if (cr::retain_experience_event(without_healing_rewards, event, false)) {
+            without_healing_rewards.push_back(event);
+        }
+    }
+    expect(retained.size() == 6 && without_healing_rewards.size() == 1 &&
+        without_healing_rewards.front().type == sim::EventType::unit_defeated,
+        "the console log keeps defeats and only the activation boundaries needed for healing");
+    const auto earned = cr::derive_battle_progression(
+        package, state, board.encounter.definition, board.binding,
+        events, battle_source(package, 0x1234ULL, 0U)
+    );
+    expect(earned && !earned.operations.empty() &&
+        earned.operations.front().kind == campaign::OutcomeOperationKind::grant_experience &&
+        earned.operations.front().subject == kestrel && earned.operations.front().amount == 50 &&
+        !earned.level_ups.empty() && earned.level_ups.front().to_level == 2,
+        "only effective healing of another ally grants XP once per caster activation");
+    const auto console = cr::derive_battle_progression(
+        package, state, board.encounter.definition, board.binding,
+        retained, battle_source(package, 0x1234ULL, 0U)
+    );
+    expect(console && console.operations.size() == earned.operations.size() &&
+        std::equal(console.operations.begin(), console.operations.end(), earned.operations.begin(),
+            [](const auto& left, const auto& right) {
+                return left.kind == right.kind && left.subject == right.subject &&
+                    left.selector == right.selector && left.amount == right.amount;
+            }),
+        "kill and healing XP match with full or compact battle histories");
+
+    auto definition = board.encounter.definition;
+    definition.turn_order = sim::TurnOrder::side_blocks;
+    sim::AbilityDefinition restore;
+    restore.id = 700;
+    restore.kind = sim::AbilityKind::restore;
+    restore.area = sim::AreaShape::cross;
+    restore.radius = 1;
+    restore.power = 40;
+    definition.abilities.push_back(restore);
+    for (auto& unit : definition.units) {
+        if (unit.id == 1000) {
+            unit.position = {0, 0};
+            unit.ability_ids.push_back(restore.id);
+        } else if (unit.id == 1001) {
+            unit.position = {1, 0};
+            unit.health = 40;
+        } else if (unit.id == 1002) {
+            unit.position = {2, 0};
+            unit.health = 40;
+            unit.strength = 4;
+            unit.weapon_ids.clear();
+            unit.accuracy = 100;
+        }
+    }
+    auto battle = sim::create_encounter(definition);
+    expect(static_cast<bool>(battle), "heal forecast and progression fixture opens");
+    if (!battle) return;
+    expect(battle.encounter.apply({sim::CommandType::wait, 1000}) &&
+               battle.encounter.apply({sim::CommandType::wait, 1001}) &&
+               battle.encounter.apply({sim::CommandType::attack, 1002, {}, 1001}),
+           "the opposing attack wounds the ally before the heal");
+    const auto before_heal = battle.encounter.snapshot();
+    const auto forecast = sim::forecast_ability(
+        before_heal, 1000, restore.id, {1, 0}, 1001, battle.encounter.abilities()
+    );
+    const auto cast = battle.encounter.apply(
+        {sim::CommandType::ability, 1000, {1, 0}, 0, restore.id}
+    );
+    const auto healed = std::find_if(cast.events.begin(), cast.events.end(),
+        [](const sim::Event& event) {
+            return event.type == sim::EventType::unit_restored && event.unit_id == 1001;
+        });
+    expect(forecast && forecast.restored > 0 && cast && healed != cast.events.end() &&
+               healed->amount == forecast.restored &&
+               battle.encounter.snapshot().random.positions == before_heal.random.positions,
+           "a real healing action reports the forecast amount without drawing randomness");
+    const auto healing_only = cr::derive_battle_progression(
+        package, state, definition, board.binding,
+        cast.events, battle_source(package, 0x1234ULL, 0U)
+    );
+    expect(healing_only && healing_only.operations.size() == 1 &&
+               healing_only.operations.front().kind == campaign::OutcomeOperationKind::grant_experience &&
+               healing_only.operations.front().subject == kestrel &&
+               healing_only.operations.front().amount == 25,
+           "the real healing events award exactly one activation's XP to the healer");
 }
 
 // A member the battle buried earns nothing. Not a policy detail: the batch that
@@ -2461,9 +2678,191 @@ void an_inventory_grant_opens_a_graph_edge_that_reads_the_store() {
         "an inventory_at_least predicate compiled into the package opens the "
         "branch when the shared store holds enough"
     );
+
+    authored.campaigns.front().inventory_mode = gc::InventoryMode::carried;
+    for (auto& encounter : authored.encounters) encounter.inventory_mode = gc::InventoryMode::carried;
+    const auto carried = compile_and_load(authored);
+    const auto carried_graph = cr::load_campaign_graph(carried, tarnholt_campaign);
+    expect(static_cast<bool>(carried_graph), "the same item condition compiles for personal packs");
+    if (!carried_graph) return;
+    auto company = full_roster(carried);
+    expect(campaign::begin_campaign(company, carried_graph.source.graph) == campaign::ProgressionError::none,
+           "carried company begins at the ford");
+    const auto tonic = ref(carried, core::ContentCategory::item, 50U);
+    const auto carried_branch = campaign::complete_node(company, carried_graph.source.graph,
+        campaign::make_outcome_batch(
+            {ref(carried, core::ContentCategory::encounter, ford_encounter), 0xc3ULL, 0U},
+            {campaign::add_item(kestrel, tonic, 1), campaign::add_item(brand, tonic, 1)}));
+    expect(carried_branch.advanced && !carried_branch.used_fallback &&
+        carried_branch.target == cr::campaign_node_ref(carried.game_id, watch_node) &&
+        campaign::item_quantity(company, {}, tonic) == 0U,
+        "two items split across packs satisfy the route while ownership remains personal");
+}
+
+
+void physical_equipment_survives_a_real_battle_and_reload() {
+    auto authored = game_source();
+    authored.campaigns[0].inventory_mode = gc::InventoryMode::carried;
+    for (auto& encounter : authored.encounters) encounter.inventory_mode = gc::InventoryMode::carried;
+    authored.encounters[0].turn_order = gc::TurnOrder::side_blocks;
+    authored.encounters[0].placements[2].x = 2;
+    authored.classes[0].base_stats.action_points = 3;
+    authored.classes[0].base_stats.strength = 20;
+    authored.unit_types[0].states_carry_capacity = true;
+    authored.unit_types[0].carry_capacity = 3;
+    const auto package = compile_and_load(authored);
+    auto state = full_roster(package, sim::InventoryMode::carried);
+    const auto joined = cr::load_encounter_for_campaign(package, ford_encounter, state, assignments());
+    expect(bool(joined), "physical roster loads");
+    if (!joined) return;
+    auto created = sim::create_encounter(joined.encounter.definition);
+    expect(bool(created), "physical battle creates");
+    if (!created) return;
+    auto& battle = created.encounter;
+    std::vector<sim::Event> events;
+    const auto apply = [&](const sim::Command& command) {
+        const auto result = battle.apply(command);
+        expect(bool(result), sim::error_name(result.error));
+        events.insert(events.end(), result.events.begin(), result.events.end());
+        return bool(result);
+    };
+    sim::Command command;
+    command.type = sim::CommandType::drop_carried;
+    command.unit_id = 1000;
+    command.carried_category = core::ContentCategory::weapon;
+    command.carried_content_id = 40;
+    if (!apply(command)) return;
+    const auto ground_id = battle.snapshot().ground_items.front().id;
+    command = {};
+    command.type = sim::CommandType::move;
+    command.unit_id = 1000;
+    command.destination = {1, 0};
+    if (!apply(command)) return;
+    command.unit_id = 1001;
+    command.destination = {0, 0};
+    if (!apply(command)) return;
+    command = {};
+    command.type = sim::CommandType::pick_up;
+    command.unit_id = 1001;
+    command.ground_item_id = ground_id;
+    if (!apply(command)) return;
+    command = {};
+    command.type = sim::CommandType::attack;
+    command.unit_id = 1000;
+    command.target_id = 1002;
+    if (!apply(command)) return;
+    expect(battle.snapshot().outcome == sim::Outcome::first_side_won,
+           "ordinary attack completes the actual battle");
+    if (battle.snapshot().outcome != sim::Outcome::first_side_won) return;
+    const campaign::OutcomeSource source{
+        ref(package, core::ContentCategory::encounter, ford_encounter),
+        battle.canonical_hash(), 1};
+    const auto derived = cr::derive_battle_progression(
+        package, state, joined.encounter.definition, joined.binding, events, source);
+    expect(bool(derived), "real physical battle derives consequences");
+    expect(bool(campaign::apply_outcome(state, campaign::make_outcome_batch(source, derived.operations))),
+           "physical ownership commits");
+    const auto sword = ref(package, core::ContentCategory::weapon, 40);
+    expect(campaign::item_quantity(state, kestrel, sword) == 0, "drop removes the owner's sword");
+    expect(campaign::item_quantity(state, brand, sword) == 2, "collector owns both sword copies");
+    expect(campaign::item_quantity(state, {}, sword) == 0, "no weapon enters shared supplies");
+    auto save = campaign::make_campaign_save(state, {});
+    save.carried_inventory = true;
+    const auto restored = campaign::load_campaign(campaign::save_campaign(save), {});
+    expect(bool(restored) && restored.save.carried_inventory, "owned packs and mode survive save/reload");
+    if (!restored) return;
+    const auto next = cr::load_encounter_for_campaign(package, watch_encounter, restored.save.state, assignments());
+    expect(bool(next), "reloaded roster enters the next map");
+    if (!next) return;
+    for (const auto& unit : next.encounter.definition.units) {
+        if (unit.id == 1010) expect(unit.weapon_ids.empty(), "role weapon is not regenerated on next map");
+        if (unit.id == 1011) {
+            const auto found = std::find_if(unit.carried_inventory.begin(), unit.carried_inventory.end(),
+                [](const auto& stack) { return stack.category == core::ContentCategory::weapon && stack.content_id == 40; });
+            expect(found != unit.carried_inventory.end() && found->quantity == 2,
+                   "collector retains duplicate copies on next map");
+        }
+    }
+}
+
+
+void physical_casualty_and_rewards_settle_without_shared_equipment() {
+    auto authored = game_source();
+    authored.campaigns[0].inventory_mode = gc::InventoryMode::carried;
+    for (auto& encounter : authored.encounters) encounter.inventory_mode = gc::InventoryMode::carried;
+    authored.encounters[0].turn_order = gc::TurnOrder::side_blocks;
+    authored.encounters[0].placements[2].x = 1;
+    authored.classes[0].base_stats.action_points = 3;
+    authored.classes[0].base_stats.strength = 20;
+    authored.unit_types[0].states_carry_capacity = true;
+    authored.unit_types[0].carry_capacity = 3;
+    authored.unit_types[1].drop_gold = 7;
+    authored.unit_types[1].drop_weapon_id = 40;
+    authored.unit_types[1].drop_weapon_chance = 100;
+    const auto package = compile_and_load(authored);
+    auto state = full_roster(package, sim::InventoryMode::carried);
+    const auto before = campaign::canonical_hash(state);
+    const auto premature = campaign::make_outcome_batch(
+        {ref(package, core::ContentCategory::encounter, ford_encounter), 55, 1},
+        {campaign::record_permanent_death(kestrel, campaign::DeathInventory::require_empty)});
+    expect(campaign::apply_outcome(state, premature).error == campaign::OutcomeError::inventory_not_empty,
+           "personal casualty refuses to return an unaccounted pack to supplies");
+    expect(campaign::canonical_hash(state) == before, "refused casualty is atomic");
+    const auto joined = cr::load_encounter_for_campaign(package, tarnholt_campaign, ford_encounter, state, assignments());
+    expect(bool(joined), "permanent physical roster loads");
+    if (!joined) return;
+    expect(joined.encounter.definition.units[0].drop_inventory_on_defeat,
+           "campaign loss policy reaches the physical pack");
+    auto created = sim::create_encounter(joined.encounter.definition);
+    expect(bool(created), "permanent physical battle creates");
+    if (!created) return;
+    auto& battle = created.encounter;
+    std::vector<sim::Event> events;
+    const auto apply = [&](sim::Command command) {
+        const auto result = battle.apply(command);
+        expect(bool(result), sim::error_name(result.error));
+        events.insert(events.end(), result.events.begin(), result.events.end());
+        return bool(result);
+    };
+    sim::Command command;
+    command.type = sim::CommandType::wait; command.unit_id = 1000;
+    if (!apply(command)) return;
+    command.unit_id = 1001;
+    if (!apply(command)) return;
+    command.type = sim::CommandType::attack; command.unit_id = 1002; command.target_id = 1000;
+    if (!apply(command)) return;
+    expect(battle.snapshot().ground_items.size() == 2, "fallen hero leaves sword and tonic locally");
+    command = {}; command.type = sim::CommandType::move; command.unit_id = 1001; command.destination = {1, 1};
+    if (!apply(command)) return;
+    command = {}; command.type = sim::CommandType::attack; command.unit_id = 1001; command.target_id = 1002;
+    if (!apply(command)) return;
+    expect(battle.snapshot().outcome == sim::Outcome::first_side_won && battle.snapshot().collecting_loot,
+           "real victory allows collection of casualty and enemy equipment");
+    command = {}; command.type = sim::CommandType::finish_collection;
+    if (!apply(command)) return;
+    const campaign::OutcomeSource source{
+        ref(package, core::ContentCategory::encounter, ford_encounter), battle.canonical_hash(), 2};
+    const auto progression = cr::derive_battle_progression(
+        package, state, joined.encounter.definition, joined.binding, events, source);
+    expect(bool(progression), "actual casualty and rewards derive");
+    auto operations = progression.operations;
+    operations.push_back(campaign::record_permanent_death(kestrel, campaign::DeathInventory::require_empty));
+    expect(bool(campaign::apply_outcome(state, campaign::make_outcome_batch(source, operations))),
+           "local pack debits precede permanent casualty settlement");
+    const auto* dead = campaign::find_unit(state, kestrel);
+    expect(dead && dead->availability == campaign::Availability::dead && dead->carried.empty(),
+           "permanent casualty retains no equipment");
+    expect(campaign::item_quantity(state, {}, ref(package, core::ContentCategory::weapon, 40)) == 0 &&
+           campaign::item_quantity(state, {}, ref(package, core::ContentCategory::item, 50)) == 0,
+           "neither casualty pack nor enemy loot enters shared supplies");
+    expect(campaign::item_quantity(state, {}, ref(package, core::ContentCategory::currency, core::gold_currency_id)) == 7,
+           "only gold enters shared wallet");
 }
 
 int main() {
+    campaign_validation_checks_optional_boards_in_each_player_mode();
+    physical_casualty_and_rewards_settle_without_shared_equipment();
+    physical_equipment_survives_a_real_battle_and_reload();
     an_authored_flow_becomes_a_graph();
     a_campaign_walks_the_graph_its_package_authored();
     a_full_roster_loads_the_board_the_package_holds();
@@ -2485,8 +2884,10 @@ int main() {
     a_rebalanced_class_still_moves_a_written_character();
     an_out_of_range_delta_saturates_rather_than_wrapping();
     a_narrowed_board_keeps_the_deployment_its_author_wrote();
+    casualties_keep_the_authored_battle();
     a_node_says_what_it_gives_the_store();
     a_defeat_pays_the_member_who_caused_it();
+    healing_pays_once_per_activation_to_the_caster();
     the_fallen_earn_nothing();
     the_same_completion_rolls_the_same_numbers();
     a_character_at_the_ceiling_earns_nothing();

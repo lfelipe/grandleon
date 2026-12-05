@@ -45,6 +45,7 @@ var _team_colours: Dictionary = DEFAULT_TEAM_COLOURS.duplicate()
 var _mask_to_variant: Array = []
 var _character_assets: Dictionary = {}
 var _character_sprite_overrides: Dictionary = {}
+var _character_sprite_entries: Dictionary = {}
 
 
 func _init(manifest_override: Variant = null) -> void:
@@ -198,6 +199,7 @@ func character_frame(
 # independently to the generated roster.
 func configure_profile(config: Dictionary) -> void:
 	_character_sprite_overrides.clear()
+	_character_sprite_entries.clear()
 	_team_textures.clear()
 	_team_texture_order.clear()
 	_team_colours = DEFAULT_TEAM_COLOURS.duplicate()
@@ -216,26 +218,25 @@ func configure_profile(config: Dictionary) -> void:
 	var sprites_value: Variant = assets_value.get("characterSprites", {})
 	if not sprites_value is Dictionary:
 		return
-	for key_value: Variant in sprites_value.keys():
-		var value: Variant = sprites_value[key_value]
-		if not value is Dictionary:
-			continue
-		var entry: Dictionary = value
-		if not _valid_character_sprite(entry):
-			continue
-		var resolved := entry.duplicate(true)
-		resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
-		var directional_value: Variant = resolved.get("directionalSheet", {})
-		if directional_value is Dictionary:
-			var directional: Dictionary = directional_value
-			if _valid_character_sprite(directional):
-				var resolved_directional := directional.duplicate(true)
-				resolved_directional["directionalFlip"] = false
-				resolved_directional["_team_mask_path"] = _valid_team_mask_path(
-					resolved_directional
-				)
-				resolved["_directional_sheet"] = resolved_directional
-		_character_sprite_overrides[String(key_value)] = resolved
+	# Register metadata without loading every theme's textures. Resolve and
+	# validate each binding when a unit actually needs it, including failures.
+	_character_sprite_entries = sprites_value.duplicate(true)
+
+
+func _resolve_character_sprite(key: String) -> Dictionary:
+	if not _character_sprite_entries.has(key):
+		return {}
+	if _character_sprite_overrides.has(key):
+		return _character_sprite_overrides[key]
+	_character_sprite_overrides[key] = {}
+	var value: Variant = _character_sprite_entries.get(key, {})
+	if not value is Dictionary or not _valid_character_sprite(value):
+		return {}
+	var resolved: Dictionary = value.duplicate(true)
+	resolved.erase("_directional_sheet")
+	resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
+	_character_sprite_overrides[key] = resolved
+	return resolved
 
 
 func _valid_character_sprite(entry: Dictionary) -> bool:
@@ -257,22 +258,24 @@ func _valid_character_sprite(entry: Dictionary) -> bool:
 		or tile_height <= 0
 	):
 		return false
-	var image := ResourceLoader.load(path, "Texture2D") as Texture2D
-	return (
-		image != null
-		and image.get_width() == columns * tile_width
-		and image.get_height() == rows * tile_height
-	)
+	var image: Texture2D = _textures.get(path)
+	if image == null:
+		image = ResourceLoader.load(path, "Texture2D") as Texture2D
+	if image == null or image.get_size() != Vector2(columns * tile_width, rows * tile_height):
+		return false
+	_textures[path] = image
+	return true
 
 
 func _character_sprite_override(unit: Dictionary) -> Dictionary:
 	var exact_key := _character_identity_key(unit)
-	if _character_sprite_overrides.has(exact_key):
-		return _character_sprite_overrides[exact_key]
+	var exact := _resolve_character_sprite(exact_key)
+	if not exact.is_empty():
+		return exact
 	var fields := exact_key.split("|")
 	if fields.size() == 4:
 		fields[1] = "*"
-		return _character_sprite_overrides.get("|".join(fields), {})
+		return _resolve_character_sprite("|".join(fields))
 	return {}
 
 
@@ -281,6 +284,16 @@ func _directional_character_override(
 ) -> Dictionary:
 	if state not in ["idle", "move"] or heading not in ["north", "south"]:
 		return {}
+	if not override.has("_directional_sheet"):
+		var entry: Variant = override.get("directionalSheet")
+		if not entry is Dictionary or entry.is_empty():
+			return {}
+		var resolved: Dictionary = {}
+		if _valid_character_sprite(entry):
+			resolved = entry.duplicate(true)
+			resolved["directionalFlip"] = false
+			resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
+		override["_directional_sheet"] = resolved
 	var value: Variant = override.get("_directional_sheet", {})
 	if not value is Dictionary:
 		return {}
@@ -322,10 +335,13 @@ func _valid_team_mask_path(entry: Dictionary) -> String:
 	):
 		return ""
 	var source_path := String(entry.get("path", ""))
-	var source := ResourceLoader.load(source_path, "Texture2D") as Texture2D
-	var mask := ResourceLoader.load(mask_path, "Texture2D") as Texture2D
+	var source: Texture2D = _textures.get(source_path)
+	var mask: Texture2D = _textures.get(mask_path)
+	if mask == null:
+		mask = ResourceLoader.load(mask_path, "Texture2D") as Texture2D
 	if source == null or mask == null or source.get_size() != mask.get_size():
 		return ""
+	_textures[mask_path] = mask
 	return mask_path
 
 
@@ -342,56 +358,25 @@ func _recolour_image(
 		or source_value.get_size() != mask_value.get_size()
 	):
 		return null
+	# Work on copied base levels so the cached source and mask are untouched.
 	var source := source_value.duplicate()
 	var mask := mask_value.duplicate()
 	source.convert(Image.FORMAT_RGBA8)
 	mask.convert(Image.FORMAT_RGBA8)
-	var source_bytes: PackedByteArray = source.get_data()
-	var mask_bytes: PackedByteArray = mask.get_data()
-	var alpha_mask: bool = mask.detect_alpha() != Image.ALPHA_NONE
-	for offset in range(0, source_bytes.size(), 4):
-		var weight := float(mask_bytes[offset + 3]) / 255.0
-		if not alpha_mask:
-			weight = _luminance(Color8(
-				mask_bytes[offset], mask_bytes[offset + 1],
-				mask_bytes[offset + 2]
-			))
-		if weight <= 0.0:
-			continue
-		var source_colour := Color8(
-			source_bytes[offset], source_bytes[offset + 1],
-			source_bytes[offset + 2], source_bytes[offset + 3]
-		)
-		var tinted := _tint_for_luminance(colour, _luminance(source_colour))
-		source_bytes[offset] = roundi(
-			lerpf(source_colour.r, tinted.r, weight) * 255.0
-		)
-		source_bytes[offset + 1] = roundi(
-			lerpf(source_colour.g, tinted.g, weight) * 255.0
-		)
-		source_bytes[offset + 2] = roundi(
-			lerpf(source_colour.b, tinted.b, weight) * 255.0
-		)
+	source.clear_mipmaps()
+	mask.clear_mipmaps()
+	if not ClassDB.class_exists(&"GrandleonSpriteTint"):
+		return null
+	var source_bytes: PackedByteArray = ClassDB.class_call_static(
+		&"GrandleonSpriteTint", &"recolour_rgba8", source.get_data(), mask.get_data(),
+		colour, mask.detect_alpha() != Image.ALPHA_NONE
+	)
+	if source_bytes.is_empty():
+		return null
 	return Image.create_from_data(
 		source.get_width(), source.get_height(), false,
 		Image.FORMAT_RGBA8, source_bytes
 	)
-
-
-func _tint_for_luminance(colour: Color, luminance: float) -> Color:
-	var base_luminance := _luminance(colour)
-	if luminance <= base_luminance:
-		return Color.BLACK.lerp(
-			colour, luminance / maxf(base_luminance, 0.0001)
-		)
-	return colour.lerp(
-		Color.WHITE,
-		(luminance - base_luminance) / maxf(1.0 - base_luminance, 0.0001)
-	)
-
-
-func _luminance(colour: Color) -> float:
-	return colour.r * 0.2126 + colour.g * 0.7152 + colour.b * 0.0722
 
 
 func _resolved_character_sequence(state: String, override: Dictionary) -> Dictionary:

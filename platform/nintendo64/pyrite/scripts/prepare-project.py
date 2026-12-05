@@ -19,6 +19,14 @@ import sys
 
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "platform/console_art"))
+from scenery_style import document as scenery_document, write_n64_header as write_style_header, save_ci8_house, save_ci8_opaque, save_ci4_image, grove_image, ground_image
+from settlement_scenery import write_n64_header as write_settlement_header
+from stone_keep import write_n64_header
+from keep_motion import write_n64_motion_header
+from surface_bake import bake_tiles, channel_axis
+from dialogue_backdrops import BACKDROP_NAMES, authored_plates
+
 # The pinned builder uses Pillow 9.0; filter values are unchanged across APIs.
 RESAMPLING = getattr(Image, "Resampling", Image)
 QUANTIZE = getattr(Image, "Quantize", Image)
@@ -39,13 +47,20 @@ TERRAIN_KINDS = (
     (("bamboo", "thicket"), "bamboo", (57, 119, 67), (110, 166, 79)),
     (("pave", "cobble"), "paved", (116, 121, 117), (188, 191, 177)),
 )
-MAX_DRAWINGS = 16
-MAX_TERRAIN_KINDS = 9
-ATLAS_COLUMNS = 3
-# CI textures can use only TMEM's lower 2 KiB while the TLUT occupies the
-# upper bank. Libdragon aligns each 60-pixel row to 32 bytes, so 20x20 cells
-# produce a 60x60 atlas occupying 1,920 texel bytes.
-ATLAS_CELL = 20
+LIMITS = json.loads(
+    (Path(__file__).resolve().parents[4] / "platform/godot/project/content/nintendo64_limits.json")
+    .read_text(encoding="utf-8")
+)
+MAX_BOARD_CELLS = LIMITS["mapCells"]
+MAX_APRON_CELLS = LIMITS["exteriorCells"]
+MAX_DRAWINGS = LIMITS["characterDrawings"]
+MAX_BATTLE_DRAWINGS = LIMITS["battleCharacterDrawings"]
+# A 64x32 CI8 page occupies 2 KiB of texels plus a 256-colour TLUT in upper
+# TMEM, uploading in one pass while eliminating CI4 per-page palette jumps.
+SURFACE_PAGE_WIDTH = 64
+SURFACE_PAGE_HEIGHT = 32
+SURFACE_TILE_SIDE = 32
+SURFACE_PAGE_LIMIT = 60
 
 
 class ProjectError(RuntimeError):
@@ -75,7 +90,7 @@ def terrain_kind(name: str) -> int:
     )
 
 
-def linear_campaign(project: dict) -> tuple[dict, list[dict]]:
+def reachable_campaign(project: dict) -> tuple[dict, list[dict]]:
     campaigns = project.get("campaigns")
     if not isinstance(campaigns, list) or not campaigns or not isinstance(campaigns[0], dict):
         raise ProjectError("the selected project has no playable campaign")
@@ -91,52 +106,41 @@ def linear_campaign(project: dict) -> tuple[dict, list[dict]]:
     current = str(flow.get("entryNodeId") or "")
     if current not in nodes:
         raise ProjectError("the selected campaign entry node is missing")
+    # Stage assets for every reachable battle. Runtime campaign predicates,
+    # rather than the exporter, decide whether play follows victory or defeat.
     route: list[dict] = []
     visited: set[str] = set()
-    while True:
-        if current in visited:
-            raise ProjectError("the selected campaign route contains a cycle")
-        visited.add(current)
-        node = nodes[current]
-        route.append(node)
-        if str(node.get("kind")) == "terminal":
-            break
-        transitions = node.get("transitions", [])
-        if not isinstance(transitions, list) or not transitions:
-            raise ProjectError(
-                f"campaign node {current!r} has no route to another node"
-            )
-        chosen = transitions[0]
-        if len(transitions) > 1:
-            def contains_victory(value: object) -> bool:
-                if isinstance(value, dict):
-                    return value.get("result") == "victory" or any(
-                        contains_victory(child) for child in value.values()
-                    )
-                if isinstance(value, list):
-                    return any(contains_victory(child) for child in value)
-                return False
+    active: set[str] = set()
 
-            victories = [
-                transition for transition in transitions
-                if isinstance(transition, dict) and
-                contains_victory(transition.get("when"))
-            ]
-            if len(victories) != 1:
-                raise ProjectError(
-                    "Nintendo 64 Pyrite needs one unambiguous victory route "
-                    f"from campaign node {current!r}; this node has "
-                    f"{len(transitions)} authored branches"
-                )
-            chosen = victories[0]
-        target = str(chosen.get("targetNodeId") or "")
-        if target not in nodes:
-            raise ProjectError(f"campaign node {current!r} targets a missing node")
-        current = target
-    encounters = [node for node in route if str(node.get("kind")) == "encounter"]
-    if not encounters:
+    pending = [(current, False)]
+    while pending:
+        identity, exiting = pending.pop()
+        if exiting:
+            active.remove(identity)
+            visited.add(identity)
+            continue
+        if identity in active:
+            raise ProjectError("the selected campaign route contains a cycle")
+        if identity in visited:
+            continue
+        if identity not in nodes:
+            raise ProjectError(f"campaign targets missing node {identity!r}")
+        active.add(identity)
+        node = nodes[identity]
+        route.append(node)
+        pending.append((identity, True))
+        if str(node.get("kind")) != "terminal":
+            transitions = node.get("transitions", [])
+            if not isinstance(transitions, list) or not transitions:
+                raise ProjectError(f"campaign node {identity!r} has no route to another node")
+            for transition in reversed(transitions):
+                if not isinstance(transition, dict):
+                    raise ProjectError(f"campaign node {identity!r} has an invalid transition")
+                pending.append((str(transition.get("targetNodeId") or ""), False))
+
+    if not any(node.get("kind") == "encounter" for node in route):
         raise ProjectError("the selected campaign contains no battles")
-    return campaign, encounters
+    return campaign, route
 
 
 def selected_maps(project: dict, encounters: list[dict]) -> list[dict]:
@@ -159,33 +163,142 @@ def selected_maps(project: dict, encounters: list[dict]) -> list[dict]:
     return result
 
 
-def draw_atlas(path: Path, kinds: list[int]) -> None:
-    rows = 3
+def draw_atlas(path: Path, kinds: list[int], theme: int, columns: int, cell_size: int,
+               *, fixed_levels: bool = False) -> None:
+    inner = cell_size - 2
+    side = columns * cell_size
     image = Image.new(
-        "RGB", (ATLAS_COLUMNS * ATLAS_CELL, rows * ATLAS_CELL), (20, 28, 24)
+        "RGB", (side, side), (241, 241, 241)
+        if fixed_levels else (237, 237, 237)
     )
-    draw = ImageDraw.Draw(image)
-    limit = ATLAS_CELL - 2
     for slot, kind in enumerate(kinds):
-        _keywords, _label, dark, light = TERRAIN_KINDS[kind]
-        # Geometry supplies terrain identity. Keep the ground quiet enough
-        # that repeated ground marks do not compete with units and paths.
-        light = tuple((base * 3 + accent) // 4 for base, accent in zip(dark, light))
-        x0 = (slot % ATLAS_COLUMNS) * ATLAS_CELL
-        y0 = (slot // ATLAS_COLUMNS) * ATLAS_CELL
-        draw.rectangle((x0, y0, x0 + ATLAS_CELL - 1, y0 + ATLAS_CELL - 1), fill=dark)
-        for y in range(1, ATLAS_CELL - 1, 6):
-            shift = (slot * 3 + y) % 5
-            for x in range(1 + shift, ATLAS_CELL - 1, 9):
-                if kind == 0:
-                    draw.line((x0 + x, y0 + y, x0 + min(x + 7, limit), y0 + y), fill=light)
-                elif kind in (1, 12):
-                    draw.rectangle((x0 + x, y0 + y, x0 + min(x + 6, limit), y0 + min(y + 3, limit)), outline=light)
-                elif kind in (2, 10, 11):
-                    draw.ellipse((x0 + x, y0 + y, x0 + min(x + 4, limit), y0 + min(y + 5, limit)), fill=light)
-                else:
-                    draw.rectangle((x0 + x, y0 + y, x0 + min(x + 3, limit), y0 + min(y + 3, limit)), fill=light)
+        # Vertex colours carry terrain identity; a neutral detail atlas avoids
+        # double tinting and shares all sixteen luminance levels across kinds.
+        # Wrap a 1-texel periodic border inside each slot so bilinear
+        # filtering across exact half-texel edges never bleeds into neighbours.
+        x0 = (slot % columns) * cell_size
+        y0 = (slot // columns) * cell_size
+        tile = ground_image(Path(__file__).resolve().parents[4], kind, theme).resize((inner, inner), RESAMPLING.BOX).convert("L")
+        values = list(tile.getdata())
+        mean = max(1.0, sum(values) / len(values))
+        for y in range(cell_size):
+            sy = (y - 1) % inner
+            for x in range(cell_size):
+                sx = (x - 1) % inner
+                value = max(0, min(255, round(values[sy * inner + sx] * 238 / mean)))
+                if fixed_levels:
+                    # A concealed terrain type must not change the luminance
+                    # levels used to render the cells already known.
+                    value = 150 + 7 * round((max(150, value) - 150) / 7)
+                image.putpixel((x0 + x, y0 + y), (value, value, value))
     image.quantize(colors=16, method=QUANTIZE.MEDIANCUT).convert("RGBA").save(path)
+
+
+def write_surface_bakes(repo, maps, theme, assets, output):
+    lines = [
+        "// Generated from the authored settlement and terrain. Do not edit.",
+        "#pragma once", "#include <array>", "#include <cstddef>", "#include <cstdint>",
+        "struct GrandleonSurfaceBake {",
+        "    std::uint64_t map; const std::uint16_t* slots; std::size_t cells;",
+        "    const char* const* paths; std::size_t pages; int tile_side;",
+        "    int water_page; int water_axis;",
+        "};",
+        f"inline constexpr int grandleon_surface_page_width = {SURFACE_PAGE_WIDTH};",
+        f"inline constexpr int grandleon_surface_page_height = {SURFACE_PAGE_HEIGHT};",
+    ]
+    rows = []
+    for selected in maps:
+        map_id = stable_id(selected["id"])
+        width, height = selected["width"], selected["height"]
+        terrain = selected["terrain"]
+        kinds = [terrain_kind(name) for name in terrain]
+
+        def authored_kind(x, y):
+            if not (0 <= x < width and 0 <= y < height):
+                return None
+            name = terrain[y * width + x]
+            if name == "mountain_ancient_grove":
+                return 2
+            if name == "mountain_walled_garden" or (name.startswith("mountain_") and name.endswith("_house")):
+                return 9
+            if name in ("mountain_village_well", "mountain_abandoned_cart",
+                        "mountain_town_wall", "mountain_watchtower"):
+                return 12
+            kind = kinds[y * width + x]
+            if kind == 1 and (
+                0 < y < height - 1 and kinds[(y - 1) * width + x] == kinds[(y + 1) * width + x] == 0
+                or 0 < x < width - 1 and kinds[y * width + x - 1] == kinds[y * width + x + 1] == 0
+            ):
+                return 0
+            return kind
+
+        axis = channel_axis(width, height, authored_kind)
+        axis_code = 1 if axis == "vertical" else 2 if axis == "horizontal" else 0
+        tile_side = SURFACE_TILE_SIDE
+        tiles = None
+        for candidate_side in (SURFACE_TILE_SIDE, 21, 16, 8):
+            tile_side = candidate_side
+            tiles = bake_tiles(repo, width, height, authored_kind, list(map(stable_id, terrain)),
+                               stable_id, theme, tile_side, n64=True,
+                               water_axis=axis, gutter=1)
+            if not tiles:
+                break
+            unique_land = len({tile.tobytes() for (x, y), tile in tiles.items() if authored_kind(x, y) != 0})
+            page_slots = (SURFACE_PAGE_WIDTH // tile_side) * (SURFACE_PAGE_HEIGHT // tile_side)
+            if unique_land <= SURFACE_PAGE_LIMIT * page_slots:
+                break
+        if not tiles:
+            continue
+        columns = SURFACE_PAGE_WIDTH // tile_side
+        page_rows = SURFACE_PAGE_HEIGHT // tile_side
+        page_slots = columns * page_rows
+        key = f"surface_{map_id:016x}"
+        names = []
+        slots = [0] * (width * height)
+        unique_tiles = {}
+        water_cells = []
+        atlas = None
+        for (x, y), tile in tiles.items():
+            if authored_kind(x, y) == 0:
+                water_cells.append((x, y))
+                continue
+            pixels = tile.tobytes()
+            if pixels in unique_tiles:
+                slots[y * width + x] = unique_tiles[pixels]
+                continue
+            index = len(unique_tiles)
+            unique_tiles[pixels] = index + 1
+            slot = index % page_slots
+            if slot == 0:
+                if atlas is not None:
+                    save_ci8_opaque(atlas, assets / f"{names[-1]}.png")
+                atlas = Image.new("RGB", (SURFACE_PAGE_WIDTH, SURFACE_PAGE_HEIGHT), (149, 150, 132))
+                names.append(f"{key}_{len(names)}")
+                write_asset_config(assets / f"{names[-1]}.png.conf", names[-1], 3)
+            atlas.paste(tile, (slot % columns * tile_side, slot // columns * tile_side))
+            slots[y * width + x] = index + 1
+        if atlas is not None:
+            save_ci8_opaque(atlas, assets / f"{names[-1]}.png")
+        water_page = -1
+        if water_cells:
+            # A dedicated 32x32 seamless CI8 water page repeats infinitely so
+            # currents scroll smoothly across the whole river channel.
+            water_page = len(names)
+            first_slot = water_page * page_slots + 1
+            name = f"{key}_{len(names)}"
+            names.append(name)
+            water = tiles[water_cells[0]].convert("RGB")
+            save_ci8_opaque(water, assets / f"{name}.png")
+            write_asset_config(assets / f"{name}.png.conf", name, 3)
+            for x, y in water_cells:
+                slots[y * width + x] = first_slot
+        lines.append(f"inline constexpr std::uint16_t {key}_slots[] = {{{','.join(map(str, slots))}}};")
+        paths = ",".join(cpp_string(f"rom:/{name}.sprite") for name in names)
+        lines.append(f"inline constexpr const char* {key}_paths[] = {{{paths}}};")
+        rows.append(f"    {{{map_id}ULL, {key}_slots, {len(slots)}, {key}_paths, {len(names)}, {tile_side}, {water_page}, {axis_code}}},")
+    lines += [f"inline constexpr std::array<GrandleonSurfaceBake, {len(rows)}> grandleon_surface_bakes{{{{",
+              *rows, "}};", ""]
+    output.write_text("\n".join(lines))
 
 
 def draw_backdrop(path: Path, dominant_kind: int) -> None:
@@ -230,6 +343,49 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def draw_tree_detail(path: Path) -> None:
+    """Two-band 32x32 RGBA16 foliage & bark swatch for 3D trees.
+
+    Rows 0..23 hold dappled overlapping leaf clusters; rows 24..31 hold
+    vertical striated bark grain so tree canopies and trunks read cleanly
+    within a single 2 KiB TMEM load.
+    """
+    image = Image.new("RGB", (32, 32))
+    pixels = image.load()
+    clusters = (
+        (6, 5, 5), (15, 4, 6), (25, 6, 5),
+        (4, 12, 5), (12, 11, 6), (21, 12, 6), (29, 11, 5),
+        (7, 19, 5), (16, 18, 6), (25, 19, 5),
+    )
+    for y in range(24):
+        for x in range(32):
+            best = 0.0
+            highlight = 0.0
+            for cx, cy, r in clusters:
+                dx = ((x - cx + 16) % 32) - 16
+                dy = y - cy
+                d2 = dx * dx + dy * dy
+                if d2 < r * r:
+                    w = 1.0 - (d2 / float(r * r))
+                    if w > best:
+                        best = w
+                        highlight = max(0.0, (-dx * 0.4 - dy * 0.8) / float(r))
+            grain = ((x * 19 + y * 31) % 9) - 4
+            value = round(184 + best * 54 + highlight * 22 + grain)
+            pixels[x, y] = (
+                max(150, min(255, value - 4)),
+                max(155, min(255, value + 4)),
+                max(145, min(255, value - 6)),
+            )
+    for y in range(24, 32):
+        for x in range(32):
+            furrow = ((x * 7 + (y // 2) * 3) % 9) - 4
+            knot = ((x * 13 + y * 17) % 7) - 3
+            value = max(145, min(250, 212 + furrow * 8 + knot * 2))
+            pixels[x, y] = (value, max(135, value - 6), max(125, value - 14))
+    image.save(path)
+
+
 def draw_surface_detail(path: Path) -> None:
     """Neutral relief grain: vertex colours still define each material.
 
@@ -242,37 +398,124 @@ def draw_surface_detail(path: Path) -> None:
         for x in range(32):
             cluster = ((x // 4 * 13 + y // 4 * 7) % 11) - 5
             grain = ((x * 17 + y * 29) % 13) - 6
-            value = max(140, min(255, 218 + cluster * 5 + grain))
+            value = max(192, min(255, 238 + cluster * 4 + grain))
             pixels[x, y] = (value, value, value)
     image.save(path)
+
+
+def check_supported_features(project: dict) -> None:
+    if not isinstance(project, dict):
+        raise ProjectError("the selected project must be a JSON object")
+
+
+def check_battle_drawings(encounters: list[dict], manifest: dict, players: int) -> None:
+    unit_drawings = manifest.get("unitTypeDrawings", {})
+    if not isinstance(unit_drawings, dict):
+        raise ProjectError("console art generator produced invalid unit drawing bindings")
+    for encounter in encounters:
+        drawings = set()
+        for placement in encounter.get("placements", []):
+            if placement.get("minimumPlayers", 1) > players:
+                continue
+            unit = placement["unitTypeId"]
+            pair = unit_drawings.get(unit)
+            if (not isinstance(pair, list) or len(pair) != 2 or
+                    any(type(index) is not int or not 0 <= index < len(manifest["drawings"])
+                        for index in pair)):
+                raise ProjectError(f"console art generator produced no valid drawings for unit {unit!r}")
+            drawings.add(pair[placement["side"] == "second"])
+        if len(drawings) > MAX_BATTLE_DRAWINGS:
+            name = encounter.get("name") or encounter["id"]
+            raise ProjectError(
+                f"battle {name!r} needs {len(drawings)} character drawings; the base-memory "
+                f"Nintendo 64 cache supports at most {MAX_BATTLE_DRAWINGS} per battle. "
+                "Reuse a style, figure, archetype and faction colour in this battle."
+            )
 
 
 def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             review_driver: bool = False) -> None:
     project = json.loads(project_path.read_text(encoding="utf-8"))
+    check_supported_features(project)
+    campaign, route = reachable_campaign(project)
+    encounters = [node for node in route if node.get("kind") == "encounter"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    campaign, encounters = linear_campaign(project)
     maps = selected_maps(project, encounters)
+    maps_by_id = {str(value["id"]): value for value in maps}
+    max_map_cells = 0
+    max_apron_cells = 0
+    kinds_used = set()
+    # Reject unsupported layouts before producing any cartridge assets. A
+    # compiled package can be larger than this renderer's current buffers.
+    for value in maps:
+        width, height = int(value.get("width", 0)), int(value.get("height", 0))
+        cells = width * height
+        if cells > MAX_BOARD_CELLS:
+            raise ProjectError(
+                f"map {value.get('name') or value.get('id')!r} is {width}×{height} "
+                f"({cells} cells); the current Nintendo 64 renderer "
+                f"supports at most {MAX_BOARD_CELLS} cells. "
+                "Use a smaller console map or test this layout in Godot."
+            )
+        max_map_cells = max(max_map_cells, cells)
 
-    kinds = sorted({
-        terrain_kind(str(cell))
-        for map_value in maps
-        for cell in map_value.get("terrain", [])
-    })
-    if len(kinds) > MAX_TERRAIN_KINDS:
+        kinds_used.update(terrain_kind(cell) for cell in value["terrain"])
+        outside = value.get("surroundings", {})
+        mode = outside.get("mode")
+        if mode in ("continue", "automatic", "manual", "fill", "blend"):
+            depth = outside["depth"]
+            apron = (width + 2 * depth) * (height + 2 * depth) - cells
+            if apron > MAX_APRON_CELLS:
+                raise ProjectError(
+                    f"map {value.get('name') or value.get('id')!r} needs {apron} exterior cells "
+                    f"at depth {depth}; Nintendo 64 supports at most {MAX_APRON_CELLS}. "
+                    "Reduce the surroundings depth."
+                )
+            max_apron_cells = max(max_apron_cells, apron)
+        elif mode is None:
+            # Default packaged surroundings use depth 5 automatic when omitted.
+            apron = (width + 10) * (height + 10) - cells
+            max_apron_cells = max(max_apron_cells, min(MAX_APRON_CELLS, apron))
+        if mode == "manual":
+            kinds_used.update(terrain_kind(cell) for cell in outside["terrain"])
+        elif mode in ("fill", "blend"):
+            kinds_used.add(terrain_kind(outside["terrainId"]))
+
+    # Allied sight can cover every cell. The authored reveal masks only need
+    # room for the cells they name. Check each encounter because two battles
+    # on the same map can have different sight rules.
+    max_visibility_cells = 0
+    for encounter in encounters:
+        stage_map = maps_by_id[str(encounter["mapId"])]
+        if "alliedSightRadius" in encounter:
+            covered = len(stage_map["terrain"])
+        else:
+            covered = len(stage_map.get("visualVisibility", {}).get("hiddenCells", []))
+        max_visibility_cells = max(max_visibility_cells, covered)
+    kinds = sorted(kinds_used)
+    # CI4 texels share TMEM with the TLUT. Both layouts have a 32-byte
+    # aligned stride and use 1,920 or 2,048 bytes of the lower 2 KiB.
+    atlas_columns, atlas_cell = (3, 20) if len(kinds) <= 9 else (4, 16)
+    atlas_capacity = atlas_columns * atlas_columns
+    if len(kinds) > atlas_capacity:
         labels = ", ".join(TERRAIN_KINDS[index][1] for index in kinds)
         raise ProjectError(
             f"campaign uses {len(kinds)} terrain kinds ({labels}); the base-memory "
-            f"Nintendo 64 atlas supports at most {MAX_TERRAIN_KINDS}"
+            f"Nintendo 64 atlas supports at most {atlas_capacity}. "
+            "Reuse terrain kinds across the campaign's maps and surroundings."
         )
     drawings = manifest.get("drawings", [])
     if not isinstance(drawings, list) or not drawings:
         raise ProjectError("console art generator produced no character drawings")
     if len(drawings) > MAX_DRAWINGS:
         raise ProjectError(
-            f"campaign needs {len(drawings)} character drawings; the base-memory "
-            f"Nintendo 64 cache supports at most {MAX_DRAWINGS}"
+            f"project needs {len(drawings)} character drawings; the Nintendo 64 "
+            f"cartridge art bank supports at most {MAX_DRAWINGS}. "
+            "Reuse a style, figure, archetype and faction colour across more units."
         )
+    if len(drawings) > MAX_BATTLE_DRAWINGS:
+        players = 1 if campaign.get("playerMode", "one") == "one" else 2
+        check_battle_drawings(encounters, manifest, players)
 
     assets = project_root / "assets"
     generated = project_root / "generated"
@@ -283,10 +526,12 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     staged_sprites: list[str] = []
     drawing_rows: list[str] = []
     for index, drawing in enumerate(drawings):
+        directional = drawing["assets"].get("directional", {})
         drawing_rows.append(
-            "    {%dU,%dU,%dU,%dU}," % (
+            "    {%dU,%dU,%dU,%dU,%s}," % (
                 int(drawing["style"]), int(drawing["figure"]),
                 int(drawing["archetype"]), int(drawing["colour"]),
+                "true" if directional else "false",
             )
         )
         assets_by_view = drawing["assets"]
@@ -304,14 +549,46 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             shutil.copyfile(source, assets / f"{name}.png")
             write_asset_config(assets / f"{name}.png.conf", name, 4)
             staged_sprites.append(f"filesystem/{name}.sprite")
+        if directional:
+            for pose in ("north_idle", "north_contact", "north_move", "south_idle", "south_contact", "south_move"):
+                source = source_art / str(directional.get(pose, ""))
+                if not source.is_file():
+                    raise ProjectError(f"generated directional asset is missing: {pose}")
+                name = f"unit_{index:02d}_{pose}"
+                shutil.copyfile(source, assets / f"{name}.png")
+                write_asset_config(assets / f"{name}.png.conf", name, 4)
+                staged_sprites.append(f"filesystem/{name}.sprite")
 
     slot_by_kind = [255] * (len(TERRAIN_KINDS) + 1)
     for slot, kind in enumerate(kinds):
         slot_by_kind[kind] = slot
-    draw_atlas(assets / "material_atlas.png", kinds)
+    theme = ["temperate", "autumn", "winter", "ashland"].index(project.get("themeId", "temperate"))
+    draw_atlas(assets / "material_atlas.png", kinds, theme, atlas_columns, atlas_cell,
+               fixed_levels=any("alliedSightRadius" in encounter for encounter in encounters))
     write_asset_config(assets / "material_atlas.png.conf", "material_atlas", 4)
+    write_surface_bakes(Path(__file__).resolve().parents[4], maps,
+                       theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
     draw_surface_detail(assets / "surface_detail.png")
     write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 0)
+    draw_tree_detail(assets / "tree_detail.png")
+    write_asset_config(assets / "tree_detail.png.conf", "tree_detail", 0)
+    castle_source = Path(__file__).resolve().parents[4] / "platform/console_art"
+    masonry = Image.open(castle_source / "stone_keep_masonry.png").convert("RGBA")
+    masonry.resize((32, 32), RESAMPLING.BOX).save(assets / "castle_masonry.png")
+    write_asset_config(assets / "castle_masonry.png.conf", "castle_masonry", 0)
+    write_n64_header(castle_source.parents[1], project_root / "src/user/GeneratedStoneKeep.hpp",
+                     any("castle_wall" in str(cell) for map_value in maps for cell in map_value.get("terrain", [])))
+    write_n64_motion_header(castle_source.parents[1], project_root / "src/user/GeneratedKeepMotion.hpp",
+                            any("castle_wall" in str(cell) for map_value in maps for cell in map_value.get("terrain", [])))
+    write_settlement_header(castle_source.parents[1], project_root / "src/user/GeneratedSettlement.hpp", theme)
+    write_style_header(castle_source.parents[1], project_root / "src/user/GeneratedSceneryStyle.hpp", theme)
+    for drawing in range(len(scenery_document(castle_source.parents[1])["houses"]["drawings"])):
+        name = f"scenery_house_{drawing}"
+        save_ci8_house(castle_source.parents[1], drawing, assets / f"{name}.png")
+        write_asset_config(assets / f"{name}.png.conf", name, 3)  # Pyrite TexFormat::CI8
+
+    save_ci4_image(grove_image(castle_source.parents[1], 64, theme), assets / "scenery_grove.png")
+    write_asset_config(assets / "scenery_grove.png.conf", "scenery_grove", 4)
     dominant = max(
         kinds,
         key=lambda kind: sum(
@@ -328,8 +605,9 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         encounter_hash = f"{stable_id(str(encounter.get('mapId'))):016x}"
         pack = next((pack for pack in backdrop_manifest["packs"]
                      if encounter_hash in pack.get("compatibility", {}).get("stage_ids", [])), None)
-        if pack is None and int(manifest["defaultStyle"]) == 0:
-            stage_map = next(value for value in maps if value.get("id") == encounter.get("mapId"))
+        sight = "alliedSightRadius" in encounter
+        if pack is None and not sight and int(manifest["defaultStyle"]) == 0:
+            stage_map = maps_by_id[str(encounter["mapId"])]
             stage_kinds = [terrain_kind(str(cell)) for cell in stage_map.get("terrain", [])]
             dominant_name = TERRAIN_KINDS[max(set(stage_kinds), key=stage_kinds.count)][1]
             pack = next((value for value in backdrop_manifest["packs"]
@@ -342,10 +620,28 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
                 panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS).quantize(
                     colors=256, method=QUANTIZE.MEDIANCUT
                 ).convert("RGBA").save(assets / f"{name}.png")
+        elif sight:
+            draw_backdrop(assets / f"{name}.png", 9)
         else:
             shutil.copyfile(assets / "combat_backdrop.png", assets / f"{name}.png")
         write_asset_config(assets / f"{name}.png.conf", name, 3)
         backdrop_paths.append(f"rom:/{name}.sprite")
+
+    dialogue_ids = set(campaign.get("dialogueIds", []))
+    dialogue_ids.update(dialogue for node in route for dialogue in node.get("dialogueIds", []))
+    dialogue_ids.update(moment.get("dialogueId") for node in encounters
+                        for moment in node.get("moments", []))
+    dialogue_backgrounds = {
+        BACKDROP_NAMES.index(value["backgroundId"])
+        for value in project.get("dialogues", [])
+        if value.get("id") in dialogue_ids and value.get("backgroundId") in BACKDROP_NAMES
+    }
+    dialogue_plates = ["nullptr"] * len(BACKDROP_NAMES)
+    for index, plate in authored_plates(art_root, dialogue_backgrounds, (160, 120)):
+        name = f"dialogue_{index}"
+        save_ci8_opaque(plate.convert("RGB"), assets / f"{name}.png")
+        write_asset_config(assets / f"{name}.png.conf", name, 3)
+        dialogue_plates[index] = cpp_string(f"rom:/{name}.sprite")
 
     campaign_id = str(campaign.get("id") or "")
     title = str(project.get("title") or campaign.get("name") or "Grandleon")
@@ -371,15 +667,21 @@ inline constexpr char grandleon_project_save_2p[] = {cpp_string(save_base + '_2p
 inline constexpr std::uint64_t grandleon_project_campaign_id = {stable_id(campaign_id)}ULL;
 inline constexpr std::uint64_t grandleon_project_first_encounter_id = {stable_id(campaign_id + '/' + first_encounter)}ULL;
 inline constexpr std::size_t grandleon_project_encounter_count = {len(encounters)}U;
+inline constexpr std::size_t grandleon_project_max_map_cells = {max_map_cells}U;
+inline constexpr std::size_t grandleon_project_max_visibility_cells = {max_visibility_cells}U;
+inline constexpr std::size_t grandleon_project_max_apron_cells = {max(1, max_apron_cells)}U;
 inline constexpr std::array<std::uint64_t, {len(encounters)}> grandleon_project_encounter_ids{{{{
     {','.join(str(stable_id(campaign_id + '/' + str(value.get('id')))) + 'ULL' for value in encounters)}
 }}}};
 inline constexpr std::array<const char*, {len(encounters)}> grandleon_project_backdrop_paths{{{{
     {','.join(cpp_string(path) for path in backdrop_paths)}
 }}}};
+inline constexpr std::array<const char*, {len(dialogue_plates)}> grandleon_project_dialogue_plates{{{{
+    {','.join(dialogue_plates)}
+}}}};
 inline constexpr bool grandleon_project_requires_scroll = {'true' if scroll else 'false'};
-inline constexpr int grandleon_project_atlas_columns = {ATLAS_COLUMNS};
-inline constexpr int grandleon_project_atlas_cell = {ATLAS_CELL};
+inline constexpr int grandleon_project_atlas_columns = {atlas_columns};
+inline constexpr int grandleon_project_atlas_cell = {atlas_cell};
 inline constexpr std::array<std::uint8_t, {len(slot_by_kind)}> grandleon_project_terrain_slots{{{{
     {','.join(str(value) + 'U' for value in slot_by_kind)}
 }}}};
@@ -387,6 +689,7 @@ inline constexpr std::uint8_t grandleon_project_default_style = {int(manifest['d
 inline constexpr std::uint8_t grandleon_project_default_figure = {int(manifest['defaultFigure'])}U;
 struct GrandleonProjectDrawing final {{
     std::uint8_t style, figure, archetype, colour;
+    bool directional;
 }};
 inline constexpr std::array<GrandleonProjectDrawing, {len(drawings)}> grandleon_project_drawings{{{{
 {chr(10).join(drawing_rows)}
@@ -411,14 +714,25 @@ inline constexpr std::array<GrandleonProjectDrawing, {len(drawings)}> grandleon_
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", type=Path, required=True)
-    parser.add_argument("--art-manifest", type=Path, required=True)
-    parser.add_argument("--project-root", type=Path, required=True)
+    parser.add_argument("--art-manifest", type=Path)
+    parser.add_argument("--project-root", type=Path)
+    parser.add_argument("--check-features", action="store_true",
+                        help="check required features before preparing a cartridge project")
     parser.add_argument("--review-driver", action="store_true",
                         help="enable automated input for emulator review builds only")
     args = parser.parse_args()
+    if not args.check_features and (args.art_manifest is None or args.project_root is None):
+        parser.error("--art-manifest and --project-root are required when preparing a project")
     try:
-        prepare(args.project, args.art_manifest, args.project_root, args.review_driver)
-    except (OSError, ValueError, KeyError, TypeError, ProjectError) as error:
+        if args.check_features:
+            check_supported_features(json.loads(args.project.read_text(encoding="utf-8")))
+        else:
+            prepare(args.project, args.art_manifest, args.project_root, args.review_driver)
+    except ProjectError as error:
+        print(f"Nintendo 64 Pyrite export refused: {error}", file=sys.stderr)
+        print("GRANDLEON_CONSOLE_DIAGNOSTIC " + json.dumps(str(error)), file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Nintendo 64 Pyrite export refused: {error}", file=sys.stderr)
         return 2
     return 0

@@ -37,6 +37,9 @@ namespace {
                 return GraphError::invalid_predicate;
             }
             return GraphError::none;
+        case TransitionPredicateKind::company_inventory_at_least:
+            if (predicate.owner.value != 0) return GraphError::invalid_predicate;
+            [[fallthrough]];
         case TransitionPredicateKind::inventory_at_least:
             // Zero of something is a question every campaign answers yes to,
             // which is a transition that is unconditional while looking as if
@@ -103,6 +106,8 @@ std::string_view transition_predicate_name(
             return "objective_result";
         case TransitionPredicateKind::inventory_at_least:
             return "inventory_at_least";
+        case TransitionPredicateKind::company_inventory_at_least:
+            return "company_inventory_at_least";
         case TransitionPredicateKind::world_flag_equals:
             return "world_flag_equals";
     }
@@ -202,6 +207,14 @@ TransitionPredicate inventory_at_least(
     predicate.owner = owner;
     predicate.subject = item;
     predicate.amount = static_cast<std::int64_t>(quantity);
+    return predicate;
+}
+
+TransitionPredicate company_inventory_at_least(
+    const DefinitionRef& item, std::uint32_t quantity
+) noexcept {
+    auto predicate = inventory_at_least({}, item, quantity);
+    predicate.kind = TransitionPredicateKind::company_inventory_at_least;
     return predicate;
 }
 
@@ -352,13 +365,28 @@ bool predicate_holds(
                            snapshot, predicate.owner, predicate.subject
                        )
                    ) >= predicate.amount;
+        case TransitionPredicateKind::company_inventory_at_least: {
+            auto remaining = predicate.amount - item_quantity(snapshot, {}, predicate.subject);
+            if (remaining <= 0) return true;
+            for (const auto& unit : snapshot.units) {
+                if (unit.availability != Availability::available && unit.availability != Availability::retired) continue;
+                remaining -= item_quantity(snapshot, unit.id, predicate.subject);
+                if (remaining <= 0) return true;
+            }
+            return false;
+        }
         case TransitionPredicateKind::world_flag_equals: {
             const WorldValue* const value =
                 find_world_value(snapshot, predicate.subject);
-            return value != nullptr &&
-                   static_cast<std::uint8_t>(value->type) ==
-                       predicate.selector &&
-                   value->value == predicate.amount;
+            if (value == nullptr) {
+                // Event flags are written when the event happens. A fresh
+                // campaign can take a route conditioned on it not happening.
+                return predicate.selector ==
+                           static_cast<std::uint8_t>(WorldValueType::boolean) &&
+                       predicate.amount == 0;
+            }
+            return static_cast<std::uint8_t>(value->type) == predicate.selector &&
+                value->value == predicate.amount;
         }
     }
     return false;

@@ -1,0 +1,1266 @@
+{
+  "source_base": "023f6bf67631d568a71462a0243b618b5aa2ada3",
+  "method": "Emulated CPU cycles between real display swaps during the same controller-driven horizontal and vertical scroll windows. Opening camera sweeps were skipped. The prototype is a normal 32 \u00d7 24 campaign export in 2P mode.",
+  "three_courts": {
+    "normal": {
+      "trace": "out/release06-verify/castle-two-swaps/scroll-swaps.csv",
+      "disc_sha256": "c1837a0cd83e7ef7919e93df935f20c2ade3b60774fe9f6c6dfd300a2c6ed2ae",
+      "timing": {
+        "view_room": {
+          "swaps": 10,
+          "fps": 12.0,
+          "worst_frame_ms": 83.32
+        },
+        "scroll_horizontal": {
+          "swaps": 22,
+          "fps": 6.56,
+          "worst_frame_ms": 399.94
+        },
+        "scroll_vertical": {
+          "swaps": 17,
+          "fps": 7.44,
+          "worst_frame_ms": 216.64
+        }
+      }
+    },
+    "slower_follow": {
+      "experimental_change": "Halve the tactical camera follow gain per tick, with the same snap threshold, normal game updates and unchanged graphics.",
+      "trace": "out/castle-scroll-cache06/slow-two/scroll-swaps.csv",
+      "disc_sha256": "7573e6056f4af57bee967c637c739bdabb1d6b6a6f8c1dabea74c1e5440c77c8",
+      "timing": {
+        "view_room": {
+          "swaps": 10,
+          "fps": 12.0,
+          "worst_frame_ms": 83.32
+        },
+        "scroll_horizontal": {
+          "swaps": 19,
+          "fps": 5.93,
+          "worst_frame_ms": 299.96
+        },
+        "scroll_vertical": {
+          "swaps": 15,
+          "fps": 6.51,
+          "worst_frame_ms": 216.63
+        }
+      }
+    }
+  },
+  "twin_gate": {
+    "normal": {
+      "trace": "out/release06-verify/gate-solo-swaps/scroll-swaps.csv",
+      "timing": {
+        "scroll_horizontal": {
+          "swaps": 18,
+          "fps": 11.09,
+          "worst_frame_ms": 99.99
+        },
+        "view_entry": {
+          "swaps": 15,
+          "fps": 30.0,
+          "worst_frame_ms": 33.33
+        }
+      }
+    },
+    "six_by_four_floor_blocks": {
+      "trace": "out/castle-scroll-cache06/twin-gate-swaps/scroll-swaps.csv",
+      "timing": {
+        "scroll_horizontal": {
+          "swaps": 15,
+          "fps": 9.23,
+          "worst_frame_ms": 116.65
+        },
+        "view_entry": {
+          "swaps": 15,
+          "fps": 30.0,
+          "worst_frame_ms": 33.33
+        }
+      },
+      "three_courts_build": "The same grouping needed 4,488 vertex-cache entries against a limit of 4,352."
+    },
+    "motion_detail_regression": {
+      "change": "Verify the bespoke Twin Gate keep separately with its original reveal and textured mesh.",
+      "trace": "out/castle-motion-lod06/release-gate/scroll-swaps.csv",
+      "timing": {
+        "scroll_horizontal": {
+          "swaps": 18,
+          "fps": 11.09,
+          "worst_frame_ms": 99.99
+        },
+        "view_entry": {
+          "swaps": 15,
+          "fps": 30.0,
+          "worst_frame_ms": 33.33
+        }
+      },
+      "capture_comparison": "Both covered and revealed framebuffers match byte for byte."
+    }
+  },
+  "profile": {
+    "scope": "Read-only entry and return timing of uncached entity draws in the horizontal co-op scroll. The profile reproduces the baseline swap trace byte for byte.",
+    "log": "out/castle-scroll-cache06/profile-two-final/emulator.log",
+    "elapsed_cycles": 108364409,
+    "categories": {
+      "unit": {
+        "calls": 4,
+        "cycles": 113116,
+        "percent_of_window": 0.1
+      },
+      "ground": {
+        "calls": 18,
+        "cycles": 19351832,
+        "percent_of_window": 17.9
+      },
+      "player_two_cursor": {
+        "calls": 22,
+        "cycles": 716773,
+        "percent_of_window": 0.7
+      },
+      "player_one_cursor": {
+        "calls": 22,
+        "cycles": 1018343,
+        "percent_of_window": 0.9
+      },
+      "terrain_apron_chunk": {
+        "calls": 9,
+        "cycles": 806466,
+        "percent_of_window": 0.7
+      },
+      "settlement_landmark": {
+        "calls": 591,
+        "cycles": 46201571,
+        "percent_of_window": 42.6
+      }
+    }
+  },
+  "conclusion": "Keep camera speed and floor strips. During tactical scrolling on large modular castles, merge textured wall runs and intact roof sections and skip unused packet-cache work. Full scenery returns after four still ticks. The larger castle and the production Twin Gate keep still miss the 30 FPS target while scrolling.",
+  "motion_detail": {
+    "scope": "Three Courts, 32 \u00d7 24. Applies to large modular castles in normal tactical scrolling. Opening sweeps and the bespoke Twin Gate castle retain their existing meshes.",
+    "baseline_solo": {
+      "change": "Full scenery throughout.",
+      "trace": "out/release06-verify/castle-one-swaps/scroll-swaps.csv",
+      "timing": {
+        "view_room": {
+          "swaps": 10,
+          "fps": 12.0,
+          "worst_frame_ms": 83.32
+        },
+        "scroll_horizontal": {
+          "swaps": 22,
+          "fps": 6.85,
+          "worst_frame_ms": 316.62
+        },
+        "scroll_vertical": {
+          "swaps": 19,
+          "fps": 7.35,
+          "worst_frame_ms": 199.97
+        }
+      }
+    },
+    "trials_coop": {
+      "wall_batches": {
+        "change": "Batch only simplified stone wall bodies.",
+        "trace": "out/castle-motion-lod06/two-swaps/scroll-swaps.csv",
+        "timing": {
+          "view_room": {
+            "swaps": 10,
+            "fps": 12.0,
+            "worst_frame_ms": 83.32
+          },
+          "scroll_horizontal": {
+            "swaps": 24,
+            "fps": 7.23,
+            "worst_frame_ms": 216.64
+          },
+          "scroll_vertical": {
+            "swaps": 18,
+            "fps": 7.34,
+            "worst_frame_ms": 183.31
+          }
+        }
+      },
+      "wall_and_roof_tile_batches": {
+        "change": "Also batch tops of intact roofs while retaining one top per tile.",
+        "trace": "out/castle-motion-lod06/production-two/scroll-swaps.csv",
+        "timing": {
+          "view_room": {
+            "swaps": 8,
+            "fps": 10.0,
+            "worst_frame_ms": 99.99
+          },
+          "scroll_horizontal": {
+            "swaps": 28,
+            "fps": 8.53,
+            "worst_frame_ms": 216.64
+          },
+          "scroll_vertical": {
+            "swaps": 25,
+            "fps": 10.21,
+            "worst_frame_ms": 199.97
+          }
+        },
+        "disc_sha256": "67cc8a92f006859cad61b18614608cf405696d95b0c119be4bf030d9000e391b",
+        "committed_main_ram_bytes": 2088760
+      },
+      "tighter_culling_and_no_foliage": {
+        "change": "Cull more tightly and omit canopy draws during scroll. A settled entry capture changed under the same replay.",
+        "trace": "out/castle-motion-lod06/tight-cull-two/scroll-swaps.csv",
+        "timing": {
+          "view_room": {
+            "swaps": 8,
+            "fps": 10.0,
+            "worst_frame_ms": 99.99
+          },
+          "scroll_horizontal": {
+            "swaps": 29,
+            "fps": 8.75,
+            "worst_frame_ms": 216.64
+          },
+          "scroll_vertical": {
+            "swaps": 27,
+            "fps": 10.99,
+            "worst_frame_ms": 183.31
+          }
+        },
+        "disc_sha256": "bc8b9d798be7c7824787325b3a03bd7fb3ae45e2e2f7ffcb272b6842f974ad84",
+        "committed_main_ram_bytes": 2088760
+      },
+      "merged_surfaces": {
+        "change": "Merge contiguous walls and roof tops within each block, stretching the existing texture across each surface.",
+        "trace": "out/castle-motion-lod06/rect-roofs-two/scroll-swaps.csv",
+        "timing": {
+          "view_room": {
+            "swaps": 9,
+            "fps": 10.0,
+            "worst_frame_ms": 99.99
+          },
+          "scroll_horizontal": {
+            "swaps": 28,
+            "fps": 8.66,
+            "worst_frame_ms": 216.64
+          },
+          "scroll_vertical": {
+            "swaps": 28,
+            "fps": 11.41,
+            "worst_frame_ms": 183.31
+          }
+        },
+        "disc_sha256": "d3dcead358a08b2d79b5c6bdd6860da580fcf319767780737c427decf09467df",
+        "committed_main_ram_bytes": 2070328
+      },
+      "skip_unused_cache_work": {
+        "change": "Use wall and roof tile batches. Skip packet-cache eligibility and static layout scans when a frame cannot reuse packets.",
+        "trace": "out/castle-motion-lod06/packet-work-two/scroll-swaps.csv",
+        "timing": {
+          "view_room": {
+            "swaps": 10,
+            "fps": 12.0,
+            "worst_frame_ms": 83.32
+          },
+          "scroll_horizontal": {
+            "swaps": 28,
+            "fps": 8.76,
+            "worst_frame_ms": 216.64
+          },
+          "scroll_vertical": {
+            "swaps": 26,
+            "fps": 11.28,
+            "worst_frame_ms": 133.31
+          }
+        },
+        "disc_sha256": "ca351b75778879f23c2f1ccd9b897e077e710bda4e1e8a480b4d41285e21988d",
+        "committed_main_ram_bytes": 2088768
+      },
+      "flat_materials": {
+        "change": "Merge surfaces and skip unused packet-cache work. Use flat colours on the reduced wall and roof meshes.",
+        "trace": "out/castle-motion-lod06/untextured-two/scroll-swaps.csv",
+        "timing": {
+          "view_room": {
+            "swaps": 10,
+            "fps": 12.0,
+            "worst_frame_ms": 83.32
+          },
+          "scroll_horizontal": {
+            "swaps": 30,
+            "fps": 9.36,
+            "worst_frame_ms": 216.64
+          },
+          "scroll_vertical": {
+            "swaps": 30,
+            "fps": 13.08,
+            "worst_frame_ms": 133.31
+          }
+        },
+        "disc_sha256": "f02c5c8101febcdde2575c70427156211f7eb330701c8ac30a62a3f7a07f25e3",
+        "committed_main_ram_bytes": 2058048
+      }
+    },
+    "kept_solo": {
+      "change": "Merge textured surfaces and skip unused packet-cache work.",
+      "trace": "out/castle-motion-lod06/release-one/scroll-swaps.csv",
+      "timing": {
+        "view_room": {
+          "swaps": 10,
+          "fps": 12.0,
+          "worst_frame_ms": 83.32
+        },
+        "scroll_horizontal": {
+          "swaps": 29,
+          "fps": 9.03,
+          "worst_frame_ms": 199.97
+        },
+        "scroll_vertical": {
+          "swaps": 31,
+          "fps": 12.5,
+          "worst_frame_ms": 149.98
+        }
+      },
+      "disc_sha256": "4e1d0da08d6be52f94ee5e3b16a8c2bc74b95ef0002bf60ade91a0f9e06b5711",
+      "committed_main_ram_bytes": 2070336
+    },
+    "kept_coop": {
+      "change": "Merge textured surfaces and skip unused packet-cache work.",
+      "trace": "out/castle-motion-lod06/release-two/scroll-swaps.csv",
+      "timing": {
+        "view_room": {
+          "swaps": 10,
+          "fps": 12.0,
+          "worst_frame_ms": 83.32
+        },
+        "scroll_horizontal": {
+          "swaps": 29,
+          "fps": 9.03,
+          "worst_frame_ms": 199.97
+        },
+        "scroll_vertical": {
+          "swaps": 28,
+          "fps": 12.27,
+          "worst_frame_ms": 133.31
+        }
+      },
+      "disc_sha256": "4e1d0da08d6be52f94ee5e3b16a8c2bc74b95ef0002bf60ade91a0f9e06b5711",
+      "committed_main_ram_bytes": 2070336
+    },
+    "verification": {
+      "settled_framebuffers": "Covered, locally revealed, and far-corner frames each match the full-detail baseline byte for byte in both modes.",
+      "motion": "In each normal input replay, all nine revealed roofs stayed hidden, intact roof groups could use the simplified mesh, and full geometry was restored on settling.",
+      "emulator": "PCSX-Redux with software GPU and a read-only display-swap timing hook. No hardware timing taken."
+    }
+  },
+  "map_sized_work_buffers_and_scenery_window": {
+    "method": "Read-only timing of actual display swaps during identical normal 2P controller input on the 32 \u00d7 24 Three Courts export.",
+    "memory": {
+      "fixed_4096_cells_bytes": 2103604,
+      "map_sized_uncached_bytes": 2080308,
+      "map_sized_cached_bytes": 2080324,
+      "limit_bytes": 2097152
+    },
+    "captures_pixels_equal": [
+      "closed",
+      "entry",
+      "far-corner"
+    ],
+    "uncached": {
+      "trace": "out/editor-progression06/ps1-uncached-timing/scroll-swaps.csv",
+      "timing": {
+        "room": {
+          "swaps": 28,
+          "fps": 11.1,
+          "worst_ms": 249.96
+        },
+        "horizontal": {
+          "swaps": 29,
+          "fps": 8.99,
+          "worst_ms": 199.97
+        },
+        "vertical": {
+          "swaps": 28,
+          "fps": 12.27,
+          "worst_ms": 133.31
+        }
+      },
+      "disc_sha256": "f3e08471010f34e0e120d01f47d0981c18fdf7f464253c03b30e0e8a8a898730"
+    },
+    "refined": {
+      "trace": "out/editor-progression06/ps1-refined-timing/scroll-swaps.csv",
+      "timing": {
+        "room": {
+          "swaps": 29,
+          "fps": 11.28,
+          "worst_ms": 233.3
+        },
+        "horizontal": {
+          "swaps": 33,
+          "fps": 10.38,
+          "worst_ms": 183.31
+        },
+        "vertical": {
+          "swaps": 32,
+          "fps": 13.68,
+          "worst_ms": 133.31
+        }
+      },
+      "disc_sha256": "b36d425471e7396abe49340ddad9f003612b2b019920cf215c5b7946b47468c9"
+    }
+  },
+  "castle_masonry_and_culling_trials": {
+    "method": "32 \u00d7 24 Three Courts in 2P, identical ordinary controller input and real display swaps. No hardware timing.",
+    "masonry_8bit": {
+      "change": "Retain a separate 256-entry palette for masonry without consuming the unit or UI CLUT.",
+      "bin_sha256": "9f20a1dfcc043f142013dcc17c0d6d4c4d3a9c94bdd76189c157a82a2f35a5b8",
+      "timing": {
+        "horizontal_fps": 10.38,
+        "horizontal_worst_ms": 183.31,
+        "vertical_fps": 13.68,
+        "vertical_worst_ms": 133.31
+      },
+      "committed_main_ram_bytes": 2088516,
+      "texture_vram_bytes": 183616,
+      "trace": "out/release-06-closure/ps1-masonry-timing/scroll-swaps.csv"
+    },
+    "tight_entity_bounds": {
+      "change": "Generate smaller conservative engine bounding spheres for scenery.",
+      "timing": {
+        "horizontal_fps": 10.32,
+        "horizontal_worst_ms": 199.97,
+        "vertical_fps": 13.99
+      },
+      "result": "Pixel-identical checkpoints. Slower horizontal scroll, so keep the existing bound."
+    },
+    "two_tile_blocks": {
+      "committed_main_ram_bytes": 2118204,
+      "result": "Exceeds the 2 MiB limit with all existing reserves."
+    },
+    "six_tile_blocks": {
+      "committed_main_ram_bytes": 2079900,
+      "timing": {
+        "horizontal_fps": 10.59,
+        "horizontal_worst_ms": 216.64,
+        "vertical_fps": 14.45
+      },
+      "result": "The longer horizontal worst frame outweighs the small throughput gain.",
+      "trace": "out/release-06-closure/ps1-block-6-timing/scroll-swaps.csv"
+    }
+  },
+  "floor_partition_and_resident_geometry": {
+    "method": "Same normal 32 \u00d7 24 Three Courts campaign export and controller replay. The official modular castle probe optionally records emulated CPU-cycle timestamps at display-buffer swaps.",
+    "committed_ram_limit_bytes": 2097152,
+    "baseline": {
+      "disc_sha256": "9f20a1dfcc043f142013dcc17c0d6d4c4d3a9c94bdd76189c157a82a2f35a5b8",
+      "committed_main_ram_bytes": 2088516,
+      "texture_vram_bytes": 183616,
+      "solo": {
+        "trace": "out/ps1-floor-chunks06/reference-1p/scroll-swaps.csv",
+        "phases": {
+          "room": {
+            "swaps": 33,
+            "fps": 13.24,
+            "worst_ms": 83.32
+          },
+          "horizontal": {
+            "swaps": 33,
+            "fps": 10.38,
+            "worst_ms": 199.97
+          },
+          "vertical": {
+            "swaps": 33,
+            "fps": 13.52,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "coop": {
+        "trace": "out/ps1-floor-chunks06/reference-replay/scroll-swaps.csv",
+        "phases": {
+          "room": {
+            "swaps": 29,
+            "fps": 11.28,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "swaps": 33,
+            "fps": 10.38,
+            "worst_ms": 183.31
+          },
+          "vertical": {
+            "swaps": 32,
+            "fps": 13.68,
+            "worst_ms": 133.31
+          }
+        }
+      }
+    },
+    "omit_unused_terrain_vertex_normals": {
+      "disc_sha256": "e6f5eb84361345150adfb3f1b2df5349feee263f1b3685a78418e21b13c089cb",
+      "committed_main_ram_bytes": 2045508,
+      "texture_vram_bytes": 183616,
+      "solo": {
+        "trace": "out/ps1-floor-chunks06/flat-1p/scroll-swaps.csv",
+        "phases": {
+          "room": {
+            "swaps": 33,
+            "fps": 13.24,
+            "worst_ms": 83.32
+          },
+          "horizontal": {
+            "swaps": 33,
+            "fps": 10.38,
+            "worst_ms": 199.97
+          },
+          "vertical": {
+            "swaps": 33,
+            "fps": 13.52,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "coop": {
+        "trace": "out/ps1-floor-chunks06/flat-2p/scroll-swaps.csv",
+        "phases": {
+          "room": {
+            "swaps": 29,
+            "fps": 11.28,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "swaps": 33,
+            "fps": 10.38,
+            "worst_ms": 183.31
+          },
+          "vertical": {
+            "swaps": 32,
+            "fps": 13.68,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "solo_frames": {
+        "checkpoints": {
+          "castle-closed.bin": true,
+          "castle-entry.bin": true,
+          "castle-far-corner.bin": true
+        },
+        "motion_frames_identical": 60,
+        "motion_frames_reference": 60,
+        "motion_frames_candidate": 60
+      },
+      "coop_frames": {
+        "checkpoints": {
+          "castle-closed.bin": true,
+          "castle-entry.bin": true,
+          "castle-far-corner.bin": true
+        },
+        "motion_frames_identical": 59,
+        "motion_frames_reference": 59,
+        "motion_frames_candidate": 59
+      },
+      "committed_bytes_saved": 43008
+    },
+    "floor_partition_trials": {
+      "16_cell_columns": {
+        "disc_sha256": "0579b51158aa0b031fa9fe8861cadffeb99774698a728c54bd36a02889de470b",
+        "committed_main_ram_bytes": 2092604,
+        "texture_vram_bytes": 183616,
+        "coop": {
+          "trace": "out/ps1-floor-chunks06/columns-replay/scroll-swaps.csv",
+          "phases": {
+            "room": {
+              "swaps": 28,
+              "fps": 11.33,
+              "worst_ms": 233.3
+            },
+            "horizontal": {
+              "swaps": 34,
+              "fps": 10.26,
+              "worst_ms": 183.31
+            },
+            "vertical": {
+              "swaps": 32,
+              "fps": 13.99,
+              "worst_ms": 133.31
+            }
+          }
+        },
+        "frames": {
+          "checkpoints": {
+            "castle-closed.bin": true,
+            "castle-entry.bin": true,
+            "castle-far-corner.bin": true
+          },
+          "motion_frames_identical": 29,
+          "motion_frames_reference": 59,
+          "motion_frames_candidate": 58
+        }
+      },
+      "8_cell_chunks_with_normals": {
+        "committed_main_ram_bytes": 2109932
+      },
+      "12_cell_chunks_with_normals": {
+        "committed_main_ram_bytes": 2101156
+      },
+      "8_cell_chunks_after_removing_normals": {
+        "disc_sha256": "9f95b03d8d0df6b5f77b0b6fa8cdf8adec3f51536a0251707965e027424c5408",
+        "committed_main_ram_bytes": 2064876,
+        "texture_vram_bytes": 183616,
+        "coop": {
+          "trace": "out/ps1-floor-chunks06/flat-chunks-2p/scroll-swaps.csv",
+          "phases": {
+            "room": {
+              "swaps": 28,
+              "fps": 11.02,
+              "worst_ms": 283.29
+            },
+            "horizontal": {
+              "swaps": 27,
+              "fps": 8.53,
+              "worst_ms": 216.64
+            },
+            "vertical": {
+              "swaps": 24,
+              "fps": 10.38,
+              "worst_ms": 166.64
+            }
+          }
+        },
+        "frames": {
+          "checkpoints": {
+            "castle-closed.bin": false,
+            "castle-entry.bin": false,
+            "castle-far-corner.bin": true
+          },
+          "motion_frames_identical": 0,
+          "motion_frames_reference": 59,
+          "motion_frames_candidate": 54
+        }
+      }
+    },
+    "decision": "Omit unused terrain normals and retain the continuous floor strips. Column partitioning gave no consistent pacing gain. Smaller chunks exceeded the original memory budget and performed worse when retested with recovered RAM.",
+    "steel_and_cedar_export": {
+      "manifest_root": "out/ps1-floor-chunks06/steel-flat/stages",
+      "disc_sha256": "07cbd8a35ae800d164275892e95c414e06c61f0c1294f5f1c9dbb560c7027b65",
+      "baseline_committed_ram_bytes": {
+        "01": 1825044,
+        "02": 1711224,
+        "03": 1886148,
+        "04": 1974804,
+        "05": 1984828,
+        "06": 1699340,
+        "07": 1681212
+      },
+      "retained_committed_ram_bytes": {
+        "01": 1816852,
+        "02": 1700984,
+        "03": 1865668,
+        "04": 1950228,
+        "05": 1945916,
+        "06": 1689100,
+        "07": 1668924
+      },
+      "peak_reduction_bytes": 34600
+    }
+  },
+  "render_pipeline_trials": {
+    "source_base": "5e722aa3",
+    "method": "The same controller-driven Three Courts 32 by 24 co-op disc replay. Display timings come from PutDispEnv cycle counters in PCSX-Redux. GPU waits are entry-to-return DrawSync cycle counts, collected with read-only debugger hooks.",
+    "timings": {
+      "baseline": {
+        "trace": "out/console-research06/ps1-baseline/scroll-swaps.csv",
+        "timings": {
+          "room": {
+            "swaps": 29,
+            "fps": 11.28,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "swaps": 33,
+            "fps": 10.38,
+            "worst_ms": 183.31
+          },
+          "vertical": {
+            "swaps": 32,
+            "fps": 13.68,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "pre_cull_settlement_spheres": {
+        "trace": "out/console-research06/ps1/cull-tight-2p/scroll-swaps.csv",
+        "timings": {
+          "room": {
+            "swaps": 28,
+            "fps": 11.25,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "swaps": 33,
+            "fps": 10.38,
+            "worst_ms": 183.31
+          },
+          "vertical": {
+            "swaps": 32,
+            "fps": 13.68,
+            "worst_ms": 133.31
+          }
+        }
+      }
+    },
+    "gpu_waits": {
+      "trace": "out/console-research06/ps1-baseline/gpu-waits.csv",
+      "aggregate_percent_by_window": {
+        "room": 0.4,
+        "horizontal": 0.32,
+        "vertical": 0.29
+      },
+      "decision": "A GPU interrupt and a second in-flight packet arena would buy very little in these scenes. Keep the current handoff."
+    },
+    "visibility": {
+      "packet_trace": "out/console-research06/ps1/oracle-2p/packets.csv",
+      "method": "Sampled the actual linked GPU submission order. A CPU mask erodes the opaque stone and ground coverage by two pixels and expands the tested footprint. Excludes house and foliage cutouts as blockers. The sample estimates opportunity at measured poses. It cannot certify visibility between poses or under alternate room reveals.",
+      "sampled_windows": {
+        "room": {
+          "frames": 10,
+          "ground_and_landmark_cycles": 19029893,
+          "outside_or_no_packets_percent": 0.4,
+          "occluded_percent": 0.0
+        },
+        "horizontal": {
+          "frames": 13,
+          "ground_and_landmark_cycles": 37092480,
+          "outside_or_no_packets_percent": 3.32,
+          "occluded_percent": 0.16
+        },
+        "vertical": {
+          "frames": 11,
+          "ground_and_landmark_cycles": 23556142,
+          "outside_or_no_packets_percent": 4.64,
+          "occluded_percent": 0.0
+        }
+      },
+      "pre_cull_trial": "Early camera-frustum rejection of bounding spheres for static settlement meshes with identity rotation and scale. Both scrolling rates and their worst frame times are the same to the displayed precision. All three checkpoint captures match byte for byte. The run passes room reveal and both scroll axes.",
+      "decision": "Skip a visibility table for this approach. Spend effort on geometry that is visible during camera movement."
+    }
+  },
+  "scroll_cadence_and_baked_ground_trials": {
+    "source_base": "2d627807",
+    "scope": "Three Courts 32 by 24 normal campaign export. Controller inputs and room-reveal assertions match the original replay. Read-only PCSX-Redux capture times the real display swaps. The comparison movies align the start of each scrolling window.",
+    "method": "Bake the ground into four indexed texture pages and project a coarse mesh for it. Draw castle scenery, roof reveals, units and UI live. After a pan starts, keep the baked plate through short breaks in directional input, then restore the original floor after 16 game ticks of quiet. Keep the original floor entities and texture placement separate from the baked layer.",
+    "trials": {
+      "baseline_solo": {
+        "trace": "out/ps1-scroll-cadence06/settle-reference-solo/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 32,
+            "fps": 13.24,
+            "median_ms": 83.32,
+            "worst_ms": 83.32
+          },
+          "horizontal": {
+            "intervals": 32,
+            "fps": 10.38,
+            "median_ms": 83.32,
+            "worst_ms": 199.97
+          },
+          "vertical": {
+            "intervals": 32,
+            "fps": 13.52,
+            "median_ms": 66.66,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "baseline_coop": {
+        "trace": "out/ps1-scroll-cadence06/settle-reference-coop/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 28,
+            "fps": 11.28,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 32,
+            "fps": 10.38,
+            "median_ms": 83.32,
+            "worst_ms": 183.31
+          },
+          "vertical": {
+            "intervals": 31,
+            "fps": 13.68,
+            "median_ms": 66.66,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "cap_only_coop": {
+        "trace": "out/ps1-scroll-cadence06/cadence/replay/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 28,
+            "fps": 11.28,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 32,
+            "fps": 10.38,
+            "median_ms": 83.32,
+            "worst_ms": 183.31
+          },
+          "vertical": {
+            "intervals": 29,
+            "fps": 12.89,
+            "median_ms": 66.66,
+            "worst_ms": 133.31
+          }
+        }
+      },
+      "hold_existing_detail_mode_and_cap_coop": {
+        "trace": "out/ps1-scroll-cadence06/hold-only-boot-safe/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 27,
+            "fps": 11.33,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 29,
+            "fps": 8.88,
+            "median_ms": 99.99,
+            "worst_ms": 166.64
+          },
+          "vertical": {
+            "intervals": 27,
+            "fps": 12.76,
+            "median_ms": 83.32,
+            "worst_ms": 116.65
+          }
+        }
+      },
+      "baked_with_immediate_restore_and_cap_coop": {
+        "trace": "out/ps1-scroll-cadence06/baked/replay/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 27,
+            "fps": 11.25,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 35,
+            "fps": 11.29,
+            "median_ms": 66.66,
+            "worst_ms": 333.28
+          },
+          "vertical": {
+            "intervals": 31,
+            "fps": 13.58,
+            "median_ms": 66.66,
+            "worst_ms": 249.96
+          }
+        }
+      },
+      "baked_with_retained_detail_mode_coop": {
+        "trace": "out/ps1-scroll-cadence06/baked-hold/replay/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 28,
+            "fps": 11.28,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 34,
+            "fps": 10.68,
+            "median_ms": 99.99,
+            "worst_ms": 116.65
+          },
+          "vertical": {
+            "intervals": 29,
+            "fps": 14.26,
+            "median_ms": 66.66,
+            "worst_ms": 83.32
+          }
+        }
+      },
+      "baked_as_separate_draw_solo": {
+        "trace": "out/ps1-scroll-cadence06/settle-entity-one/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 32,
+            "fps": 13.24,
+            "median_ms": 83.32,
+            "worst_ms": 83.32
+          },
+          "horizontal": {
+            "intervals": 50,
+            "fps": 16.4,
+            "median_ms": 49.99,
+            "worst_ms": 116.65
+          },
+          "vertical": {
+            "intervals": 48,
+            "fps": 21.5,
+            "median_ms": 49.99,
+            "worst_ms": 83.32
+          }
+        }
+      },
+      "baked_as_separate_draw_coop": {
+        "trace": "out/ps1-scroll-cadence06/settle-entity-two/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 27,
+            "fps": 11.33,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 51,
+            "fps": 16.19,
+            "median_ms": 49.99,
+            "worst_ms": 116.65
+          },
+          "vertical": {
+            "intervals": 47,
+            "fps": 21.53,
+            "median_ms": 49.99,
+            "worst_ms": 66.66
+          }
+        }
+      },
+      "baked_as_separate_draw_with_cap_coop": {
+        "trace": "out/ps1-scroll-cadence06/entity-capped/replay/scroll-swaps.csv",
+        "windows": {
+          "room": {
+            "intervals": 27,
+            "fps": 11.25,
+            "median_ms": 83.32,
+            "worst_ms": 233.3
+          },
+          "horizontal": {
+            "intervals": 38,
+            "fps": 12.67,
+            "median_ms": 66.66,
+            "worst_ms": 116.65
+          },
+          "vertical": {
+            "intervals": 32,
+            "fps": 14.89,
+            "median_ms": 66.66,
+            "worst_ms": 83.32
+          }
+        }
+      }
+    },
+    "validation": {
+      "passing_player_modes": [
+        1,
+        2
+      ],
+      "revealed_cells": 9,
+      "closed_or_revealed_cells": 170,
+      "untouched_original_full_quality_captures": [
+        "castle-closed.bin",
+        "castle-entry.bin",
+        "castle-far-corner.bin",
+        "castle-settled.bin"
+      ],
+      "main_ram_committed_bytes": 2090544,
+      "main_ram_available_bytes": 6608,
+      "texture_vram_bytes": 220416,
+      "disc": "out/ps1-scroll-cadence06/baked-entity/flat/game.cue",
+      "comparisons": [
+        "out/ps1-scroll-cadence06/compare-horizontal.mp4",
+        "out/ps1-scroll-cadence06/compare-vertical.mp4"
+      ]
+    },
+    "decision": "Keep the separate baked ground build as a local prototype. It reduces long holds while scrolling and restores byte-identical imagery at rest. The cap alone is ineffective. Adding the cap to the final candidate makes scrolling slower and leaves the longest horizontal hold unchanged. The raw bake leaves little room in a 2 MiB stage budget, so general exports need a smaller resident representation and checks on more maps."
+  },
+  "baked_ground_stage_eligibility_review": {
+    "scope": "Independently compile and link the normal and baked variants of four altered 32 by 24 or larger castle scenes plus a cropped 30 by 22 scene. Test the normal build of every scene and the compact baked scene with co-op controller input and a local room reveal. Prior Three Courts measurements cover both player modes.",
+    "cases": {
+      "compact": {
+        "map": "The Three Courts within the walls",
+        "size": [
+          30,
+          22
+        ],
+        "units_coop": 11,
+        "normal_ram_committed_bytes": 2025692,
+        "normal_replay": "out/ps1-fallback-audit06/compact/normal-replay/emulator.log",
+        "candidate_build": "out/ps1-fallback-audit06/compact/baked/build.log",
+        "baked_geometry_generated": true,
+        "baked_ram_committed_bytes": 2064592,
+        "baked_ram_free_bytes": 32560,
+        "eligible_result": "baked ground available",
+        "timing": {
+          "normal": {
+            "horizontal": {
+              "fps": 10.32,
+              "worst_ms": 216.64
+            },
+            "vertical": {
+              "fps": 12.89,
+              "worst_ms": 183.31
+            }
+          },
+          "baked": {
+            "horizontal": {
+              "fps": 14.84,
+              "worst_ms": 116.65
+            },
+            "vertical": {
+              "fps": 21.7,
+              "worst_ms": 66.66
+            }
+          }
+        },
+        "equal_checkpoint_captures": [
+          "castle-closed.bin",
+          "castle-entry.bin",
+          "castle-far-corner.bin"
+        ]
+      },
+      "wide": {
+        "map": "Wider Three Courts",
+        "size": [
+          40,
+          24
+        ],
+        "units_coop": 11,
+        "normal_ram_committed_bytes": 2076268,
+        "normal_replay": "out/ps1-fallback-audit06/wide/normal-replay/emulator.log",
+        "candidate_build": "out/ps1-fallback-audit06/wide/baked/build.log",
+        "baked_geometry_generated": true,
+        "baked_ram_committed_bytes": 2117208,
+        "baked_ram_over_budget_bytes": 20056,
+        "eligible_result": "standard scrolling"
+      },
+      "roster": {
+        "map": "The Three Courts with a varied guard",
+        "size": [
+          32,
+          24
+        ],
+        "units_coop": 13,
+        "normal_ram_committed_bytes": 2084668,
+        "normal_replay": "out/ps1-fallback-audit06/roster/normal-replay/emulator.log",
+        "candidate_build": "out/ps1-fallback-audit06/roster/baked/build.log",
+        "baked_geometry_generated": true,
+        "baked_ram_committed_bytes": 2129704,
+        "baked_ram_over_budget_bytes": 32552,
+        "eligible_result": "standard scrolling"
+      },
+      "relief": {
+        "map": "The Three Courts with a rocky approach",
+        "size": [
+          32,
+          24
+        ],
+        "units_coop": 11,
+        "normal_ram_committed_bytes": 2054332,
+        "normal_replay": "out/ps1-fallback-audit06/relief/normal-replay/emulator.log",
+        "candidate_build": "out/ps1-fallback-audit06/relief/baked/build.log",
+        "baked_geometry_generated": true,
+        "baked_ram_committed_bytes": 2097344,
+        "baked_ram_over_budget_bytes": 192,
+        "eligible_result": "standard scrolling"
+      },
+      "bridge": {
+        "map": "The Three Courts with a crossing",
+        "size": [
+          32,
+          24
+        ],
+        "units_coop": 11,
+        "normal_ram_committed_bytes": 2056156,
+        "normal_replay": "out/ps1-fallback-audit06/bridge/normal-replay/emulator.log",
+        "candidate_build": "out/ps1-fallback-audit06/bridge/baked/build.log",
+        "baked_geometry_generated": false,
+        "eligible_result": "standard scrolling",
+        "reason": "The bake contains only ground. The normal floor owns the raised bridge and animated water. Exclude this map until those surfaces can stay live during a pan."
+      }
+    },
+    "release_campaign": {
+      "stages_reviewed": 7,
+      "baked_candidates_under_initial_geometry_rule": 0,
+      "reason": "The original prototype enables the bake on larger modular castles. The small encounters and bespoke Twin Gate Keep use the normal path."
+    },
+    "terrain_fidelity": "Keep bridges and moving water live. Measure the difference between the original and baked ground around unit feet, movement markers and doorways. The baked floor can be up to 6.75 native geometry units higher at tile centres in the 30 by 22 fixture. Pair a fidelity check with the hardware budgets.",
+    "export_plan": [
+      "Choose per encounter during export. Verify the normal stage build, try the baked stage in a separate work directory, and pack only the accepted stage executable into the disc.",
+      "Use the baked variant only when it supports the authored terrain and passes the linked RAM, VRAM layout, and renderer budgets, with the same audio, stack and gameplay heap reservations. Keep ordinary errors visible. If the bake is ineligible, keep the validated normal stage. If the normal stage exceeds hardware limits, report the export error.",
+      "Warn only when we tried to speed up a heavier scroll. Report the stage, reason and an actionable suggestion through the console builder warning list. Small maps and other stages outside the feature scope can use standard scrolling without a warning."
+    ],
+    "creator_warning_examples": [
+      "The Three Courts with a varied guard uses standard PlayStation scrolling. Smoother scrolling needs about 32 KiB more RAM. Reuse some unit appearances or trim unused map edges.",
+      "The Three Courts with a crossing uses standard PlayStation scrolling to preserve its bridge and moving water. Shorten long camera pans if scrolling feels slow."
+    ]
+  },
+  "baked_ground_export_rollout": {
+    "method": "Normal PS1 campaign exports, pinned toolchain, and controller-driven PCSX-Redux replays. Accepted executables are checked against the packed disc. The optional ground is selected independently per larger modular castle, only during camera movement and its short settling period.",
+    "exports": {
+      "castle": {
+        "stages": [
+          {
+            "index": "01",
+            "ground": {
+              "mode": "baked"
+            },
+            "ram_committed_bytes": 2090544,
+            "texture_vram_bytes": 220416,
+            "executable_sha256": "bfde3921e53819a45c0392e560622ece2adeb29c98e502024bfe9bac45dfeba3"
+          }
+        ],
+        "warnings": []
+      },
+      "roster": {
+        "stages": [
+          {
+            "index": "01",
+            "ground": {
+              "mode": "standard",
+              "reason": "ram",
+              "over_budget_bytes": 32552
+            },
+            "ram_committed_bytes": 2084648,
+            "texture_vram_bytes": 216384,
+            "executable_sha256": "7fdc96ee05680df9b60f6def779e37c43f20d9d2898db18ecf7d82449b08da2a"
+          }
+        ],
+        "warnings": [
+          "The Three Courts uses standard PlayStation scrolling. Smoother scrolling needs 32 KiB more RAM. Reuse some unit appearances or trim unused map edges."
+        ]
+      },
+      "bridge": {
+        "stages": [
+          {
+            "index": "01",
+            "ground": {
+              "mode": "standard",
+              "reason": "water"
+            },
+            "ram_committed_bytes": 2054088,
+            "texture_vram_bytes": 185696,
+            "executable_sha256": "7b8098795e08e1749d6617f80606ccdf30ab3d63af6a0a034596c6aee5fe6390"
+          }
+        ],
+        "warnings": [
+          "The Three Courts uses standard PlayStation scrolling. The stage keeps its water and bridges live. Shorten long camera pans if scrolling feels slow."
+        ]
+      },
+      "mixed": {
+        "stages": [
+          {
+            "index": "01",
+            "ground": {
+              "mode": "baked"
+            },
+            "ram_committed_bytes": 2090544,
+            "texture_vram_bytes": 220416,
+            "executable_sha256": "af5cce6a3fa74f511f9e2659f4fbd4f8679a9910365b73d2949513942ede18de"
+          },
+          {
+            "index": "02",
+            "ground": {
+              "mode": "standard",
+              "reason": "water"
+            },
+            "ram_committed_bytes": 2056136,
+            "texture_vram_bytes": 185696,
+            "executable_sha256": "2f789f801dd304e058f38a2328c0571f3b4e0909f611fbc8d9bf6a458e982fd3"
+          }
+        ],
+        "warnings": [
+          "The Bridge Court uses standard PlayStation scrolling. The stage keeps its water and bridges live. Shorten long camera pans if scrolling feels slow."
+        ]
+      }
+    },
+    "native_display_swap_windows": {
+      "castle-1p": {
+        "room": {
+          "fps": 13.24,
+          "worst_ms": 83.32
+        },
+        "horizontal": {
+          "fps": 16.4,
+          "worst_ms": 116.65
+        },
+        "vertical": {
+          "fps": 21.5,
+          "worst_ms": 83.32
+        }
+      },
+      "castle-2p": {
+        "room": {
+          "fps": 11.33,
+          "worst_ms": 233.3
+        },
+        "horizontal": {
+          "fps": 16.19,
+          "worst_ms": 116.65
+        },
+        "vertical": {
+          "fps": 21.53,
+          "worst_ms": 66.66
+        }
+      },
+      "roster-2p": {
+        "room": {
+          "fps": 11.28,
+          "worst_ms": 233.3
+        },
+        "horizontal": {
+          "fps": 10.38,
+          "worst_ms": 183.31
+        },
+        "vertical": {
+          "fps": 13.68,
+          "worst_ms": 133.31
+        }
+      },
+      "bridge-2p": {
+        "room": {
+          "fps": 11.35,
+          "worst_ms": 233.3
+        },
+        "horizontal": {
+          "fps": 10.21,
+          "worst_ms": 216.64
+        },
+        "vertical": {
+          "fps": 13.68,
+          "worst_ms": 133.31
+        }
+      },
+      "mixed-2p": {
+        "room": {
+          "fps": 11.33,
+          "worst_ms": 233.3
+        },
+        "horizontal": {
+          "fps": 16.19,
+          "worst_ms": 116.65
+        },
+        "vertical": {
+          "fps": 21.53,
+          "worst_ms": 66.66
+        }
+      }
+    },
+    "native_validation": {
+      "reveal": "Nine of 170 covered cells revealed in each replay. Both scroll axes and cursor limits passed.",
+      "settled_captures": "The closed, entry and far-corner captures match the pre-change build in both player modes and both fallback stages. An additional capture after restoring the standard ground matches the original in both baked replays.",
+      "editor_export": "The roster fixture exported through the real editor builder entry point. Its validated BIN/CUE result includes the stage RAM warning. Godot console-builder and creator smoke tests pass.",
+      "release_campaign": {
+        "stages_packed_and_verified": 7,
+        "peak_ram_committed_bytes": 1948176,
+        "warnings": [],
+        "disc_sha256": "a7060b6f2f122ddce892facad89b1b1aa6ddc7afde4ed96c20bebb758f136b63",
+        "tested_in_emulator": "Direct-entry Demo 1p, Steel and Cedar 2p launch, and Steel and Cedar audio and saved volume settings."
+      }
+    },
+    "qualification": "These are emulator timings. The physical target was unreachable and the 30 FPS scrolling goal remains open. The smaller campaign scenes and the bespoke Twin Gate fortress do not use the experimental ground bake."
+  }
+}

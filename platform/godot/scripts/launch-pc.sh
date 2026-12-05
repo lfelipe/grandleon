@@ -23,8 +23,10 @@ fi
 game_args=(
     "--package=res://game.gpk"
     "--campaign=${GRANDLEON_CAMPAIGN:-${default_campaign}}"
-    "--players=${GRANDLEON_PLAYERS:-2}"
 )
+if [[ -n "${GRANDLEON_PLAYERS:-}" ]]; then
+    game_args+=("--players=${GRANDLEON_PLAYERS}")
+fi
 if [[ "${GRANDLEON_AUTOMATION:-1}" != "0" ]]; then
     game_args+=("--automation-dir=${GRANDLEON_AUTOMATION_DIR:-${runtime_dir}/automation}")
 fi

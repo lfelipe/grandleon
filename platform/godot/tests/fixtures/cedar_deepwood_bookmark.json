@@ -1,0 +1,31 @@
+{
+  "name": "Deepwood approach",
+  "revision": "0.6.0",
+  "source_sha256": "1af68a5c643e8360d2d700ae31597c97bea5b415700f9ebb773e77d16fb6d195",
+  "campaign": "steel_and_cedar",
+  "entry": "cedar_deepwood",
+  "players": 1,
+  "commands": [
+    {
+      "kind": "move",
+      "seat": 1,
+      "from": [
+        5,
+        3
+      ],
+      "to": [
+        5,
+        2
+      ]
+    },
+    {
+      "kind": "wait",
+      "seat": 1,
+      "from": [
+        5,
+        2
+      ]
+    }
+  ],
+  "expected_snapshot": "f416b9e2d53092721043a8f60321def7ddc87589c933c31963e3e27e409c2bb9"
+}

@@ -20,6 +20,11 @@ func _run() -> void:
 		return
 	var creator_context = root.get_node("CreatorContext")
 	creator_context.open_project(created.id)
+	# This fixture reuses Dawn Bridge in three battles. Open the intended
+	# campaign/node just as the guide or outline does, rather than relying on
+	# whichever shared-map encounter happens to be first in the source.
+	creator_context.choose_campaign("demo_campaign")
+	creator_context.choose_map("dawn_bridge", "bridge_encounter")
 	var localization = root.get_node("Localization")
 	var prior_language := str(localization.call("current_language"))
 	localization.call("select_language", "pt-BR", false)
@@ -46,8 +51,8 @@ func _run() -> void:
 	)
 	_expect(
 		"Portuguese solo preview is visible",
-		localized_editor.experience_select.get_item_text(0),
-		"1J  /  CAMPANHA BASE"
+		localized_editor.experience_tabs.get_tab_title(0),
+		"1P"
 	)
 	_expect(
 		"Portuguese long status copy keeps smart wrapping",
@@ -283,6 +288,187 @@ func _run() -> void:
 	_expect("enemy placement shown on board", editor.grid.get_child(8).tooltip_text.contains("SECOND"), true)
 	_expect("board tooltip hides enemy source identity", editor.grid.get_child(8).tooltip_text.contains("river_watch_leader"), false)
 	_expect("map selector receives controller focus", editor.map_select.has_focus(), true)
+	_expect("editor reports the native map-size limit", editor.target_budget_label.text.contains("N64 MAP 24 / 768 CELLS"), true)
+	var before_paint_switch: String = editor.source
+	var start_battle: int = editor.encounter_index
+	editor._open_entry_areas()
+	editor.entry_area_name.text = "A warning for the bridge"
+	if editor.entry_area_dialogue.item_count > 1:
+		editor.entry_area_dialogue.select(1)
+	editor._begin_objective_area(true)
+	editor._paint_cell(7)
+	_expect("the entry-area draft has a painted cell", editor.objective_area_cells, [7])
+	var another_battle: int = (start_battle + 1) % editor.encounter_select.item_count
+	editor.encounter_select.select(another_battle)
+	editor.encounter_select.item_selected.emit(another_battle)
+	_expect("switching battles on one map cancels area painting", editor.objective_area_painting, false)
+	_expect("switching battles discards the stale area form", editor.entry_areas_layer.visible, false)
+	editor._finish_objective_area(true)
+	editor._apply_entry_area(false)
+	_expect("an area started on the bridge cannot be applied to the other battle", editor.source, before_paint_switch)
+	_choose_demo_battle(editor)
+	var before_map_budget: String = editor.source
+	editor._open_resize()
+	var width_entry: LineEdit = editor.resize_width_input.get_line_edit()
+	var height_entry: LineEdit = editor.resize_height_input.get_line_edit()
+	_expect("map dimensions offer a numeric keyboard", width_entry.virtual_keyboard_type, LineEdit.KEYBOARD_TYPE_NUMBER)
+	await process_frame
+	_expect("the focused dimension is ready to replace", width_entry.get_selected_text(), "6")
+	width_entry.text = "32"
+	width_entry.text_changed.emit(width_entry.text)
+	height_entry.text = "24"
+	height_entry.text_changed.emit(height_entry.text)
+	await process_frame
+	_expect("typed dimensions update the preview before applying", Vector2i(editor.resize_preview.width, editor.resize_preview.height), Vector2i(32, 24))
+	_expect("typed dimensions do not change the project until Apply", editor.source, before_map_budget)
+	editor.resize_apply_button.pressed.emit()
+	_expect("largest supported map is reported", editor.target_budget_label.text.contains("N64 MAP 768 / 768 CELLS"), true)
+	editor.target_budget_button.button_pressed = true
+	_expect("console limits can be opened from the map", editor.target_budget_details.visible, true)
+	_expect("the largest N64 terrain arena needs 192 KiB", editor.target_budget_details.text.contains("192 KiB"), true)
+	_expect("the PS1 report shows the current map dimensions", editor.target_budget_details.text.contains("32×24"), true)
+	_expect("the PS1 report shows the actual texture VRAM allowance", editor.target_budget_details.text.contains("704 KiB"), true)
+	editor.target_budget_button.button_pressed = false
+	_expect("the map can hide the limits to reclaim board space", editor.target_budget_details.visible, false)
+	_expect("supported size does not raise an overrun", editor._current_map_is_over_budget(), false)
+	var expanded_source: String = editor.source
+	editor.experience_tabs.current_tab = 1
+	editor._select_tool("unit")
+	editor._paint_cell(32)
+	editor._paint_cell(32 + 30)
+	_expect("2P formation can place an ally beyond the solo board", int(editor._placement_at(62, 32).get("twoPlayerPosition", {}).get("x", -1)), 30)
+	var wide_formation: String = editor.source
+	editor.experience_tabs.current_tab = 0
+	editor._open_resize()
+	width_entry.text = "8"
+	width_entry.text_changed.emit(width_entry.text)
+	await process_frame
+	_expect("a shrink identifies the clipped 2P start from the 1P tab", editor.resize_preview.coop_clipped, 1)
+	_expect("the solo placements still fit", editor.resize_preview.placement_clipped, 0)
+	_expect("the preview names the affected formation", editor.resize_preview_label.text.contains("2P starting positions"), true)
+	_expect("clipping only the 2P start still disables Apply", editor.resize_apply_button.disabled, true)
+	editor.resize_apply_button.pressed.emit()
+	_expect("the rejected resize leaves both formations intact", editor.source, wide_formation)
+	editor._close_resize()
+	editor._undo()
+	_expect("undo restores the board before the co-op move", editor.source, expanded_source)
+	editor._select_tool("brush")
+	editor._open_resize()
+	editor._set_resize_dimensions(33, 24)
+	editor._apply_resize()
+	_expect("oversized map remains editable", _parse(editor.source).maps[0].terrain.size(), 792)
+	_expect("oversized map is clearly identified", editor.target_budget_label.text.contains("MAP TOO LARGE FOR N64"), true)
+	_expect("oversized source still compiles for PC", editor.compiler.compile_source_json(editor.source).ok, true)
+	var budget_encounter_index: int = editor.encounter_index
+	editor.encounter_index = -1
+	_expect("a map without a selected battle still shows its size warning", editor._target_impact_summary().contains("MAP TOO LARGE FOR N64"), true)
+	editor.encounter_index = budget_encounter_index
+
+	editor._undo()
+	editor._undo()
+	_expect("map size review undoes without affecting the campaign", editor.source, before_map_budget)
+	editor._open_resize()
+	editor._set_resize_dimensions(65, 6)
+	_expect("resize warns before exceeding the PlayStation side limit",
+		editor.resize_preview_label.text.contains("PS1 MAP SIDES MUST BE 64 CELLS OR LESS"), true)
+	_expect("the warning leaves Apply available", editor.resize_apply_button.disabled, false)
+	editor.resize_apply_button.pressed.emit()
+	_expect("a PlayStation-only size overrun is reported on the board",
+		editor.target_budget_label.text.contains("PS1 MAP SIDES MUST BE 64 CELLS OR LESS") and
+		not editor.target_budget_label.text.contains("MAP TOO LARGE FOR N64"), true)
+	_expect("the wider map still compiles for PC", editor.compiler.compile_source_json(editor.source).ok, true)
+	editor._undo()
+	_expect("undo refreshes the console warnings", editor._current_map_is_over_budget(), false)
+	editor.redo_stack.clear()
+	var castle_original_source: String = editor.source
+	var castle_pieces := ["mountain_castle_wall", "paved_castle_floor", "paved_castle_door", "paved_castle_dais"]
+	for index in castle_pieces.size():
+		var piece: String = castle_pieces[index]
+		_expect("castle piece is available in a fresh project: " + piece, editor.palette_buttons.has(piece), true)
+		editor._select_tool("brush")
+		editor._select_terrain(piece)
+		editor._paint_cell(index)
+		_expect("castle paint reaches the native source", _parse(editor.source).maps[0].terrain[index], piece)
+		_expect("castle piece has a distinct map preview", editor.grid.get_child(index).has_node("CastlePieceMarker"), true)
+	_expect("painted castle pieces compile", editor.compiler.compile_source_json(editor.source).ok, true)
+	var castle_capture := _argument_path("--castle-palette-screenshot=")
+	if not castle_capture.is_empty():
+		for frame in 3: await process_frame
+		var palette_scroll: ScrollContainer = editor.palette_list.get_parent()
+		palette_scroll.ensure_control_visible(editor.palette_buttons["paved_castle_dais"])
+		for frame in 8: await process_frame
+		get_root().get_texture().get_image().save_png(castle_capture)
+		print("castle palette capture saved: %s" % castle_capture)
+		quit(1 if failures else 0)
+		return
+
+	for index in castle_pieces.size(): editor._undo()
+	_expect("castle painting undoes without affecting the campaign", editor.source, castle_original_source)
+	editor.redo_stack.clear()
+	var doorway_original: String = editor.source
+	editor._select_terrain("paved_castle_door")
+	_expect("doorway selects the single-stamp brush", editor.active_tool, "brush")
+	_expect("doorway does not offer a misleading flood fill", editor.tool_buttons.fill.disabled, true)
+	editor._preview_stamp(4, 6)
+	_expect("doorway previews its first cell", editor.grid.get_child(4).has_node("StampPreview"), true)
+	_expect("doorway previews its second cell", editor.grid.get_child(10).has_node("StampPreview"), true)
+	var doorway_undo: int = editor.undo_stack.size()
+	editor._paint_cell(4)
+	_expect("one click places both doorway cells", _parse(editor.source).maps[0].terrain.count("paved_castle_door"), 2)
+	_expect("doorway stamp is one undo step", editor.undo_stack.size(), doorway_undo + 1)
+	var stamped_source: String = editor.source
+	editor._paint_cell(10)
+	_expect("clicking an existing arch does not extend it", editor.source, stamped_source)
+	editor._paint_cell(16)
+	_expect("a joined third doorway cell is refused atomically", editor.source, stamped_source)
+	editor._paint_cell(22)
+	_expect("bottom-edge doorway cannot leave a partial stamp", editor.source, stamped_source)
+	editor._undo()
+	_expect("one undo removes the complete doorway", editor.source, doorway_original)
+	editor._redo()
+	_expect("redo restores both doorway cells", editor.source, stamped_source)
+	editor._undo()
+	await process_frame
+	await process_frame
+	var doorway_touch := InputEventScreenTouch.new()
+	doorway_touch.index = 0
+	doorway_touch.pressed = true
+	doorway_touch.position = editor.grid.get_child(4).get_global_rect().get_center()
+	var before_cancel_undo: int = editor.undo_stack.size()
+	var before_cancel_dirty: bool = editor.dirty
+	root.push_input(doorway_touch, true)
+	await process_frame
+	_expect("touch records the stamp preview", editor.touch_brush_last, 4)
+	doorway_touch.pressed = false
+	doorway_touch.canceled = true
+	root.push_input(doorway_touch, true)
+	await process_frame
+	_expect("canceled touch discards the pending doorway", editor.source, doorway_original)
+	_expect("canceled touch leaves undo history intact", editor.undo_stack.size(), before_cancel_undo)
+	_expect("canceled touch preserves the dirty state", editor.dirty, before_cancel_dirty)
+	_expect("canceled touch releases the brush", editor.touch_brush_pointer, -1)
+	_expect("canceled touch clears the preview", editor.grid.get_child(4).self_modulate, Color.WHITE)
+	doorway_touch.pressed = true
+	doorway_touch.canceled = false
+	root.push_input(doorway_touch, true)
+	await process_frame
+	var doorway_drag := InputEventScreenDrag.new()
+	doorway_drag.index = 0
+	doorway_drag.position = editor.grid.get_child(5).get_global_rect().get_center()
+	root.push_input(doorway_drag, true)
+	await process_frame
+	doorway_touch.pressed = false
+	doorway_touch.position = doorway_drag.position
+	root.push_input(doorway_touch, true)
+	await process_frame
+	_expect("one touch gesture stamps one arch instead of a trail", _parse(editor.source).maps[0].terrain.count("paved_castle_door"), 2)
+	_expect("touch stamp remains anchored to the pressed tile", _parse(editor.source).maps[0].terrain[4], "paved_castle_door")
+	_expect("touch stamp includes the second footprint cell", _parse(editor.source).maps[0].terrain[10], "paved_castle_door")
+	editor._undo()
+	_expect("touch doorway also undoes in one step", editor.source, doorway_original)
+	editor._select_terrain("grass")
+	_expect("ordinary terrain restores fill", editor.tool_buttons.fill.disabled, false)
+	editor.redo_stack.clear()
 	var visibility_original_source: String = editor.source
 	editor._open_visibility()
 	_expect("interior visibility controls open", editor.interior_visibility_layer.visible, true)
@@ -302,6 +488,50 @@ func _run() -> void:
 	_expect("radius editing is undoable", editor.undo_stack.size(), visibility_history + 1)
 	editor._clear_visibility()
 	_expect("clearing visibility removes the optional source object", _parse(editor.source).maps[0].has("visualVisibility"), false)
+	var before_visibility_rectangle: String = editor.source
+	var rectangle_undo_count: int = editor.undo_stack.size()
+	var visibility_width := int(_parse(editor.source).maps[0].width)
+	editor._begin_visibility_paint(true)
+	editor._paint_cell(visibility_width + 2)
+	_expect("first rectangle corner does not edit the project", editor.source, before_visibility_rectangle)
+	_expect("rectangle anchor is visibly labelled", editor.grid.get_child(visibility_width + 2).get_node("VisibilityRectangleCorner").text, "CORNER")
+	editor._paint_cell(0)
+	_expect("reverse-order corners cover a complete six-cell rectangle", _parse(editor.source).maps[0].visualVisibility.hiddenCells.size(), 6)
+	_expect("the entire rectangle is one undo step", editor.undo_stack.size(), rectangle_undo_count + 1)
+	_expect("covering a room does not repaint its terrain", _parse(editor.source).maps[0].terrain, _parse(before_visibility_rectangle).maps[0].terrain)
+	editor._undo()
+	_expect("one undo removes the complete room cover", editor.source, before_visibility_rectangle)
+	editor._redo()
+	_expect("redo restores all room cover cells", _parse(editor.source).maps[0].visualVisibility.hiddenCells.size(), 6)
+	var visibility_screenshot := _argument_path("--visibility-screenshot=")
+	if not visibility_screenshot.is_empty():
+		await process_frame
+		await process_frame
+		await RenderingServer.frame_post_draw
+		get_root().get_texture().get_image().save_png(visibility_screenshot)
+	var unrelated_covered_cell: int = _parse(editor.source).maps[0].terrain.size() - 1
+	editor._begin_visibility_paint()
+	editor._paint_cell(unrelated_covered_cell)
+	editor._begin_visibility_paint(true)
+	editor._paint_cell(0)
+	editor._paint_cell(visibility_width + 2)
+	_expect("removing a rectangle preserves unrelated covered cells", _parse(editor.source).maps[0].visualVisibility.hiddenCells.size(), 1)
+	editor._begin_visibility_paint()
+	editor._paint_cell(unrelated_covered_cell)
+	_expect("clearing the last covered cell removes the optional source object", _parse(editor.source).maps[0].has("visualVisibility"), false)
+	editor._begin_visibility_paint(true)
+	editor._paint_cell(0)
+	var cancel_rectangle := InputEventAction.new()
+	cancel_rectangle.action = "ui_cancel"
+	cancel_rectangle.pressed = true
+	editor._unhandled_input(cancel_rectangle)
+	_expect("cancel abandons the first corner without an edit", editor.rectangle_anchor, -1)
+	_expect("cancel keeps the rectangle tool available", editor.active_tool, "visibility")
+	_expect("cancel does not author a partial rectangle", _parse(editor.source).maps[0].has("visualVisibility"), false)
+	editor._paint_cell(0)
+	editor._select_tool("brush")
+	_expect("switching tools removes the pending corner marker", editor.grid.get_child(0).has_node("VisibilityRectangleCorner"), false)
+
 	editor.interior_visibility_layer.visible = false
 	editor.setup_layer.visible = false
 	editor._select_tool("brush")
@@ -350,7 +580,8 @@ func _run() -> void:
 			"mountain_village_house"
 		)
 	_expect("house placement is one undo command", editor.undo_stack.size(), 1)
-	_expect("house is labelled from its one top-left anchor", editor.grid.get_child(16).tooltip_text.contains("HOUSE 2×2"), true)
+	_expect("house tooltip names its complete blocked footprint",
+		editor.grid.get_child(16).tooltip_text.contains("VILLAGE HOUSE · 2×2 · BLOCKED"), true)
 	var complete_house_source: String = editor.source
 	editor._select_tool("brush")
 	editor._select_terrain("grass")
@@ -397,6 +628,36 @@ func _run() -> void:
 	await process_frame
 	_expect("grove placement and removal undo to the original source", editor.source, original_landmark_source)
 	_expect("landmark round trips leave no undo history", editor.undo_stack.size(), 0)
+	for kind: String in ["abandoned_cart", "village_well", "watchtower", "walled_garden", "sengoku_house", "pirates_house", "scifi_house", "mythical_house", "nature_house", "undead_house"]:
+		var tool := "landmark_" + kind
+		_expect("the editor offers %s as one stamp" % kind, editor.tool_buttons.has(tool), true)
+		if kind.ends_with("_house"):
+			_expect("all house themes share one stamp button", editor.tool_buttons[tool], editor.tool_buttons["landmark_house"])
+			for index in editor.landmark_select.item_count:
+				if str(editor.landmark_select.get_item_metadata(index)) == tool:
+					editor.landmark_select.select(index)
+					editor.landmark_select.item_selected.emit(index)
+			_expect("the family chooser selects the real tool", editor.active_tool, tool)
+		else:
+			editor._select_tool(tool)
+		editor._paint_cell(16)
+		await process_frame
+		var stamped: Array = _parse(editor.source).maps[0].terrain
+		for index: int in [16, 17, 22, 23]:
+			_expect("%s authors its complete blocked footprint" % kind, stamped[index], "mountain_" + kind)
+		_expect("%s gets its own label" % kind, editor.grid.get_child(16).tooltip_text.contains(editor._t("map.landmark." + kind)), true)
+		if kind in ["sengoku_house", "pirates_house", "scifi_house", "mythical_house", "nature_house", "undead_house"]:
+			var themed_package: Dictionary = editor.compiler.compile_source_json(editor.source)
+			_expect("%s stamp exports a playable package" % kind, themed_package.get("ok", false), true)
+		editor._select_tool("landmark_remove")
+		editor._paint_cell(23)
+		editor._undo()
+		editor._undo()
+		await process_frame
+		_expect("%s stamp and removal undo together" % kind, editor.source, original_landmark_source)
+
+	await _exercise_demo_landmarks(editor)
+
 	editor._select_tool("landmark_house")
 	editor._paint_cell(0)
 	_expect("a blocked footprint cannot be stamped under a character", editor.source, original_landmark_source)
@@ -446,6 +707,8 @@ func _run() -> void:
 	editor._select_look(2, "themeId")
 	_expect("world theme reaches portable source", _parse(editor.source).themeId, "winter")
 	_expect("map creator previews the selected world theme", editor._terrain_icon("grass", 0).atlas.resource_path.contains("_winter"), true)
+	_expect("Look uses the exported winter ground material",
+		editor.look_terrain_previews[0].texture.resource_path, "res://assets/natural_materials/2_grass.png")
 	editor.look_style.select(2)
 	editor._select_look(2, "characterStyleId")
 	_expect("character style reaches portable source", _parse(editor.source).characterStyleId, "mythical")
@@ -538,6 +801,29 @@ func _run() -> void:
 	editor._apply_resize()
 	_expect("blocked resize leaves source untouched", editor.source, before_resize)
 
+	var shared_map := _parse(before_resize)
+	var encounter: Dictionary = shared_map.campaigns[0].flow.nodes[0]
+	var second_encounter: Dictionary = encounter.duplicate(true)
+	second_encounter.id = "resize_shared_map"
+	var edge := {"x": 5, "y": 0}
+	second_encounter.entryAreas = [{"id": "edge", "name": "Edge", "tiles": [edge], "dialogueId": "example"}]
+	shared_map.campaigns[0].flow.nodes.append(second_encounter)
+	editor.source = JSON.stringify(shared_map)
+	editor._read_source()
+	editor._set_resize_dimensions(4, 3)
+	_expect("entry area of another encounter on this map blocks resize", editor.resize_apply_button.disabled, true)
+	_expect("the preview identifies the entry-area tile", editor.resize_preview.entry_clipped, 1)
+
+	second_encounter.erase("entryAreas")
+	second_encounter.objectiveIds.append("resize_escape")
+	shared_map.objectives.append({"id": "resize_escape", "kind": "reachTiles", "exitTiles": [edge]})
+	editor.source = JSON.stringify(shared_map)
+	editor._read_source()
+	editor._set_resize_dimensions(4, 3)
+	_expect("escape goal of another encounter on this map blocks resize", editor.resize_apply_button.disabled, true)
+	_expect("the preview identifies the escape-goal tile", editor.resize_preview.exit_clipped, 1)
+	editor.source = before_resize
+	editor._read_source()
 	editor._set_resize_dimensions(4, 3)
 	_expect("safe shrink is allowed", editor.resize_preview.blocked, false)
 	_expect("safe shrink previews clipped terrain", editor.resize_preview.terrain_clipped, 12)
@@ -592,17 +878,32 @@ func _run() -> void:
 
 	editor._open_add_placement()
 	_expect("add unit picker opens", editor.placement_layer.visible, true)
-	_expect("enemy is the default placement side", editor.placement_side, "second")
+	_expect("enemy is the default placement kind", editor.placement_kind, "enemy")
 	_expect("enemy unit types are available", editor.placement_candidates.is_empty(), false)
 	var candidate_name := str(editor.placement_candidates[0].name)
 	var candidate_source_id := str(editor.placement_candidates[0].unit_type_id)
 	_expect("placement choice uses the visible character name", editor.placement_candidate_label.text.contains(candidate_name), true)
 	_expect("placement choice hides the source identity", editor.placement_candidate_label.text.contains(candidate_source_id), false)
 	_expect("placement choice previews its fielded impact", editor.placement_candidate_label.text.contains("AFTER ADD  /  3 FIELDED"), true)
-	editor._toggle_placement_side()
+	editor.placement_kind_buttons.hero.pressed.emit()
 	_expect("used ally is unavailable", editor.placement_candidates.size(), 0)
 	_expect("empty ally picker disables placement", editor.placement_apply_button.disabled, true)
-	editor._toggle_placement_side()
+	var before_extra: String = editor.source
+	editor.placement_kind_buttons.battle_ally.pressed.emit()
+	_expect("battle-only allies can reuse an archetype after all heroes are placed", editor.placement_candidates.is_empty(), false)
+	_expect("the picker explains the temporary ally's lifetime", editor.placement_candidate_label.text.contains("leaves after the battle"), true)
+	editor.placement_apply_button.pressed.emit()
+	editor._paint_cell(3)
+	await process_frame
+	var extra: Dictionary = editor._placement_at(3, int(editor._current_map().width))
+	_expect("the placed extra is an explicit battle-only ally", extra.get("battleOnly", false), true)
+	_expect("the extra is not tied to a roster member", extra.has("memberId"), false)
+	_expect("the extra leaves the roster deployment count alone", editor._deployment_fieldable_count(), 1)
+	_expect("the tile identifies the temporary ally", editor.grid.get_child(3).tooltip_text.contains("Battle-only Ally"), true)
+	editor._undo()
+	await process_frame
+	_expect("undo removes the extra in one step", editor.source, before_extra)
+	editor._open_add_placement()
 	editor._begin_add_placement()
 	_expect("unit picker closes for board placement", editor.placement_layer.visible, false)
 	_expect("add unit tool becomes active", editor.active_tool, "add_unit")
@@ -691,12 +992,19 @@ func _run() -> void:
 	_expect("deployment draft does not edit source", editor.source, before_deployment)
 	_expect("pending deployment is visible", editor.grid.get_child(0).tooltip_text.contains("PENDING DEPLOYMENT"), true)
 	_expect("changed deployment can apply", editor.deployment_apply_button.disabled, false)
+	editor.more_button.pressed.emit()
+	_expect("deployment draft blocks the menu that resizes or changes maps", editor.more_layer.visible, false)
+	_expect("blocked menu explains how to finish deployment", editor.status_label.text, "APPLY OR CANCEL THE DEPLOYMENT DRAFT FIRST")
+	_expect("blocked menu keeps the pending deployment tiles", editor.deployment_draft, [0, 1])
 	editor._apply_deployment_edit()
 	await process_frame
 	var with_deployment: Dictionary = _parse(editor.source)
 	_expect("deployment is added", with_deployment.campaigns[0].flow.nodes[0].deployment.tiles.size(), 2)
 	_expect("deployment receives portable id", with_deployment.campaigns[0].flow.nodes[0].deployment.id, "deployment")
 	_expect("deployment apply exits draft", editor.deployment_editing, false)
+	editor.more_button.pressed.emit()
+	_expect("applying deployment makes the map actions available again", editor.more_layer.visible, true)
+	editor._close_more()
 	_expect("deployment is one undo command", editor.undo_stack.size(), 8)
 	_expect("saved deployment remains visible", editor.grid.get_child(0).tooltip_text.contains("DEPLOYMENT ZONE"), true)
 	editor._undo()
@@ -780,17 +1088,33 @@ func _run() -> void:
 	_expect("chapter redo restores map", _parse(editor.source).maps.size(), 3)
 	_expect("chapter redo restores flow", _parse(editor.source).campaigns[0].flow.nodes.size(), 4)
 	_expect("chapter redo refreshes selector", editor.map_select.item_count, 3)
-	editor._select_map(0)
+	_choose_demo_battle(editor)
 	var objective_count_before: int = _parse(editor.source).objectives.size()
 	editor._open_objectives()
 	_expect("objective editor opens", editor.objective_layer.visible, true)
 	_expect("assigned objectives are listed", editor.objective_candidates.is_empty(), false)
+	var available_goals: Array = editor.project.objectives
+	var escort_target: Dictionary = editor.objective_targets[0]
+	var escort := {"id": "fitting_exit", "kind": "reachTiles", "side": escort_target.side,
+		"targetPlacementId": escort_target.id, "exitTiles": [{"x": 0, "y": 0}]}
+	var distant_exit := escort.duplicate(true)
+	distant_exit.id = "outside_exit"
+	distant_exit.exitTiles = [{"x": editor._current_map().width, "y": 0}]
+	var wrong_side := escort.duplicate(true)
+	wrong_side.id = "opposing_exit"
+	wrong_side.side = "second" if escort.side == "first" else "first"
+	available_goals.append_array([escort, distant_exit, wrong_side])
 	editor._cycle_objective_mode()
+	var shown_goals: Array = editor.objective_candidates.map(func(goal: Dictionary) -> String: return goal.id)
+	_expect("a compatible escape goal is available", shown_goals.has("fitting_exit"), true)
+	_expect("an escape goal for a larger map is omitted", shown_goals.has("outside_exit"), false)
+	_expect("an escape goal for a unit on the other team is omitted", shown_goals.has("opposing_exit"), false)
+	available_goals.resize(available_goals.size() - 3)
 	editor._cycle_objective_mode()
 	_expect("objective editor reaches new mode", editor.objective_mode, "new")
 	for step in 3:
 		editor._cycle_objective_kind()
-	editor._change_objective_rounds(1)
+	editor.objective_rounds_input.get_line_edit().text = "4"
 	editor._apply_objective_action()
 	await process_frame
 	var with_objective := _parse(editor.source)
@@ -859,6 +1183,36 @@ func _run() -> void:
 	await process_frame
 	_expect("copy setup undo restores authored target", _parse(editor.source).campaigns[0].flow.nodes[0].objectiveIds.has("survive_rounds"), true)
 
+	var before_talk_copy: String = editor.source
+	var copy_fixture := _parse(editor.source)
+	var copy_nodes: Array = copy_fixture.campaigns[0].flow.nodes
+	var talk_target: Dictionary = copy_nodes[0].placements[1]
+	talk_target.talk = {"flagId": "keep_original_talk"}
+	for node: Dictionary in copy_nodes:
+		if node.get("kind") != "encounter" or node.id == copy_nodes[0].id:
+			continue
+		var reinforcement: Dictionary = node.placements[1].duplicate(true)
+		reinforcement.id = "entry_reinforcement"
+		node.placements.append(reinforcement)
+		node.entryAreas = [{"id": "test_gate", "name": "Gate", "tiles": [{"x": 0, "y": 0}],
+			"wavePlacementIds": [reinforcement.id]}]
+	editor.source = JSON.stringify(editor._integer_numbers(copy_fixture))
+	editor._read_source()
+	editor._refresh_maps_after_edit(0)
+	editor._open_setup()
+	editor._setup_copy()
+	editor._apply_copy_setup()
+	var event_setup: Dictionary = _parse(editor.source).campaigns[0].flow.nodes[0]
+	_expect("copy setup preserves the target's existing Talk flag",
+		event_setup.placements[1].get("talk", {}).get("flagId"), "keep_original_talk")
+	_expect("copy setup preserves the incoming reinforcement trigger",
+		event_setup.get("entryAreas", []).any(func(area: Dictionary) -> bool: return "entry_reinforcement" in area.wavePlacementIds), true)
+	_expect("copied event setup remains playable", editor.compiler.compile_source_json(editor.source).ok, true)
+	editor._undo()
+	editor.source = before_talk_copy
+	editor._read_source()
+	editor._refresh_maps_after_edit(0)
+
 	var original_map_id := str(_parse(editor.source).maps[0].id)
 	var original_battle_id := str(_parse(editor.source).campaigns[0].flow.nodes[0].id)
 	editor._open_more()
@@ -891,7 +1245,7 @@ func _run() -> void:
 	_expect("rename redo restores map name", str(_parse(editor.source).maps[0].name), "Fordlight Crossing")
 	_expect("rename redo restores battle name", str(_parse(editor.source).campaigns[0].flow.nodes[0].name), "First Stand at Fordlight")
 
-	editor._select_map(0)
+	_choose_demo_battle(editor)
 	var used_map_source: String = editor.source
 	editor._open_more()
 	editor._more_delete_map()
@@ -936,7 +1290,7 @@ func _run() -> void:
 	editor.dependency_id = "missing_map"
 	_expect("missing map deletion is refused", editor._confirm_map_delete(), false)
 	_expect("missing map refusal preserves source", editor.source, protected_map_source)
-	editor._select_map(0)
+	_choose_demo_battle(editor)
 
 	var before_variant := _parse(editor.source)
 	var baseline_ally: Dictionary = before_variant.campaigns[0].flow.nodes[0].placements[0]
@@ -951,7 +1305,7 @@ func _run() -> void:
 			coop_cell = candidate_cell
 			break
 	_expect("fixture has room for a distinct co-op start", coop_cell >= 0, true)
-	editor._select_experience_preview(1)
+	editor.experience_tabs.current_tab = 1
 	_expect("map can preview the co-op variant", editor.preview_players, 2)
 	editor._select_tool("unit")
 	editor._paint_cell(baseline_cell)
@@ -968,8 +1322,20 @@ func _run() -> void:
 		editor.grid.get_child(editor._map_grid_child(coop_cell)).tooltip_text.contains("1P"),
 		true
 	)
-	editor._select_experience_preview(0)
+	var variant_source: String = editor.source
+	var variant_undo_size: int = editor.undo_stack.size()
+	editor.experience_tabs.current_tab = 0
 	_expect("solo preview returns the ally to its baseline", editor._placement_at(baseline_cell, baseline_width).is_empty(), false)
+	_expect("map tabs sit directly above the board", editor.experience_tabs.get_parent(), editor.mobile_board_scroll.get_parent())
+	_expect("map offers two placement tabs", editor.experience_tabs.tab_count, 2)
+	_expect("solo tab retains its universal shorthand", editor.experience_tabs.get_tab_title(0), "1P")
+	_expect("co-op tab retains its universal shorthand", editor.experience_tabs.get_tab_title(1), "2P")
+	editor.experience_tabs.current_tab = 1
+	_expect("returning to co-op retains its edited position", editor._placement_at(coop_cell, baseline_width).get("id"), baseline_ally.id)
+	editor.experience_tabs.current_tab = 0
+	_expect("comparing placement tabs never edits the source", editor.source, variant_source)
+	_expect("comparing placement tabs never adds undo entries", editor.undo_stack.size(), variant_undo_size)
+
 
 	editor._open_forces()
 	await process_frame
@@ -977,17 +1343,30 @@ func _run() -> void:
 	_expect("wave editor lists authored opponents", editor.force_candidates.is_empty(), false)
 	_expect("ordinary opponents start on the board", editor.force_mode, "opening")
 	var wave_placement_id := str(editor._selected_force().get("id", ""))
-	editor.force_mode = "repeating"
-	editor.force_round = 5
-	editor.force_every = 3
-	editor.force_times = 4
+	_expect("opening forces hide arrival fields", editor.forces_arrival_fields.visible, false)
+	editor.forces_mode_button.pressed.emit()
+	_expect("single arrival exposes its round", editor.forces_arrival_fields.visible, true)
+	_expect("single arrival hides repeat fields", editor.forces_repeat_row.visible, false)
+	editor.forces_mode_button.pressed.emit()
+	editor.forces_round_input.get_line_edit().text = "5"
+	editor.forces_every_input.get_line_edit().text = "3"
+	editor.forces_times_input.get_line_edit().text = "4"
 	editor.force_behavior = "pursue"
 	editor._update_forces_view()
 	_expect("repeating mode reveals cadence controls", editor.forces_repeat_row.visible, true)
-	_expect("wave editor explains the total wave count", editor.forces_times_label.text, "4 WAVES TOTAL")
-	editor._apply_force_schedule()
+	editor.forces_apply_button.pressed.emit()
 	await process_frame
 	var with_wave := _parse(editor.source)
+	var readiness = load("res://scripts/creator/campaign_readiness.gd")
+	var wave_battle: Dictionary = with_wave.campaigns[0].flow.nodes[0]
+	_expect("a sole reinforcement remains editable but cannot be playtested", readiness.can_test_battle(wave_battle, 1), false)
+	with_wave.campaigns[0].playerMode = "one"
+	_expect("export identifies the missing opening opponent", readiness.playable_export(with_wave, str(with_wave.campaigns[0].id)).get("code"), "missing_opening_opponent")
+	var gated_battle := wave_battle.duplicate(true)
+	for placement: Dictionary in gated_battle.placements:
+		if placement.id == wave_placement_id: placement.erase("arrival")
+	gated_battle.entryAreas = [{"wavePlacementIds": [wave_placement_id]}]
+	_expect("an area-triggered wave is absent from the opening count", readiness.opening_sides(gated_battle, 1).opponents, 0)
 	var authored_wave: Dictionary = {}
 	for placement_value: Variant in with_wave.campaigns[0].flow.nodes[0].placements:
 		if placement_value is Dictionary and str(placement_value.get("id", "")) == wave_placement_id:
@@ -1004,6 +1383,20 @@ func _run() -> void:
 		editor.grid.get_child(editor._map_grid_child(wave_cell)).tooltip_text.contains("ARRIVES ROUND 5"),
 		true
 	)
+	editor._close_forces()
+	editor.experience_tabs.current_tab = 1
+	editor._select_tool("unit")
+	var wave_width := int(with_wave.maps[0].width)
+	editor._move_unit_at(wave_cell, wave_width)
+	editor._move_unit_at(0, wave_width)
+	var moved_wave: Dictionary = editor._placement_at(0, wave_width)
+	_expect("2P placement can move a timed reinforcement", moved_wave.get("id"), wave_placement_id)
+	_expect("the wave moves at its actual arrival point", Vector2i(int(moved_wave.get("x", -1)), int(moved_wave.get("y", -1))), Vector2i.ZERO)
+	_expect("a wave move retains the arrival schedule", moved_wave.get("arrival", {}), authored_wave.arrival)
+	_expect("a wave never gains a forbidden starting position override", moved_wave.has("twoPlayerPosition"), false)
+	editor._undo()
+	editor.experience_tabs.current_tab = 0
+	editor._open_forces()
 	# This fixture has one opponent. Restore it to the opening force so the
 	# existing draft-play handoff below still enters a live battle.
 	editor.force_mode = "opening"
@@ -1024,6 +1417,10 @@ func _run() -> void:
 	editor._paint_cell(2)
 	_expect("patrol draft keeps waypoint order", editor.patrol_draft, [1, 2])
 	_expect("patrol waypoint is numbered on the board", editor.grid.get_child(editor._map_grid_child(1)).tooltip_text.contains("WAYPOINT 1"), true)
+	editor.more_button.pressed.emit()
+	_expect("patrol draft blocks the menu that resizes or changes maps", editor.more_layer.visible, false)
+	_expect("blocked menu explains how to finish the patrol", editor.status_label.text, "APPLY OR CANCEL THE PATROL ROUTE FIRST")
+	_expect("blocked menu keeps the pending patrol route", editor.patrol_draft, [1, 2])
 	editor._apply_patrol_edit()
 	await process_frame
 	var with_patrol := _parse(editor.source)
@@ -1036,6 +1433,13 @@ func _run() -> void:
 	_expect("patrol stores two ordered points", patrolling_force.patrolPoints.size(), 2)
 	_expect("first patrol point preserves its x", int(patrolling_force.patrolPoints[0].x), 1)
 	_expect("second patrol point preserves its x", int(patrolling_force.patrolPoints[1].x), 2)
+	editor._close_forces()
+	editor._open_resize()
+	editor._set_resize_dimensions(2, int(editor._current_map().height))
+	_expect("resize detects a patrol waypoint outside the new board", editor.resize_preview.patrol_clipped, 1)
+	_expect("resize names the patrol waypoint issue", editor.resize_preview_label.text.contains("Patrol waypoints"), true)
+	editor._close_resize()
+	editor._open_forces()
 	editor._begin_patrol_edit()
 	editor._clear_patrol_points()
 	editor._apply_patrol_edit()
@@ -1107,6 +1511,7 @@ func _run() -> void:
 	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	_expect("saved edit compiles", compiler.compile_source_json(stored.source).ok, true)
 
+	var editor_preview_players: int = editor.preview_players
 	editor._play_draft()
 	# Draft compilation and the native campaign worker are asynchronous. Wait for
 	# both the scene handoff and its separate presentation event instead of
@@ -1123,6 +1528,8 @@ func _run() -> void:
 	if current_scene.name == "PC":
 		_expect("edited draft campaign selected", current_scene.campaign_key, "demo_campaign")
 		_expect("edited draft is marked as a preview", current_scene.draft_preview, true)
+		_expect("map test uses the selected solo/co-op preview", current_scene.player_count, editor_preview_players)
+		_expect("map test returns to the map editor", current_scene.preview_return_scene, "res://map_editor.tscn")
 		_expect("draft preview cannot alter installed checkpoints", current_scene.campaign_save_root, "")
 		_expect("draft publishes outside presentation", current_scene.battle_surroundings.get("mode", ""), "blend")
 		_expect("draft publishes every decorative perimeter cell", current_scene.battle_surroundings.get("terrain", []).size(), 78)
@@ -1155,7 +1562,75 @@ func _run() -> void:
 	if failures == 0:
 		print("map editor smoke passed")
 	localization.call("select_language", prior_language, false)
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
+
+
+func _exercise_demo_landmarks(editor: Control) -> void:
+	var original: String = editor.source
+	var terrain_by_tool := {
+		"landmark_forest_orchard_tree": ["forest_orchard_tree", "forest"],
+		"landmark_farmland_orchard_tree": ["farmland_orchard_tree", "farmland"],
+		"landmark_orchard_bell": ["paved_orchard_bell", "paved"],
+		"landmark_road_signal_beacon": ["road_signal_beacon", "road"],
+		"landmark_paved_signal_beacon": ["paved_signal_beacon", "paved"],
+		"landmark_watch_ruin": ["ruins_watch_ruin", "ruins"],
+		"landmark_town_wall": ["mountain_town_wall", "paved"],
+	}
+	for tool: String in terrain_by_tool:
+		var entry := -1
+		for index: int in editor.landmark_select.item_count:
+			if editor.landmark_select.get_item_metadata(index) == tool:
+				entry = index
+				break
+		_expect("demo landmark is available in the chooser: " + tool, entry >= 0, true)
+		if entry < 0:
+			continue
+		editor.landmark_select.select(entry)
+		editor.landmark_select.item_selected.emit(entry)
+		_expect("demo landmark is selected: " + tool, editor.active_tool, tool)
+		var terrain: Array = terrain_by_tool[tool]
+		var cells := [22, 23] if tool == "landmark_orchard_bell" else [22]
+		editor._preview_stamp(22, 6)
+		_expect("preview highlights the whole footprint: " + tool,
+			editor.grid.get_child(cells.back()).has_node("StampPreview"), true)
+		editor.grid.get_child(22).pressed.emit()
+		await process_frame
+		var map := _parse(editor.source).maps[0] as Dictionary
+		_expect("stamp writes every footprint cell: " + tool, map.terrain.count(terrain[0]), cells.size())
+		for cell: int in cells:
+			_expect("stamp writes the expected tile index", map.terrain[cell], terrain[0])
+		_expect("stamp creates one undo entry", editor.undo_stack.size(), 1)
+		_expect("stamp compiles through the native project compiler", editor.compiler.compile_source_json(editor.source).ok, true)
+		if tool == "landmark_orchard_bell":
+			var stamped: String = editor.source
+			editor._paint_cell(20)
+			_expect("adjacent bell gets an explanation", editor.status_label.text.contains("ONE TILE BETWEEN BELLS"), true)
+			editor._paint_cell(17)
+			_expect("right-edge bell cannot wrap into the next row", editor.source, stamped)
+			editor._open_resize()
+			editor._set_resize_dimensions(5, 4)
+			_expect("resizing cannot clip off half a bell", editor.resize_apply_button.disabled, true)
+			_expect("resize explains the cut footprint", editor.resize_preview_label.text.contains("CUTS THROUGH ORCHARD BELL"), true)
+			editor._close_resize()
+			editor.palette_buttons["grass"].pressed.emit()
+			_expect("choosing ground switches from the stamp back to painting", editor.active_tool, "brush")
+			editor._paint_cell(23)
+			_expect("brush cannot repaint one half of a bell", editor.source, stamped)
+		editor._select_tool("landmark_remove")
+		editor._paint_cell(cells.back())
+		for cell: int in cells:
+			_expect("removal restores the appropriate ground", _parse(editor.source).maps[0].terrain[cell], terrain[1])
+		editor._undo()
+		editor._undo()
+		await process_frame
+		_expect("stamp and removal undo to the exact previous source", editor.source, original)
+	editor._select_tool("landmark_paved_signal_beacon")
+	editor._paint_cell(0)
+	_expect("a walkable landmark can share a tile with a character", _parse(editor.source).maps[0].terrain[0], "paved_signal_beacon")
+	editor._undo()
+	editor._select_tool("landmark_town_wall")
+	editor._paint_cell(0)
+	_expect("a blocked town wall cannot displace a character", editor.source, original)
 
 
 func _parse(value: String) -> Dictionary:
@@ -1210,3 +1685,15 @@ func _expect(label: String, actual: Variant, expected: Variant) -> void:
 func _fail(message: String) -> void:
 	failures += 1
 	push_error(message)
+
+
+func _choose_demo_battle(editor: Control) -> void:
+	editor.map_select.select(0)
+	editor.map_select.item_selected.emit(0)
+	for index in editor.encounters.size():
+		var encounter: Dictionary = editor.encounters[index]
+		if str(encounter.campaign_id) == "demo_campaign" and str(encounter.node.id) == "bridge_encounter":
+			editor.encounter_select.select(index)
+			editor.encounter_select.item_selected.emit(index)
+			return
+	_fail("demo battle remains available on its shared map")

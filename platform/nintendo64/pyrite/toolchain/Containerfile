@@ -10,6 +10,8 @@ RUN apt-get update \
 
 ENV N64_INST=/n64_toolchain
 
+COPY n64sym-deterministic-workers.patch /tmp/n64sym-deterministic-workers.patch
+
 RUN mkdir -p /tmp/libdragon \
     && cd /tmp/libdragon \
     && git init --quiet \
@@ -17,6 +19,7 @@ RUN mkdir -p /tmp/libdragon \
     && git fetch --quiet --depth 1 origin "${LIBDRAGON_REVISION}" \
     && git checkout --quiet FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${LIBDRAGON_REVISION}" \
+    && git apply /tmp/n64sym-deterministic-workers.patch \
     && make -j"$(nproc)" install-mk \
     && make -j"$(nproc)" libdragon tools \
     && make -j"$(nproc)" install tools-install \

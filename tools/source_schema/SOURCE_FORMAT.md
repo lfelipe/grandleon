@@ -7,11 +7,56 @@ cannot state: identities, cross-field rules, the diagnostics that enforce them,
 and the handful of places where a rule lives in the compiler rather than in the
 schema.
 
-The current schema version is `1.4.0`. Projects from `1.0.0` through `1.3.0`
-have registered, non-destructive migrations. The `1.3.0` to `1.4.0` step makes
-the historical English source language explicit and invents no translations.
+Release 0.6.0 uses schema `1.5.0`. The schema shipped with 0.5.0 upgrades
+directly from `1.4.0` to `1.5.0`, preserving authored choices and omissions.
+Older projects first follow their existing upgrade path through `1.4.0`, which
+records English as the source language for projects that predate language
+metadata.
 Authors normally use the editor; the public files exist so projects stay
 portable, scriptable, source-controlled, and buildable headlessly.
+
+## Role matchups and starting stats
+
+A project can define `roleMatchups` with a damage adjustment and strong/weak
+role pairs. Each unordered pair appears once. The player applies the inverse
+adjustment in the reverse direction. Unlisted roles are neutral. Set
+`enabled` to false to select weapon-family rules and keep the stored pairs.
+
+A role's optional `startingStats` gives `minDelta` and `maxDelta` for a stat,
+relative to its class baseline. Both totals must fit the stat's allowed range.
+Characters keep their starting rolls in their campaign save. `varyEnemies`
+applies the same ranges after enemy growth for levels above one. A named
+character's `fixedStartingStats` uses the baseline plus personal modifiers.
+Their `startingLevel` includes growth and XP for each prior level and applies
+when they join.
+
+## Carried inventories and enemy loot
+
+A campaign explicitly sets `inventoryMode: "carried"` to use personal physical
+inventories. Omission preserves legacy behavior. Opening, importing, migrating
+or cloning a source record never enables this mode. New creator templates
+explicitly author it and a five-copy capacity; existing projects opt in through
+an author action.
+
+`UnitType.carryCapacity` sets the capacity of a reusable archetype, from 0 to
+64 weapon/item copies. `CampaignMember.carryCapacity` replaces it for that named
+hero and survives role changes. Omitted personal capacity inherits the role;
+omitted role capacity is unlimited. Zero means no carried copies. Each copy,
+including an equipped weapon, uses one slot; gold uses none. Starting kits over
+the effective capacity are refused, never truncated. A campaign using an
+explicit capacity must enable carried inventory; the compiler does not ignore it.
+Equipment stays with individual characters: `startingStore` and node equipment
+`grants` must be empty in this mode. Assign starting equipment to characters or
+archetypes and loot to enemy drop settings. Legacy campaigns retain their stores.
+
+`dropGold` authors guaranteed gold from 1 to 32767. `dropWeaponId` and
+`dropWeaponChance` are authored together; chance is 1 to 100. They coexist with
+the existing `dropItemId`/`dropChance` pair. A campaign using weapon drops must
+explicitly enable carried inventories. Physical weapon/item loot belongs to
+the unit that collects it, and leaving it or exchanging an owned copy keeps the
+uncollected copy on the battlefield. It is never automatically sent to shared
+supplies. Weapon affinities govern use, not possession. Gold remains a separate
+company wallet. These fields introduce no shops, weapon wear or repairs.
 
 ## Identity
 
@@ -61,8 +106,9 @@ translation. It never replaces the source.
 
 The source snapshot is deliberate. If the current source no longer equals the
 snapshot, editors report the translation as outdated and runtimes use the
-current source string. Missing languages and missing messages follow the same
-fallback. This makes incomplete work visible without producing blank labels or
+current source string. A draft marked `fuzzy` stays in the project and is omitted
+from game exports until reviewed. Missing languages and missing messages follow
+the same fallback. This makes incomplete work visible without producing blank labels or
 shipping a translation for an older line. Catalogs compile into the optional
 `localizations` package section, so every export carries the same reviewed work
 while runtimes that do not yet present language selection continue to use their
@@ -84,6 +130,34 @@ assignments:
 New typed content should select an explicit type even though legacy imports
 stay valid. A future major version may require type assignments, through a
 migration.
+
+## Character appearance
+
+A unit type may set `characterArchetypeId` to a library archetype such as
+`mage` or `archer`. It changes the artwork, not combat rules. When omitted,
+legacy class/unit name inference still applies. Copying a role records its
+resolved appearance so a custom name cannot accidentally change the artwork.
+
+## Personal character rules
+
+Campaign roster members may set `weaponAffinityTypeIds`, `startingWeaponIds`
+and `defeatPolicy`. Affinities replace the role's weapon permissions for that
+character; they stay with the character through role changes. An omitted list
+inherits existing behaviour, while an empty list permits no weapon families
+or supplies no starting weapons. Personal starting weapons must match the
+character's affinities. Incompatible inventory remains owned but cannot be
+equipped in battle.
+
+`defeatPolicy` accepts `inherit`, `permanent`, `withdraw` or `loseBattle`.
+The last choice loses the battle when the deployed character is defeated,
+even if a victory condition is satisfied at the same time. That character
+withdraws rather than dying permanently. A required character who is benched
+or has not arrived does not trigger a loss. Existing authored defeat routes
+decide what happens next.
+
+Explicit personal rules compile into a required package section, so older
+players refuse those packages instead of ignoring the rules. Projects that
+omit the fields retain their previous compiled representation and save format.
 
 ## What a cell's name decides
 
@@ -260,6 +334,12 @@ appended only when the board holds more than one of that kind. Three
 console and Godot number a crowd the same way. A first-side placement naming
 a `memberId` takes the roster's name; a `name` beside it is accepted and ignored.
 
+Set `battleOnly: true` on a first-side placement to field an archetype for
+this battle. Omit `memberId` and give the placement an ID distinct from the
+campaign's heroes and later recruits. These allies carry their archetype's
+starting gear, support the same `player` and `minimumPlayers` settings as
+other allies, and deploy outside any cap on roster heroes.
+
 **Talking.** A `talk` on a placement makes that character talkable on that board
 and names the world flag raised when somebody talks them off it. Talking takes
 them off the board **alive**: no defeat event, no experience, nobody recorded
@@ -322,3 +402,30 @@ guarantee for future capability implementations.** Those need separate threat
 models and durable contracts first. Until then script bindings must not be
 presented as signed, authenticated, safe-to-execute, or as an extension
 mechanism for arbitrary project code.
+
+### Shops before battles
+
+An encounter node may carry `shop: {offers: [...]}` in a campaign with
+`inventoryMode: "carried"`. Each offer has a stable `id`, exactly one `itemId`
+or `weaponId`, and a gold `price` from 1 to 32767. Optional `stock` is from 1
+to 65535; omitted stock is unlimited. A shop has 1 to 32 offers, and their IDs are
+unique within the node. Keep those IDs when editing or reordering a shop:
+finite stock is remembered for the campaign, battle and offer together.
+
+A purchase gives one physical copy to the chosen living recruited hero. Gold,
+capacity and remaining stock are checked together; a refused purchase changes
+none of them. Weapon affinities govern use, not possession. Healing potions
+are ordinary items with `kind: "restore"` and an authored `power`.
+
+The 0.6 schema upgrade preserves any authored shops, stock, prices and
+inventory settings, including when those fields are absent.
+
+### Tracked starting weapons
+
+A member in a carried-inventory campaign can declare `startingWeaponCopies`.
+Each entry names a campaign-unique copy `id`, a `weaponId` and remaining
+`uses` from 0 to 65535. These copies join the ordinary starting weapons when
+the member is recruited and count toward the same pack capacity. They keep
+their identities when transferred between members and can remain in a pack
+after reaching zero uses. Packages with tracked weapons require a player
+with support for weapon condition.

@@ -291,6 +291,13 @@ func _index_gear() -> void:
 
 
 func _index_units() -> void:
+	var matchups := _dictionary(_project.get("roleMatchups", {}))
+	var pairs := _array(matchups.get("pairs", []))
+	for index in pairs.size():
+		var pair := _dictionary(pairs[index])
+		for key in ["strongRoleId", "weakRoleId"]:
+			_record("unit_type", str(pair.get(key, "")), "Army",
+				"A combat matchup uses this role.", "$.roleMatchups.pairs[%d].%s" % [index, key], "", "")
 	var units := _array(_project.get("unitTypes", []))
 	for index in units.size():
 		var value: Variant = units[index]
@@ -308,6 +315,7 @@ func _index_units() -> void:
 		_index_id_array(unit, "startingWeaponIds", "weapon", "Gear", "Character %s starts with this weapon." % _quote(unit_name), base_path, "unit_type", owner_id)
 		_index_id_array(unit, "startingItemIds", "item", "Gear", "Character %s starts with this item." % _quote(unit_name), base_path, "unit_type", owner_id)
 		_record("item", str(unit.get("dropItemId", "")), "Gear", "Character %s may drop this item." % _quote(unit_name), base_path + ".dropItemId", "unit_type", owner_id)
+		_record("weapon", str(unit.get("dropWeaponId", "")), "Gear", "Character %s may drop this weapon." % _quote(unit_name), base_path + ".dropWeaponId", "unit_type", owner_id)
 
 
 func _index_dialogues() -> void:
@@ -401,9 +409,40 @@ func _index_campaign_node(
 	for recruit_index in recruits.size():
 		_index_member(recruits[recruit_index], "Recruit after %s" % owner_label, campaign_name, base_path + ".recruits[%d]" % recruit_index)
 	_index_grants(node.get("grants", []), "Reward after %s in campaign %s" % [owner_label, _quote(campaign_name)], base_path + ".grants", owner_kind, node_id)
+	var offers := _array(_dictionary(node.get("shop", {})).get("offers", []))
+	for offer_index in offers.size():
+		var offer := _dictionary(offers[offer_index])
+		for category: String in ["item", "weapon"]:
+			var field := category + "Id"
+			_record(category, str(offer.get(field, "")), "Gear",
+				"The shop at %s sells this %s." % [owner_label, category],
+				base_path + ".shop.offers[%d].%s" % [offer_index, field], owner_kind, node_id)
+	var merchant := _dictionary(node.get("battleMerchant", {}))
+	_record("item", str(merchant.get("itemId", "")), "Gear",
+		"The on-map merchant at %s sells this item." % owner_label,
+		base_path + ".battleMerchant.itemId", owner_kind, node_id)
 	var placements := _array(node.get("placements", []))
 	for placement_index in placements.size():
 		_index_placement(placements[placement_index], placement_index, owner_label, campaign_name, base_path, node_id)
+	var discoveries := _array(node.get("hiddenItems", []))
+	for discovery_index in discoveries.size():
+		var discovery := _dictionary(discoveries[discovery_index])
+		var category := "weapon" if discovery.has("weaponId") else "item"
+		var field := category + "Id"
+		_record(category, str(discovery.get(field, "")), "Battles",
+			"%s hides this %s at (%d, %d)." % [owner_label, category, int(discovery.get("x", 0)), int(discovery.get("y", 0))],
+			base_path + ".hiddenItems[%d].%s" % [discovery_index, field], owner_kind, node_id)
+	var entry_areas := _array(node.get("entryAreas", []))
+	for area_index in entry_areas.size():
+		var area := _dictionary(entry_areas[area_index])
+		var area_name := _quote(_name(area, "Unnamed entry area"))
+		var area_path := base_path + ".entryAreas[%d]" % area_index
+		_record("dialogue", str(area.get("dialogueId", "")), "Battles",
+			"Entry area %s in %s plays this scene." % [area_name, owner_label],
+			area_path + ".dialogueId", owner_kind, node_id)
+		_index_id_array(area, "wavePlacementIds", "placement", "Battles",
+			"Entry area %s in %s sends in this reinforcement." % [area_name, owner_label],
+			area_path, owner_kind, node_id)
 	var moments := _array(node.get("moments", []))
 	for moment_index in moments.size():
 		var moment_value: Variant = moments[moment_index]
@@ -437,6 +476,11 @@ func _index_member(value: Variant, prefix: String, campaign_name: String, path: 
 		],
 		path + ".unitTypeId", "roster_member", str(member.get("id", ""))
 	)
+
+	var owner_id := str(member.get("id", ""))
+	var label := "%s %s in campaign %s" % [prefix, _quote(_name(member, "Unnamed member")), _quote(campaign_name)]
+	_index_id_array(member, "weaponAffinityTypeIds", "weapon_type", "Rosters", label + " can use this weapon family.", path, "roster_member", owner_id)
+	_index_id_array(member, "startingWeaponIds", "weapon", "Rosters", label + " starts with this personal weapon.", path, "roster_member", owner_id)
 
 
 func _index_placement(

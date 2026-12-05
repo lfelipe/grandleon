@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.5.0",
+  "sourceLanguage": "en",
+  "packageId": "c8794e02-dc95-42ad-ba93-2c657b2a61e0",
+  "gameId": "worn_blade",
+  "title": "Worn Blade",
+  "contentRevision": "0.1.0",
+  "characterStyleId": "medieval",
+  "themeId": "temperate",
+  "defaultTurnOrder": "sideBlocks",
+  "weaponTypes": [{"id": "blade", "name": "Blade"}],
+  "factions": [{"id": "watch", "name": "Watch"}, {"id": "raiders", "name": "Raiders"}],
+  "classes": [
+    {"id": "scout", "name": "Scout", "allowedWeaponTypeIds": ["blade"],
+      "baseStats": {"health": 18, "strength": 5, "defense": 0, "movement": 3, "speed": 10, "actionPoints": 3}},
+    {"id": "guard", "name": "Guard", "allowedWeaponTypeIds": ["blade"],
+      "baseStats": {"health": 2, "strength": 1, "defense": 0, "movement": 2, "speed": 2, "actionPoints": 2}}
+  ],
+  "unitTypes": [
+    {"id": "watch_scout", "name": "Scout", "classId": "scout", "factionId": "watch", "startingWeaponIds": ["knife"]},
+    {"id": "watch_partner", "name": "Patrol", "classId": "scout", "factionId": "watch"},
+    {"id": "guard", "name": "Guard", "classId": "guard", "factionId": "raiders", "startingWeaponIds": ["knife"]}
+  ],
+  "weapons": [{"id": "knife", "name": "Knife", "weaponTypeId": "blade", "power": 1, "range": 1, "accuracy": 100}],
+  "itemTypes": [],
+  "items": [],
+  "maps": [{
+    "id": "lane", "name": "The Lane", "width": 4, "height": 3,
+    "terrain": ["grass", "grass", "grass", "grass",
+                "grass", "grass", "grass", "grass",
+                "grass", "grass", "grass", "grass"]
+  }],
+  "objectives": [
+    {"id": "stop_guard", "name": "Stop the guard", "kind": "defeatTarget", "side": "first", "targetPlacementId": "guard"}
+  ],
+  "campaigns": [{
+    "id": "worn_blade", "name": "Worn Blade", "playerMode": "choice", "inventoryMode": "carried",
+    "roster": [
+      {"id": "scout", "name": "Scout", "unitTypeId": "watch_scout", "carryCapacity": 4,
+        "startingWeaponCopies": [
+          {"id": "worn_knife", "weaponId": "knife", "uses": 1},
+          {"id": "backup_knife", "weaponId": "knife", "uses": 3},
+          {"id": "spare_knife", "weaponId": "knife", "uses": 2}
+        ]},
+      {"id": "patrol", "name": "Patrol", "unitTypeId": "watch_partner", "carryCapacity": 2}
+    ],
+    "flow": {"contractVersion": "1.0.0", "entryNodeId": "lane", "nodes": [
+      {"id": "lane", "name": "The Lane", "kind": "encounter", "mapId": "lane", "objectiveIds": ["stop_guard"],
+        "placements": [
+          {"id": "scout", "memberId": "scout", "unitTypeId": "watch_scout", "side": "first", "x": 1, "y": 1},
+          {"id": "patrol", "memberId": "patrol", "unitTypeId": "watch_partner", "side": "first", "player": 2, "x": 0, "y": 1},
+          {"id": "guard", "unitTypeId": "guard", "side": "second", "behavior": "hold", "x": 2, "y": 1}
+        ],
+        "transitions": [{"id": "gate_opened", "targetNodeId": "gate", "priority": 0}]},
+      {"id": "gate", "name": "The Gate", "kind": "encounter", "mapId": "lane", "objectiveIds": ["stop_guard"],
+        "placements": [
+          {"id": "scout", "memberId": "scout", "unitTypeId": "watch_scout", "side": "first", "x": 0, "y": 1},
+          {"id": "patrol", "memberId": "patrol", "unitTypeId": "watch_partner", "side": "first", "player": 2, "x": 1, "y": 1},
+          {"id": "guard", "unitTypeId": "guard", "side": "second", "behavior": "hold", "x": 2, "y": 1}
+        ],
+        "transitions": [{"id": "won", "targetNodeId": "end", "priority": 0}]},
+      {"id": "end", "name": "The Watch Holds", "kind": "terminal", "transitions": []}
+    ]}
+  }]
+}

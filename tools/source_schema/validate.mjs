@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import sourceMap from "json-source-map";
+import { rejectDuplicateKeys, sourceLocation } from "./source_json.mjs";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(directory, "../..");
@@ -93,20 +94,19 @@ function readDocument(filename) {
   const text = fs.readFileSync(filename, "utf8");
   try {
     const parsed = sourceMap.parse(text);
+    rejectDuplicateKeys(text);
     return { data: parsed.data, pointers: parsed.pointers, diagnostics: [] };
   } catch (error) {
     const match = /position\s+(\d+)/i.exec(String(error));
-    const position = match ? Number(match[1]) : 0;
-    const prefix = text.slice(0, position);
-    const lines = prefix.split("\n");
+    const position = error.position ?? (match ? Number(match[1]) : 0);
     return {
       diagnostics: [
         diagnostic(
           filename,
-          "SOURCE_JSON_INVALID",
+          error.code ?? "SOURCE_JSON_INVALID",
           "/",
           String(error),
-          { line: lines.length - 1, column: lines.at(-1)?.length ?? 0 }
+          sourceLocation(text, position)
         )
       ]
     };
@@ -454,6 +454,7 @@ export function validateProject(filename) {
       // joined, and the whole company has to be known before any board is
       // read.
       const memberUnitTypes = new Map();
+      const weaponCopies = new Set();
       const admitMember = (member, memberPath) => {
         if (memberUnitTypes.has(member.id)) {
           const instancePath = `${memberPath}/id`;
@@ -475,6 +476,34 @@ export function validateProject(filename) {
           `${memberPath}/unitTypeId`
         );
         validateMemberSpecificity(member, memberPath);
+        for (const [index, id] of (member.weaponAffinityTypeIds ?? []).entries())
+          requireReference("weapon_type", id, `${memberPath}/weaponAffinityTypeIds/${index}`);
+        for (const [index, id] of (member.startingWeaponIds ?? []).entries())
+          requireReference("weapon", id, `${memberPath}/startingWeaponIds/${index}`);
+        for (const [index, copy] of (member.startingWeaponCopies ?? []).entries()) {
+          const copyPath = `${memberPath}/startingWeaponCopies/${index}`;
+          requireReference("weapon", copy.weaponId, `${copyPath}/weaponId`);
+          if (weaponCopies.has(copy.id)) {
+            diagnostics.push(diagnostic(filename, "SOURCE_WEAPON_COPY_ID_DUPLICATE", `${copyPath}/id`,
+              `duplicate weapon copy '${copy.id}' in campaign '${campaign.id}'`,
+              document.pointers[`${copyPath}/id`]?.value));
+          }
+          weaponCopies.add(copy.id);
+        }
+        const type = (project.unitTypes ?? []).find(value => value.id === member.unitTypeId);
+        const role = (project.classes ?? []).find(value => value.id === type?.classId);
+        const allowed = member.weaponAffinityTypeIds ??
+          (member.startingWeaponIds === undefined ? undefined : role?.allowedWeaponTypeIds);
+        if (allowed !== undefined) {
+          for (const id of (member.startingWeaponIds ?? type?.startingWeaponIds ?? [])) {
+            const weapon = (project.weapons ?? []).find(value => value.id === id);
+            if (weapon && !allowed.includes(weapon.weaponTypeId)) {
+              const instancePath = `${memberPath}/startingWeaponIds`;
+              diagnostics.push(diagnostic(filename, "SOURCE_MEMBER_WEAPON_DISALLOWED", instancePath,
+                `member '${member.id}' cannot use weapon '${id}'`, document.pointers[memberPath]?.value));
+            }
+          }
+        }
       };
 
       for (const [memberIndex, member] of (campaign.roster ?? []).entries()) {
@@ -558,6 +587,45 @@ export function validateProject(filename) {
         if (node.mapId !== undefined) {
           requireReference("map", node.mapId, `${nodePath}/mapId`);
         }
+        if (node.battleMerchant !== undefined) {
+          const merchant = node.battleMerchant;
+          const merchantPath = `${nodePath}/battleMerchant`;
+          if (node.kind !== "encounter" || campaign.inventoryMode !== "carried") {
+            diagnostics.push(diagnostic(filename, "SOURCE_MERCHANT_REQUIRES_CARRIED_BATTLE", merchantPath,
+              "a battle merchant needs an encounter in a carried-inventory campaign", document.pointers[merchantPath]?.value));
+          }
+          requireReference("item", merchant.itemId, `${merchantPath}/itemId`);
+          const usesMerchantTile = (position) => position?.x === merchant.x && position?.y === merchant.y;
+          if ((map && (merchant.x >= map.width || merchant.y >= map.height)) ||
+              (node.placements ?? []).some(placement => usesMerchantTile(placement) || usesMerchantTile(placement.twoPlayerPosition)) ||
+              (node.deployment?.tiles ?? []).some(usesMerchantTile)) {
+            diagnostics.push(diagnostic(filename, "SOURCE_MERCHANT_TILE", merchantPath,
+              "the merchant needs a tile within the map that is clear of placements and deployment",
+              document.pointers[merchantPath]?.value));
+          }
+          if (node.shop?.offers.some(offer => offer.id === merchant.id)) {
+            const idPath = `${merchantPath}/id`;
+            diagnostics.push(diagnostic(filename, "SOURCE_MERCHANT_OFFER_DUPLICATE", idPath,
+              "the merchant needs an identity distinct from preparation shop offers on this battle",
+              document.pointers[idPath]?.value));
+          }
+        }
+        if (node.shop !== undefined) {
+          const shopPath = `${nodePath}/shop`;
+          if (node.kind !== "encounter" || campaign.inventoryMode !== "carried") {
+            diagnostics.push(diagnostic(filename, "SOURCE_SHOP_REQUIRES_CARRIED_BATTLE", shopPath,
+              "a shop needs an encounter in a carried-inventory campaign", document.pointers[shopPath]?.value));
+          }
+          const offers = new Set();
+          for (const [offerIndex, offer] of node.shop.offers.entries()) {
+            const offerPath = `${shopPath}/offers/${offerIndex}`;
+            if (offers.has(offer.id)) diagnostics.push(diagnostic(filename, "SOURCE_SHOP_OFFER_DUPLICATE", `${offerPath}/id`,
+              `offer '${offer.id}' is repeated in this shop`, document.pointers[`${offerPath}/id`]?.value));
+            offers.add(offer.id);
+            if (offer.itemId !== undefined) requireReference("item", offer.itemId, `${offerPath}/itemId`);
+            if (offer.weaponId !== undefined) requireReference("weapon", offer.weaponId, `${offerPath}/weaponId`);
+          }
+        }
         const placementIds = new Set();
         const occupiedTiles = new Map();
         // One board, one appearance each: a member standing on two tiles of
@@ -586,11 +654,19 @@ export function validateProject(filename) {
             placement.unitTypeId,
             `${placementPath}/unitTypeId`
           );
-          // Who stands here, in both directions. The first side is the
-          // company, so every tile of it is one named member the campaign
-          // holds; the second side is whoever the campaign is fighting, and
-          // naming a member there would field one of the player's own
-          // characters as an enemy.
+          if (placement.battleOnly === true) {
+            const instancePath = `${placementPath}/battleOnly`;
+            if (placement.side !== "first" || placement.memberId !== undefined) {
+              diagnostics.push(diagnostic(filename, "SOURCE_CAMPAIGN_BATTLE_ONLY_ALLY", instancePath,
+                "Only allied placements without a memberId can be battle-only.",
+                document.pointers[instancePath]?.value));
+            } else if (memberUnitTypes.has(placement.id)) {
+              const idPath = `${placementPath}/id`;
+              diagnostics.push(diagnostic(filename, "SOURCE_CAMPAIGN_BATTLE_ONLY_MEMBER_ID", idPath,
+                `A battle-only ally cannot reuse the roster member id '${placement.id}'.`,
+                document.pointers[idPath]?.value));
+            }
+          }
           if (placement.side === "second") {
             if (placement.memberId !== undefined) {
               const instancePath = `${placementPath}/memberId`;
@@ -605,15 +681,17 @@ export function validateProject(filename) {
               );
             }
           } else if (placement.memberId === undefined) {
-            diagnostics.push(
-              diagnostic(
-                filename,
-                "SOURCE_CAMPAIGN_PLACEMENT_MEMBER_MISSING",
-                placementPath,
-                `placement '${placement.id}' stands on the first side and names no member`,
-                document.pointers[placementPath]?.value
-              )
-            );
+            if (placement.battleOnly !== true) {
+              diagnostics.push(
+                diagnostic(
+                  filename,
+                  "SOURCE_CAMPAIGN_PLACEMENT_MEMBER_MISSING",
+                  placementPath,
+                  `placement '${placement.id}' needs a roster member or battleOnly: true`,
+                  document.pointers[placementPath]?.value
+                )
+              );
+            }
           } else if (!memberUnitTypes.has(placement.memberId)) {
             const instancePath = `${placementPath}/memberId`;
             diagnostics.push(
@@ -760,13 +838,12 @@ export function validateProject(filename) {
               );
             }
           }
-          // How many of the company this board could ever field: one per
-          // first-side placement, because a member takes the field by standing
-          // on one.
+          // The cap applies to roster placements. The region may also
+          // arrange battle-only allies.
           let fieldable = 0;
           for (const placement of node.placements ?? []) {
             if (placement.side !== "first") continue;
-            fieldable += 1;
+            if (!placement.battleOnly) fieldable += 1;
             if (zoneTiles.has(`${placement.x},${placement.y}`)) {
               arrangeable = true;
             }
@@ -810,7 +887,7 @@ export function validateProject(filename) {
               )
             );
           }
-          // A cap at or above the number of first-side placements can never
+          // A cap at or above the number of roster placements can never
           // refuse anybody, because the board has nobody else to field. An
           // author who wrote one meant a smaller number.
           if (zone.capacity !== undefined && zone.capacity >= fieldable) {
@@ -822,7 +899,7 @@ export function validateProject(filename) {
                 instancePath,
                 `deployment '${zone.id}' caps the field at ${zone.capacity}, ` +
                   `which node '${node.id}' never reaches: it authors ` +
-                  `${fieldable} first-side placement` +
+                  `${fieldable} roster placement` +
                   `${fieldable === 1 ? "" : "s"}`,
                 document.pointers[instancePath]?.value
               )
@@ -1013,6 +1090,15 @@ export function validateProject(filename) {
       // outcome nothing reaches. The schema cannot say "these two together"
       // without a conditional nobody would read, so it is said here, where the
       // diagnostic can point at the half that is missing.
+      if (unitType.dropWeaponId !== undefined) {
+        requireReference("weapon", unitType.dropWeaponId, `/unitTypes/${index}/dropWeaponId`);
+      }
+      if ((unitType.dropWeaponId === undefined) !== (unitType.dropWeaponChance === undefined)) {
+        const instancePath = `/unitTypes/${index}/dropWeaponId`;
+        diagnostics.push(diagnostic(filename, "SOURCE_DROP_INCOMPLETE", instancePath,
+          `unit type '${unitType.id}' must state dropWeaponId and dropWeaponChance together`,
+          document.pointers[instancePath]?.value));
+      }
       if (unitType.dropItemId !== undefined) {
         requireReference(
           "item",
@@ -1159,6 +1245,67 @@ export function validateProject(filename) {
           dialogueId,
           `/campaigns/${index}/dialogueIds/${dialogueIndex}`
         );
+      }
+      const members = [...(campaign.roster ?? []), ...(campaign.flow?.nodes ?? []).flatMap(node => node.recruits ?? [])];
+      const placements = (campaign.flow?.nodes ?? []).flatMap(node => node.placements ?? []);
+      const usedTypes = new Set([...members, ...placements].map(value => value.unitTypeId));
+      if (campaign.inventoryMode !== "carried") {
+        for (const type of (project.unitTypes ?? [])) {
+          if (!usedTypes.has(type.id) || (type.dropWeaponId === undefined && type.carryCapacity === undefined)) continue;
+          const instancePath = `/campaigns/${index}/inventoryMode`;
+          diagnostics.push(diagnostic(filename, "SOURCE_CARRIED_INVENTORY_REQUIRED", instancePath,
+            `campaign '${campaign.id}' uses '${type.id}' with physical inventory rules; explicitly enable carried inventories`,
+            document.pointers[`/campaigns/${index}`]?.value));
+        }
+        if (members.some(member => member.carryCapacity !== undefined || member.startingWeaponCopies?.length)) {
+          const instancePath = `/campaigns/${index}/inventoryMode`;
+          diagnostics.push(diagnostic(filename, "SOURCE_CARRIED_INVENTORY_REQUIRED", instancePath,
+            `campaign '${campaign.id}' authors personal carry rules; explicitly enable carried inventories`,
+            document.pointers[`/campaigns/${index}`]?.value));
+        }
+      }
+      if (campaign.inventoryMode === "carried") {
+        const copyCount = members.reduce((count, member) => count + (member.startingWeaponCopies?.length ?? 0), 0);
+        if (copyCount > 1024) {
+          const instancePath = `/campaigns/${index}`;
+          diagnostics.push(diagnostic(filename, "SOURCE_WEAPON_COPY_LIMIT", instancePath,
+            `campaign '${campaign.id}' declares more than 1024 tracked weapon copies`,
+            document.pointers[instancePath]?.value));
+        }
+        const supplyLists = [
+          [campaign.startingStore, `/campaigns/${index}/startingStore`],
+          ...(campaign.flow?.nodes ?? []).map((node, nodeIndex) =>
+            [node.grants, `/campaigns/${index}/flow/nodes/${nodeIndex}/grants`]),
+        ];
+        for (const [grants, instancePath] of supplyLists) {
+          if (!grants?.length) continue;
+          diagnostics.push(diagnostic(filename, "SOURCE_SHARED_EQUIPMENT_DISABLED", instancePath,
+            "Personal-pack campaigns keep equipment with characters. Assign starting equipment to a hero or archetype, and enemy loot to its drop settings.",
+            document.pointers[instancePath]?.value));
+        }
+        for (const member of members) {
+          const type = (project.unitTypes ?? []).find(value => value.id === member.unitTypeId);
+          const capacity = member.carryCapacity ?? type?.carryCapacity;
+          const held = (member.startingWeaponIds ?? type?.startingWeaponIds ?? []).length +
+            (type?.startingItemIds ?? []).length + (member.startingWeaponCopies?.length ?? 0);
+          if (capacity !== undefined && held > capacity) {
+            const instancePath = `/campaigns/${index}`;
+            diagnostics.push(diagnostic(filename, "SOURCE_CARRY_CAPACITY_EXCEEDED", instancePath,
+              `member '${member.id}' starts with ${held} copies but can carry only ${capacity}`,
+              document.pointers[instancePath]?.value));
+          }
+        }
+        for (const placement of placements) {
+          if (placement.memberId !== undefined) continue;
+          const type = (project.unitTypes ?? []).find(value => value.id === placement.unitTypeId);
+          const held = (type?.startingWeaponIds ?? []).length + (type?.startingItemIds ?? []).length;
+          if (type?.carryCapacity !== undefined && held > type.carryCapacity) {
+            const instancePath = `/campaigns/${index}`;
+            diagnostics.push(diagnostic(filename, "SOURCE_CARRY_CAPACITY_EXCEEDED", instancePath,
+              `archetype '${type.id}' starts with ${held} copies but can carry only ${type.carryCapacity}`,
+              document.pointers[instancePath]?.value));
+          }
+        }
       }
       const memberUnitTypes = validateCampaignRoster(campaign, index);
       validateItemGrants(

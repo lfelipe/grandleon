@@ -37,12 +37,23 @@ from, or built against another game's content can be accepted here.
 reproducible console toolchains, and the specification workflow.
 [docs/SETUP.md](docs/SETUP.md) takes a bare machine to a green gate.
 
+For an editor usability session, follow one author as they make [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md).
+
+## Commit authorship
+
+Use the responsible contributor’s normal Git name and email for author and
+committer metadata. Preserve the original author when applying or rebasing
+another contributor’s work.
+
+Verify commit metadata before pushing to Grandleon or upstream.
+
 ## Changing the source schema
 
-Any change to `schemas/source/v1/` bumps `schemaVersion` and registers a
-migration step. Not only a breaking one: the schemas set
-`additionalProperties: false`, so an added optional field already makes a new
-file unreadable by an older editor.
+Changes to `schemas/source/v1/` share the schema bump for their release.
+Register one direct upgrade from the previous released schema and keep
+upgrade routes for development versions already written to disk.
+The schemas set `additionalProperties: false`, so optional fields can also
+require an upgrade.
 
 The version lives in `tools/source_schema/migration.mjs`, derived from the
 chain: a version exists because a step arrives at it. Add the step there, and
@@ -65,12 +76,11 @@ Nothing runs automatically on a pull request. One command decides whether a
 change is ready, and you run it:
 
 ```sh
-scripts/local-ci.sh --preview-port 4521
+scripts/local-ci.sh
 ```
 
 It clones `HEAD` into a temporary directory and runs the whole gate there, so
-untracked files and stale generated output cannot make a change look ready. Give
-it a preview port nobody else on the machine is using.
+untracked files and stale generated output cannot make a change look ready.
 
 The console checks run too, whenever a container runtime answers. They build
 cross toolchains and emulators from source the first time, so the first run is
@@ -80,12 +90,32 @@ the run says so by name at the end rather than looking like a full one.
 To skip them on purpose, or to run only one:
 
 ```sh
-scripts/local-ci.sh --preview-port 4521 --no-consoles
-scripts/local-ci.sh --preview-port 4521 --n64
+scripts/local-ci.sh --no-consoles
+scripts/local-ci.sh --n64
 ```
+
+Run `scripts/local-ci.sh --godot` to add the clean source Godot lane. It
+builds and stages the native extension from the same clone, opens the player,
+creates and launches a standalone export, and exercises local co-op, battle
+recovery and a renderer switch. It uses the pinned Godot runtime and needs a
+rendering display or Xvfb. Setting `GRANDLEON_GODOT_BINARY` selects a local
+copy and enables the lane by default. The gate reports when the lane is skipped.
 
 Run them from the repository root. From a subdirectory, `build` resolves
 somewhere else and every console check silently does nothing.
+
+### Local QA scratch space
+
+Run disposable QA with `scripts/local-qa.sh command [argument ...]`. Put
+temporary builds, VM overlays and extracted downloads under
+`$GRANDLEON_QA_SCRATCH`. Store release assets and evidence in their intended
+output directory before the command exits. The wrapper removes its workspace
+on success, failure or interruption.
+
+Start disposable Docker containers with `--rm` and a unique
+`--cidfile "$GRANDLEON_QA_SCRATCH/containers/<name>.cid"` per container. Wait
+for the test jobs before exiting. The wrapper uses the recorded IDs to remove
+any of those containers that are still running.
 
 A change is not complete until the behaviour it claims is demonstrably true, not
 merely until it compiles. Never weaken an assertion to make a run pass; if one

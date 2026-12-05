@@ -13,6 +13,14 @@ func _init() -> void:
 
 func _run() -> void:
 	var resolver = BackdropPackResolver.new()
+	var authored_names := [
+		"", "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
+		"open_sea", "star_field", "crypt",
+	]
+	for index: int in authored_names.size():
+		_expect("built-in backdrop index %d" % index,
+			resolver.authored_backdrop_id(index), authored_names[index])
+	_expect("invalid backdrop index falls back", resolver.authored_backdrop_id(authored_names.size()), "")
 	var snapshot := {
 		"width": 6,
 		"height": 4,
@@ -60,11 +68,28 @@ func _run() -> void:
 	_expect("portable backdrop index keeps its identity", authored.authored_backdrop, "deep_wood")
 	_expect("authored composition uses every pool layer", authored.layer_paths.size(), 4)
 	_expect("authored Deep Wood keeps the reviewed source floor", float(authored.floor_strip_top), 1.0)
-	var unsupported: Dictionary = resolver.resolve_for_conversation(
+	var camp: Dictionary = resolver.resolve_for_conversation("watch_camp", 2, false)
+	_expect("night camp has an illustrated authored pack", camp.mode, "layers")
+	_expect("night camp uses a separate light treatment on the shared art", camp.lighting.has("warm"), true)
+	var camp_over_board: Dictionary = resolver.resolve_for_conversation(
+		"watch_camp", 2, true, snapshot, terrain, [101]
+	)
+	_expect("an explicitly lit camp keeps its art over a daytime battle", camp_over_board, camp)
+	_expect("daytime forest remains ungraded", authored.lighting.is_empty(), true)
+	var sea: Dictionary = resolver.resolve_for_conversation("distant_horizon", 5, false)
+	_expect("off-board open sea selects its authored plate", sea.mode, "plate")
+	_expect("the sea uses one painted layer", sea.layer_paths.size(), 1)
+	var sea_over_board: Dictionary = resolver.resolve_for_conversation(
+		"distant_horizon", 5, true, snapshot, terrain, [101]
+	)
+	_expect("explicit sea art also takes precedence over local terrain", sea_over_board, sea)
+	var stars: Dictionary = resolver.resolve_for_conversation(
 		"stars", 6, false
 	)
+	_expect("the authored star field selects its sky", stars.mode, "stars")
+	var unsupported: Dictionary = resolver.resolve_for_conversation("crypt", 7, false)
 	_expect("unsupported authored art fails cleanly", unsupported.mode, "fallback")
-	_expect("fallback preserves the authored identity", unsupported.authored_backdrop, "star_field")
+	_expect("fallback preserves the authored identity", unsupported.authored_backdrop, "crypt")
 
 	var exchange: Dictionary = resolver.resolve_for_exchange(
 		"attack_10_20", snapshot, terrain,
@@ -79,6 +104,11 @@ func _run() -> void:
 	_expect("resolved layers can be presented", view.present(first), true)
 	var state: Dictionary = view.presentation_state()
 	_expect("every resolved layer is drawn", state.layer_count, first.layer_paths.size())
+	_expect("static backdrops leave ambient motion off", state.ambient_motion, false)
+	view.set_motion_enabled(true)
+	_expect("full motion enables ambient motes without replacing the composition", view.presentation_state().ambient_motion, true)
+	view.set_motion_enabled(false)
+	_expect("reduced motion immediately hides the motes", view.presentation_state().ambient_motion, false)
 	_expect("busy art receives a readability tone", state.has_overview_tone, true)
 	_expect("dialogue panel receives a dedicated scrim", state.has_text_safe_scrim, true)
 	_expect(
@@ -86,11 +116,36 @@ func _run() -> void:
 		Rect2(state.safe_rect).encloses(Rect2(170, 680, 1580, 300)), true
 	)
 	_expect("repeating a line keeps the live composition", view.present(repeated), true)
+	var touch_frame := Rect2(16, 346, 768, 184)
+	view.set_reading_frame(touch_frame)
+	_expect("a resized dialogue panel moves its text-safe scrim", view._safe_scrim.get_rect(), touch_frame)
+	_expect("reusing cached art preserves the resized scrim", view.present(repeated), true)
+	_expect("the scrim stays under the touch panel", view._safe_scrim.get_rect(), touch_frame)
+	# Use identical layer identities to exercise the fast path across a tone change.
+	var graded := repeated.duplicate(true)
+	graded.lighting = camp.lighting
+	_expect("a lighting-only change rebuilds the live layers", view.present(graded), true)
+	_expect("night lighting is applied to the texture rather than the safe scrim",
+		view._layer_nodes[0].material is ShaderMaterial, true)
+	view.present(repeated)
+	_expect("leaving the night treatment restores daylight", view._layer_nodes[0].material == null, true)
+	_expect("the sea plate can be presented", view.present(sea), true)
+	var sea_texture: TextureRect = view._layer_nodes.front()
+	view.set_motion_enabled(true)
+	_expect("painted seas stay still in full motion", view.presentation_state().ambient_motion, false)
+	_expect("the sea plate keeps the reading scrim", view._safe_scrim.get_rect(), touch_frame)
+	_expect("another line can present the same sea plate", view.present(sea), true)
+	_expect("another line retains the sea texture node", view._layer_nodes.front(), sea_texture)
+	_expect("the authored sky replaces layered art", view.present(stars), true)
+	_expect("the sky keeps the reading scrim", view.presentation_state().has_text_safe_scrim, true)
+	_expect("the authored stars display without requiring motion", view.presentation_state().has_starfield, true)
+	_expect("the star field reuses its original layer on the next line", view.present(stars), true)
 	_expect("fallback removes stale art", view.present(unsupported), false)
 	_expect("fallback leaves no old layers visible", view.presentation_state().visible, false)
 	view.queue_free()
 
 	await _verify_native_context()
+	await _verify_dialogue_blocks_battle_keys()
 	await _verify_triggered_battle_moment(
 		"talk", "Then I will stand aside.", false
 	)
@@ -99,7 +154,7 @@ func _run() -> void:
 	)
 	if failures == 0:
 		print("conversation backdrop resolver, presentation, and native context passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 
 
 func _verify_steel_and_cedar_routes(resolver, snapshot: Dictionary) -> void:
@@ -356,6 +411,52 @@ func _verify_native_context() -> void:
 	_expect("battle terrain feature crosses the native bridge", saw_terrain_feature, true)
 
 
+func _battle_moments_source() -> String:
+	var directory: String = get_script().resource_path.get_base_dir()
+	return FileAccess.get_file_as_string(directory.path_join("../../../tests/fixtures/source_projects/valid/encounter-moments.json"))
+
+
+func _verify_dialogue_blocks_battle_keys() -> void:
+	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
+	var compiled: Dictionary = compiler.compile_source_json(_battle_moments_source())
+	_expect("modal input fixture compiles", compiled.get("ok", false), true)
+	if not compiled.get("ok", false): return
+	root.get_node("LaunchContext").stage_package(compiled.package, "main", true, 1, "", "", "en")
+	var player = load("res://main.tscn").instantiate()
+	root.add_child(player)
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline and not (player._dialogue_visible() and not player.snapshot.is_empty()):
+		if player._management_visible(): player.session.submit_management("proceed")
+		await process_frame
+	if player._dialogue_visible() and not player.snapshot.is_empty():
+		player.board.finish_stage_overview()
+		var cursor: Vector2i = player.seats[0].cursor
+		var request: int = player.next_request_id
+		_press_player_key(KEY_RIGHT)
+		_expect("battle keys cannot move the cursor under dialogue", player.seats[0].cursor, cursor)
+		_press_player_key(KEY_Q)
+		_expect("unit shortcuts cannot select a unit under dialogue", player.selected_units[0], 0)
+		_press_player_key(KEY_F)
+		_expect("End Turn cannot issue a battle command under dialogue", player.next_request_id, request)
+		_expect("battle shortcuts leave dialogue open", player._dialogue_visible(), true)
+		for page in player.dialogue_lines.size():
+			if player._dialogue_visible(): _press_player_key(KEY_ENTER)
+		_expect("Confirm still closes the dialogue", player._dialogue_visible(), false)
+		_press_player_key(KEY_RIGHT)
+		_expect("board navigation resumes after the dialogue", player.seats[0].cursor != cursor, true)
+	else:
+		_fail("the live board and its opening dialogue did not load together")
+	player.queue_free()
+	await process_frame
+
+
+func _press_player_key(key: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key
+	event.pressed = true
+	root.push_input(event, true)
+
+
 func _verify_triggered_battle_moment(
 	action: String, expected_line: String, make_attack_decisive: bool
 ) -> void:
@@ -364,9 +465,7 @@ func _verify_triggered_battle_moment(
 	if compiler == null or session == null:
 		_fail("native compiler and session bridge must load for battle moments")
 		return
-	var fixture_path: String = get_script().resource_path.get_base_dir() \
-		+ "/../../../tests/fixtures/source_projects/valid/encounter-moments.json"
-	var source := FileAccess.get_file_as_string(fixture_path)
+	var source := _battle_moments_source()
 	if source.is_empty():
 		_fail("battle moment fixture must parse")
 		return

@@ -251,9 +251,64 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	_expect("back returns to army setup", current_scene.get_script().resource_path.ends_with("army_editor.gd"), true)
+	await _verify_legacy_weapon_range(library, template)
 	if failures == 0:
 		print("gear editor smoke passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
+
+
+func _verify_legacy_weapon_range(library, template: String) -> void:
+	var source: Dictionary = JSON.parse_string(template)
+	source.weapons[0].erase("minimumRange")
+	source.weapons[0].erase("maximumRange")
+	source.weapons[0]["range"] = 3
+	source.weapons[1]["minimumRange"] = 3
+	source.weapons[1]["maximumRange"] = 3
+	source.weapons[1]["range"] = 2
+	source.weaponTypes[1]["strongAgainst"] = ["blade"]
+	source["weaponAdvantage"] = {"damage": 3, "accuracy": 15}
+	source["roleMatchups"] = {"damage": 2, "pairs": [{"strongRoleId": "first_hero", "weakRoleId": "raider"}]}
+	var made: Dictionary = library.create_project("Legacy Gear", JSON.stringify(library._integer_numbers(source)))
+	_expect("legacy gear fixture compiles", made.ok, true)
+	if not made.ok: return
+	var original: String = library.load_source(made.id).source
+	root.get_node("CreatorContext").open_project(made.id)
+	change_scene_to_file("res://gear_editor.tscn")
+	await scene_changed
+	var editor = current_scene
+	_select_metadata(editor.asset_select, "traveller_blade")
+	editor._choose_asset(editor.asset_select.selected)
+	_expect("opening Gear shows the weapon's legacy maximum", editor._number_value("maximumRange"), 3)
+	editor._open_combat_design()
+	_select_metadata(editor.shape_choice_select, "weapon:traveller_blade")
+	editor._update_shape_preview()
+	_expect("range preview shows all three tiles of legacy reach", editor.shape_summary_label.text.contains("1–3"), true)
+	var forward: Dictionary = editor._forecast("first_hero", "raider")
+	var reverse: Dictionary = editor._forecast("raider", "first_hero")
+	var unpaired: Dictionary = editor._forecast("second_hero", "raider")
+	_expect("matchup preview uses the legacy weapon range", forward.maximum, 3)
+	_expect("native role advantage appears in the melee preview", forward.damage, 7)
+	_expect("the reverse role pairing shows disadvantage", reverse.lean, -1)
+	_expect("unpaired roles ignore weapon family bonuses", unpaired.damage, 3)
+	editor._close_combat_design()
+	await process_frame
+	_select_metadata(editor.asset_select, "apprentice_focus")
+	editor._choose_asset(editor.asset_select.selected)
+	_expect("an explicit band starts at the authored minimum", editor._number_value("minimumRange"), 3)
+	_expect("an explicit band takes precedence over the legacy range", editor._number_value("maximumRange"), 3)
+	editor._back_to_army()
+	await scene_changed
+	await process_frame
+	_expect("browsing and leaving Gear keeps the exact authored source", library.load_source(made.id).source, original)
+	change_scene_to_file("res://gear_editor.tscn")
+	await scene_changed
+	await process_frame
+	editor = current_scene
+	_select_metadata(editor.asset_select, "traveller_blade")
+	editor._choose_asset(editor.asset_select.selected)
+	editor._change_number("maximumRange", 1)
+	_expect("an intentional edit replaces the legacy reach with a band", editor._active_asset().get("maximumRange"), 4)
+	_expect("the new explicit band has no competing legacy field", editor._active_asset().has("range"), false)
 
 
 func _select_category(editor, identity: String) -> void:

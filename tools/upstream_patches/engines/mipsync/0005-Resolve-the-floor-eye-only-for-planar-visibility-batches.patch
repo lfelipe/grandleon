@@ -1,0 +1,37 @@
+From 7e1f3f2f46451dbbdef2c988459b9036e3da0735 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Mon, 30 Nov 2026 11:10:18 -0800
+Subject: [PATCH] Resolve the floor eye only for planar visibility batches
+
+---
+ templates/ps1/starter/runtime/render.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index daca15a..8ba16ce 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -3107,15 +3107,19 @@ static void __attribute__((noinline)) cache_world_visibility(
+     const unsigned batch_count = visibility ? visibility->batch_count : 1;
+     int32_t eye_y = 0;
+     int mirrored = 0;
+-    const int floor_eye_valid = visibility &&
+-        (ent->render_preset == PS1_RENDER_PRESET_FLOOR ||
+-         ent->render_preset == PS1_RENDER_PRESET_CORRIDOR) &&
+-        floor_camera_y(composed, &eye_y, &mirrored);
++    int floor_eye_valid = 0;
++    int need_floor_eye = ent->render_preset == PS1_RENDER_PRESET_FLOOR ||
++        ent->render_preset == PS1_RENDER_PRESET_CORRIDOR;
+     memset(&s_static_vertex_flags[static_vertex_offset],0,m->vert_count);
+     if (visibility) {
+         for (unsigned bi = 0; bi < batch_count; ++bi) {
+             const unsigned index = visibility->batch_offset+bi;
+             const ps1_visibility_batch* batch = &s_visibility_batches[index];
++            /* Mixed wall batches never use the flat floor orientation test. */
++            if (need_floor_eye && batch->plane_winding) {
++                floor_eye_valid = floor_camera_y(composed, &eye_y, &mirrored);
++                need_floor_eye = 0;
++            }
+             const int delta_y = eye_y-batch->center.vy;
+             const int backface = floor_eye_valid && batch->plane_winding &&
+                 (delta_y < -2 || delta_y > 2) &&

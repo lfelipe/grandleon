@@ -9,7 +9,7 @@ You can translate Grandleon's menus with a small pull request:
 1. Copy `platform/godot/project/localization/en.json` to a file named with your
    language code, such as `fr.json`.
 2. Translate the text on the right of each `:`. Keep the message IDs on the
-   left and placeholders such as `{name}` unchanged.
+   left, placeholders such as `{name}`, and the shorthand `1P` / `2P` unchanged.
 3. Add the language to
    `platform/godot/project/localization/languages.json`.
 4. Open a pull request titled `Add <language> translation`.
@@ -25,4 +25,5 @@ out missing messages or placeholders, and maintainers can help finish it.
 
 To translate a game made with Grandleon instead, open that game's
 **Translations** screen. You can work there directly or use **Export .PO** and
-**Import .PO** with any gettext-compatible translation tool.
+**Import .PO** with any gettext-compatible translation tool. Imports accept
+equivalent regional spellings such as `pt_BR` for a project using `pt-BR`.

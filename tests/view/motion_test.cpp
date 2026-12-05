@@ -87,6 +87,17 @@ int main() {
         expect(varied, "different units do not breathe in synchrony");
     }
 
+    {
+        constexpr std::uint64_t discovery = 0x4c0800efeb4ef2bdULL;
+        unsigned visible_frames = 0;
+        for (std::uint32_t tick = 0; tick < 120U; ++tick) {
+            visible_frames += discovery_glint(tick, discovery, false);
+            expect(discovery_glint(tick, discovery, true),
+                   "reduced motion keeps an authored discovery cue steady");
+        }
+        expect(visible_frames == 9U, "full motion flashes for nine frames per cycle");
+    }
+
     // ---------------------------------------------------------------
     // Board direction is presentation, never route authority
     // ---------------------------------------------------------------

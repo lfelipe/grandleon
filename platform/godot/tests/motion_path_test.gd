@@ -20,6 +20,16 @@ func _init() -> void:
 	_expect("valid route retained", state.routed, true)
 	_expect("origin plus three cells", state.points.size(), 4)
 	_expect_float("route length retained", state.total_length, 3.0)
+	var long_route: Array[Dictionary] = []
+	for x in range(1, 255):
+		long_route.append({"x": x, "y": 0})
+	long_route.append({"x": 254, "y": 1})
+	var long_path := MotionPath.begin(
+		Vector2.ZERO, Vector2.ZERO, Vector2(254, 1),
+		{"route": long_route, "duration_msec": 25500}, 1000
+	)
+	_expect("maximum legal route retains its final bend", long_path.routed, true)
+	_expect_float("maximum legal route retains all steps", long_path.total_length, 255.0)
 	_expect_vector(
 		"starts at origin", MotionPath.sample(state, 1000).position, Vector2.ZERO
 	)

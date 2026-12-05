@@ -2,21 +2,29 @@
 #include <grandleon/godot/grandleon_session.hpp>
 
 #include <grandleon/client/session.hpp>
+#include <grandleon/campaign/save.hpp>
+#include <grandleon/campaign_runtime/campaign_runtime.hpp>
+#include <grandleon/campaign_runtime/content_validation.hpp>
 #include <grandleon/core/content_identity.hpp>
+#include <grandleon/core/currency.hpp>
+#include <grandleon/package_runtime/inventory.hpp>
+#include <grandleon/game_content/compiler.hpp>
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/package_runtime/localization.hpp>
 #include <grandleon/package_runtime/names.hpp>
+#include <grandleon/simulation/carried_inventory.hpp>
 #include <grandleon/view/motion.hpp>
+#include <grandleon/storage/memory_storage.hpp>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <utility>
 
 namespace grandleon::godot_frontend {
@@ -25,6 +33,12 @@ namespace {
 namespace gd = ::godot;
 namespace pf = package_format;
 namespace pr = package_runtime;
+
+const pf::LoadOptions godot_load_options{
+    pf::current_engine_version(), pf::TargetProfile::desktop,
+    pf::desktop_campaign_features | pf::feature_battle_merchants | pf::feature_allied_sight
+        | pf::feature_weapon_condition, 44, 10'000
+};
 namespace sim = simulation;
 
 gd::String text(std::string_view value) {
@@ -65,6 +79,24 @@ const char* terrain_feature_name(std::uint64_t terrain_id) {
         core::stable_content_id_v1("paved_signal_beacon");
     static const std::uint64_t road_signal_beacon =
         core::stable_content_id_v1("road_signal_beacon");
+    struct Feature { std::uint64_t id; const char* name; };
+    static constexpr Feature settlement_features[] = {
+        {core::stable_content_id_v1("mountain_scifi_house"), "scifi_house"},
+        {core::stable_content_id_v1("mountain_mythical_house"), "mythical_house"},
+        {core::stable_content_id_v1("mountain_nature_house"), "nature_house"},
+        {core::stable_content_id_v1("mountain_undead_house"), "undead_house"},
+
+        {core::stable_content_id_v1("mountain_sengoku_house"), "sengoku_house"},
+        {core::stable_content_id_v1("mountain_pirates_house"), "pirates_house"},
+        {core::stable_content_id_v1("mountain_town_wall"), "town_wall"},
+        {core::stable_content_id_v1("mountain_abandoned_cart"), "abandoned_cart"},
+        {core::stable_content_id_v1("mountain_village_well"), "village_well"},
+        {core::stable_content_id_v1("mountain_watchtower"), "watchtower"},
+        {core::stable_content_id_v1("mountain_walled_garden"), "walled_garden"},
+    };
+    for (const Feature& feature : settlement_features) {
+        if (terrain_id == feature.id) return feature.name;
+    }
     if (terrain_id == village_house) return "village_house";
     if (terrain_id == ancient_grove) return "ancient_grove";
     if (terrain_id == castle_wall) return "castle_wall";
@@ -124,6 +156,7 @@ const char* objective_kind_name(sim::ObjectiveKind kind) {
         case sim::ObjectiveKind::defeat_target: return "defeat_target";
         case sim::ObjectiveKind::protect_target: return "protect_target";
         case sim::ObjectiveKind::survive_rounds: return "survive_rounds";
+        case sim::ObjectiveKind::reach_tiles: return "reach_tiles";
     }
     return "unknown";
 }
@@ -152,6 +185,8 @@ const char* event_name(FrontendEvent::Kind kind) {
         case FrontendEvent::Kind::snapshot: return "snapshot";
         case FrontendEvent::Kind::refused: return "refused";
         case FrontendEvent::Kind::battle_ended: return "battle_ended";
+        case FrontendEvent::Kind::battle_retry: return "battle_retry";
+        case FrontendEvent::Kind::battle_rewards: return "battle_rewards";
         case FrontendEvent::Kind::campaign_ended: return "campaign_ended";
         case FrontendEvent::Kind::campaign_begun: return "campaign_begun";
         case FrontendEvent::Kind::checkpoint_saved: return "checkpoint_saved";
@@ -162,6 +197,7 @@ const char* event_name(FrontendEvent::Kind kind) {
             return "management_committed";
         case FrontendEvent::Kind::session_finished: return "session_finished";
         case FrontendEvent::Kind::session_failed: return "session_failed";
+        case FrontendEvent::Kind::battle_merchant: return "battle_merchant";
     }
     return "unknown";
 }
@@ -201,6 +237,24 @@ std::string slot_failure_name(const client::SlotFailure& failure) {
     return failure.wrong_campaign ? "wrong_campaign" : "rejected";
 }
 
+bool checkpoint_can_resume(
+    const pf::LoadedPackage& package, std::uint64_t campaign_id,
+    std::uint8_t players, storage::SlotStorage& device, std::string_view slot,
+    client::SlotFailure& failure
+) {
+    const client::PackageBoards boards{package, players};
+    client::CampaignSessionOptions options;
+    options.slot = slot;
+    options.resume = true;
+    options.local_players = players;
+    client::CampaignSession candidate{package, campaign_id, boards, device, options};
+    bool refused = false;
+    bool resumed = false;
+    return candidate.begin(failure, refused, resumed) == client::CampaignSessionError::none &&
+        !refused && resumed && candidate.standing().error == client::CampaignSessionError::none &&
+        candidate.validate_restored_battle();
+}
+
 const char* presentation_event_name(sim::EventType type) {
     switch (type) {
         case sim::EventType::unit_moved: return "unit_moved";
@@ -214,6 +268,12 @@ const char* presentation_event_name(sim::EventType type) {
         case sim::EventType::attack_missed: return "attack_missed";
         case sim::EventType::item_used: return "item_used";
         case sim::EventType::item_dropped: return "item_dropped";
+        case sim::EventType::inventory_picked_up: return "inventory_picked_up";
+        case sim::EventType::inventory_dropped: return "inventory_dropped";
+        case sim::EventType::inventory_purchased: return "inventory_purchased";
+        case sim::EventType::gold_gained: return "gold_gained";
+        case sim::EventType::hidden_item_found: return "hidden_item_found";
+        case sim::EventType::area_entered: return "area_entered";
         case sim::EventType::unit_deployed: return "unit_deployed";
         case sim::EventType::deployment_ended: return "deployment_ended";
         case sim::EventType::unit_talked: return "unit_talked";
@@ -233,6 +293,13 @@ const char* intent_name(client::IntentKind kind) {
         case client::IntentKind::deploy_to: return "deploy";
         case client::IntentKind::begin_battle: return "begin";
         case client::IntentKind::talk: return "talk";
+        case client::IntentKind::pick_up: return "pick_up";
+        case client::IntentKind::drop_carried: return "drop_carried";
+        case client::IntentKind::exchange_carried: return "exchange_carried";
+        case client::IntentKind::finish_collection: return "finish_collection";
+        case client::IntentKind::retry_battle: return "retry_battle";
+        case client::IntentKind::accept_defeat: return "accept_defeat";
+        case client::IntentKind::buy_battle_offer: return "buy_battle_offer";
         default: return "";
     }
 }
@@ -241,91 +308,23 @@ sim::ContentId intent_content_id(const client::Intent& intent) {
     switch (intent.kind) {
         case client::IntentKind::attack: return intent.weapon_id;
         case client::IntentKind::ability: return intent.ability_id;
+        case client::IntentKind::talk: return intent.ability_id;
         case client::IntentKind::use_item: return intent.item_id;
         default: return 0;
     }
 }
 
 std::optional<MotionPresentation> plan_motion(
-    const sim::EncounterSnapshot& snapshot,
-    sim::UnitId unit_id,
-    sim::Position destination
-) {
-    const auto actor = std::find_if(
-        snapshot.units.begin(), snapshot.units.end(),
-        [unit_id](const sim::UnitSnapshot& unit) {
-            return unit.id == unit_id;
-        }
-    );
-    if (actor == snapshot.units.end() || !sim::on_board(*actor)) {
-        return std::nullopt;
-    }
-
-    const int width = static_cast<int>(snapshot.width);
-    const int height = static_cast<int>(snapshot.height);
-    if (width <= 0 || height <= 0) return std::nullopt;
-    const std::size_t cell_count =
-        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    if (cell_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        return std::nullopt;
-    }
-
-    std::vector<std::uint8_t> crossable(cell_count, 0);
-    const auto mark = [&crossable, width, height](sim::Position position) {
-        if (position.x < 0 || position.y < 0 || position.x >= width ||
-            position.y >= height) {
-            return;
-        }
-        crossable[static_cast<std::size_t>(position.y * width + position.x)] = 1;
-    };
-    for (const sim::Position position : sim::reachable_tiles(snapshot, unit_id)) {
-        mark(position);
-    }
-    for (const sim::UnitSnapshot& unit : snapshot.units) {
-        if (unit.id == actor->id || unit.side != actor->side ||
-            !sim::on_board(unit)) {
-            continue;
-        }
-        mark(unit.position);
-    }
-
-    // The shared route stores one-byte wavefront distances, so 254 steps is
-    // its longest representable walk. Source maps are at most 256 x 256; a
-    // route outside this bound simply retains the renderer's straight fallback.
-    constexpr int route_capacity =
-        static_cast<int>(view::route_unreached) - 1;
-    std::vector<view::RouteTile> storage(
-        std::min(cell_count, static_cast<std::size_t>(route_capacity))
-    );
-    std::vector<std::uint8_t> distance(cell_count);
-    view::Route route(storage.data(), static_cast<int>(storage.size()));
-    const bool found = view::plan_route(
-        actor->position.x, actor->position.y, destination.x, destination.y,
-        width, height,
-        [&crossable, width](int x, int y) {
-            return crossable[static_cast<std::size_t>(y * width + x)] != 0;
-        },
-        distance.data(), route
-    );
-    if (!found) return std::nullopt;
-
-    MotionPresentation result;
-    result.unit_id = unit_id;
-    result.route.reserve(static_cast<std::size_t>(route.size()));
-    for (int index = 0; index < route.size(); ++index) {
-        result.route.push_back({route[index].x, route[index].y});
-    }
-    constexpr int refresh_hz = 60;
-    result.duration_msec =
-        view::slide_frames_for(route.size()) * 1000 / refresh_hz;
-    return result;
-}
-
-std::optional<MotionPresentation> plan_motion(
     const sim::EncounterSnapshot& snapshot, const client::Intent& intent
 ) {
     if (intent.kind != client::IntentKind::move_to) return std::nullopt;
-    return plan_motion(snapshot, intent.unit_id, intent.destination);
+    auto route = sim::movement_route(snapshot, intent.unit_id, intent.destination);
+    if (route.tiles.empty()) return std::nullopt;
+
+    constexpr int refresh_hz = 60;
+    const int duration = view::slide_frames_for(static_cast<int>(route.tiles.size()))
+        * 1000 / refresh_hz;
+    return MotionPresentation{intent.unit_id, std::move(route.tiles), duration};
 }
 
 }  // namespace
@@ -344,14 +343,16 @@ void AsyncPresenter::battle_begins(
     const std::vector<std::uint64_t>& terrain
 ) {
     static_cast<void>(roster);
+    FrontendEvent event;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         battle_active_ = true;
         moments_.clear();
         moment_placements_.clear();
-        opening_moments_played_ = false;
+        opening_moments_played_ = recovering_battle_;
+        event.resumed = recovering_battle_;
+        recovering_battle_ = false;
     }
-    FrontendEvent event;
     event.kind = FrontendEvent::Kind::battle_begins;
     event.snapshot = snapshot;
     event.terrain = terrain;
@@ -385,6 +386,10 @@ void AsyncPresenter::battle_visual_visibility(
     FrontendEvent event;
     event.kind = FrontendEvent::Kind::battle_visual_visibility;
     event.visual_visibility = visibility;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        event.recovered_positions = std::move(recovered_positions_);
+    }
     push(std::move(event));
 }
 
@@ -403,6 +408,19 @@ void AsyncPresenter::battle_definitions(
     push(std::move(event));
 }
 
+void AsyncPresenter::battle_merchant(const client::BattleMerchantStatus& merchant) {
+    FrontendEvent event;
+    event.kind = FrontendEvent::Kind::battle_merchant;
+    event.merchant = merchant;
+    push(std::move(event));
+}
+
+void AsyncPresenter::battle_recovered(const std::vector<sim::Position>& positions) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    recovering_battle_ = true;
+    recovered_positions_ = positions;
+}
+
 void AsyncPresenter::battle_moments(
     const std::vector<pr::EncounterMoment>& moments,
     const std::vector<pr::PlacementIdentity>& placements
@@ -410,7 +428,6 @@ void AsyncPresenter::battle_moments(
     std::lock_guard<std::mutex> lock(mutex_);
     moments_ = moments;
     moment_placements_ = placements;
-    opening_moments_played_ = false;
 }
 
 void AsyncPresenter::deployment_begins(
@@ -467,6 +484,8 @@ void AsyncPresenter::report(
             play_moments(
                 pr::MomentTrigger::character_falls, presented.unit_id
             );
+        } else if (presented.type == sim::EventType::area_entered && presented.content_id != 0 && package_) {
+            client::present_dialogue_sequence(*package_, {presented.content_id}, *this);
         } else if (presented.type == sim::EventType::unit_talked) {
             play_moments(
                 pr::MomentTrigger::character_talked, presented.unit_id
@@ -503,6 +522,20 @@ void AsyncPresenter::show_state(
     push(std::move(event));
 }
 
+client::IntentKind AsyncPresenter::choose_after_defeat(
+    const sim::EncounterSnapshot& snapshot, const client::Roster&
+) {
+    FrontendEvent event;
+    event.kind = FrontendEvent::Kind::battle_retry;
+    push(std::move(event));
+    for (;;) {
+        const auto response = wait_for_intent(snapshot).kind;
+        if (response == client::IntentKind::retry_battle ||
+            response == client::IntentKind::accept_defeat ||
+            response == client::IntentKind::quit) return response;
+    }
+}
+
 void AsyncPresenter::battle_ended(
     const sim::EncounterSnapshot& snapshot,
     std::uint64_t canonical_hash
@@ -527,6 +560,20 @@ void AsyncPresenter::campaign_ended() {
     push(std::move(event));
 }
 
+void AsyncPresenter::campaign_defeated() {
+    FrontendEvent event;
+    event.kind = FrontendEvent::Kind::campaign_ended;
+    event.campaign_lost = true;
+    push(std::move(event));
+}
+
+void AsyncPresenter::campaign_ended(const simulation::CampaignStatistics& statistics) {
+    FrontendEvent event;
+    event.kind = FrontendEvent::Kind::campaign_ended;
+    event.campaign_statistics = statistics;
+    push(std::move(event));
+}
+
 void AsyncPresenter::campaign_begun(
     const std::vector<client::RosterEntry>& roster,
     const std::vector<campaign::InventoryStack>& store,
@@ -547,6 +594,7 @@ void AsyncPresenter::campaign_begun(
 }
 
 void AsyncPresenter::slot_refused(const client::SlotFailure& failure) {
+    if (failure.storage == storage::StorageError::not_found) return;
     FrontendEvent event;
     event.kind = FrontendEvent::Kind::checkpoint_refused;
     event.message = slot_failure_name(failure);
@@ -562,9 +610,16 @@ void AsyncPresenter::board_prepared(const client::CampaignBoard& board) {
 void AsyncPresenter::battle_aftermath(
     const client::BattleAftermath& aftermath
 ) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    campaign_roster_ = aftermath.roster;
-    campaign_board_.reset();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        campaign_roster_ = aftermath.roster;
+        campaign_board_.reset();
+    }
+    if (aftermath.progression.rewards.empty()) return;
+    FrontendEvent event;
+    event.kind = FrontendEvent::Kind::battle_rewards;
+    event.battle_rewards = aftermath.progression.rewards;
+    push(std::move(event));
 }
 
 void AsyncPresenter::members_joined(
@@ -839,10 +894,10 @@ void GrandleonSession::_bind_methods() {
     gd::ClassDB::bind_method(
         gd::D_METHOD(
             "start_package", "package_bytes", "campaign_key", "local_players",
-            "save_root", "language"
+            "save_root", "language", "checkpoint_namespace"
         ),
         &GrandleonSession::start_package,
-        DEFVAL(1), DEFVAL(gd::String()), DEFVAL(gd::String())
+        DEFVAL(1), DEFVAL(gd::String()), DEFVAL(gd::String()), DEFVAL(gd::String())
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD("package_languages", "package_bytes"),
@@ -851,6 +906,17 @@ void GrandleonSession::_bind_methods() {
     gd::ClassDB::bind_method(
         gd::D_METHOD("package_presentation", "package_bytes"),
         &GrandleonSession::package_presentation
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("campaign_player_mode", "package_bytes", "campaign_key"),
+        &GrandleonSession::campaign_player_mode
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("player_version"), &GrandleonSession::player_version
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("inspect_campaign", "package_bytes", "campaign_key"),
+        &GrandleonSession::inspect_campaign
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD("set_language", "language"),
@@ -886,6 +952,18 @@ void GrandleonSession::_bind_methods() {
         &GrandleonSession::load_checkpoint
     );
     gd::ClassDB::bind_method(
+        gd::D_METHOD("campaign_checkpoint_bytes", "slot"),
+        &GrandleonSession::campaign_checkpoint_bytes, DEFVAL(-1)
+    );
+    gd::ClassDB::bind_method(gd::D_METHOD("started_from_battle_checkpoint"),
+                             &GrandleonSession::started_from_battle_checkpoint);
+    gd::ClassDB::bind_method(gd::D_METHOD("is_battle_checkpoint", "bytes"),
+                             &GrandleonSession::is_battle_checkpoint);
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("restore_campaign_checkpoint", "bytes", "replace_existing"),
+        &GrandleonSession::restore_campaign_checkpoint, DEFVAL(true)
+    );
+    gd::ClassDB::bind_method(
         gd::D_METHOD("reset_progress"), &GrandleonSession::reset_progress
     );
     gd::ClassDB::bind_method(gd::D_METHOD("stop"), &GrandleonSession::stop);
@@ -897,28 +975,54 @@ void GrandleonSession::_bind_methods() {
     );
     gd::ClassDB::bind_method(gd::D_METHOD("poll"), &GrandleonSession::poll);
     gd::ClassDB::bind_method(
-        gd::D_METHOD("query_tiles", "kind", "unit_id", "content_id"),
+        gd::D_METHOD("query_tiles", "kind", "unit_id", "content_id", "weapon_copy_id"),
         &GrandleonSession::query_tiles,
-        DEFVAL(0)
+        DEFVAL(0), DEFVAL(0)
     );
     gd::ClassDB::bind_method(
-        gd::D_METHOD("forecast_attack", "unit_id", "target_id"),
-        &GrandleonSession::forecast_attack
+        gd::D_METHOD("forecast_attack", "unit_id", "target_id", "weapon_id", "weapon_copy_id"),
+        &GrandleonSession::forecast_attack, DEFVAL(0), DEFVAL(0)
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("movement_route", "unit_id", "x", "y"),
+        &GrandleonSession::movement_route
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("movement_plan", "unit_id", "x", "y"),
+        &GrandleonSession::movement_plan
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("forecast_ability", "unit_id", "ability_id", "x", "y"),
+        &GrandleonSession::forecast_ability
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("forecast_item", "unit_id", "item_id"), &GrandleonSession::forecast_item
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("ability_plan", "unit_id", "ability_id", "x", "y"),
+        &GrandleonSession::ability_plan
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD(
             "submit_intent", "kind", "unit_id", "target_id", "x", "y",
-            "content_id", "request_id"
+            "content_id", "request_id", "ground_item_id", "carried_category", "carried_content_id", "weapon_copy_id"
         ),
         &GrandleonSession::submit_intent,
-        DEFVAL(0), DEFVAL(0), DEFVAL(0), DEFVAL(0), DEFVAL(0), DEFVAL(0)
+        DEFVAL(0), DEFVAL(0), DEFVAL(0), DEFVAL(0), DEFVAL(0), DEFVAL(0),
+        DEFVAL(0), DEFVAL("item"), DEFVAL(0), DEFVAL(0)
     );
+    gd::ClassDB::bind_method(gd::D_METHOD("submit_battle_purchase", "unit", "offer", "player", "request"),
+                             &GrandleonSession::submit_battle_purchase);
     gd::ClassDB::bind_method(
         gd::D_METHOD(
             "submit_management", "kind", "member_id", "item_id", "stage_id"
         ),
         &GrandleonSession::submit_management,
         DEFVAL(0), DEFVAL(0), DEFVAL(0)
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("buy_shop_offer", "member_id", "offer_id", "player"),
+        &GrandleonSession::buy_shop_offer, DEFVAL(1)
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD("submit_player_name", "member_id", "name"),
@@ -936,7 +1040,7 @@ bool GrandleonSession::start(
     reset_for_start();
 
     const std::string path = narrow(package_path);
-    std::ifstream input(path, std::ios::binary);
+    std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
     if (!input) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         last_error_ = "cannot open package: " + path;
@@ -954,7 +1058,8 @@ bool GrandleonSession::start_package(
     const gd::String& campaign_key,
     std::int64_t local_players,
     const gd::String& save_root,
-    const gd::String& language
+    const gd::String& language,
+    const gd::String& checkpoint_namespace
 ) {
     reset_for_start();
     std::vector<std::uint8_t> bytes(
@@ -964,7 +1069,7 @@ bool GrandleonSession::start_package(
     for (std::size_t index = 0; index < bytes.size(); ++index) {
         bytes[index] = input[index];
     }
-    return start_bytes(bytes, campaign_key, local_players, save_root, language);
+    return start_bytes(bytes, campaign_key, local_players, save_root, language, checkpoint_namespace);
 }
 
 gd::Dictionary GrandleonSession::package_languages(
@@ -980,7 +1085,7 @@ gd::Dictionary GrandleonSession::package_languages(
         bytes[index] = input[index];
     }
     auto loaded = pf::load_mock_package(
-        bytes, {{0, 1, 0}, pf::TargetProfile::desktop, 0, 32, 10'000}
+        bytes, godot_load_options
     );
     if (!loaded) {
         result["error"] = text(pf::error_name(loaded.error));
@@ -1021,7 +1126,7 @@ gd::Dictionary GrandleonSession::package_presentation(
         bytes[index] = input[index];
     }
     auto loaded = pf::load_mock_package(
-        bytes, {{0, 1, 0}, pf::TargetProfile::desktop, 0, 32, 10'000}
+        bytes, godot_load_options
     );
     if (!loaded) {
         result["error"] = text(pf::error_name(loaded.error));
@@ -1038,6 +1143,109 @@ gd::Dictionary GrandleonSession::package_presentation(
     return result;
 }
 
+gd::String GrandleonSession::campaign_player_mode(
+    const gd::PackedByteArray& package_bytes,
+    const gd::String& campaign_key
+) const {
+    if (package_bytes.is_empty() || campaign_key.is_empty()) return {};
+    const auto size = static_cast<std::size_t>(package_bytes.size());
+    const auto loaded = pf::load_mock_package({package_bytes.ptr(), package_bytes.ptr() + size},
+                                              godot_load_options);
+    if (!loaded) return {};
+    const auto authored = pr::load_campaign(loaded.package, core::stable_content_id_v1(narrow(campaign_key)));
+    return authored ? text(pr::local_player_mode_name(authored.definition.player_mode)) : gd::String{};
+}
+
+gd::String GrandleonSession::player_version() const {
+    return text(GRANDLEON_PLAYER_VERSION);
+}
+
+gd::Dictionary GrandleonSession::inspect_campaign(
+    const gd::PackedByteArray& package_bytes,
+    const gd::String& campaign_key
+) const {
+    gd::Dictionary result;
+    result["ok"] = false;
+    result["playerVersion"] = player_version();
+    auto fail = [&result](std::string_view code, std::string_view detail) {
+        result["error"] = text(code);
+        result["detail"] = text(detail);
+        return result;
+    };
+    constexpr std::int64_t maximum_package_bytes = 16 * 1024 * 1024;
+    if (package_bytes.is_empty() || package_bytes.size() > maximum_package_bytes) {
+        return fail("package_invalid", "package size outside download limit");
+    }
+    const std::string key = narrow(campaign_key);
+    if (key.empty() || key.size() > 128U) {
+        return fail("campaign_missing", "campaign key is required");
+    }
+    const auto size = static_cast<std::size_t>(package_bytes.size());
+    const std::vector<std::uint8_t> bytes(package_bytes.ptr(), package_bytes.ptr() + size);
+    auto loaded = pf::load_mock_package(
+        bytes, godot_load_options
+    );
+    if (!loaded) return fail("package_invalid", pf::error_name(loaded.error));
+    auto presentation = pr::load_presentation(loaded.package);
+    if (!presentation) {
+        return fail("presentation_invalid", pr::error_name(presentation.error));
+    }
+    // A data-only campaign must name art this player's built-in pack knows.
+    // The format's legacy unresolved values remain valid; out-of-range new
+    // selections must not be clamped into an unrelated picture by the UI.
+    const pr::Presentation& art = presentation.presentation;
+    const bool unknown_art = art.theme >= game_content::theme_count ||
+        std::any_of(art.factions.begin(), art.factions.end(), [](const auto& row) {
+            return row.colour >= game_content::faction_colour_count;
+        }) ||
+        std::any_of(art.unit_types.begin(), art.unit_types.end(), [](const auto& row) {
+            return row.colour != pr::colour_unresolved &&
+                   row.colour >= game_content::faction_colour_count;
+        }) ||
+        std::any_of(art.terrain.begin(), art.terrain.end(), [](const auto& row) {
+            return row.kind != pr::terrain_kind_unresolved &&
+                   row.kind > game_content::terrain_kind_unknown;
+        }) ||
+        std::any_of(art.archetypes.begin(), art.archetypes.end(), [](const auto& row) {
+            return row.archetype != pr::archetype_unresolved &&
+                   row.archetype >= game_content::archetype_count;
+        }) ||
+        std::any_of(art.character_styles.begin(), art.character_styles.end(), [](const auto& row) {
+            return row.style != pr::character_style_unresolved &&
+                   row.style >= game_content::character_style_count;
+        }) ||
+        std::any_of(art.character_figures.begin(), art.character_figures.end(), [](const auto& row) {
+            return row.figure != pr::character_figure_unresolved &&
+                   row.figure >= game_content::character_figure_count;
+        });
+    if (unknown_art) return fail("assets_unsupported", "built-in art selection is unavailable");
+    const std::uint64_t campaign_id = core::stable_content_id_v1(key);
+    const auto checked = campaign_runtime::check_campaign_content(loaded.package, campaign_id);
+    if (!checked) {
+        return fail(checked.error == "dialogue_invalid" ? "campaign_invalid" : checked.error,
+                    checked.detail);
+    }
+    if (checked.maximum_dialogue_backdrop > game_content::backdrop_count) {
+        return fail("assets_unsupported", "built-in dialogue backdrop is unavailable");
+    }
+    gd::Array languages;
+    for (const std::string_view language : pr::available_languages(loaded.package)) {
+        languages.push_back(text(language));
+    }
+    result["ok"] = true;
+    result["error"] = "";
+    result["gameId"] = text(hexadecimal(loaded.package.game_id.data(), loaded.package.game_id.size()));
+    result["contentRevision"] = loaded.package.content_revision;
+    result["campaign"] = campaign_key;
+    result["playerMode"] = text(pr::local_player_mode_name(checked.definition.player_mode));
+    result["required_allied_sight"] = (loaded.package.required_features & pf::feature_allied_sight) != 0;
+    result["required_weapon_condition"] = (loaded.package.required_features & pf::feature_weapon_condition) != 0;
+    result["inventoryMode"] = checked.definition.inventory_mode == sim::InventoryMode::carried ? "carried" : "legacy";
+    result["languages"] = languages;
+    result["title"] = text(pr::content_name(loaded.package, pf::SectionType::manifest, pf::manifest_title_record_id));
+    return result;
+}
+
 void GrandleonSession::reset_for_start() {
     stop();
     storage_.reset();
@@ -1046,6 +1254,7 @@ void GrandleonSession::reset_for_start() {
     has_snapshot_ = false;
     latest_weapons_.clear();
     latest_abilities_.clear();
+    latest_items_.clear();
     latest_snapshot_event_.reset();
     latest_definitions_event_.reset();
     latest_campaign_event_.reset();
@@ -1098,6 +1307,9 @@ gd::Dictionary GrandleonSession::localized_state() const {
     }
     if (snapshot.has_value()) {
         result["snapshot"] = event_dictionary(*snapshot);
+        if (package_.find(pf::SectionType::map_conversations) != nullptr) {
+            result["talk_conversations"] = conversation_dictionary(snapshot->snapshot);
+        }
     }
     if (campaign.has_value()) {
         result["campaign"] = event_dictionary(*campaign);
@@ -1131,11 +1343,12 @@ bool GrandleonSession::start_bytes(
     const gd::String& campaign_key,
     std::int64_t local_players,
     const gd::String& save_root,
-    const gd::String& language
+    const gd::String& language,
+    const gd::String& checkpoint_namespace
 ) {
     auto loaded = pf::load_mock_package(
         package_bytes,
-        {{0, 1, 0}, pf::TargetProfile::desktop, 0, 32, 10'000}
+        godot_load_options
     );
     if (!loaded) {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1150,21 +1363,51 @@ bool GrandleonSession::start_bytes(
                       std::string(pr::error_name(presentation.error));
         return false;
     }
+    const auto campaign_id = core::stable_content_id_v1(narrow(campaign_key));
+    const auto authored = pr::load_campaign(loaded.package, campaign_id);
+    if (!authored) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = "campaign rejected: " + std::string(pr::error_name(authored.error));
+        return false;
+    }
+    const auto mode = authored.definition.player_mode;
+    const std::uint8_t players = local_players >= 0 && local_players <= 2
+        ? pr::select_local_player_count(mode, static_cast<std::uint8_t>(local_players))
+        : 0;
+    if (players == 0) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = "campaign player mode is " + std::string(pr::local_player_mode_name(mode)) +
+                      " and does not support " + std::to_string(local_players) + " local players";
+        return false;
+    }
 
     package_ = std::move(loaded.package);
     presentation_ = std::move(presentation.presentation);
-    campaign_id_ = core::stable_content_id_v1(narrow(campaign_key));
+    campaign_id_ = campaign_id;
     language_ = narrow(language);
     if (language_.empty()) {
         language_ = std::string(pr::source_language(package_));
     }
-    local_players_ = static_cast<std::uint8_t>(
-        std::clamp<std::int64_t>(local_players, 1, 2)
-    );
+    local_players_ = players;
     const std::string root = narrow(save_root);
     if (!root.empty()) {
+        const std::string scope = narrow(checkpoint_namespace);
+        if (!scope.empty() && (scope.size() != 64U ||
+                scope.find_first_not_of("0123456789abcdef") != std::string::npos)) {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            last_error_ = "invalid campaign checkpoint namespace";
+            return false;
+        }
         std::filesystem::path scoped = std::filesystem::u8path(root);
         scoped /= hexadecimal(package_.game_id.data(), package_.game_id.size());
+        // Choice campaigns can have different rosters, encounters and routes
+        // in co-op. Keep their native auto and numbered saves apart, as with
+        // their battle journals. Fixed modes keep their original save paths.
+        if (local_players_ == 2 && mode == pr::LocalPlayerMode::choice) {
+            scoped /= "local-2";
+        }
+        const std::string legacy_root = scope.empty() ? std::string{} : scoped.u8string();
+        if (!scope.empty()) scoped /= scope;
         storage_ = std::make_unique<storage::FilesystemSlotStorage>(
             scoped.u8string()
         );
@@ -1174,15 +1417,53 @@ bool GrandleonSession::start_bytes(
             last_error_ = "campaign save storage is unavailable";
             return false;
         }
-        save_slot_ = "campaign-" + hexadecimal(campaign_id_);
+        if (!legacy_root.empty() && !import_legacy_slots(legacy_root)) {
+            storage_.reset();
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            last_error_ = "existing campaign checkpoints could not be imported";
+            return false;
+        }
+        save_slot_ = automatic_slot_name();
     }
     return launch_worker();
+}
+
+bool GrandleonSession::import_legacy_slots(const std::string& legacy_root) {
+    const std::string marker = "imported-" + hexadecimal(campaign_id_);
+    if (storage_->contains(marker)) return true;
+    // The legacy directory is the parent of the package-specific directory.
+    // Validate the captured bytes before copying, and keep the source intact.
+    const storage::FilesystemSlotStorage legacy{legacy_root};
+    std::vector<std::pair<std::string, std::vector<std::uint8_t>>> candidates;
+    const std::array slots{
+        automatic_slot_name(), manual_slot_name(1), manual_slot_name(2), manual_slot_name(3)
+    };
+    for (const auto& slot : slots) {
+        if (storage_->contains(slot)) continue;
+        auto saved = legacy.read(slot);
+        if (saved.error == storage::StorageError::not_found ||
+            saved.error == storage::StorageError::too_large) continue;
+        if (!saved) return false;
+        storage::MemorySlotStorage staging{storage_->budget()};
+        client::SlotFailure failure;
+        if (staging.write(slot, saved.bytes) == storage::StorageError::none &&
+            checkpoint_can_resume(package_, campaign_id_, local_players_, staging, slot, failure)) {
+            candidates.emplace_back(slot, std::move(saved.bytes));
+        }
+    }
+    return storage_->import_slots_once(marker, candidates) == storage::StorageError::none;
 }
 
 bool GrandleonSession::launch_worker() {
     presenter_ = std::make_shared<AsyncPresenter>();
     presenter_->use_package(&package_);
     const bool resume = storage_ && storage_->contains(save_slot_);
+    started_from_battle_checkpoint_ = false;
+    if (resume && (package_.required_features &
+        (pf::feature_battle_merchants | pf::feature_allied_sight | pf::feature_weapon_condition)) != 0) {
+        const auto saved = storage_->read(save_slot_);
+        started_from_battle_checkpoint_ = saved && client::CampaignSession::has_battle_checkpoint(saved.bytes);
+    }
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         running_ = true;
@@ -1194,16 +1475,19 @@ bool GrandleonSession::launch_worker() {
     const std::uint8_t players = local_players_;
     const std::string slot = save_slot_;
     worker_ = std::thread([
-        this, presenter, device, campaign_id, players, slot, resume
+        this, presenter, device, campaign_id, players, slot
     ] {
         FrontendEvent event;
         bool succeeded = false;
         if (device != nullptr) {
             client::CampaignSessionOptions options;
             options.slot = slot;
-            options.resume = resume;
+            options.resume = true;
             options.player_side = sim::Side::first;
             options.local_players = players;
+            options.checkpoint_before_battle = true;
+            options.starting_stat_seed = static_cast<std::uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
             const client::CampaignSessionError status =
                 client::run_persistent_campaign(
                     package_, campaign_id, *presenter, *presenter, *device,
@@ -1216,13 +1500,30 @@ bool GrandleonSession::launch_worker() {
                 );
             }
         } else {
-            const client::SessionOptions options{players};
-            const client::SessionError status = client::run_campaign(
-                package_, campaign_id, sim::Side::first, *presenter, options
-            );
-            succeeded = status == client::SessionError::none;
-            if (!succeeded) {
-                event.message = std::string(client::error_name(status));
+            const auto authored = pr::load_campaign(package_, campaign_id);
+            if (authored && !authored.definition.members.empty()) {
+                // Creator tests use the same company and personal-character
+                // rules as saved play. This storage belongs to this worker run:
+                // leaving/restarting a preview always starts a fresh company.
+                storage::MemorySlotStorage temporary;
+                client::CampaignSessionOptions options;
+                options.slot = "preview";
+                options.local_players = players;
+                options.starting_stat_seed = static_cast<std::uint64_t>(
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+                const auto status = client::run_persistent_campaign(
+                    package_, campaign_id, *presenter, *presenter, temporary, options
+                );
+                succeeded = status == client::CampaignSessionError::none;
+                if (!succeeded) event.message = std::string(client::campaign_session_error_name(status));
+            } else {
+                // Legacy standalone boards have no persistent roster to join.
+                const client::SessionOptions options{players};
+                const client::SessionError status = client::run_campaign(
+                    package_, campaign_id, sim::Side::first, *presenter, options
+                );
+                succeeded = status == client::SessionError::none;
+                if (!succeeded) event.message = std::string(client::error_name(status));
             }
         }
         if (succeeded) {
@@ -1242,6 +1543,10 @@ bool GrandleonSession::launch_worker() {
 bool GrandleonSession::has_progress() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     return progress_available_;
+}
+
+std::string GrandleonSession::automatic_slot_name() const {
+    return "campaign-" + hexadecimal(campaign_id_);
 }
 
 std::string GrandleonSession::manual_slot_name(std::int64_t slot) const {
@@ -1306,9 +1611,19 @@ bool GrandleonSession::load_checkpoint(std::int64_t slot) {
         last_error_ = "checkpoint slot must be between 1 and 3";
         return false;
     }
-    if (!storage_ || !storage_->contains(source)) {
+    if (!storage_) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         last_error_ = "checkpoint slot is empty";
+        return false;
+    }
+    // Use the same migration and campaign checks as the worker before
+    // stopping it. A manual load must leave the active battle in place if
+    // the numbered slot cannot be resumed.
+    client::SlotFailure failure;
+    if (!checkpoint_can_resume(package_, campaign_id_, local_players_, *storage_, source, failure)) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = failure.storage == storage::StorageError::not_found
+            ? "checkpoint slot is empty" : "campaign checkpoint is incompatible or damaged";
         return false;
     }
     stop();
@@ -1319,6 +1634,7 @@ bool GrandleonSession::load_checkpoint(std::int64_t slot) {
         has_snapshot_ = false;
         latest_weapons_.clear();
         latest_abilities_.clear();
+        latest_items_.clear();
         latest_snapshot_event_.reset();
         latest_definitions_event_.reset();
         latest_campaign_event_.reset();
@@ -1329,6 +1645,85 @@ bool GrandleonSession::load_checkpoint(std::int64_t slot) {
     return launch_worker();
 }
 
+// Network battle checkpoints pair this portable campaign boundary with an
+// ordered intent journal. Keep storage access here instead of teaching the
+// Godot transport about native slot filenames or encodings.
+gd::PackedByteArray GrandleonSession::campaign_checkpoint_bytes(std::int64_t slot) const {
+    gd::PackedByteArray result;
+    if (!storage_) return result;
+    const std::string name = slot == -1 ? save_slot_
+        : (slot == 0 ? automatic_slot_name() : manual_slot_name(slot));
+    if (name.empty()) return result;
+    const storage::StorageRead read = storage_->read(name);
+    if (!read) return result;
+    result.resize(static_cast<int64_t>(read.bytes.size()));
+    std::copy(read.bytes.begin(), read.bytes.end(), result.ptrw());
+    return result;
+}
+
+bool GrandleonSession::is_battle_checkpoint(const gd::PackedByteArray& bytes) const {
+    if (bytes.is_empty() || bytes.size() > campaign::SaveLimits{}.maximum_bytes) return false;
+    return client::CampaignSession::has_battle_checkpoint({bytes.ptr(), bytes.ptr() + bytes.size()});
+}
+
+bool GrandleonSession::restore_campaign_checkpoint(
+    const gd::PackedByteArray& bytes, bool replace_existing
+) {
+    if (!storage_ || bytes.is_empty() || bytes.size() > 16 * 1024 * 1024) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = "campaign checkpoint is unavailable";
+        return false;
+    }
+    const std::vector<std::uint8_t> candidate(bytes.ptr(), bytes.ptr() + bytes.size());
+    const auto loaded = campaign::load_campaign(candidate, {});
+    if (!loaded || loaded.save.packages.size() != 1 ||
+        loaded.save.packages.front().package != package_.game_id ||
+        loaded.save.packages.front().content_revision != package_.content_revision) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = "campaign checkpoint is incompatible or damaged";
+        return false;
+    }
+    storage::MemorySlotStorage staging{storage_->budget()};
+    client::SlotFailure failure;
+    if (staging.write(save_slot_, candidate) != storage::StorageError::none ||
+        !checkpoint_can_resume(package_, campaign_id_, local_players_, staging, save_slot_, failure)) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        last_error_ = "campaign checkpoint is incompatible or damaged";
+        return false;
+    }
+    stop();
+    const auto current = storage_->read(save_slot_);
+    const bool matches = current && current.bytes == candidate;
+    // The native worker can commit a purchase or the end of a battle before
+    // the next player poll updates the replay journal. Compare after joining
+    // that worker so automatic recovery cannot roll back a durable commit.
+    const bool protected_checkpoint = !replace_existing && current && !matches &&
+        checkpoint_can_resume(package_, campaign_id_, local_players_, *storage_, save_slot_, failure);
+    const auto written = matches || protected_checkpoint
+        ? storage::StorageError::none : storage_->write(save_slot_, candidate);
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (protected_checkpoint) {
+            last_error_ = "campaign journal does not match the durable checkpoint";
+        } else if (written != storage::StorageError::none) {
+            last_error_ = "campaign checkpoint could not be restored";
+        } else {
+            last_error_.clear();
+        }
+        if (written != storage::StorageError::none && replace_existing) return false;
+        has_snapshot_ = false;
+        latest_weapons_.clear();
+        latest_abilities_.clear();
+        latest_items_.clear();
+        latest_snapshot_event_.reset();
+        latest_definitions_event_.reset();
+        latest_campaign_event_.reset();
+        latest_management_event_.reset();
+        latest_dialogue_events_.clear();
+    }
+    return launch_worker() && !protected_checkpoint && written == storage::StorageError::none;
+}
+
 bool GrandleonSession::reset_progress() {
     stop();
     if (!storage_) {
@@ -1336,7 +1731,7 @@ bool GrandleonSession::reset_progress() {
         last_error_ = "campaign progress is disabled";
         return false;
     }
-    save_slot_ = "campaign-" + hexadecimal(campaign_id_);
+    save_slot_ = automatic_slot_name();
     const storage::StorageError erased = storage_->erase(save_slot_);
     if (erased != storage::StorageError::none &&
         erased != storage::StorageError::not_found) {
@@ -1350,6 +1745,7 @@ bool GrandleonSession::reset_progress() {
         has_snapshot_ = false;
         latest_weapons_.clear();
         latest_abilities_.clear();
+        latest_items_.clear();
         latest_snapshot_event_.reset();
         latest_definitions_event_.reset();
         latest_campaign_event_.reset();
@@ -1386,6 +1782,13 @@ gd::Array GrandleonSession::poll() {
     gd::Array result;
     if (!presenter_) return result;
     std::deque<FrontendEvent> events = presenter_->take_events();
+    if (!storage_) {
+        // In-memory creator progress ends with this preview. Do not advertise
+        // its temporary transactions as installed, resumable checkpoints.
+        events.erase(std::remove_if(events.begin(), events.end(), [](const FrontendEvent& event) {
+            return event.kind == FrontendEvent::Kind::checkpoint_saved;
+        }), events.end());
+    }
     result.resize(static_cast<int64_t>(events.size()));
     for (std::size_t index = 0; index < events.size(); ++index) {
         const FrontendEvent& event = events[index];
@@ -1402,6 +1805,7 @@ gd::Array GrandleonSession::poll() {
             if (event.kind == FrontendEvent::Kind::definitions) {
                 latest_weapons_ = event.weapons;
                 latest_abilities_ = event.abilities;
+                latest_items_ = event.items;
                 latest_definitions_event_ = event;
             }
             if (event.kind == FrontendEvent::Kind::dialogue) {
@@ -1442,7 +1846,7 @@ gd::Array GrandleonSession::poll() {
 gd::Array GrandleonSession::query_tiles(
     const gd::String& kind_value,
     std::int64_t unit_id_value,
-    std::int64_t content_id_value
+    std::int64_t content_id_value, std::int64_t weapon_copy_id
 ) const {
     sim::EncounterSnapshot snapshot;
     std::vector<sim::WeaponDefinition> weapons;
@@ -1463,9 +1867,11 @@ gd::Array GrandleonSession::query_tiles(
         positions = sim::deployable_tiles(snapshot, unit_id);
     } else if (kind == "move") {
         positions = sim::reachable_tiles(snapshot, unit_id);
+    } else if (kind == "threat") {
+        positions = sim::unit_threat_tiles(snapshot, unit_id, weapons, abilities);
     } else if (kind == "attack") {
         positions = sim::aimable_tiles(
-            snapshot, unit_id, {sim::Gesture::strike, content_id, 0}, weapons,
+            snapshot, unit_id, {sim::Gesture::strike, content_id, 0, static_cast<std::uint64_t>(weapon_copy_id)}, weapons,
             abilities
         );
     } else if (kind == "ability") {
@@ -1482,7 +1888,7 @@ gd::Array GrandleonSession::query_tiles(
 }
 
 gd::Dictionary GrandleonSession::forecast_attack(
-    std::int64_t unit_id, std::int64_t target_id
+    std::int64_t unit_id, std::int64_t target_id, std::int64_t weapon_id, std::int64_t weapon_copy_id
 ) const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     gd::Dictionary result;
@@ -1490,7 +1896,8 @@ gd::Dictionary GrandleonSession::forecast_attack(
     if (!has_snapshot_) return result;
     const auto forecast = sim::forecast_attack(
         latest_snapshot_, static_cast<sim::UnitId>(unit_id),
-        static_cast<sim::UnitId>(target_id), latest_weapons_, 0
+        static_cast<sim::UnitId>(target_id), latest_weapons_, static_cast<sim::ContentId>(weapon_id),
+        static_cast<std::uint64_t>(weapon_copy_id)
     );
     result["available"] = static_cast<bool>(forecast);
     if (!forecast) return result;
@@ -1500,8 +1907,97 @@ gd::Dictionary GrandleonSession::forecast_attack(
     result["counter"] = forecast.counter;
     result["counter_chance"] = forecast.counter_chance;
     result["counter_damage"] = forecast.counter_damage;
+    result["role_damage"] = forecast.role_damage;
+    result["counter_role_damage"] = forecast.counter_role_damage;
     result["attacker_health_after"] = forecast.attacker_health_after;
+    if (forecast.strike_condition.copy_id != 0) {
+        result["weapon_copy_id"] = signed_id(forecast.strike_condition.copy_id);
+        result["weapon_uses"] = forecast.strike_condition.uses;
+    }
+    if (forecast.counter_condition.copy_id != 0) {
+        result["counter_copy_id"] = signed_id(forecast.counter_condition.copy_id);
+        result["counter_uses"] = forecast.counter_condition.uses;
+    }
     return result;
+}
+
+gd::Array GrandleonSession::movement_route(
+    std::int64_t unit_id, std::int64_t x, std::int64_t y
+) const {
+    return movement_plan(unit_id, x, y).get("tiles", gd::Array{});
+}
+
+gd::Dictionary GrandleonSession::movement_plan(
+    std::int64_t unit_id, std::int64_t x, std::int64_t y
+) const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!has_snapshot_ || x < 0 || x >= latest_snapshot_.width ||
+        y < 0 || y >= latest_snapshot_.height) return {};
+    const sim::Position destination{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)};
+    const auto route = sim::movement_route(
+        latest_snapshot_, static_cast<sim::UnitId>(unit_id), destination);
+    if (route.tiles.empty()) return {};
+    gd::Dictionary plan;
+    plan["tiles"] = positions_array(route.tiles);
+    plan["cost"] = route.cost;
+    return plan;
+}
+
+gd::Dictionary GrandleonSession::forecast_item(std::int64_t unit_id, std::int64_t item_id) const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    gd::Dictionary result;
+    if (!has_snapshot_) return result;
+    const auto actor = static_cast<sim::UnitId>(unit_id);
+    const auto forecast = sim::forecast_item(latest_snapshot_, actor, actor, latest_items_,
+                                             static_cast<sim::ContentId>(item_id));
+    if (forecast) {
+        result["restore"] = forecast.kind == sim::ItemKind::restore;
+        result["restored"] = forecast.restored;
+        result["health_after"] = forecast.target_health_after;
+        result["remaining"] = forecast.remaining_after;
+    }
+    return result;
+}
+
+gd::Dictionary GrandleonSession::forecast_ability(
+    std::int64_t unit_id, std::int64_t ability_id, std::int64_t x, std::int64_t y
+) const {
+    return ability_plan(unit_id, ability_id, x, y).get("effects", gd::Dictionary{});
+}
+
+gd::Dictionary GrandleonSession::ability_plan(
+    std::int64_t unit_id, std::int64_t ability_id, std::int64_t x, std::int64_t y
+) const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    gd::Dictionary effects;
+    if (!has_snapshot_ || x < 0 || x >= latest_snapshot_.width ||
+        y < 0 || y >= latest_snapshot_.height) return effects;
+    const auto caster = static_cast<sim::UnitId>(unit_id);
+    const auto ability = static_cast<sim::ContentId>(ability_id);
+    const sim::Position centre{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)};
+    if (!sim::forecast_ability(latest_snapshot_, caster, ability, centre, 0, latest_abilities_)) {
+        return effects;
+    }
+    const auto area = sim::area_tiles(latest_snapshot_, ability, centre, latest_abilities_);
+    for (const auto& target : latest_snapshot_.units) {
+        if (!sim::on_board(target)) continue;
+        // Single-cell abilities have no splash outline. Their centre still
+        // participates in the forecast, just like any cell in a splash.
+        if (!(target.position == centre) &&
+            std::find(area.begin(), area.end(), target.position) == area.end()) continue;
+        const auto forecast = sim::forecast_ability(
+            latest_snapshot_, caster, ability, centre, target.id, latest_abilities_);
+        if (!forecast || !forecast.covered || forecast.spared ||
+            forecast.target_health_after == target.health) continue;
+        gd::Dictionary effect;
+        effect["health_after"] = forecast.target_health_after;
+        effect["hit_chance"] = forecast.hit_chance;
+        effects[signed_id(target.id)] = effect;
+    }
+    gd::Dictionary plan;
+    plan["effects"] = effects;
+    if (area.size() > 1) plan["area"] = positions_array(area);
+    return plan;
 }
 
 void GrandleonSession::submit_intent(
@@ -1511,7 +2007,11 @@ void GrandleonSession::submit_intent(
     std::int64_t x,
     std::int64_t y,
     std::int64_t content_id,
-    std::int64_t request_id
+    std::int64_t request_id,
+    std::int64_t ground_item_id,
+    const gd::String& carried_category,
+    std::int64_t carried_content_id,
+    std::int64_t weapon_copy_id
 ) {
     if (!presenter_) return;
     const std::string kind = narrow(kind_value);
@@ -1527,12 +2027,25 @@ void GrandleonSession::submit_intent(
     } else if (kind == "item") {
         intent.kind = client::IntentKind::use_item;
         intent.item_id = static_cast<std::uint64_t>(content_id);
+    } else if (kind == "pick_up") {
+        intent.kind = client::IntentKind::pick_up;
+    } else if (kind == "drop_carried") {
+        intent.kind = client::IntentKind::drop_carried;
+    } else if (kind == "exchange_carried") {
+        intent.kind = client::IntentKind::exchange_carried;
+    } else if (kind == "finish_collection") {
+        intent.kind = client::IntentKind::finish_collection;
     } else if (kind == "talk") {
         intent.kind = client::IntentKind::talk;
+        intent.ability_id = static_cast<std::uint64_t>(content_id);
     } else if (kind == "deploy") {
         intent.kind = client::IntentKind::deploy_to;
     } else if (kind == "begin") {
         intent.kind = client::IntentKind::begin_battle;
+    } else if (kind == "retry_battle") {
+        intent.kind = client::IntentKind::retry_battle;
+    } else if (kind == "accept_defeat") {
+        intent.kind = client::IntentKind::accept_defeat;
     } else if (kind == "state") {
         intent.kind = client::IntentKind::show_state;
     } else if (kind == "quit") {
@@ -1545,7 +2058,21 @@ void GrandleonSession::submit_intent(
     intent.destination = {
         static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)
     };
+    intent.ground_item_id = static_cast<std::uint64_t>(ground_item_id);
+    intent.carried_content_id = static_cast<std::uint64_t>(carried_content_id);
+    intent.weapon_copy_id = static_cast<std::uint64_t>(weapon_copy_id);
+    intent.carried_category = carried_category == "weapon" ? core::ContentCategory::weapon
+        : carried_category == "item" ? core::ContentCategory::item
+        : static_cast<core::ContentCategory>(0);
     presenter_->submit(intent, request_id);
+}
+
+void GrandleonSession::submit_battle_purchase(std::int64_t unit, std::int64_t offer, std::int64_t player, std::int64_t request) {
+    if (!presenter_) return;
+    client::Intent intent{client::IntentKind::buy_battle_offer, static_cast<std::uint64_t>(unit)};
+    intent.offer_id = static_cast<std::uint64_t>(offer);
+    intent.buying_player = player == 1 || player == 2 ? static_cast<std::uint8_t>(player) : 0;
+    presenter_->submit(intent, request);
 }
 
 bool GrandleonSession::submit_management(
@@ -1557,9 +2084,9 @@ bool GrandleonSession::submit_management(
     if (!presenter_) return false;
     const std::string kind = narrow(kind_value);
     client::ManagementIntent intent;
-    if (kind == "give") {
+    if (kind == "give" || kind == "give_weapon") {
         intent.verb = client::ManagementVerb::give;
-    } else if (kind == "take") {
+    } else if (kind == "take" || kind == "take_weapon") {
         intent.verb = client::ManagementVerb::take;
     } else if (kind == "field") {
         intent.verb = client::ManagementVerb::field;
@@ -1577,10 +2104,21 @@ bool GrandleonSession::submit_management(
     };
     intent.item = campaign::DefinitionRef{
         package_.game_id,
-        core::ContentCategory::item,
+        (kind == "give_weapon" || kind == "take_weapon")
+            ? core::ContentCategory::weapon : core::ContentCategory::item,
         static_cast<std::uint64_t>(item_id)
     };
     intent.stage = static_cast<std::uint64_t>(stage_id);
+    return presenter_->submit_management(std::move(intent));
+}
+
+bool GrandleonSession::buy_shop_offer(std::int64_t member_id, std::int64_t offer_id, std::int64_t player) {
+    if (!presenter_ || player < 1 || player > 2) return false;
+    client::ManagementIntent intent;
+    intent.verb = client::ManagementVerb::buy;
+    intent.member = campaign::PersistentEntityId{static_cast<std::uint64_t>(member_id)};
+    intent.shop_offer = static_cast<std::uint64_t>(offer_id);
+    intent.shop_player = static_cast<std::uint8_t>(player);
     return presenter_->submit_management(std::move(intent));
 }
 
@@ -1634,7 +2172,68 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
     result["activation_count"] = signed_id(snapshot.activation_count);
     result["outcome"] = outcome_name(snapshot.outcome);
     result["turn_order"] = turn_order_name(snapshot.turn_order);
+    if (snapshot.turn_order == sim::TurnOrder::initiative) {
+        gd::Array upcoming;
+        for (const sim::UnitId id : sim::upcoming_initiative(snapshot)) {
+            if (id != 0) upcoming.push_back(signed_id(id));
+        }
+        result["upcoming_initiative"] = upcoming;
+    }
     result["deploying"] = snapshot.deploying;
+    result["inventory_mode"] = snapshot.inventory_mode == sim::InventoryMode::carried ? "carried" : "legacy";
+    result["collecting_loot"] = snapshot.collecting_loot;
+    if (snapshot.battle_merchant || package_.find(pf::SectionType::weapon_condition, campaign_id_) != nullptr)
+        result["native_battle_journal"] = true;
+    if (!snapshot.player_sight.empty()) {
+        gd::Array sight;
+        gd::Array terrain;
+        gd::Array terrain_features;
+        for (std::size_t slot = 0; slot < snapshot.player_sight.size(); ++slot) {
+            const auto id = snapshot.player_terrain[slot];
+            sight.push_back(static_cast<int>(snapshot.player_sight[slot]));
+            terrain.push_back(id == 0 ? 255 : presentation_.kind_of_terrain(id));
+            terrain_features.push_back(id == 0 ? "" : terrain_feature_name(id));
+        }
+        result["player_sight"] = sight;
+        result["sight_terrain"] = terrain;
+        result["sight_terrain_features"] = terrain_features;
+        result["native_battle_journal"] = true;
+    }
+    const auto stack_dictionary = [this](const sim::CarriedStack& stack) {
+        gd::Dictionary entry;
+        const bool weapon = stack.category == core::ContentCategory::weapon;
+        const auto section = weapon ? pf::SectionType::weapons : pf::SectionType::items;
+        entry["category"] = weapon ? "weapon" : "item";
+        entry["id"] = signed_id(stack.content_id);
+        entry["count"] = stack.quantity;
+        const auto source_name = pr::content_name(package_, section, stack.content_id);
+        entry["name"] = text(pr::localized_content_name(package_, language_, section, stack.content_id, source_name));
+        return entry;
+    };
+    gd::Array ground;
+    for (const auto& pile : snapshot.ground_items) {
+        gd::Dictionary entry = stack_dictionary(pile.stack);
+        entry["ground_item_id"] = signed_id(pile.id);
+        entry["x"] = pile.position.x;
+        entry["y"] = pile.position.y;
+        if (pile.condition.copy_id != 0) {
+            entry["weapon_copy_id"] = signed_id(pile.condition.copy_id);
+            entry["uses"] = pile.condition.uses;
+        }
+        ground.push_back(entry);
+    }
+    result["ground_items"] = ground;
+    if (!snapshot.hidden_items.empty()) {
+        gd::Array glints;
+        for (const auto& discovery : snapshot.hidden_items) {
+            if (!discovery.glint) continue;
+            gd::Dictionary cell;
+            cell["x"] = discovery.x;
+            cell["y"] = discovery.y;
+            glints.push_back(cell);
+        }
+        result["hidden_glints"] = glints;
+    }
 
     gd::Array units;
     units.resize(static_cast<int64_t>(snapshot.units.size()));
@@ -1721,6 +2320,31 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
             items.push_back(carried);
         }
         row["items"] = items;
+        row["states_carry_capacity"] = unit.states_carry_capacity;
+        row["carry_capacity"] = unit.carry_capacity;
+        gd::Array owned;
+        for (const auto& stack : unit.carried_inventory) {
+            auto entry = stack_dictionary(stack);
+            entry["usable"] = stack.category == core::ContentCategory::item ||
+                std::find(unit.weapon_ids.begin(), unit.weapon_ids.end(), stack.content_id) != unit.weapon_ids.end();
+            entry["equipped"] = stack.category == core::ContentCategory::weapon &&
+                !unit.weapon_ids.empty() && unit.weapon_ids.front() == stack.content_id;
+            owned.push_back(entry);
+        }
+        row["carried_inventory"] = owned;
+        if (!unit.weapon_condition.empty()) {
+            gd::Array entries;
+            for (const auto& carried : sim::carried_entries(unit)) {
+                const auto& stack = carried.stack;
+                auto entry = stack_dictionary(stack);
+                entry["usable"] = stack.category == core::ContentCategory::item ||
+                    std::find(unit.weapon_ids.begin(), unit.weapon_ids.end(), stack.content_id) != unit.weapon_ids.end();
+                if (carried.copy_selector != 0) entry["weapon_copy_id"] = signed_id(carried.copy_selector);
+                if (carried.condition.copy_id != 0) entry["uses"] = carried.condition.uses;
+                entries.push_back(entry);
+            }
+            row["pack_entries"] = entries;
+        }
         units[static_cast<int64_t>(index)] = row;
     }
     result["units"] = units;
@@ -1736,16 +2360,19 @@ gd::Dictionary GrandleonSession::management_dictionary(
     ) {
         gd::Array result;
         for (const campaign::InventoryStack& stack : stacks) {
+            if (stack.item.category == core::ContentCategory::currency) continue;
             gd::Dictionary value;
             value["id"] = signed_id(stack.item.stable_id);
+            const bool weapon = stack.item.category == core::ContentCategory::weapon;
+            const auto section = weapon ? pf::SectionType::weapons : pf::SectionType::items;
+            value["category"] = weapon ? "weapon" : "item";
             const std::string_view name = pr::content_name(
-                package_, pf::SectionType::items, stack.item.stable_id
+                package_, section, stack.item.stable_id
             );
             value["name"] = name.empty()
-                                ? gd::String("Item")
+                                ? gd::String(weapon ? "Weapon" : "Item")
                                 : text(pr::localized_content_name(
-                                      package_, language_,
-                                      pf::SectionType::items,
+                                      package_, language_, section,
                                       stack.item.stable_id, name
                                   ));
             value["count"] = static_cast<std::int64_t>(stack.quantity);
@@ -1773,6 +2400,26 @@ gd::Dictionary GrandleonSession::management_dictionary(
         campaign_runtime::roster_error_name(company.refused)
     );
     result["store"] = inventory(company.store);
+    result["inventory_mode"] = pr::inventory_mode(package_, pf::SectionType::campaign_inventory, campaign_id_) == sim::InventoryMode::carried ? "carried" : "legacy";
+    result["gold"] = static_cast<std::int64_t>(company.gold);
+    result["local_players"] = company.local_players;
+    gd::Array offers;
+    for (const auto& view : company.shop_offers) {
+        const auto& offer = view.offer;
+        gd::Dictionary row;
+        row["offer_id"] = signed_id(offer.id);
+        row["id"] = signed_id(offer.content_id);
+        const bool weapon = offer.category == core::ContentCategory::weapon;
+        row["category"] = weapon ? "weapon" : "item";
+        const auto section = weapon ? pf::SectionType::weapons : pf::SectionType::items;
+        row["name"] = text(pr::localized_content_name(package_, language_, section,
+            offer.content_id, pr::content_name(package_, section, offer.content_id)));
+        row["price"] = offer.price;
+        row["limited"] = view.limited;
+        row["remaining"] = static_cast<std::int64_t>(view.remaining);
+        offers.push_back(row);
+    }
+    result["shop_offers"] = offers;
 
     gd::Array stages;
     for (const client::CampaignStage& stage : company.stages) {
@@ -1819,10 +2466,42 @@ gd::Dictionary GrandleonSession::management_dictionary(
         value["placeable"] = contains_member(company.placeable, member.member);
         value["fielded"] = contains_member(company.fielded, member.member);
         value["carried"] = inventory(member.carried);
+        value["carry_capacity"] = member.carry_capacity;
+        value["states_carry_capacity"] = member.states_carry_capacity;
+        value["local_player"] = member.local_player;
         roster.push_back(value);
     }
     result["roster"] = roster;
     return result;
+}
+
+gd::Dictionary GrandleonSession::conversation_dictionary(
+    const sim::EncounterSnapshot& snapshot
+) const {
+    gd::Dictionary conversations;
+    for (const auto& unit : snapshot.units) {
+        if (!sim::on_board(unit)) continue;
+        const auto offer = pr::localized_map_conversation(package_, unit.id, language_);
+        if (offer.questions.empty()) continue;
+        gd::Array questions;
+        for (const auto& question : offer.questions) {
+            gd::Dictionary page;
+            page["id"] = question.id;
+            page["text"] = text(question.text);
+            gd::Array answers;
+            for (const auto& answer : question.answers) {
+                gd::Dictionary option;
+                option["id"] = answer.result;
+                option["next"] = answer.next;
+                option["text"] = text(answer.text);
+                answers.push_back(option);
+            }
+            page["answers"] = answers;
+            questions.push_back(page);
+        }
+        conversations[signed_id(unit.id)] = questions;
+    }
+    return conversations;
 }
 
 gd::Dictionary GrandleonSession::event_dictionary(
@@ -1897,7 +2576,11 @@ gd::Dictionary GrandleonSession::event_dictionary(
                 event.snapshot, event.campaign_roster, event.campaign_board
             );
             result["player_side"] = side_name(event.player_side);
+            if (event.resumed) result["recovered"] = true;
             result["theme"] = presentation_.theme;
+            if (package_.find(pf::SectionType::map_conversations) != nullptr) {
+                result["talk_conversations"] = conversation_dictionary(event.snapshot);
+            }
             gd::Array terrain;
             gd::Array terrain_features;
             for (const std::uint64_t id : event.terrain) {
@@ -1956,8 +2639,18 @@ gd::Dictionary GrandleonSession::event_dictionary(
                 cells.push_back(static_cast<std::int64_t>(cell));
             }
             result["hidden_cells"] = cells;
+            if (!event.recovered_positions.empty()) result["recovered_positions"] = positions_array(event.recovered_positions);
             break;
         }
+        case FrontendEvent::Kind::battle_merchant:
+            result["offer"] = signed_id(event.merchant.offer.offer_id);
+            result["item"] = signed_id(event.merchant.offer.item_id);
+            result["x"] = event.merchant.offer.x;
+            result["y"] = event.merchant.offer.y;
+            result["price"] = event.merchant.offer.price;
+            result["remaining"] = event.merchant.remaining;
+            result["gold"] = event.merchant.gold;
+            break;
         case FrontendEvent::Kind::definitions: {
             gd::Array weapons;
             for (const sim::WeaponDefinition& weapon : event.weapons) {
@@ -2031,6 +2724,13 @@ gd::Dictionary GrandleonSession::event_dictionary(
                 value["round_count"] = static_cast<std::int64_t>(
                     objective.round_count
                 );
+                if (objective.kind == sim::ObjectiveKind::reach_tiles) {
+                    gd::Array exits;
+                    for (const auto& tile : objective.exit_tiles) {
+                        exits.push_back(gd::Vector2i(tile.x, tile.y));
+                    }
+                    value["exit_tiles"] = exits;
+                }
                 const std::string_view source_name = pr::content_name(
                     package_, pf::SectionType::objectives, objective.id
                 );
@@ -2098,8 +2798,21 @@ gd::Dictionary GrandleonSession::event_dictionary(
                 value["x"] = source.position.x;
                 value["y"] = source.position.y;
                 value["amount"] = source.amount;
+                if (source.type == sim::EventType::unit_damaged) {
+                    value["hp_lost"] = source.applied_damage();
+                }
                 value["content_id"] = signed_id(source.content_id);
+                value["ground_item_id"] = signed_id(source.ground_item_id);
+                value["content_category"] = source.content_category == core::ContentCategory::weapon ? "weapon"
+                    : source.content_category == core::ContentCategory::currency ? "currency" : "item";
                 value["outcome"] = outcome_name(source.outcome);
+                if (source.type == sim::EventType::hidden_item_found) {
+                    const auto section = source.content_category == core::ContentCategory::weapon
+                        ? pf::SectionType::weapons : pf::SectionType::items;
+                    const auto name = pr::content_name(package_, section, source.content_id);
+                    value["name"] = text(pr::localized_content_name(
+                        package_, language_, section, source.content_id, name));
+                }
                 if (source.type == sim::EventType::unit_moved &&
                     event.motion.has_value() &&
                     event.motion->unit_id == source.unit_id &&
@@ -2124,7 +2837,40 @@ gd::Dictionary GrandleonSession::event_dictionary(
             }
             break;
         case FrontendEvent::Kind::refused:
+        case FrontendEvent::Kind::battle_retry:
+            break;
+        case FrontendEvent::Kind::battle_rewards: {
+            const auto roster = localized_roster(event.campaign_roster);
+            godot::Array rewards;
+            for (const auto& reward : event.battle_rewards) {
+                const auto member = std::find_if(roster.begin(), roster.end(),
+                    [&reward](const auto& entry) { return entry.member == reward.member; });
+                if (member == roster.end()) continue;
+                godot::Dictionary value;
+                value["name"] = text(member->name);
+                value["xp"] = static_cast<std::int64_t>(reward.experience);
+                value["level"] = reward.level;
+                value["leveled_up"] = reward.level != reward.previous_level;
+                rewards.push_back(value);
+            }
+            result["rewards"] = rewards;
+            break;
+        }
         case FrontendEvent::Kind::campaign_ended: {
+            result["lost"] = event.campaign_lost;
+            if (event.campaign_statistics) {
+                const auto& totals = *event.campaign_statistics;
+                godot::Dictionary statistics;
+                statistics["battles"] = totals.battles;
+                statistics["enemies_encountered"] = totals.enemies_encountered;
+                statistics["enemies_defeated"] = totals.enemies_defeated;
+                statistics["enemy_defeat_percentage"] = totals.enemy_defeat_percentage();
+                statistics["allies_fallen"] = totals.allies_fallen;
+                statistics["hidden_items_found"] = totals.hidden_items_found;
+                statistics["conversations"] = totals.conversations;
+                statistics["lost"] = totals.lost_visit != 0U;
+                result["statistics"] = statistics;
+            }
             break;
         }
         case FrontendEvent::Kind::campaign_begun: {

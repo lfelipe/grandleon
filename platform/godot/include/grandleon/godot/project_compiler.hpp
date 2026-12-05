@@ -14,14 +14,26 @@ namespace grandleon::godot_frontend {
 // The authoring boundary exposed to Godot.
 //
 // Source projects remain portable JSON and packages remain the engine's
-// portable bytes.  No path crosses this boundary, so a project created on one
-// PC can be opened on another without retaining anything about the first.
+// portable bytes. Local paths used for project publication are never stored
+// in those documents.
 class GrandleonProjectCompiler final : public ::godot::RefCounted {
     GDCLASS(GrandleonProjectCompiler, ::godot::RefCounted)
 
 public:
+    [[nodiscard]] bool replace_project_file(
+        const ::godot::String& source, const ::godot::String& destination
+    ) const;
     [[nodiscard]] ::godot::Dictionary compile_source_json(
         const ::godot::String& source_json
+    ) const;
+    [[nodiscard]] ::godot::Dictionary enemy_level_preview(
+        const ::godot::Dictionary& base_stats,
+        const ::godot::Dictionary& growth_rates,
+        std::int64_t default_level,
+        std::int64_t default_level_2p,
+        std::int64_t unit_level,
+        std::int64_t unit_level_2p,
+        bool two_players
     ) const;
     // Target-specific authoring impact. This never decides whether source is
     // valid: PC remains unbounded and a console overrun is reported so its
@@ -79,7 +91,8 @@ public:
         const ::godot::String& story_name,
         const ::godot::String& battle_node_id,
         const ::godot::String& battle_name,
-        const ::godot::String& fill_terrain
+        const ::godot::String& fill_terrain,
+        const ::godot::String& transition_id = {}
     ) const;
     [[nodiscard]] ::godot::Dictionary move_campaign_chapter(
         const ::godot::String& source_json,
@@ -134,7 +147,8 @@ public:
         const ::godot::String& side,
         const ::godot::String& member_id,
         std::int64_t x,
-        std::int64_t y
+        std::int64_t y,
+        bool battle_only
     ) const;
     [[nodiscard]] ::godot::Dictionary set_placement_minimum_players(
         const ::godot::String& source_json,
@@ -238,6 +252,10 @@ public:
         const ::godot::String& member_id,
         const ::godot::String& name
     ) const;
+    [[nodiscard]] ::godot::Dictionary set_campaign_member_rules(
+        const ::godot::String& source_json, const ::godot::String& campaign_id,
+        const ::godot::String& member_id, const ::godot::String& rules_json
+    ) const;
     [[nodiscard]] ::godot::Dictionary set_campaign_member_player_nameable(
         const ::godot::String& source_json,
         const ::godot::String& campaign_id,
@@ -270,6 +288,23 @@ public:
         const ::godot::String& kind,
         const ::godot::String& asset_id,
         bool included
+    ) const;
+    [[nodiscard]] ::godot::Dictionary set_unit_type_drops(
+        const ::godot::String& source_json,
+        const ::godot::String& unit_type_id,
+        const ::godot::String& drops_json
+    ) const;
+    [[nodiscard]] ::godot::Dictionary set_unit_type_carry_capacity(
+        const ::godot::String& source_json, const ::godot::String& unit_type_id,
+        std::int64_t capacity, bool stated
+    ) const;
+    [[nodiscard]] ::godot::Dictionary set_campaign_inventory_mode(
+        const ::godot::String& source_json, const ::godot::String& campaign_id,
+        const ::godot::String& mode
+    ) const;
+    [[nodiscard]] ::godot::Dictionary set_campaign_node_shop(
+        const ::godot::String& source_json, const ::godot::String& campaign_id,
+        const ::godot::String& node_id, const ::godot::String& shop_json
     ) const;
     [[nodiscard]] ::godot::Dictionary insert_dialogue_line(
         const ::godot::String& source_json,

@@ -47,8 +47,9 @@ enum class OutcomeOperationKind : std::uint8_t {
     // its own operation because it is the one transition no rule may reverse,
     // and it should not be reachable by passing a different byte.
     set_availability = 2,
-    // End a member permanently. Their carried items return to the shared
-    // store; nothing else in the campaign forgets them.
+    // End a member permanently. selector names DeathInventory: legacy games
+    // return the kit to supplies; personal packs require it to have already
+    // been removed by the battle's local drops. Nothing else forgets them.
     record_permanent_death = 3,
     // Add `amount` experience to a member.
     grant_experience = 4,
@@ -76,6 +77,9 @@ enum class OutcomeOperationKind : std::uint8_t {
     // something did. It is also why a level-up survives a save with no new
     // rule: the gain is committed the same way a death is.
     grow_stat = 10,
+#ifdef GRANDLEON_WEAPON_CONDITION
+    set_weapon_copy = 11,
+#endif
 };
 
 [[nodiscard]] std::string_view outcome_operation_name(
@@ -102,10 +106,18 @@ struct CampaignOutcomeOperation final {
     // A quantity, an amount of experience, a count of levels, or a world
     // value; zero where the kind names no number.
     std::int64_t amount{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::uint64_t weapon_copy_id{};
+#endif
 };
 
 // The typed constructors. A caller writes what it means and the flat record
 // stays an encoding detail.
+
+#ifdef GRANDLEON_WEAPON_CONDITION
+[[nodiscard]] CampaignOutcomeOperation set_weapon_copy(InventoryWeaponCopy copy) noexcept;
+[[nodiscard]] CampaignOutcomeOperation remove_weapon_copy(std::uint64_t id) noexcept;
+#endif
 
 [[nodiscard]] CampaignOutcomeOperation recruit_unit(
     PersistentEntityId id,
@@ -117,8 +129,14 @@ struct CampaignOutcomeOperation final {
     Availability availability
 ) noexcept;
 
+enum class DeathInventory : std::uint8_t {
+    return_to_supplies = 0,
+    require_empty = 1,
+};
+
 [[nodiscard]] CampaignOutcomeOperation record_permanent_death(
-    PersistentEntityId id
+    PersistentEntityId id,
+    DeathInventory inventory = DeathInventory::return_to_supplies
 ) noexcept;
 
 [[nodiscard]] CampaignOutcomeOperation grant_experience(
@@ -265,6 +283,7 @@ enum class OutcomeError : std::uint8_t {
     // The complete candidate state failed `validate`. The batch is refused
     // whole; `state_error` says which invariant it broke.
     invalid_candidate,
+    inventory_not_empty,
 };
 
 [[nodiscard]] std::string_view outcome_error_name(OutcomeError error) noexcept;

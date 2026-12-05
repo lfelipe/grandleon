@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MIT
 extends Control
 
+const InventoryEditor = preload("res://scripts/creator/inventory_editor.gd")
+const StartingStatsEditor = preload("res://scripts/creator/starting_stats_editor.gd")
+const RoleMatchupsEditor = preload("res://scripts/creator/role_matchups_editor.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const ArtLibrary = preload("res://scripts/art_library.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
@@ -79,6 +83,7 @@ var save_button: Button
 var undo_button: Button
 var redo_button: Button
 var play_button: Button
+var preview_player_select: OptionButton
 var add_button: Button
 var more_layer: Control
 var more_gear_button: Button
@@ -104,6 +109,30 @@ var guide_weapon: OptionButton
 var guide_join: OptionButton
 var guide_create_button: Button
 var guide_rng := RandomNumberGenerator.new()
+var guide_affinities: MenuButton
+var guide_affinity_ids: Array = []
+var guide_defeat: OptionButton
+var guide_kit_label: Label
+var guide_feedback_label: Label
+var rules_layer: Control
+var rules_affinities: MenuButton
+var rules_weapons: MenuButton
+var rules_personal_capacity: CheckButton
+var rules_capacity: SpinBox
+var rules_starting_level: SpinBox
+var rules_fixed_stats: CheckButton
+var rules_capacity_buttons: Array[Button] = []
+var rules_capacity_summary: Label
+var rules_enable_inventory: Button
+var rules_inventory_help: Label
+var rules_personal_affinities: CheckButton
+var rules_personal_kit: CheckButton
+var rules_defeat: OptionButton
+var rules_affinity_ids: Array = []
+var rules_weapon_ids: Array = []
+var rules_kit_label: Label
+var rules_feedback_label: Label
+var rules_apply_button: Button
 var modifier_layer: Control
 var modifier_role_label: Label
 var modifier_value_labels: Dictionary = {}
@@ -135,6 +164,12 @@ var role_movement: OptionButton
 var role_family: OptionButton
 var role_family_toggle_button: Button
 var role_behavior_button: Button
+var inventory_editor: Control
+var starting_stats_editor: Control
+var starting_stats_button: Button
+var role_matchups_editor: Control
+var role_matchups_button: Button
+var role_inventory_button: Button
 var role_growth_button: Button
 var role_detach_button: Button
 var role_dependency_button: Button
@@ -148,10 +183,11 @@ var side_name: LineEdit
 var side_colour: OptionButton
 var growth_layer: Control
 var growth_title_label: Label
+var growth_starting_stats_button: Button
 var growth_style: OptionButton
 var growth_figure: OptionButton
 var growth_drop: OptionButton
-var growth_value_labels: Dictionary = {}
+var growth_values: Dictionary = {}
 var growth_drop_buttons: Array[Button] = []
 var dependency_layer: Control
 var dependency_kind_select: OptionButton
@@ -166,6 +202,8 @@ var dependency_return_button: Button
 
 
 func _ready() -> void:
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	art = ArtLibrary.new()
@@ -176,8 +214,17 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if dependency_layer != null and dependency_layer.visible:
+		var viewport := get_viewport()
+		if inventory_editor != null and inventory_editor.visible:
+			inventory_editor.close()
+		elif starting_stats_editor != null and starting_stats_editor.visible:
+			starting_stats_editor.close()
+		elif role_matchups_editor != null and role_matchups_editor.visible:
+			role_matchups_editor.close()
+		elif dependency_layer != null and dependency_layer.visible:
 			_close_dependency_review()
+		elif rules_layer != null and rules_layer.visible:
+			rules_layer.visible = false
 		elif guide_layer != null and guide_layer.visible:
 			_close_guided_character()
 		elif new_role_layer.visible:
@@ -200,7 +247,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_more()
 		else:
 			_request_maps()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _load_project() -> void:
@@ -218,11 +265,19 @@ func _load_project() -> void:
 	title_label.text = _t("army.project_title", {
 		"project": str(project.get("title", _t("army.fallback.untitled_game"))).to_upper(),
 	})
-	_refresh_campaigns()
+	_refresh_campaigns(CreatorContext.member_id)
 	_set_status(_t("army.status.ready"), false)
+	if not CreatorContext.force_growth_target.is_empty():
+		role_unit_type_id = str(CreatorContext.force_growth_target.get("role_id", ""))
+		_open_growth()
+		return
 	var diagnostic_focus: Dictionary = CreatorContext.take_diagnostic_focus()
 	if not diagnostic_focus.is_empty():
 		_apply_diagnostic_focus(diagnostic_focus)
+		return
+	if CreatorContext.take_army_action() == "create_hero":
+		_open_add()
+		_open_guided_character()
 		return
 	campaign_select.call_deferred("grab_focus")
 
@@ -254,18 +309,9 @@ func _member_location_for_unit(unit_type_id: String) -> Dictionary:
 		if not campaigns[index] is Dictionary:
 			continue
 		var candidate: Dictionary = campaigns[index]
-		for member_value: Variant in candidate.get("roster", []):
-			if member_value is Dictionary and str(member_value.get("unitTypeId", "")) == unit_type_id:
+		for member_value: Dictionary in CampaignRoster.members(candidate):
+			if str(member_value.get("unitTypeId", "")) == unit_type_id:
 				return {"campaign_index": index, "member_id": str(member_value.get("id", ""))}
-		var flow: Variant = candidate.get("flow", {})
-		if not flow is Dictionary:
-			continue
-		for node_value: Variant in flow.get("nodes", []):
-			if not node_value is Dictionary:
-				continue
-			for member_value: Variant in node_value.get("recruits", []):
-				if member_value is Dictionary and str(member_value.get("unitTypeId", "")) == unit_type_id:
-					return {"campaign_index": index, "member_id": str(member_value.get("id", ""))}
 	return {}
 
 
@@ -318,6 +364,7 @@ func _refresh_campaigns(preferred_member_id := "") -> void:
 	campaign_index = clampi(campaign_index, 0, campaigns.size() - 1)
 	campaign_select.select(campaign_index)
 	CreatorContext.choose_campaign(str(_current_campaign().get("id", "")))
+	_refresh_preview_players()
 	_collect_members()
 	if not preferred_member_id.is_empty():
 		for index in members.size():
@@ -329,31 +376,12 @@ func _refresh_campaigns(preferred_member_id := "") -> void:
 
 
 func _collect_members() -> void:
-	members.clear()
-	var campaign := _current_campaign()
-	for value: Variant in campaign.get("roster", []):
-		if value is Dictionary:
-			var member: Dictionary = value.duplicate(true)
-			member["join_node_id"] = ""
-			member["join_label"] = _t("army.join.starting_company")
-			members.append(member)
-	var flow: Variant = campaign.get("flow", {})
-	if not flow is Dictionary:
-		return
-	for node_value: Variant in flow.get("nodes", []):
-		if not node_value is Dictionary:
-			continue
-		var node: Dictionary = node_value
-		for value: Variant in node.get("recruits", []):
-			if value is Dictionary:
-				var recruit: Dictionary = value.duplicate(true)
-				recruit["join_node_id"] = str(node.get("id", ""))
-				recruit["join_label"] = _t("army.join.after", {
-					"chapter": str(node.get(
-						"name", node.get("id", _t("army.fallback.chapter"))
-					)).to_upper(),
-				})
-				members.append(recruit)
+	members = CampaignRoster.members(_current_campaign())
+	for member: Dictionary in members:
+		member["join_label"] = (
+			_t("army.join.starting_company") if str(member.join_node_id).is_empty()
+			else _t("army.join.after", {"chapter": str(member.join_node_name).to_upper()})
+		)
 
 
 func _refresh_members() -> void:
@@ -1329,6 +1357,15 @@ func _create_side() -> void:
 	role_side.grab_focus()
 
 
+func _open_role_inventory() -> void:
+	inventory_editor.open(source, project, str(_current_campaign().get("id", "")), role_unit_type_id, role_inventory_button)
+
+
+func _accept_inventory_edit(updated: Dictionary) -> void:
+	if not updated.ok: return
+	_accept_role_project(JSON.parse_string(str(updated.source)), _t("inventory.saved_draft"))
+
+
 func _open_growth() -> void:
 	_refresh_growth_layer()
 	growth_layer.visible = true
@@ -1336,6 +1373,16 @@ func _open_growth() -> void:
 
 
 func _close_growth() -> void:
+	for input: SpinBox in growth_values.values():
+		if input.get_line_edit().has_focus():
+			input.apply()
+			break
+	if not CreatorContext.force_growth_target.is_empty():
+		if dirty and not _save():
+			return
+		CreatorContext.request_map_action("return_from_force_growth")
+		get_tree().change_scene_to_file("res://map_editor.tscn")
+		return
 	growth_layer.visible = false
 	role_growth_button.grab_focus()
 
@@ -1360,14 +1407,16 @@ func _refresh_growth_layer() -> void:
 			)
 	var drop_id := str(unit_type.get("dropItemId", preferred_drop))
 	_select_metadata(growth_drop, drop_id)
-	growth_value_labels.experienceAward.text = str(int(unit_type.get("experienceAward", 0)))
-	growth_value_labels.experiencePerLevel.text = str(int(unit_type.get("experiencePerLevel", 100)))
-	growth_value_labels.dropChance.text = str(int(unit_type.get("dropChance", 0)))
+	growth_values.experienceAward.set_value_no_signal(float(unit_type.get("experienceAward", 0)))
+	growth_values.experiencePerLevel.set_value_no_signal(float(unit_type.get("experiencePerLevel", 100)))
+	growth_values.healingExperience.set_value_no_signal(float(unit_type.get("healingExperience", 0)))
+	growth_values.dropChance.set_value_no_signal(float(unit_type.get("dropChance", 100)))
 	var rates: Variant = unit_type.get("growthRates", {})
 	for definition: Dictionary in GROWTH_STATS:
 		var key := str(definition.key)
-		growth_value_labels[key].text = str(int(rates.get(key, 0)))
+		growth_values[key].set_value_no_signal(float(rates.get(key, 0)))
 	var has_drop := not _selected_metadata(growth_drop).is_empty()
+	growth_values.dropChance.editable = has_drop
 	for button: Button in growth_drop_buttons:
 		button.disabled = not has_drop
 	role_refreshing = false
@@ -1425,38 +1474,29 @@ func _change_growth_drop(_index: int) -> void:
 		_refresh_growth_layer()
 
 
-func _adjust_role_detail(key: String, amount: int) -> void:
+func _set_role_detail(value: float, key: String) -> void:
 	var candidate := _role_project_with_unit()
 	if candidate.is_empty():
 		return
 	var unit_type: Dictionary = candidate.unit_type
-	if key in ["experienceAward", "experiencePerLevel", "dropChance"]:
-		var fallback: int = {
-			"experienceAward": 0,
-			"experiencePerLevel": 100,
-			"dropChance": 100,
-		}.get(key, 0)
-		var minimum := 1 if key in ["experiencePerLevel", "dropChance"] else 0
-		var maximum := 100 if key == "dropChance" else 65535
-		var value := clampi(int(unit_type.get(key, fallback)) + amount, minimum, maximum)
-		if (key == "experienceAward" and value == 0) or (key == "experiencePerLevel" and value == 100):
+	if key in ["experienceAward", "experiencePerLevel", "healingExperience", "dropChance"]:
+		if value == 0 or (key == "experiencePerLevel" and value == 100):
 			unit_type.erase(key)
 		else:
-			unit_type[key] = value
+			unit_type[key] = int(value)
 	else:
 		var rates: Dictionary = unit_type.get("growthRates", {}).duplicate(true)
-		var value := clampi(int(rates.get(key, 0)) + amount, 0, 100)
 		if value == 0:
 			rates.erase(key)
 		else:
-			rates[key] = value
+			rates[key] = int(value)
 		if rates.is_empty():
 			unit_type.erase("growthRates")
 		else:
 			unit_type.growthRates = rates
 	candidate.unit_types[candidate.unit_index] = unit_type
-	if _accept_role_project(candidate.project, _t("army.status.role_progression")):
-		_refresh_growth_layer()
+	_accept_role_project(candidate.project, _t("army.status.role_progression"))
+	_refresh_growth_layer()
 
 
 func _change_role_side(_index: int) -> void:
@@ -1633,6 +1673,7 @@ func _select_campaign(index: int) -> void:
 		return
 	campaign_index = index
 	CreatorContext.choose_campaign(str(_current_campaign().get("id", "")))
+	_refresh_preview_players()
 	member_index = 0
 	_collect_members()
 	_refresh_members()
@@ -1804,6 +1845,7 @@ func _open_guided_character() -> void:
 		guide_figure.set_item_metadata(guide_figure.item_count - 1, str(figure.id))
 	_copy_option_items(add_join, guide_join)
 	_apply_guide_template_defaults()
+	_select_metadata(guide_defeat, "inherit")
 	guide_layer.visible = true
 	guide_name.grab_focus()
 	guide_name.select_all()
@@ -1850,6 +1892,8 @@ func _apply_guide_template_defaults(_index: int = 0) -> void:
 	var weapons: Variant = unit_type.get("startingWeaponIds", [])
 	if weapons is Array and not weapons.is_empty():
 		_select_metadata(guide_weapon, str(weapons[0]))
+	guide_affinity_ids = _role_weapon_affinities(unit_type)
+	_ensure_guide_weapon_affinity()
 
 
 func _randomize_guided_character() -> void:
@@ -1861,6 +1905,7 @@ func _randomize_guided_character() -> void:
 	_random_option(guide_figure)
 	_random_option(guide_side)
 	_random_option(guide_weapon)
+	_ensure_guide_weapon_affinity()
 	_set_status(_t("army.status.random_ready"), false)
 
 
@@ -1870,6 +1915,10 @@ func _random_option(option: OptionButton) -> void:
 
 
 func _create_guided_character() -> void:
+	_refresh_guide_feedback()
+	if guide_create_button.disabled:
+		_reveal_form_feedback(guide_feedback_label)
+		return
 	var character_name := guide_name.text.strip_edges()
 	var role_name := guide_role_name.text.strip_edges()
 	if (
@@ -1895,12 +1944,9 @@ func _create_guided_character() -> void:
 		return
 	var candidate: Dictionary = candidate_value
 	var selected_weapon_id := _selected_metadata(guide_weapon)
-	var selected_weapon := _weapon_by_id(selected_weapon_id)
-	var new_class_id := ""
 	for value: Variant in candidate.get("unitTypes", []):
 		if not value is Dictionary or str(value.get("id", "")) != role_id:
 			continue
-		new_class_id = str(value.get("classId", ""))
 		value["characterStyleId"] = _selected_metadata(guide_style)
 		value["characterFigureId"] = _selected_metadata(guide_figure)
 		var side_id := _selected_metadata(guide_side)
@@ -1908,21 +1954,7 @@ func _create_guided_character() -> void:
 			value.erase("factionId")
 		else:
 			value["factionId"] = side_id
-		if selected_weapon_id.is_empty():
-			value.erase("startingWeaponIds")
-		else:
-			value["startingWeaponIds"] = [selected_weapon_id]
 		break
-	if not selected_weapon.is_empty():
-		var family_id := str(selected_weapon.get("weaponTypeId", ""))
-		for value: Variant in candidate.get("classes", []):
-			if not value is Dictionary or str(value.get("id", "")) != new_class_id:
-				continue
-			var allowed: Array = value.get("allowedWeaponTypeIds", []).duplicate()
-			if not family_id.is_empty() and not allowed.has(family_id):
-				allowed.append(family_id)
-			value["allowedWeaponTypeIds"] = allowed
-			break
 	var candidate_source := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
 	if not checked.ok:
@@ -1941,6 +1973,19 @@ func _create_guided_character() -> void:
 	if not member_result.ok:
 		_set_status(_t("army.error.character_not_added", {"detail": _diagnostic_detail(member_result)}), true)
 		return
+	var rules := {
+		"startingWeaponIds": [] if selected_weapon_id.is_empty() else [selected_weapon_id],
+		"defeatPolicy": _selected_metadata(guide_defeat),
+	}
+	if not project.get("weaponTypes", []).is_empty():
+		rules["weaponAffinityTypeIds"] = guide_affinity_ids.duplicate()
+	var personal: Dictionary = compiler.set_campaign_member_rules(
+		str(member_result.source), str(campaign.get("id", "")), member_id, JSON.stringify(rules)
+	)
+	if not personal.ok:
+		_set_status(_t("army.error.character_not_added", {"detail": _diagnostic_detail(personal)}), true)
+		return
+	member_result = personal
 	_push_history(undo_stack, source)
 	redo_stack.clear()
 	source = str(member_result.source)
@@ -2160,8 +2205,29 @@ func _play_draft() -> void:
 		return
 	if dirty and not _save():
 		return
-	LaunchContext.stage_package(compiled.package, str(campaign.get("id", "")), true)
+	CreatorContext.member_id = str(_current_member().get("id", ""))
+	LaunchContext.stage_package(
+		compiled.package, str(campaign.get("id", "")), true,
+		int(preview_player_select.get_selected_metadata()),
+		"res://army_editor.tscn", str(campaign.get("name", ""))
+	)
 	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _refresh_preview_players() -> void:
+	if preview_player_select == null:
+		return
+	var previous := int(preview_player_select.get_selected_metadata()) if preview_player_select.selected >= 0 else 1
+	preview_player_select.clear()
+	var mode := str(_current_campaign().get("playerMode", "one"))
+	for players: int in [1, 2]:
+		if (mode == "one" and players == 2) or (mode == "two" and players == 1):
+			continue
+		preview_player_select.add_item(_t("translations.preview.player_count", {"count": players}))
+		preview_player_select.set_item_metadata(preview_player_select.item_count - 1, players)
+		if players == previous:
+			preview_player_select.select(preview_player_select.item_count - 1)
+	preview_player_select.disabled = preview_player_select.item_count <= 1
 
 
 func _request_maps() -> void:
@@ -2174,6 +2240,12 @@ func _request_projects() -> void:
 
 func _request_leave(destination: String) -> void:
 	if not _commit_visible_member(false):
+		return
+	if CreatorContext.guided_workflow:
+		if dirty and not _save():
+			return
+		CreatorContext.member_id = str(_current_member().get("id", ""))
+		get_tree().change_scene_to_file("res://first_battle.tscn")
 		return
 	if destination == "maps" and dirty and not _save():
 		return
@@ -2248,6 +2320,8 @@ func _update_actions() -> void:
 
 
 func _build_interface() -> void:
+	set_meta("mobile_editor_root", true)
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -2261,10 +2335,12 @@ func _build_interface() -> void:
 		_t("army.subtitle"),
 		34, Color("f2f7f9")
 	)
+	subtitle.set_meta("mobile_editor_subtitle", true)
 	subtitle.position = Vector2(80, 84)
 	subtitle.size = Vector2(1760, 54)
 	add_child(subtitle)
 	var toolbar := HBoxContainer.new()
+	toolbar.set_meta("mobile_editor_toolbar", true)
 	toolbar.position = Vector2(80, 148)
 	toolbar.size = Vector2(1760, 62)
 	toolbar.add_theme_constant_override("separation", 12)
@@ -2275,11 +2351,15 @@ func _build_interface() -> void:
 	undo_button = _button(_t("army.undo"), 170, 58)
 	undo_button.pressed.connect(_undo)
 	toolbar.add_child(undo_button)
+	preview_player_select = OptionButton.new()
+	preview_player_select.custom_minimum_size = Vector2(120, 58)
+	preview_player_select.tooltip_text = _t("translations.preview.players")
+	toolbar.add_child(preview_player_select)
 	play_button = _button(_t("army.test"), 270, 58)
 	play_button.tooltip_text = _t("army.test_tooltip")
 	play_button.pressed.connect(_play_draft)
 	toolbar.add_child(play_button)
-	var map_button := _button(_t("army.back_map"), 230, 58)
+	var map_button := _button(_t("first_battle.back" if CreatorContext.guided_workflow else "army.back_map"), 230, 58)
 	map_button.tooltip_text = _t("army.back_map_tooltip")
 	map_button.pressed.connect(_request_maps)
 	toolbar.add_child(map_button)
@@ -2288,8 +2368,10 @@ func _build_interface() -> void:
 	toolbar.add_child(more_button)
 
 	var list_panel := PanelContainer.new()
+	list_panel.set_meta("mobile_editor_body", true)
 	list_panel.position = Vector2(80, 232)
 	list_panel.size = Vector2(590, 720)
+	list_panel.set_meta("mobile_editor_bottom", list_panel.position.y + list_panel.size.y)
 	list_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.72, 0.48, 0.24, 0.52))
 	)
@@ -2332,8 +2414,10 @@ func _build_interface() -> void:
 	list_column.add_child(guidance)
 
 	var editor_panel := PanelContainer.new()
+	editor_panel.set_meta("mobile_editor_body", true)
 	editor_panel.position = Vector2(700, 232)
 	editor_panel.size = Vector2(1140, 720)
+	editor_panel.set_meta("mobile_editor_bottom", editor_panel.position.y + editor_panel.size.y)
 	editor_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("091721"), 18, Color(0.72, 0.48, 0.24, 0.42))
 	)
@@ -2379,20 +2463,24 @@ func _build_interface() -> void:
 	editor_column.add_child(role_label)
 	join_label = _label(_t("army.joins"), 20, Color("72e08f"))
 	editor_column.add_child(join_label)
-	var role_actions := HBoxContainer.new()
+	var role_actions := BoxContainer.new()
+	role_actions.set_meta("mobile_wrap_actions", true)
 	role_actions.add_theme_constant_override("separation", 14)
 	editor_column.add_child(role_actions)
-	customize_button = _button(_t("army.hero.open"), 330, 56)
+	customize_button = _button(_t("army.hero.open"), 250, 56)
 	customize_button.pressed.connect(_open_modifiers)
 	role_actions.add_child(customize_button)
-	role_button = _button(_t("army.role.open"), 330, 56)
+	role_button = _button(_t("army.role.open"), 250, 56)
 	role_button.tooltip_text = _t("army.role.open_tooltip")
 	role_button.pressed.connect(_open_role)
 	role_actions.add_child(role_button)
-	loadout_button = _button(_t("army.loadout.open"), 330, 56)
+	loadout_button = _button(_t("army.loadout.open"), 250, 56)
 	loadout_button.tooltip_text = _t("army.loadout.open_tooltip")
 	loadout_button.pressed.connect(_open_loadout)
 	role_actions.add_child(loadout_button)
+	var personal_button := _button(_t("inventory.hero_choices"), 250, 56)
+	personal_button.pressed.connect(_open_personal_rules)
+	role_actions.add_child(personal_button)
 	var role_note := _label(
 		_t("army.role_note"),
 		17, Color("718896")
@@ -2414,12 +2502,23 @@ func _build_interface() -> void:
 	_build_add_layer()
 	_build_new_role_layer()
 	_build_guided_character_layer()
+	_build_personal_rules_layer()
 	_build_supply_layer()
 	_build_role_layer()
 	_build_side_layer()
 	_build_growth_layer()
 	_build_loadout_layer()
 	_build_dependency_layer()
+	inventory_editor = InventoryEditor.new()
+	add_child(inventory_editor)
+	inventory_editor.setup(self)
+	inventory_editor.edited.connect(_accept_inventory_edit)
+	role_matchups_editor = RoleMatchupsEditor.new()
+	add_child(role_matchups_editor)
+	role_matchups_editor.setup(self)
+	starting_stats_editor = StartingStatsEditor.new()
+	add_child(starting_stats_editor)
+	starting_stats_editor.setup(self)
 
 
 func _build_modifier_layer() -> void:
@@ -2456,13 +2555,15 @@ func _build_modifier_layer() -> void:
 	column.add_child(explanation)
 	var modifiers := GridContainer.new()
 	modifiers.columns = 2
+	modifiers.set_meta("mobile_fit_columns", true)
 	modifiers.add_theme_constant_override("h_separation", 28)
 	modifiers.add_theme_constant_override("v_separation", 10)
 	column.add_child(modifiers)
 	for index in HERO_MODIFIERS.size():
 		var option: Dictionary = HERO_MODIFIERS[index]
 		var key := str(option.key)
-		var row := HBoxContainer.new()
+		var row := BoxContainer.new()
+		row.set_meta("mobile_wrap_actions", true)
 		row.custom_minimum_size = Vector2(630, 64)
 		row.add_theme_constant_override("separation", 8)
 		modifiers.add_child(row)
@@ -2470,18 +2571,21 @@ func _build_modifier_layer() -> void:
 		name_label.custom_minimum_size = Vector2(165, 54)
 		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(name_label)
+		var controls := HBoxContainer.new()
+		controls.add_theme_constant_override("separation", 8)
+		row.add_child(controls)
 		var minus := _button("−", 66, 54)
 		minus.pressed.connect(_adjust_modifier.bind(key, -1))
-		row.add_child(minus)
+		controls.add_child(minus)
 		var value_label := _label(_t("army.hero.role_default"), 16, Color("f2f7f9"))
 		value_label.custom_minimum_size = Vector2(255, 54)
 		value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(value_label)
+		controls.add_child(value_label)
 		modifier_value_labels[key] = value_label
 		var plus := _button("+", 66, 54)
 		plus.pressed.connect(_adjust_modifier.bind(key, 1))
-		row.add_child(plus)
+		controls.add_child(plus)
 		if index == 0:
 			first_modifier_button = plus
 	var footer := _label(
@@ -2588,7 +2692,8 @@ func _build_add_layer() -> void:
 	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guidance.custom_minimum_size.y = 70
 	column.add_child(guidance)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	create_button = _button(_t("army.add.create"), 340, 66)
@@ -2648,7 +2753,8 @@ func _build_new_role_layer() -> void:
 	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guidance.custom_minimum_size.y = 48
 	column.add_child(guidance)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	new_role_create_button = _button(_t("army.new_role.create"), 340, 66)
@@ -2681,9 +2787,14 @@ func _build_guided_character_layer() -> void:
 		"panel", _panel(Color("0a1823"), 24, Color("72e08f"))
 	)
 	guide_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_child(scroll)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 12)
-	panel.add_child(column)
+	scroll.add_child(column)
 	column.add_child(_label(_t("army.guide.heading"), 19, Color("72e08f")))
 	column.add_child(_label(_t("army.guide.title"), 30, Color("f2f7f9")))
 	var explanation := _label(
@@ -2693,7 +2804,8 @@ func _build_guided_character_layer() -> void:
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 48
 	column.add_child(explanation)
-	var columns := HBoxContainer.new()
+	var columns := BoxContainer.new()
+	columns.set_meta("mobile_wrap_actions", true)
 	columns.add_theme_constant_override("separation", 18)
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(columns)
@@ -2703,9 +2815,11 @@ func _build_guided_character_layer() -> void:
 	columns.add_child(identity)
 	identity.add_child(_label(_t("army.character_name"), 14, Color("69d9ff")))
 	guide_name = _guide_line_edit()
+	guide_name.text_changed.connect(_refresh_guide_feedback)
 	identity.add_child(guide_name)
 	identity.add_child(_label(_t("army.guide.role_name"), 14, Color("69d9ff")))
 	guide_role_name = _guide_line_edit()
+	guide_role_name.text_changed.connect(_refresh_guide_feedback)
 	identity.add_child(guide_role_name)
 	identity.add_child(_label(_t("army.guide.template"), 14, Color("69d9ff")))
 	guide_template = _guide_option()
@@ -2729,7 +2843,12 @@ func _build_guided_character_layer() -> void:
 	presentation.add_child(guide_figure)
 	presentation.add_child(_label(_t("army.guide.weapon"), 14, Color("e6b86d")))
 	guide_weapon = _guide_option()
+	guide_weapon.item_selected.connect(_ensure_guide_weapon_affinity)
 	presentation.add_child(guide_weapon)
+	guide_affinities = _multi_choice_button()
+	presentation.add_child(guide_affinities)
+	guide_defeat = _defeat_choice()
+	presentation.add_child(guide_defeat)
 	var weapon_note := _label(
 		_t("army.guide.weapon_help"),
 		15, Color("a9bdc9")
@@ -2737,6 +2856,9 @@ func _build_guided_character_layer() -> void:
 	weapon_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	weapon_note.custom_minimum_size.y = 78
 	presentation.add_child(weapon_note)
+	guide_kit_label = _label("", 18, Color("72e08f"))
+	guide_kit_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	presentation.add_child(guide_kit_label)
 	var randomize := _button(_t("army.guide.random"), 670, 56)
 	randomize.tooltip_text = _t("army.guide.random_tooltip")
 	randomize.pressed.connect(_randomize_guided_character)
@@ -2747,7 +2869,12 @@ func _build_guided_character_layer() -> void:
 	)
 	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(guidance)
-	var actions := HBoxContainer.new()
+	guide_feedback_label = _label("", 19, Color("ff7a83"))
+	guide_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	guide_feedback_label.hide()
+	column.add_child(guide_feedback_label)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	guide_create_button = _button(_t("army.guide.create"), 410, 64)
@@ -2821,7 +2948,8 @@ func _build_supply_layer() -> void:
 	supply_asset.add_theme_font_size_override("font_size", 20)
 	supply_asset.item_selected.connect(_refresh_supply_value)
 	column.add_child(supply_asset)
-	var quantity_row := HBoxContainer.new()
+	var quantity_row := BoxContainer.new()
+	quantity_row.set_meta("mobile_wrap_actions", true)
 	quantity_row.add_theme_constant_override("separation", 14)
 	column.add_child(quantity_row)
 	supply_minus_button = _button("−", 120, 64)
@@ -2873,7 +3001,8 @@ func _build_role_layer() -> void:
 	column.add_child(role_title_label)
 	role_scope_label = _label(_t("army.role.independent", {"count": 1}), 16, Color("72e08f"))
 	column.add_child(role_scope_label)
-	var side_row := HBoxContainer.new()
+	var side_row := BoxContainer.new()
+	side_row.set_meta("mobile_wrap_actions", true)
 	side_row.custom_minimum_size = Vector2(1480, 56)
 	side_row.add_theme_constant_override("separation", 18)
 	column.add_child(side_row)
@@ -2890,7 +3019,8 @@ func _build_role_layer() -> void:
 	role_side_new_button.tooltip_text = _t("army.side.new_tooltip")
 	role_side_new_button.pressed.connect(_open_new_side)
 	side_row.add_child(role_side_new_button)
-	var movement_row := HBoxContainer.new()
+	var movement_row := BoxContainer.new()
+	movement_row.set_meta("mobile_wrap_actions", true)
 	movement_row.custom_minimum_size = Vector2(1480, 56)
 	movement_row.add_theme_constant_override("separation", 18)
 	column.add_child(movement_row)
@@ -2912,7 +3042,8 @@ func _build_role_layer() -> void:
 		role_movement.set_item_metadata(role_movement.item_count - 1, choice.id)
 	role_movement.item_selected.connect(_change_role_movement)
 	movement_row.add_child(role_movement)
-	var family_row := HBoxContainer.new()
+	var family_row := BoxContainer.new()
+	family_row.set_meta("mobile_wrap_actions", true)
 	family_row.custom_minimum_size = Vector2(1480, 56)
 	family_row.add_theme_constant_override("separation", 18)
 	column.add_child(family_row)
@@ -2928,7 +3059,8 @@ func _build_role_layer() -> void:
 	role_family_toggle_button = _button(_t("army.role.allow_family"), 360, 56)
 	role_family_toggle_button.pressed.connect(_toggle_role_family)
 	family_row.add_child(role_family_toggle_button)
-	var behavior_row := HBoxContainer.new()
+	var behavior_row := BoxContainer.new()
+	behavior_row.set_meta("mobile_wrap_actions", true)
 	behavior_row.add_theme_constant_override("separation", 14)
 	column.add_child(behavior_row)
 	role_behavior_button = _button(_t("army.role.attack_ends_activation"), 480, 58)
@@ -2939,11 +3071,21 @@ func _build_role_layer() -> void:
 	role_growth_button.tooltip_text = _t("army.growth.open_tooltip")
 	role_growth_button.pressed.connect(_open_growth)
 	behavior_row.add_child(role_growth_button)
+	role_inventory_button = _button(_t("inventory.open"), 0, 58)
+	role_inventory_button.pressed.connect(_open_role_inventory)
+	column.add_child(role_inventory_button)
+	role_matchups_button = _button(_t("army.matchups.open"), 0, 56)
+	role_matchups_button.pressed.connect(func(): role_matchups_editor.open(project, role_unit_type_id, role_matchups_button))
+	column.add_child(role_matchups_button)
+	starting_stats_button = _button(_t("army.starts.open"), 0, 56)
+	starting_stats_button.pressed.connect(func(): starting_stats_editor.open(starting_stats_button))
+	column.add_child(starting_stats_button)
 	role_detach_button = _button(_t("army.role.detach"), 480, 58)
 	role_detach_button.tooltip_text = _t("army.role.detach_tooltip")
 	role_detach_button.pressed.connect(_detach_role_baseline)
 	behavior_row.add_child(role_detach_button)
-	var dependency_row := HBoxContainer.new()
+	var dependency_row := BoxContainer.new()
+	dependency_row.set_meta("mobile_wrap_actions", true)
 	dependency_row.add_theme_constant_override("separation", 14)
 	column.add_child(dependency_row)
 	role_dependency_button = _button(_t("army.delete.role_open"), 500, 54)
@@ -2965,12 +3107,14 @@ func _build_role_layer() -> void:
 	column.add_child(_label(_t("army.role.stats"), 16, Color("e6b86d")))
 	var grid := GridContainer.new()
 	grid.columns = 2
+	grid.set_meta("mobile_fit_columns", true)
 	grid.add_theme_constant_override("h_separation", 20)
 	grid.add_theme_constant_override("v_separation", 7)
 	column.add_child(grid)
 	for definition: Dictionary in ROLE_STATS:
 		var key := str(definition.key)
-		var row := HBoxContainer.new()
+		var row := BoxContainer.new()
+		row.set_meta("mobile_wrap_actions", true)
 		row.custom_minimum_size = Vector2(720, 44)
 		row.add_theme_constant_override("separation", 8)
 		grid.add_child(row)
@@ -2978,21 +3122,25 @@ func _build_role_layer() -> void:
 		label.custom_minimum_size = Vector2(190, 44)
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(label)
+		var controls := HBoxContainer.new()
+		controls.add_theme_constant_override("separation", 8)
+		row.add_child(controls)
 		var minus := _button("−", 88, 42)
 		minus.pressed.connect(_adjust_role_stat.bind(key, -1))
-		row.add_child(minus)
+		controls.add_child(minus)
 		var value := _label("0", 20, Color("f2f7f9"))
 		value.custom_minimum_size = Vector2(210, 42)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(value)
+		controls.add_child(value)
 		var plus := _button("+", 88, 42)
 		plus.pressed.connect(_adjust_role_stat.bind(key, 1))
-		row.add_child(plus)
+		controls.add_child(plus)
 		role_stat_labels[key] = value
 		role_stat_buttons.append(minus)
 		role_stat_buttons.append(plus)
-	var footer := HBoxContainer.new()
+	var footer := BoxContainer.new()
+	footer.set_meta("mobile_wrap_actions", true)
 	footer.add_theme_constant_override("separation", 14)
 	column.add_child(footer)
 	var done := _button(_t("army.done"), 280, 60)
@@ -3062,7 +3210,8 @@ func _build_dependency_layer() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.y = 44
 	column.add_child(note)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	dependency_delete_button = _button(_t("army.delete.cannot"), 380, 64)
@@ -3125,7 +3274,8 @@ func _build_side_layer() -> void:
 		side_colour.add_item(str(choice.label))
 		side_colour.set_item_metadata(side_colour.item_count - 1, choice.id)
 	column.add_child(side_colour)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	var create := _button(_t("army.side.create_use"), 320, 64)
@@ -3168,7 +3318,8 @@ func _build_growth_layer() -> void:
 	note.custom_minimum_size.y = 32
 	column.add_child(note)
 
-	var appearance_row := HBoxContainer.new()
+	var appearance_row := BoxContainer.new()
+	appearance_row.set_meta("mobile_wrap_actions", true)
 	appearance_row.add_theme_constant_override("separation", 14)
 	column.add_child(appearance_row)
 	var style_label := _label(_t("army.growth.look"), 15, Color("69d9ff"))
@@ -3203,31 +3354,32 @@ func _build_growth_layer() -> void:
 	appearance_row.add_child(growth_figure)
 
 	column.add_child(_label(_t("army.growth.rewards"), 15, Color("e6b86d")))
-	var reward_row := HBoxContainer.new()
+	var reward_row := BoxContainer.new()
+	reward_row.set_meta("mobile_wrap_actions", true)
 	reward_row.add_theme_constant_override("separation", 12)
 	column.add_child(reward_row)
 	_build_growth_stepper(reward_row, _t("army.growth.xp_defeated"), "experienceAward", 365, false)
 	_build_growth_stepper(reward_row, _t("army.growth.xp_level"), "experiencePerLevel", 365, false)
+	_build_growth_stepper(reward_row, _t("army.growth.xp_healing"), "healingExperience", 365, false)
+	var drop_row := BoxContainer.new()
+	drop_row.set_meta("mobile_wrap_actions", true)
+	drop_row.add_theme_constant_override("separation", 12)
+	column.add_child(drop_row)
 	var drop_label := _label(_t("army.growth.item_drop"), 14, Color("69d9ff"))
 	drop_label.custom_minimum_size = Vector2(145, 52)
 	drop_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	reward_row.add_child(drop_label)
+	drop_row.add_child(drop_label)
 	growth_drop = OptionButton.new()
 	growth_drop.custom_minimum_size = Vector2(400, 52)
 	growth_drop.add_theme_font_size_override("font_size", 17)
 	growth_drop.item_selected.connect(_change_growth_drop)
-	reward_row.add_child(growth_drop)
-	var chance_row := HBoxContainer.new()
-	chance_row.add_theme_constant_override("separation", 12)
-	column.add_child(chance_row)
-	var chance_spacer := Control.new()
-	chance_spacer.custom_minimum_size = Vector2(790, 48)
-	chance_row.add_child(chance_spacer)
-	_build_growth_stepper(chance_row, _t("army.growth.drop_chance"), "dropChance", 570, true)
+	drop_row.add_child(growth_drop)
+	_build_growth_stepper(drop_row, _t("army.growth.drop_chance"), "dropChance", 570, true)
 
 	column.add_child(_label(_t("army.growth.level_chance"), 15, Color("e6b86d")))
 	var growth_grid := GridContainer.new()
 	growth_grid.columns = 2
+	growth_grid.set_meta("mobile_fit_columns", true)
 	growth_grid.add_theme_constant_override("h_separation", 22)
 	growth_grid.add_theme_constant_override("v_separation", 5)
 	column.add_child(growth_grid)
@@ -3236,9 +3388,13 @@ func _build_growth_layer() -> void:
 			growth_grid, _stat_label(str(definition.key)), str(definition.key), 716, false
 		)
 
-	var footer := HBoxContainer.new()
+	var footer := BoxContainer.new()
+	footer.set_meta("mobile_wrap_actions", true)
 	footer.add_theme_constant_override("separation", 16)
 	column.add_child(footer)
+	growth_starting_stats_button = _button(_t("army.starts.open"), 300, 58)
+	growth_starting_stats_button.pressed.connect(func(): starting_stats_editor.open(growth_starting_stats_button))
+	footer.add_child(growth_starting_stats_button)
 	var done := _button(_t("army.done"), 280, 58)
 	done.pressed.connect(_close_growth)
 	footer.add_child(done)
@@ -3254,7 +3410,8 @@ func _build_growth_layer() -> void:
 func _build_growth_stepper(
 	parent: Container, label_text: String, key: String, width: int, drop_control: bool
 ) -> void:
-	var row := HBoxContainer.new()
+	var row := BoxContainer.new()
+	row.set_meta("mobile_wrap_actions", true)
 	row.custom_minimum_size = Vector2(width, 46)
 	row.add_theme_constant_override("separation", 7)
 	parent.add_child(row)
@@ -3262,18 +3419,25 @@ func _build_growth_stepper(
 	label.custom_minimum_size = Vector2(190 if width > 600 else 155, 46)
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(label)
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 8)
+	row.add_child(controls)
+	var value := SpinBox.new()
+	value.min_value = 1 if key in ["experiencePerLevel", "dropChance"] else 0
+	value.max_value = 100 if drop_control or key not in ["experienceAward", "experiencePerLevel", "healingExperience"] else 65535
+	value.step = 1
+	value.custom_minimum_size = Vector2(165 if width > 600 else 105, 44)
+	value.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	value.get_line_edit().virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	value.value_changed.connect(_set_role_detail.bind(key))
 	var minus := _button("−", 72, 44)
-	minus.pressed.connect(_adjust_role_detail.bind(key, -1))
-	row.add_child(minus)
-	var value := _label("0", 18, Color("f2f7f9"))
-	value.custom_minimum_size = Vector2(165 if width > 600 else 70, 44)
-	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(value)
+	minus.pressed.connect(func(): value.value -= 1)
+	controls.add_child(minus)
+	controls.add_child(value)
 	var plus := _button("+", 72, 44)
-	plus.pressed.connect(_adjust_role_detail.bind(key, 1))
-	row.add_child(plus)
-	growth_value_labels[key] = value
+	plus.pressed.connect(func(): value.value += 1)
+	controls.add_child(plus)
+	growth_values[key] = value
 	if drop_control:
 		growth_drop_buttons.append(minus)
 		growth_drop_buttons.append(plus)
@@ -3330,7 +3494,8 @@ func _build_loadout_layer() -> void:
 	loadout_value_label.custom_minimum_size = Vector2(1100, 48)
 	loadout_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(loadout_value_label)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	loadout_toggle_button = _button(_t("army.loadout.add"), 360, 64)
@@ -3346,6 +3511,17 @@ func _set_status(message: String, failure: bool) -> void:
 	status_label.add_theme_color_override(
 		"font_color", Color("ff7a83") if failure else Color("72e08f")
 	)
+	# A form must explain a refused edit inside the form, above its actions.
+	# The main editor's status is covered by the modal's background.
+	var feedback: Label = null
+	if guide_layer != null and guide_layer.visible:
+		feedback = guide_feedback_label
+	elif rules_layer != null and rules_layer.visible:
+		feedback = rules_feedback_label
+	if feedback != null:
+		_set_form_feedback(feedback, message, failure)
+		if failure:
+			_reveal_form_feedback(feedback)
 
 
 func _stat_label(key: String) -> String:
@@ -3412,3 +3588,367 @@ func _panel(fill: Color, radius: int, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 18
 	style.content_margin_bottom = 18
 	return style
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)
+
+
+func _role_weapon_affinities(unit_type: Dictionary) -> Array:
+	for value: Variant in project.get("classes", []):
+		if value is Dictionary and str(value.get("id", "")) == str(unit_type.get("classId", "")):
+			if value.has("allowedWeaponTypeIds"):
+				return value.get("allowedWeaponTypeIds", []).duplicate()
+	var all: Array = []
+	for value: Variant in project.get("weaponTypes", []):
+		if value is Dictionary:
+			all.append(str(value.get("id", "")))
+	return all
+
+
+func _multi_choice_button() -> MenuButton:
+	var button := MenuButton.new()
+	button.custom_minimum_size = Vector2(670, 54)
+	button.add_theme_font_size_override("font_size", 18)
+	button.get_popup().hide_on_checkable_item_selection = false
+	button.get_popup().add_theme_font_size_override("font_size", 20)
+	button.get_popup().about_to_popup.connect(func():
+		var font := button.get_theme_font_size("font_size")
+		button.get_popup().add_theme_font_size_override("font_size", font)
+		button.get_popup().add_theme_constant_override("v_separation", maxi(20, font * 2))
+	)
+	return button
+
+
+func _fill_multi_choice(button: MenuButton, values: Array, selected: Array, title: String, changed: Callable = Callable()) -> void:
+	var popup := button.get_popup()
+	for connection: Dictionary in popup.id_pressed.get_connections():
+		popup.id_pressed.disconnect(connection.callable)
+	popup.clear()
+	var names: Array[String] = []
+	for value: Variant in values:
+		if not value is Dictionary:
+			continue
+		var identity := str(value.get("id", ""))
+		var label := str(value.get("name", identity))
+		popup.add_check_item(label)
+		var index := popup.item_count - 1
+		popup.set_item_metadata(index, identity)
+		popup.set_item_checked(index, selected.has(identity))
+	for identity: Variant in selected:
+		for value: Variant in values:
+			if value is Dictionary and str(value.get("id", "")) == str(identity):
+				names.append(str(value.get("name", identity)))
+				break
+	button.text = title + ": " + (", ".join(names) if not names.is_empty() else _t("army.personal.none"))
+	popup.id_pressed.connect(func(index: int) -> void:
+		var identity := str(popup.get_item_metadata(index))
+		if selected.has(identity):
+			selected.erase(identity)
+		else:
+			selected.append(identity)
+		_fill_multi_choice(button, values, selected, title, changed)
+		if changed.is_valid():
+			changed.call()
+	)
+
+
+func _defeat_choice() -> OptionButton:
+	var option := _guide_option()
+	for policy: String in ["inherit", "permanent", "withdraw", "loseBattle"]:
+		option.add_item(_t("army.personal.defeat." + policy))
+		option.set_item_metadata(option.item_count - 1, policy)
+	return option
+
+
+func _ensure_guide_weapon_affinity(_index: int = 0) -> void:
+	guide_affinities.visible = not project.get("weaponTypes", []).is_empty()
+	var weapon := _weapon_by_id(_selected_metadata(guide_weapon))
+	var family := str(weapon.get("weaponTypeId", ""))
+	if not family.is_empty() and not guide_affinity_ids.has(family):
+		guide_affinity_ids.append(family)
+	_fill_multi_choice(guide_affinities, project.get("weaponTypes", []), guide_affinity_ids, _t("army.personal.affinities"), _refresh_guide_feedback)
+	_refresh_guide_feedback()
+
+
+func _starting_weapon_summary(identities: Array) -> String:
+	if identities.is_empty():
+		return _t("army.personal.starts_unarmed")
+	var first := _weapon_by_id(str(identities[0]))
+	var summary := _t("army.personal.starts_equipped", {
+		"weapon": str(first.get("name", identities[0])),
+	})
+	if identities.size() > 1:
+		var others: Array[String] = []
+		for identity: Variant in identities.slice(1):
+			others.append(str(_weapon_by_id(str(identity)).get("name", identity)))
+		summary += "\n" + _t("army.personal.also_carries", {"weapons": ", ".join(others)})
+	return summary
+
+
+func _weapon_affinity_problem(affinities: Array, weapons: Array) -> String:
+	for identity: Variant in weapons:
+		var weapon := _weapon_by_id(str(identity))
+		var family_id := str(weapon.get("weaponTypeId", ""))
+		# Untyped legacy weapons retain their existing unrestricted behavior.
+		if family_id.is_empty() or affinities.has(family_id):
+			continue
+		var family_name := family_id
+		for family: Variant in project.get("weaponTypes", []):
+			if family is Dictionary and str(family.get("id", "")) == family_id:
+				family_name = str(family.get("name", family_id))
+				break
+		return _t("army.personal.weapon_needs_affinity", {
+			"weapon": str(weapon.get("name", identity)), "family": family_name,
+		})
+	return ""
+
+
+func _refresh_guide_feedback(_value: Variant = null) -> void:
+	if guide_create_button == null or guide_feedback_label == null:
+		return
+	var weapon := _selected_metadata(guide_weapon)
+	var kit: Array = [] if weapon.is_empty() else [weapon]
+	guide_kit_label.text = _starting_weapon_summary(kit)
+	var problem := _weapon_affinity_problem(guide_affinity_ids, kit)
+	if guide_name.text.strip_edges().is_empty() or guide_role_name.text.strip_edges().is_empty():
+		problem = _t("army.guide.names_needed")
+	elif guide_template.selected < 0 or guide_join.selected < 0:
+		problem = _t("army.error.guided_required")
+	guide_create_button.disabled = not problem.is_empty()
+	_set_form_feedback(guide_feedback_label, problem, true)
+
+
+func _refresh_personal_rules_feedback() -> void:
+	if rules_apply_button == null:
+		return
+	var role := _unit_type(str(_current_member().get("unitTypeId", "")))
+	var kit: Array = rules_weapon_ids if rules_personal_kit.button_pressed else role.get("startingWeaponIds", [])
+	var affinities: Array = rules_affinity_ids if rules_personal_affinities.button_pressed else _role_weapon_affinities(role)
+	var summary := _starting_weapon_summary(kit)
+	rules_kit_label.text = summary if rules_personal_kit.button_pressed else _t("army.personal.role_kit_summary", {"summary": summary})
+	var problem := _weapon_affinity_problem(affinities, kit)
+	var carried := str(_current_campaign().get("inventoryMode", "")) == "carried"
+	rules_enable_inventory.visible = not carried
+	rules_inventory_help.visible = not carried
+	rules_personal_capacity.disabled = not carried
+	rules_capacity.editable = carried and rules_personal_capacity.button_pressed
+	for button: Button in rules_capacity_buttons: button.disabled = not rules_capacity.editable
+	var pack_limit: int = int(rules_capacity.value) if rules_personal_capacity.button_pressed else int(role.get("carryCapacity", -1))
+	var copies: int = kit.size() + role.get("startingItemIds", []).size()
+	rules_capacity_summary.text = _t("inventory.pack_summary", {"used": copies, "capacity": pack_limit}) if pack_limit >= 0 else _t("inventory.unlimited_pack", {"used": copies})
+	if carried and pack_limit >= 0 and copies > pack_limit and problem.is_empty():
+		problem = _t("inventory.pack_overflow", {"used": copies, "capacity": pack_limit})
+	rules_apply_button.disabled = not problem.is_empty()
+	_set_form_feedback(rules_feedback_label, problem, true)
+
+
+func _set_form_feedback(label: Label, message: String, failure: bool) -> void:
+	label.text = message
+	label.visible = not message.is_empty()
+	label.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+
+
+func _reveal_form_feedback(label: Label) -> void:
+	# A newly shown/wrapped message changes the form height after container
+	# sorting. Reveal its final bounds, including on a dense mobile display.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(label) or not label.is_visible_in_tree():
+		return
+	var parent := label.get_parent()
+	while parent != null:
+		if parent is ScrollContainer:
+			parent.call_deferred("ensure_control_visible", label)
+		parent = parent.get_parent()
+
+
+func _build_personal_rules_layer() -> void:
+	rules_layer = Control.new()
+	rules_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rules_layer.visible = false
+	rules_layer.z_index = 75
+	add_child(rules_layer)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.003, 0.008, 0.014, 0.97)
+	rules_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(310, 90)
+	panel.size = Vector2(1300, 900)
+	panel.add_theme_stylebox_override("panel", _panel(Color("0a1823"), 24, Color("72e08f")))
+	rules_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 16)
+	scroll.add_child(column)
+	column.add_child(_label(_t("inventory.hero_heading"), 28, Color("72e08f")))
+	var help := _label(_t("army.personal.help"), 18, Color("a9bdc9"))
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(help)
+	column.add_child(_label(_t("army.starts.hero_level"), 18, Color("e6b86d")))
+	rules_starting_level = SpinBox.new()
+	rules_starting_level.min_value = 1
+	rules_starting_level.max_value = 99
+	rules_starting_level.custom_minimum_size.y = 54
+	rules_starting_level.tooltip_text = _t("army.starts.hero_level_help")
+	rules_starting_level.get_line_edit().add_theme_font_size_override("font_size", 20)
+	column.add_child(rules_starting_level)
+	rules_fixed_stats = CheckButton.new()
+	rules_fixed_stats.text = _t("army.starts.hero_fixed")
+	rules_fixed_stats.tooltip_text = _t("army.starts.hero_fixed_help")
+	rules_fixed_stats.custom_minimum_size.y = 54
+	column.add_child(rules_fixed_stats)
+	rules_personal_affinities = CheckButton.new()
+	rules_personal_affinities.text = _t("army.personal.override_affinities")
+	rules_personal_affinities.custom_minimum_size.y = 54
+	column.add_child(rules_personal_affinities)
+	rules_affinities = _multi_choice_button()
+	column.add_child(rules_affinities)
+	rules_personal_affinities.toggled.connect(func(enabled: bool):
+		rules_affinities.disabled = not enabled
+		_refresh_personal_rules_feedback()
+	)
+	rules_personal_kit = CheckButton.new()
+	rules_personal_kit.text = _t("army.personal.override_kit")
+	rules_personal_kit.custom_minimum_size.y = 54
+	column.add_child(rules_personal_kit)
+	rules_weapons = _multi_choice_button()
+	column.add_child(rules_weapons)
+	rules_personal_kit.toggled.connect(func(enabled: bool):
+		rules_weapons.disabled = not enabled
+		_refresh_personal_rules_feedback()
+	)
+	rules_kit_label = _label("", 18, Color("72e08f"))
+	rules_kit_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(rules_kit_label)
+	rules_inventory_help = _label(_t("inventory.mode_help"), 18, Color("a9bdc9"))
+	rules_inventory_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(rules_inventory_help)
+	rules_enable_inventory = _button(_t("inventory.enable"), 0, 56)
+	rules_enable_inventory.pressed.connect(_enable_member_inventory)
+	column.add_child(rules_enable_inventory)
+	rules_personal_capacity = CheckButton.new()
+	rules_personal_capacity.text = _t("inventory.personal_capacity")
+	rules_personal_capacity.custom_minimum_size.y = 54
+	rules_personal_capacity.toggled.connect(func(_value: bool): _refresh_personal_rules_feedback())
+	column.add_child(rules_personal_capacity)
+	var capacity_row := HBoxContainer.new()
+	capacity_row.add_theme_constant_override("separation", 8)
+	column.add_child(capacity_row)
+	var capacity_minus := _button("−", 80, 54)
+	capacity_row.add_child(capacity_minus)
+	rules_capacity = SpinBox.new()
+	rules_capacity.min_value = 0
+	rules_capacity.max_value = 64
+	rules_capacity.step = 1
+	rules_capacity.custom_minimum_size = Vector2(250, 54)
+	rules_capacity.value_changed.connect(func(_value: float): _refresh_personal_rules_feedback())
+	rules_capacity.get_line_edit().add_theme_font_size_override("font_size", 20)
+	capacity_row.add_child(rules_capacity)
+	var capacity_plus := _button("+", 80, 54)
+	capacity_row.add_child(capacity_plus)
+	capacity_minus.pressed.connect(func(): rules_capacity.value -= 1)
+	capacity_plus.pressed.connect(func(): rules_capacity.value += 1)
+	rules_capacity_buttons = [capacity_minus, capacity_plus]
+	rules_capacity_summary = _label("", 18, Color("72e08f"))
+	rules_capacity_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(rules_capacity_summary)
+	column.add_child(_label(_t("army.personal.if_defeated"), 18, Color("e6b86d")))
+	rules_defeat = _defeat_choice()
+	column.add_child(rules_defeat)
+	rules_feedback_label = _label("", 19, Color("ff7a83"))
+	rules_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rules_feedback_label.hide()
+	column.add_child(rules_feedback_label)
+	rules_apply_button = _button(_t("army.personal.apply"), 670, 60)
+	rules_apply_button.pressed.connect(_apply_personal_rules)
+	column.add_child(rules_apply_button)
+	var cancel := _button(_t("army.back"), 670, 60)
+	cancel.pressed.connect(func(): rules_layer.visible = false)
+	column.add_child(cancel)
+
+
+func _open_personal_rules() -> void:
+	if not _commit_visible_member(false):
+		return
+	var member := _current_member()
+	var role := _unit_type(str(member.get("unitTypeId", "")))
+	rules_starting_level.value = int(member.get("startingLevel", 1))
+	rules_starting_level.get_line_edit().text = str(int(rules_starting_level.value))
+	rules_fixed_stats.set_pressed_no_signal(bool(member.get("fixedStartingStats", false)))
+	rules_affinity_ids = member.get("weaponAffinityTypeIds", _role_weapon_affinities(role)).duplicate()
+	rules_weapon_ids = member.get("startingWeaponIds", role.get("startingWeaponIds", [])).duplicate()
+	rules_personal_affinities.set_pressed_no_signal(member.has("weaponAffinityTypeIds"))
+	rules_personal_kit.set_pressed_no_signal(member.has("startingWeaponIds"))
+	rules_personal_capacity.set_pressed_no_signal(member.has("carryCapacity"))
+	rules_capacity.set_value_no_signal(int(member.get("carryCapacity", role.get("carryCapacity", 5))))
+	rules_affinities.disabled = not rules_personal_affinities.button_pressed
+	rules_weapons.disabled = not rules_personal_kit.button_pressed
+	_fill_multi_choice(rules_affinities, project.get("weaponTypes", []), rules_affinity_ids, _t("army.personal.affinities"), _refresh_personal_rules_feedback)
+	_fill_multi_choice(rules_weapons, project.get("weapons", []), rules_weapon_ids, _t("army.personal.kit"), _refresh_personal_rules_feedback)
+	_select_metadata(rules_defeat, str(member.get("defeatPolicy", "inherit")))
+	_refresh_personal_rules_feedback()
+	rules_layer.visible = true
+
+
+func _enable_member_inventory() -> void:
+	var updated: Dictionary = compiler.set_campaign_inventory_mode(source, str(_current_campaign().get("id", "")), "carried")
+	if not updated.ok:
+		_set_form_feedback(rules_feedback_label, _t("inventory.refused", {"detail": _diagnostic_detail(updated)}), true)
+		if InventoryEditor.has_shared_supplies(_current_campaign()):
+			_set_form_feedback(rules_feedback_label, _t("inventory.remove_shared_supplies"), true)
+		return
+	_accept_role_project(JSON.parse_string(str(updated.source)), _t("inventory.saved_draft"))
+	_refresh_personal_rules_feedback()
+
+
+func _apply_personal_rules() -> void:
+	_refresh_personal_rules_feedback()
+	if rules_apply_button.disabled:
+		_reveal_form_feedback(rules_feedback_label)
+		return
+	var member := _current_member()
+	var rules: Dictionary = {}
+	rules_starting_level.apply()
+	if rules_starting_level.value > 1:
+		rules["startingLevel"] = int(rules_starting_level.value)
+	if rules_fixed_stats.button_pressed:
+		rules["fixedStartingStats"] = true
+	if rules_personal_affinities.button_pressed:
+		rules["weaponAffinityTypeIds"] = rules_affinity_ids.duplicate()
+	if rules_personal_kit.button_pressed:
+		rules["startingWeaponIds"] = rules_weapon_ids.duplicate()
+	if rules_personal_capacity.button_pressed:
+		rules["carryCapacity"] = int(rules_capacity.value)
+	var policy := _selected_metadata(rules_defeat)
+	if policy != "inherit":
+		rules["defeatPolicy"] = policy
+	var updated: Dictionary = compiler.set_campaign_member_rules(
+		source, str(_current_campaign().get("id", "")), str(member.get("id", "")), JSON.stringify(rules)
+	)
+	if not updated.ok:
+		_set_status(_t("army.personal.invalid", {"detail": _diagnostic_detail(updated)}), true)
+		return
+	_push_history(undo_stack, source)
+	redo_stack.clear()
+	source = str(updated.source)
+	dirty = source != saved_source
+	_read_source()
+	_collect_members()
+	_refresh_members()
+	rules_layer.visible = false
+	_set_status(_t("army.personal.saved"), false)

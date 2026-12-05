@@ -1,0 +1,64 @@
+From 0513afbf6c46be81d498171c547a8f0b40372ffe Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Fri, 4 Dec 2026 19:18:59 -0800
+Subject: [PATCH] Write packed GPU commands for cached flat triangles
+
+The packed renderer already writes aligned command words for cached quads and Gouraud triangles. Use its shared command writer for uniform-color F3 and FT3 packets as well. Keep the existing viewport, draw order, texture modulation and arena capacity checks.
+---
+ templates/ps1/starter/runtime/render.c | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 0241a59..0352314 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -2462,6 +2462,9 @@ _Static_assert(sizeof(POLY_F4) == 6 * sizeof(uint32_t), "F4 DMA packet size");
+ _Static_assert(sizeof(POLY_GT3) == 10 * sizeof(uint32_t), "GT3 DMA packet size");
+ _Static_assert(sizeof(POLY_G3) == 7 * sizeof(uint32_t), "G3 DMA packet size");
+ 
++_Static_assert(sizeof(POLY_FT3) == 8 * sizeof(uint32_t), "FT3 DMA packet size");
++_Static_assert(sizeof(POLY_F3) == 5 * sizeof(uint32_t), "F3 DMA packet size");
++
+ #endif
+ 
+ /* Returns -1 on packet overflow, 0 when the pair is culled, 1 when submitted
+@@ -3106,6 +3109,28 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+             fog_ctx.voff = voff;
+             if (!draw_cached_flat_fog_triangle(&fog_ctx))
+                 return added;
++#if PS1_RENDER_PACKED_CACHED_FACES
++        } else {
++            const unsigned words = use_tex ? 8 : 5;
++            if (packet_end - *pri < (ptrdiff_t)(words * sizeof(uint32_t)))
++                return added;
++            ps1_cached_packet_word* packet = (ps1_cached_packet_word*)*pri;
++            const uint32_t color = cached_packet_color(r, g, b);
++            packet[2] = cached_packet_position(x0, y0);
++            if (use_tex) {
++                packet[1] = 0x24000000 | cached_packet_texture_color(color);
++                packet[3] = cached_packet_uv(mesh->uvs, uoff, voff, face->i0, clut);
++                packet[4] = cached_packet_position(x1, y1);
++                packet[5] = cached_packet_uv(mesh->uvs, uoff, voff, face->i1, tpage);
++                packet[6] = cached_packet_position(x2, y2);
++                packet[7] = cached_packet_uv(mesh->uvs, uoff, voff, face->i2, 0);
++            } else {
++                packet[1] = 0x20000000 | color;
++                packet[3] = cached_packet_position(x1, y1);
++                packet[4] = cached_packet_position(x2, y2);
++            }
++            link_cached_packet(pri, ot + otz, packet, words);
++#else
+         } else if (use_tex) {
+             POLY_FT3* poly;
+             if ((const char*)(*pri + sizeof(POLY_FT3)) > packet_end)
+@@ -3135,6 +3160,7 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+             setRGB0(poly, r, g, b);
+             add_world_primitive(ot + otz, poly);
+             *pri = (char*)(poly + 1);
++#endif
+         }
+         ++added;
+     }
+-- 
+2.53.0
+

@@ -1,0 +1,370 @@
+From 439b216a065050bafe1ba7ad1242e0c231ad4319 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Thu, 3 Dec 2026 16:58:10 -0800
+Subject: [PATCH] Store PlayStation projection fields together
+
+Keep cached screen coordinates, native-width depth and Q8 fog in one
+eight-byte vertex record. Reuse the record index when drawing cached
+triangles and quads. Keep camera-space clipping data at full width.
+---
+ templates/ps1/starter/runtime/render.c | 171 +++++++++++++------------
+ 1 file changed, 86 insertions(+), 85 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 8508345b040b0e36258cf9da242ac884ab6ddbb7..0e38b3cb899506a50e51e233370859ed5d0c5c2d 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -750,9 +750,13 @@ static uint8_t s_viewmodel_light_base_b = 0;
+ static uint8_t s_viewmodel_light_valid = 0;
+ static int32_t s_rigid_screen_cache[PS1_RIGID_VERTEX_CACHE_MAX];
+ static int32_t s_rigid_depth_cache[PS1_RIGID_VERTEX_CACHE_MAX];
+-static int32_t s_static_screen_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-/* The GTE SZ FIFO stores unsigned 16-bit screen depth. */
+-static uint16_t s_static_depth_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
++typedef struct {
++    int32_t screen;
++    uint16_t depth; /* The GTE SZ FIFO stores unsigned 16-bit depth. */
++    uint16_t fog;   /* Q8 includes 256 for fully opaque fog. */
++} ps1_static_projection;
++_Static_assert(sizeof(ps1_static_projection) == 8, "static projection cache stride");
++static ps1_static_projection s_static_projection_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+ /* Unclamped camera-space coordinates are shared by near-plane clipping and
+  * conservative frustum rejection. GTE screen/depth output alone loses signed
+  * Z and saturates XY for the large triangles adjacent to the camera. */
+@@ -765,9 +769,6 @@ enum {
+     PS1_STATIC_PROJECTION_GPU_EDGE = 1u << 7
+ };
+ static uint8_t s_static_clip_codes[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-/* Fog is Q8 in the inclusive 0..256 range. uint8_t would wrap fully opaque
+- * fog (256) back to zero and make distant cached meshes appear unfogged. */
+-static uint16_t s_static_fog_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+ static uint8_t s_static_light_cache[PS1_STATIC_VERTEX_CACHE_TOTAL][3];
+ static uint8_t s_static_face_light_cache[PS1_STATIC_TRI_CACHE_TOTAL][3];
+ static uint8_t s_static_quad_valid[PS1_STATIC_TRI_CACHE_TOTAL];
+@@ -2385,8 +2386,8 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
+             ? ctx->mesh->position_refs[q[i]] : q[i];
+         if (projection_index >= ctx->mesh->vert_count)
+             projection_index = q[i];
+-        sxy[i] = s_static_screen_cache[ctx->vertex_offset + projection_index];
+-        z[i] = s_static_depth_cache[ctx->vertex_offset + projection_index];
++        sxy[i] = s_static_projection_cache[ctx->vertex_offset + projection_index].screen;
++        z[i] = s_static_projection_cache[ctx->vertex_offset + projection_index].depth;
+         if (!ctx->visibility_certified && (z[i] < ctx->near_z || z[i] > s_far_z))
+             return 2;
+         x[i] = (int16_t)(sxy[i] & 0xffff);
+@@ -2448,8 +2449,8 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
+                 ? ctx->mesh->position_refs[q[i]] : q[i];
+             if (projection_index >= ctx->mesh->vert_count)
+                 projection_index = q[i];
+-            fog[i] = s_static_fog_cache[
+-                ctx->vertex_offset + projection_index];
++            fog[i] = s_static_projection_cache[
++                ctx->vertex_offset + projection_index].fog;
+         }
+         if ((fog[0] | fog[1] | fog[2] | fog[3]) != 0) {
+             for (i = 0; i < 4; ++i)
+@@ -2718,12 +2719,12 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+         if (p0 >= mesh->vert_count) p0 = face->i0;
+         if (p1 >= mesh->vert_count) p1 = face->i1;
+         if (p2 >= mesh->vert_count) p2 = face->i2;
+-        sxy0 = s_static_screen_cache[vertex_offset + p0];
+-        sxy1 = s_static_screen_cache[vertex_offset + p1];
+-        sxy2 = s_static_screen_cache[vertex_offset + p2];
+-        z0 = s_static_depth_cache[vertex_offset + p0];
+-        z1 = s_static_depth_cache[vertex_offset + p1];
+-        z2 = s_static_depth_cache[vertex_offset + p2];
++        sxy0 = s_static_projection_cache[vertex_offset + p0].screen;
++        sxy1 = s_static_projection_cache[vertex_offset + p1].screen;
++        sxy2 = s_static_projection_cache[vertex_offset + p2].screen;
++        z0 = s_static_projection_cache[vertex_offset + p0].depth;
++        z1 = s_static_projection_cache[vertex_offset + p1].depth;
++        z2 = s_static_projection_cache[vertex_offset + p2].depth;
+         if (skip_unsafe && (visible_triangles ? s_static_safe_clip_cache[triangle_offset + ti] :
+             cached_triangle_needs_safe_clip(sxy0, sxy1, sxy2, z0, z1, z2, near_z, !authored_floor_face(ent, face))))
+             continue;
+@@ -2803,9 +2804,9 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+         } else {
+             const int painted = (mesh->flags & PS1_MESH_FLAG_VERTEX_TINT) != 0;
+             if (fog_enabled) {
+-                fog0 = s_static_fog_cache[vertex_offset + p0];
+-                fog1 = s_static_fog_cache[vertex_offset + p1];
+-                fog2 = s_static_fog_cache[vertex_offset + p2];
++                fog0 = s_static_projection_cache[vertex_offset + p0].fog;
++                fog1 = s_static_projection_cache[vertex_offset + p1].fog;
++                fog2 = s_static_projection_cache[vertex_offset + p2].fog;
+                 gouraud_fog = fog0 != fog1 || fog0 != fog2;
+             }
+             if (painted || gouraud_fog) {
+@@ -3167,20 +3168,20 @@ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
+     int32_t xy, z;
+     gte_ldv0(&mesh->verts[index]);
+     gte_rtps();
+-    gte_stsxy(&s_static_screen_cache[slot]);
++    gte_stsxy(&s_static_projection_cache[slot].screen);
+     /* Let the MFC2 load complete before storing the halfword. */
+     __asm__ volatile("mfc2 %0,$19\nnop\n" : "=r"(z));
+-    s_static_depth_cache[slot] = (uint16_t)z;
++    s_static_projection_cache[slot].depth = (uint16_t)z;
+     gte_stlvnl(&s_static_camera_cache[slot]);
+     s_static_vertex_flags[slot] |= PS1_STATIC_VERTEX_CAMERA_VALID;
+-    xy = s_static_screen_cache[slot];
++    xy = s_static_projection_cache[slot].screen;
+     const int sx = (int16_t)xy, sy = (int16_t)(xy >> 16);
+     s_static_clip_codes[slot] = camera_outcode(&s_static_camera_cache[slot], near_z) |
+         (ps1_projection_vertex_needs_clip(xy, z, near_z, INT32_MAX, s_geom_screen)
+             ? PS1_STATIC_PROJECTION_WINDING_UNSAFE : 0) |
+         (sx < -1020 || sx > 1019 || sy < -1020 || sy > 1019
+             ? PS1_STATIC_PROJECTION_GPU_EDGE : 0);
+-    s_static_fog_cache[slot] = scene_fog_amount_q8(z);
++    s_static_projection_cache[slot].fog = scene_fog_amount_q8(z);
+ }
+ 
+ #if defined(PS1_RENDER_FAST_WORLD_VISIBILITY) && defined(__GNUC__) && !defined(__clang__)
+@@ -3244,10 +3245,10 @@ static void __attribute__((noinline)) cache_world_visibility(
+                  * face later requests subdivision or clipping. */
+                 if (ps1_projection_can_defer_camera(flags, xy[j], depth[j], entity_near_z,
+                         s_far_z, s_geom_screen, s_screen_w, s_screen_h)) {
+-                    s_static_screen_cache[slot] = xy[j];
+-                    s_static_depth_cache[slot] = depth[j];
++                    s_static_projection_cache[slot].screen = xy[j];
++                    s_static_projection_cache[slot].depth = depth[j];
+                     s_static_clip_codes[slot] = 0;
+-                    s_static_fog_cache[slot] = scene_fog_amount_q8(depth[j]);
++                    s_static_projection_cache[slot].fog = scene_fog_amount_q8(depth[j]);
+                 } else {
+                     cache_world_vertex_scalar(m, static_vertex_offset, indices[j], entity_near_z);
+                 }
+@@ -3294,9 +3295,9 @@ static void __attribute__((noinline)) cache_world_visibility(
+                              * saturated GTE XY can reverse the projected area;
+                              * retaining every such backface until after all
+                              * clipping doubled the work on two-sided floors. */
+-                            const int32_t xy0 = s_static_screen_cache[static_vertex_offset + p0];
+-                            const int32_t xy1 = s_static_screen_cache[static_vertex_offset + p1];
+-                            const int32_t xy2 = s_static_screen_cache[static_vertex_offset + p2];
++                            const int32_t xy0 = s_static_projection_cache[static_vertex_offset + p0].screen;
++                            const int32_t xy1 = s_static_projection_cache[static_vertex_offset + p1].screen;
++                            const int32_t xy2 = s_static_projection_cache[static_vertex_offset + p2].screen;
+                             const unsigned clip_codes = clip0 | clip1 | clip2;
+                             const int valid_projection = !(clip_codes & PS1_STATIC_PROJECTION_WINDING_UNSAFE);
+                             if (valid_projection) {
+@@ -3327,9 +3328,9 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                 needs_clip = width > 1020 || height > 508;
+                                 if (!needs_clip && (width > 64 || height > 64) &&
+                                     !authored_floor_face(ent, face)) {
+-                                    const int z0 = s_static_depth_cache[static_vertex_offset + p0];
+-                                    const int z1 = s_static_depth_cache[static_vertex_offset + p1];
+-                                    const int z2 = s_static_depth_cache[static_vertex_offset + p2];
++                                    const int z0 = s_static_projection_cache[static_vertex_offset + p0].depth;
++                                    const int z1 = s_static_projection_cache[static_vertex_offset + p1].depth;
++                                    const int z2 = s_static_projection_cache[static_vertex_offset + p2].depth;
+                                     int min_z = z0, max_z = z0;
+                                     if (z1 < min_z) min_z = z1;
+                                     if (z2 < min_z) min_z = z2;
+@@ -3980,12 +3981,12 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                                 gte_stsxy1(&sxy1);
+                                 gte_stsxy2(&sxy2);
+                                 gte_stsz3(&z0, &z1, &z2);
+-                                s_static_screen_cache[static_vertex_offset + batch_indices[0]] = sxy0;
+-                                s_static_screen_cache[static_vertex_offset + batch_indices[1]] = sxy1;
+-                                s_static_screen_cache[static_vertex_offset + batch_indices[2]] = sxy2;
+-                                s_static_depth_cache[static_vertex_offset + batch_indices[0]] = z0;
+-                                s_static_depth_cache[static_vertex_offset + batch_indices[1]] = z1;
+-                                s_static_depth_cache[static_vertex_offset + batch_indices[2]] = z2;
++                                s_static_projection_cache[static_vertex_offset + batch_indices[0]].screen = sxy0;
++                                s_static_projection_cache[static_vertex_offset + batch_indices[1]].screen = sxy1;
++                                s_static_projection_cache[static_vertex_offset + batch_indices[2]].screen = sxy2;
++                                s_static_projection_cache[static_vertex_offset + batch_indices[0]].depth = z0;
++                                s_static_projection_cache[static_vertex_offset + batch_indices[1]].depth = z1;
++                                s_static_projection_cache[static_vertex_offset + batch_indices[2]].depth = z2;
+                                 batch_count = 0;
+                             }
+                         }
+@@ -3997,8 +3998,8 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                             gte_rtps();
+                             gte_stsxy(&sxy);
+                             gte_stsz(&depth);
+-                            s_static_screen_cache[static_vertex_offset + index] = sxy;
+-                            s_static_depth_cache[static_vertex_offset + index] = depth;
++                            s_static_projection_cache[static_vertex_offset + index].screen = sxy;
++                            s_static_projection_cache[static_vertex_offset + index].depth = depth;
+                         }
+                         if (!direct_position_refs) {
+                             for (vi = 0; vi < m->vert_count; ++vi) {
+@@ -4007,10 +4008,10 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                                     reference = vi;
+                                 if (reference == vi)
+                                     continue;
+-                                s_static_screen_cache[static_vertex_offset + vi] =
+-                                    s_static_screen_cache[static_vertex_offset + reference];
+-                                s_static_depth_cache[static_vertex_offset + vi] =
+-                                    s_static_depth_cache[static_vertex_offset + reference];
++                                s_static_projection_cache[static_vertex_offset + vi].screen =
++                                    s_static_projection_cache[static_vertex_offset + reference].screen;
++                                s_static_projection_cache[static_vertex_offset + vi].depth =
++                                    s_static_projection_cache[static_vertex_offset + reference].depth;
+                             }
+                         }
+                     } else {
+@@ -4041,12 +4042,12 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                     gte_stsxy1(&sxy1);
+                     gte_stsxy2(&sxy2);
+                     gte_stsz3(&z0, &z1, &z2);
+-                    s_static_screen_cache[static_vertex_offset + vi] = sxy0;
+-                    s_static_screen_cache[static_vertex_offset + vi + 1u] = sxy1;
+-                    s_static_screen_cache[static_vertex_offset + vi + 2u] = sxy2;
+-                    s_static_depth_cache[static_vertex_offset + vi] = z0;
+-                    s_static_depth_cache[static_vertex_offset + vi + 1u] = z1;
+-                    s_static_depth_cache[static_vertex_offset + vi + 2u] = z2;
++                    s_static_projection_cache[static_vertex_offset + vi].screen = sxy0;
++                    s_static_projection_cache[static_vertex_offset + vi + 1u].screen = sxy1;
++                    s_static_projection_cache[static_vertex_offset + vi + 2u].screen = sxy2;
++                    s_static_projection_cache[static_vertex_offset + vi].depth = z0;
++                    s_static_projection_cache[static_vertex_offset + vi + 1u].depth = z1;
++                    s_static_projection_cache[static_vertex_offset + vi + 2u].depth = z2;
+                     }
+                     for (; vi < m->vert_count; ++vi) {
+                     int32_t sxy;
+@@ -4063,17 +4064,17 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                     gte_rtps();
+                     gte_stsxy(&sxy);
+                     gte_stsz(&depth);
+-                    s_static_screen_cache[static_vertex_offset + vi] = sxy;
+-                    s_static_depth_cache[static_vertex_offset + vi] = depth;
++                    s_static_projection_cache[static_vertex_offset + vi].screen = sxy;
++                    s_static_projection_cache[static_vertex_offset + vi].depth = depth;
+                     }
+                     }
+                     for (vi = 0; vi < m->vert_count; ++vi) {
+                         if (direct_position_refs &&
+                             m->position_refs[vi] != vi)
+                             continue;
+-                        s_static_fog_cache[static_vertex_offset + vi] =
++                        s_static_projection_cache[static_vertex_offset + vi].fog =
+                             (uint16_t)scene_fog_amount_q8(
+-                                s_static_depth_cache[static_vertex_offset + vi]);
++                                s_static_projection_cache[static_vertex_offset + vi].depth);
+                     }
+                     static_cache->visible_list_valid = 0;
+                     }
+@@ -4105,12 +4106,12 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                             if (p1 >= m->vert_count) p1 = face->i1;
+                             if (p2 >= m->vert_count) p2 = face->i2;
+                             if (cached_triangle_needs_safe_clip(
+-                                    s_static_screen_cache[static_vertex_offset + p0],
+-                                    s_static_screen_cache[static_vertex_offset + p1],
+-                                    s_static_screen_cache[static_vertex_offset + p2],
+-                                    s_static_depth_cache[static_vertex_offset + p0],
+-                                    s_static_depth_cache[static_vertex_offset + p1],
+-                                    s_static_depth_cache[static_vertex_offset + p2],
++                                    s_static_projection_cache[static_vertex_offset + p0].screen,
++                                    s_static_projection_cache[static_vertex_offset + p1].screen,
++                                    s_static_projection_cache[static_vertex_offset + p2].screen,
++                                    s_static_projection_cache[static_vertex_offset + p0].depth,
++                                    s_static_projection_cache[static_vertex_offset + p1].depth,
++                                    s_static_projection_cache[static_vertex_offset + p2].depth,
+                                     entity_near_z, !authored_floor_face(ent, face))) {
+                                 static_cache->needs_safe_clip = 1;
+                                 break;
+@@ -4365,9 +4366,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                     if (p0 >= m->vert_count) p0 = t->i0;
+                     if (p1 >= m->vert_count) p1 = t->i1;
+                     if (p2 >= m->vert_count) p2 = t->i2;
+-                    z0 = s_static_depth_cache[static_vertex_offset + p0];
+-                    z1 = s_static_depth_cache[static_vertex_offset + p1];
+-                    z2 = s_static_depth_cache[static_vertex_offset + p2];
++                    z0 = s_static_projection_cache[static_vertex_offset + p0].depth;
++                    z1 = s_static_projection_cache[static_vertex_offset + p1].depth;
++                    z2 = s_static_projection_cache[static_vertex_offset + p2].depth;
+                     if (!rigid_frame && ent->vertex_anim_frame_count == 0 &&
+                         (s_static_clip_codes[static_vertex_offset + p0] &
+                          s_static_clip_codes[static_vertex_offset + p1] &
+@@ -4375,9 +4376,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                         continue;
+                     if (split_cached_flat && !(static_cache->visible_list_valid
+                         ? s_static_safe_clip_cache[static_triangle_offset+ti] : cached_triangle_needs_safe_clip(
+-                            s_static_screen_cache[static_vertex_offset + p0],
+-                            s_static_screen_cache[static_vertex_offset + p1],
+-                            s_static_screen_cache[static_vertex_offset + p2],
++                            s_static_projection_cache[static_vertex_offset + p0].screen,
++                            s_static_projection_cache[static_vertex_offset + p1].screen,
++                            s_static_projection_cache[static_vertex_offset + p2].screen,
+                             z0, z1, z2, entity_near_z, !authored_floor_face(ent, t))))
+                         continue;
+                     /* Reject only wholly invisible faces. A near-plane
+@@ -4389,9 +4390,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                         discard_solid_fog_triangle(z0, z1, z2))
+                         continue;
+                     if (z0 >= entity_near_z && z1 >= entity_near_z && z2 >= entity_near_z) {
+-                        const int32_t xy0 = s_static_screen_cache[static_vertex_offset + p0];
+-                        const int32_t xy1 = s_static_screen_cache[static_vertex_offset + p1];
+-                        const int32_t xy2 = s_static_screen_cache[static_vertex_offset + p2];
++                        const int32_t xy0 = s_static_projection_cache[static_vertex_offset + p0].screen;
++                        const int32_t xy1 = s_static_projection_cache[static_vertex_offset + p1].screen;
++                        const int32_t xy2 = s_static_projection_cache[static_vertex_offset + p2].screen;
+                         if (!(static_cache->visible_list_valid ? s_static_safe_clip_cache[static_triangle_offset+ti] :
+                             cached_triangle_needs_safe_clip(xy0, xy1, xy2, z0, z1, z2, entity_near_z, !authored_floor_face(ent, t))) &&
+                             triangle_outside_screen((int16_t)xy0, (int16_t)(xy0 >> 16),
+@@ -4748,15 +4749,15 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                         if (p0 >= m->vert_count) p0 = t->i0;
+                         if (p1 >= m->vert_count) p1 = t->i1;
+                         if (p2 >= m->vert_count) p2 = t->i2;
+-                        csxy0 = s_static_screen_cache[static_vertex_offset + p0];
+-                        csxy1 = s_static_screen_cache[static_vertex_offset + p1];
+-                        csxy2 = s_static_screen_cache[static_vertex_offset + p2];
++                        csxy0 = s_static_projection_cache[static_vertex_offset + p0].screen;
++                        csxy1 = s_static_projection_cache[static_vertex_offset + p1].screen;
++                        csxy2 = s_static_projection_cache[static_vertex_offset + p2].screen;
+                         needs_cpu_clip = static_cache->visible_list_valid ?
+                             s_static_safe_clip_cache[static_triangle_offset+ti] : cached_triangle_needs_safe_clip(
+                             csxy0, csxy1, csxy2,
+-                            s_static_depth_cache[static_vertex_offset + p0],
+-                            s_static_depth_cache[static_vertex_offset + p1],
+-                            s_static_depth_cache[static_vertex_offset + p2],
++                            s_static_projection_cache[static_vertex_offset + p0].depth,
++                            s_static_projection_cache[static_vertex_offset + p1].depth,
++                            s_static_projection_cache[static_vertex_offset + p2].depth,
+                             entity_near_z, !authored_floor_face(ent, t));
+                     } else {
+                         make_clip_vert(&composed, v0,
+@@ -4879,15 +4880,15 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                                     src[qi].p.vx < -32768 || src[qi].p.vx > 32767 ||
+                                     src[qi].p.vy < -32768 || src[qi].p.vy > 32767 ||
+                                     ps1_projection_vertex_needs_clip(
+-                                        s_static_screen_cache[static_vertex_offset + reference],
+-                                        s_static_depth_cache[static_vertex_offset + reference],
++                                        s_static_projection_cache[static_vertex_offset + reference].screen,
++                                        s_static_projection_cache[static_vertex_offset + reference].depth,
+                                         entity_near_z, s_far_z, s_geom_screen))
+                                     reuse_projection = 0;
+                             }
+                             for (qi = 0; qi < clipped_count; ++qi) {
+                                 if (reuse_projection) {
+-                                    const int32_t xy = s_static_screen_cache[
+-                                        static_vertex_offset + cached_positions[qi]];
++                                    const int32_t xy = s_static_projection_cache[
++                                        static_vertex_offset + cached_positions[qi]].screen;
+                                     projected[qi].x = (int16_t)xy;
+                                     projected[qi].y = (int16_t)(xy >> 16);
+                                     projected[qi].z = clipped[qi].p.vz;
+@@ -5058,12 +5059,12 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                     if (p0 >= m->vert_count) p0 = t->i0;
+                     if (p1 >= m->vert_count) p1 = t->i1;
+                     if (p2 >= m->vert_count) p2 = t->i2;
+-                    sxy0 = s_static_screen_cache[static_vertex_offset + p0];
+-                    sxy1 = s_static_screen_cache[static_vertex_offset + p1];
+-                    sxy2 = s_static_screen_cache[static_vertex_offset + p2];
+-                    z0 = s_static_depth_cache[static_vertex_offset + p0];
+-                    z1 = s_static_depth_cache[static_vertex_offset + p1];
+-                    z2 = s_static_depth_cache[static_vertex_offset + p2];
++                    sxy0 = s_static_projection_cache[static_vertex_offset + p0].screen;
++                    sxy1 = s_static_projection_cache[static_vertex_offset + p1].screen;
++                    sxy2 = s_static_projection_cache[static_vertex_offset + p2].screen;
++                    z0 = s_static_projection_cache[static_vertex_offset + p0].depth;
++                    z1 = s_static_projection_cache[static_vertex_offset + p1].depth;
++                    z2 = s_static_projection_cache[static_vertex_offset + p2].depth;
+                     if (z0 < entity_near_z || z1 < entity_near_z || z2 < entity_near_z)
+                         continue;
+                     if (z0 > s_far_z || z1 > s_far_z || z2 > s_far_z)
+-- 
+2.53.0
+

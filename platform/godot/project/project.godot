@@ -9,12 +9,18 @@ config_version=5
 config/name="Grandleon PC"
 run/main_scene="res://home.tscn"
 config/icon="res://icon.svg"
+boot_splash/image="res://icon.png"
+boot_splash/fullsize=false
+boot_splash/bg_color=Color(0.027451, 0.066667, 0.105882, 1)
 config/features=PackedStringArray("4.7", "GL Compatibility")
+config/quit_on_go_back=false
 
 [autoload]
 
 Localization="*res://scripts/localization.gd"
+RenderQuality="*res://scripts/render_quality.gd"
 LaunchContext="*res://scripts/launch_context.gd"
+LANSession="*res://scripts/network/lan_session.gd"
 CreatorContext="*res://scripts/creator/creator_context.gd"
 PCAudio="*res://scripts/pc_audio.gd"
 PCNavigation="*res://scripts/pc_navigation.gd"
@@ -27,7 +33,8 @@ window/size/viewport_height=1080
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
-window/handheld/orientation=1
+window/stretch/aspect.android="expand"
+window/handheld/orientation=4
 
 [rendering]
 
@@ -43,4 +50,5 @@ driver/enable_input=false
 
 [input_devices]
 
-pointing/emulate_touch_from_mouse=true
+pointing/emulate_touch_from_mouse=false
+pointing/emulate_mouse_from_touch=true

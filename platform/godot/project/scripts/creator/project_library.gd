@@ -6,8 +6,10 @@ const ProjectArchive = preload("res://scripts/creator/project_archive.gd")
 const PROJECT_FILE := "project.json"
 const PREVIOUS_FILE := "project.previous.json"
 const RECOVERY_DIRECTORY := "recovered"
-const CURRENT_SCHEMA_VERSION := "1.4.0"
+const CURRENT_SCHEMA_VERSION := "1.5.0"
+const PREVIOUS_RELEASE_SCHEMA_VERSION := "1.4.0"
 const LEGACY_SCHEMA_VERSION := "1.3.0"
+const MIGRATABLE_SCHEMA_VERSIONS := [PREVIOUS_RELEASE_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION]
 
 var root_path: String
 var compiler: RefCounted
@@ -25,6 +27,10 @@ func ready() -> bool:
 
 
 func create_project(title: String, template_source: String) -> Dictionary:
+	return _create_project(title, template_source, [])
+
+
+func _create_project(title: String, template_source: String, assets: Array) -> Dictionary:
 	if not ready():
 		return _failure("native_compiler_unavailable", "The native project compiler did not load.")
 	var clean_title := title.strip_edges()
@@ -49,6 +55,8 @@ func create_project(title: String, template_source: String) -> Dictionary:
 			"diagnostics": instantiated.diagnostics,
 		}
 	var source: String = instantiated.source
+	if not assets.is_empty():
+		return _publish_copy(project_id, source, instantiated.diagnostics, assets)
 	var saved := save_source(project_id, source)
 	if not saved.ok:
 		return saved
@@ -99,7 +107,52 @@ func duplicate_project(project_id: String) -> Dictionary:
 	if not loaded.ok:
 		return loaded
 	var copy_title := _unique_copy_title(str(loaded.project.get("title", "Untitled Game")))
-	return create_project(copy_title, loaded.source)
+	return _copy_project_source(project_id, loaded.source, copy_title)
+
+
+func recover_project_copy(project_id: String) -> Dictionary:
+	var inspected := inspect_source(project_id)
+	if inspected.get("code") != "project_unreadable" or not inspected.recovery.get("backup_available", false):
+		return _failure("recovery_unavailable", "No previous project copy is available for recovery.")
+	var previous := _project_path(project_id).path_join(PREVIOUS_FILE)
+	var upgraded := _upgrade_legacy_source(FileAccess.get_file_as_string(previous))
+	if not upgraded.ok:
+		return upgraded
+	var backup: Variant = JSON.parse_string(str(upgraded.source))
+	if not backup is Dictionary or str(backup.get("packageId", "")) != project_id:
+		return _failure("recovery_unavailable", "The previous copy does not belong to this project.")
+	var title := _unique_copy_title(str(backup.get("title", "Untitled Game")), "Recovered copy of ")
+	return _copy_project_source(project_id, upgraded.source, title)
+
+
+func _copy_project_source(project_id: String, source: String, title: String) -> Dictionary:
+	var collected: Dictionary = archive.collect_assets(_project_path(project_id).path_join("assets"))
+	if not collected.ok:
+		return collected
+	return _create_project(title, source, collected.entries)
+
+
+func has_unsupported_player_assets(project_id: String) -> bool:
+	var scanned: Dictionary = archive.collect_assets(_project_path(project_id).path_join("assets"), true)
+	return not scanned.ok or bool(scanned.get("found", false))
+
+
+func _publish_copy(project_id: String, source: String, diagnostics: Array, assets: Array) -> Dictionary:
+	var staging := root_path.path_join(".copy-%s" % _new_uuid())
+	if DirAccess.make_dir_recursive_absolute(staging) != OK:
+		return _failure("directory_failed", "The project copy could not be staged.")
+	if not _write_bytes(staging.path_join(PROJECT_FILE), source.to_utf8_buffer()):
+		_remove_tree(staging)
+		return _failure("write_failed", "The copied project source could not be staged.")
+	for entry: Dictionary in assets:
+		var target := staging.path_join(str(entry.path))
+		if DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK or not _write_bytes(target, entry.bytes):
+			_remove_tree(staging)
+			return _failure("write_failed", "A project asset could not be copied.")
+	if DirAccess.rename_absolute(staging, _project_path(project_id)) != OK:
+		_remove_tree(staging)
+		return _failure("replace_failed", "The copied project could not enter the project library.")
+	return {"ok": true, "id": project_id, "source": source, "diagnostics": diagnostics}
 
 
 func export_project(project_id: String) -> Dictionary:
@@ -352,40 +405,30 @@ func save_source(project_id: String, source: String) -> Dictionary:
 			return backed_up
 		migration = backed_up.migration
 	var temporary := directory.path_join(".%s.tmp" % _new_uuid())
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if file == null:
+	if not _write_bytes(temporary, source.to_utf8_buffer()):
+		if FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(temporary)
 		return _failure_with_details(
 			"write_failed",
 			"The new project file could not be written.",
 			migration,
 			_recovery_details()
 		)
-	file.store_string(source)
-	file.flush()
-	file.close()
-
-	if FileAccess.file_exists(previous):
-		DirAccess.remove_absolute(previous)
-	if FileAccess.file_exists(target):
-		error = DirAccess.rename_absolute(target, previous)
-		if error != OK:
-			DirAccess.remove_absolute(temporary)
-			return _failure_with_details(
-				"replace_failed",
-				"The stored project could not be prepared for replacement.",
-				migration,
-				_recovery_details()
-			)
-	error = DirAccess.rename_absolute(temporary, target)
-	if error != OK:
-		if FileAccess.file_exists(previous):
-			DirAccess.rename_absolute(previous, target)
+	if FileAccess.file_exists(target) and not _replace_source_file(target, previous):
+		DirAccess.remove_absolute(temporary)
+		return _failure_with_details(
+			"replace_failed",
+			"The stored project could not be prepared for replacement.",
+			migration,
+			_source_preserved_recovery(PROJECT_FILE, previous)
+		)
+	if not _replace_source_file(temporary, target):
 		DirAccess.remove_absolute(temporary)
 		return _failure_with_details(
 			"replace_failed",
 			"The new project could not replace the stored project.",
 			migration,
-			_recovery_details()
+			_source_preserved_recovery(PREVIOUS_FILE, previous) if FileAccess.file_exists(previous) else _recovery_details()
 		)
 	if bool(upgraded.get("migrated", false)):
 		migration = _completed_migration(migration)
@@ -415,7 +458,10 @@ func load_source(project_id: String) -> Dictionary:
 				_source_preserved_recovery(PREVIOUS_FILE)
 			)
 		var previous_bytes := FileAccess.get_file_as_bytes(previous)
-		if not _write_bytes(target, previous_bytes):
+		var temporary := directory.path_join(".%s.tmp" % _new_uuid())
+		if not _write_bytes(temporary, previous_bytes) or DirAccess.rename_absolute(temporary, target) != OK:
+			if FileAccess.file_exists(temporary):
+				DirAccess.remove_absolute(temporary)
 			return _failure_with_details(
 				"recovery_failed",
 				"The previous project copy could not be restored; the copy was left untouched.",
@@ -491,13 +537,6 @@ func inspect_source(project_id: String) -> Dictionary:
 				_migration_details(),
 				recovery
 			)
-		if not _source_file_is_readable(previous):
-			return _failure_with_details(
-				"project_unreadable",
-				"The previous project copy is unreadable and was left untouched.",
-				_migration_details(),
-				_source_preserved_recovery(PREVIOUS_FILE)
-			)
 		source_path = previous
 		recovery = {
 			"status": "available",
@@ -510,23 +549,29 @@ func inspect_source(project_id: String) -> Dictionary:
 	var source := FileAccess.get_file_as_string(source_path)
 	var parsed := JSON.new()
 	if parsed.parse(source) != OK or not parsed.data is Dictionary:
+		if source_path == previous:
+			return _failure_with_details(
+				"project_unreadable",
+				"The previous project copy is unreadable and was left untouched.",
+				_migration_details(),
+				_source_preserved_recovery(PREVIOUS_FILE)
+			)
 		return _failure_with_details(
 			"project_unreadable",
 			"The stored project is unreadable and was left untouched.",
 			_migration_details(),
 			_source_preserved_recovery(source_path.get_file(), previous)
 		)
-	var checked: Dictionary = _upgrade_legacy_source(source)
-	if not bool(checked.get("ok", false)):
-		return checked
-	var migration: Dictionary = checked.migration.duplicate(true)
+	var migration := _source_migration(str(parsed.data.get("schemaVersion", "")))
 	if str(migration.get("status", "")) == "not_needed":
-		var prior_backup := _existing_migration_backup(directory, LEGACY_SCHEMA_VERSION)
-		if not prior_backup.is_empty():
-			migration = _migration_details(
-				"previously_completed", LEGACY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-			)
-			migration["backup"] = prior_backup
+		for prior_version: String in MIGRATABLE_SCHEMA_VERSIONS:
+			var prior_backup := _existing_migration_backup(directory, prior_version)
+			if not prior_backup.is_empty():
+				migration = _migration_details(
+					"previously_completed", prior_version, CURRENT_SCHEMA_VERSION
+				)
+				migration["backup"] = prior_backup
+				break
 	return {
 		"ok": true,
 		"id": project_id,
@@ -538,41 +583,44 @@ func inspect_source(project_id: String) -> Dictionary:
 	}
 
 
+func _source_migration(version: String) -> Dictionary:
+	if version == CURRENT_SCHEMA_VERSION:
+		return _migration_details("not_needed", version, version)
+	if version in MIGRATABLE_SCHEMA_VERSIONS:
+		return _migration_details("pending", version, CURRENT_SCHEMA_VERSION)
+	return _migration_details("not_supported", version, CURRENT_SCHEMA_VERSION)
+
+
 func _upgrade_legacy_source(source: String) -> Dictionary:
 	var parsed := JSON.new()
 	if parsed.parse(source) != OK or not parsed.data is Dictionary:
 		return _failure("source_invalid", "The source is not readable JSON.")
 	var project: Dictionary = parsed.data
 	var version := str(project.get("schemaVersion", ""))
-	if version == CURRENT_SCHEMA_VERSION:
+	var migration := _source_migration(version)
+	if migration.status != "pending":
 		return {
 			"ok": true,
 			"source": source,
 			"migrated": false,
-			"migration": _migration_details("not_needed", version, version),
-		}
-	if version != LEGACY_SCHEMA_VERSION:
-		return {
-			"ok": true,
-			"source": source,
-			"migrated": false,
-			"migration": _migration_details("not_supported", version, CURRENT_SCHEMA_VERSION),
+			"migration": migration,
 		}
 	# Every project written before language metadata used English source copy.
 	# Record that fact; never infer from the machine doing the import and never
 	# invent a translation catalog. Integer restoration keeps an otherwise
 	# unchanged legacy project valid after Godot's JSON parser represented its
 	# numbers as floats.
+	if version == LEGACY_SCHEMA_VERSION:
+		project["sourceLanguage"] = "en"
+	# The 0.6 release adds optional fields. Preserve authored values and
+	# omissions for the previous release.
 	project["schemaVersion"] = CURRENT_SCHEMA_VERSION
-	project["sourceLanguage"] = "en"
 	var portable: Dictionary = _integer_numbers(project)
 	return {
 		"ok": true,
 		"source": JSON.stringify(portable, "  ", true) + "\n",
 		"migrated": true,
-		"migration": _migration_details(
-			"pending", LEGACY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-		),
+		"migration": migration,
 	}
 
 
@@ -636,11 +684,13 @@ func list_projects() -> Array[Dictionary]:
 func _project_listing_notice(migration: Dictionary, recovery: Dictionary) -> Dictionary:
 	var migration_status := str(migration.get("status", ""))
 	var recovery_status := str(recovery.get("status", ""))
+	var from_version := str(migration.get("from_schema", "")).trim_suffix(".0")
+	var to_version := str(migration.get("to_schema", "")).trim_suffix(".0")
 	if migration_status == "pending" and recovery_status == "available":
 		return {
 			"kind": "warning",
 			"message": (
-				"OPENING WILL RESTORE THE PREVIOUS COPY AND UPDATE 1.3 → 1.4\n"
+				("OPENING WILL RESTORE THE PREVIOUS COPY AND UPDATE %s → %s\n" % [from_version, to_version])
 				+ "AN ORIGINAL RECOVERY COPY WILL BE KEPT"
 			),
 		}
@@ -648,7 +698,7 @@ func _project_listing_notice(migration: Dictionary, recovery: Dictionary) -> Dic
 		return {
 			"kind": "warning",
 			"message": (
-				"OPENING WILL UPDATE 1.3 → 1.4\n"
+				("OPENING WILL UPDATE %s → %s\n" % [from_version, to_version])
 				+ "AN ORIGINAL RECOVERY COPY WILL BE KEPT"
 			),
 		}
@@ -660,7 +710,7 @@ func _project_listing_notice(migration: Dictionary, recovery: Dictionary) -> Dic
 	if migration_status == "previously_completed":
 		return {
 			"kind": "completed",
-			"message": "UPDATED TO 1.4  /  ORIGINAL 1.3 RECOVERY COPY AVAILABLE",
+			"message": "UPDATED TO %s  /  ORIGINAL %s RECOVERY COPY AVAILABLE" % [to_version, from_version],
 		}
 	return {"kind": "", "message": ""}
 
@@ -713,14 +763,13 @@ func _game_id_exists(game_id: String) -> bool:
 	return false
 
 
-func _unique_copy_title(source_title: String) -> String:
+func _unique_copy_title(source_title: String, prefix := "Copy of ") -> String:
 	var used: Dictionary = {}
 	for project: Dictionary in list_projects():
 		used[str(project.get("title", ""))] = true
 	var number := 1
 	while number < 100000:
 		var suffix := "" if number == 1 else " (%d)" % number
-		var prefix := "Copy of "
 		var candidate := prefix + source_title.left(160 - prefix.length() - suffix.length()) + suffix
 		if not used.has(candidate):
 			return candidate
@@ -747,10 +796,16 @@ func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_buffer(bytes)
+	var stored := file.store_buffer(bytes)
 	file.flush()
+	var complete := stored and file.get_error() == OK and file.get_length() == bytes.size()
 	file.close()
-	return true
+	return complete
+
+
+func _replace_source_file(source: String, destination: String) -> bool:
+	# In particular, preserve the previous snapshot if a Windows replace fails.
+	return compiler.replace_project_file(source, destination)
 
 
 func _source_file_is_readable(path: String) -> bool:
@@ -840,11 +895,26 @@ func _completed_migration(pending: Dictionary) -> Dictionary:
 func _migration_details(
 	status: String = "not_needed", from_schema: String = "", to_schema: String = ""
 ) -> Dictionary:
+	var steps: Array[Dictionary] = []
+	if from_schema in MIGRATABLE_SCHEMA_VERSIONS and to_schema == CURRENT_SCHEMA_VERSION:
+		if from_schema == LEGACY_SCHEMA_VERSION:
+			steps.append({
+				"from": LEGACY_SCHEMA_VERSION, "to": PREVIOUS_RELEASE_SCHEMA_VERSION,
+				"changed": "The game records the language its original text is written in, ready for manual translations that travel with every export.",
+				"message_key": "creator.migration.source_language",
+			})
+		steps.append({
+			"from": PREVIOUS_RELEASE_SCHEMA_VERSION if from_schema == LEGACY_SCHEMA_VERSION else from_schema,
+			"to": CURRENT_SCHEMA_VERSION,
+			"changed": "Heroes can keep personal equipment and defeat rules, carry and collect items, and visit shops before battles.",
+			"message_key": "creator.migration.release_06",
+		})
 	return {
 		"status": status,
 		"performed": false,
 		"from_schema": from_schema,
 		"to_schema": to_schema,
+		"steps": steps,
 		"backup": {"status": "not_needed", "file": "", "bytes": 0},
 	}
 

@@ -7,13 +7,9 @@
 // registry for the authoring source, and it keeps that module's four rules
 // rather than inventing a second philosophy for the same question:
 //
-// * **Version by version, never in a leap.** A step goes from one version to
-//   the next and no further. A project at `1.0.0` reaching tooling at `1.4.0`
-//   runs each registered step in order, including 1.3.0 -> 1.4.0, rather than
-//   leaping over the versions in between
-//   with its own test. One function per (old, new) pair is quadratic in the
-//   number of versions and gives the pair nobody thought to write no diagnostic
-//   at all.
+// * **Follow the registered release steps.** Each released schema has one
+//   route to its successor. A project at `1.0.0` runs the steps through
+//   `1.4.0` in order, then takes the single release 0.6 step to `1.5.0`.
 // * **A gap is `missing_step`, and it is named.** `planUpgrade` walks the chain
 //   one version at a time and stops at the first version with no step out of
 //   it, saying which version that was. Never a silent skip, and never running
@@ -435,6 +431,9 @@ const GAMES_NAME_THEIR_SOURCE_LANGUAGE =
   "the game records the language its original text is written in, ready for " +
   "manual translations that travel with every export";
 
+const RELEASE_06_CHANGES =
+  "heroes can keep personal equipment and defeat rules, carry and collect items, and visit shops before battles";
+
 /**
  * Infer the launch choice an older campaign already expressed through its
  * boards. Player-two ownership is the direct signal; two-player-only opposing
@@ -455,7 +454,9 @@ function legacyPlayerMode(campaign) {
 /**
  * Every step this build ships.
  *
- * Four, and each exists because its version exists.
+ * Release 0.6.0 upgrades the last released schema, `1.4.0`, directly to
+ * `1.5.0`. This step changes only the version and preserves authored fields
+ * and omissions.
  *
  * `1.4.0` makes the source language explicit and introduces optional manual
  * translation catalogs. Older games have always authored their source strings
@@ -525,6 +526,12 @@ export function sourceMigrations() {
         ...project,
         sourceLanguage: "en"
       })
+    })
+    .add({
+      from: "1.4.0",
+      to: "1.5.0",
+      changed: RELEASE_06_CHANGES,
+      apply: (project) => project
     });
 }
 

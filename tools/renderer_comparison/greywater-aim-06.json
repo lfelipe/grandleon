@@ -1,0 +1,281 @@
+{
+  "schema": 1,
+  "kind": "campaign_capture",
+  "fixture": "Greywater Crossing, solo temperate art fixture with orchard and modular doorway",
+  "package_sha256": "aa27f33b50b891d4de85849aed88e0c84eca173d8e5880413eddd1b5ab93a42e",
+  "map_id": "8288131343420275686",
+  "players": 1,
+  "forecast": {
+    "actor": "Mara",
+    "target": "Upper Bridge Guard",
+    "actor_cell": [
+      4,
+      2
+    ],
+    "target_cell": [
+      5,
+      2
+    ],
+    "actor_hp": 13,
+    "target_hp": 7,
+    "damage": 5,
+    "counter": 1
+  },
+  "study": "Matched forecast stills. Recognition and impact timing need separate player sessions.",
+  "capture_directory": "build/component-review/study06-aim.iozxun",
+  "platforms": {
+    "godot-large": {
+      "source": "Godot 4.7.2 root Viewport",
+      "capture_size": [
+        1280,
+        720
+      ],
+      "conditions": {
+        "day-full": {
+          "forecast": {
+            "file": "godot-day-full-1280x720/forecast.png",
+            "sha256": "fe175111231d771f99df3e6b4f77753ea00864882da1d9fe32517b62a0490570"
+          },
+          "return": {
+            "file": "godot-day-full-1280x720/return.png",
+            "sha256": "1298d778b5ecb6e65e21c3818fde501fd86de5887d65b4eaad1ac220104dda90"
+          }
+        },
+        "day-reduced": {
+          "forecast": {
+            "file": "godot-day-reduced-1280x720/forecast.png",
+            "sha256": "7a0867a14616764592ebfa34312763fbd4c7685590f2880781d32ea3ec075b97"
+          },
+          "return": {
+            "file": "godot-day-reduced-1280x720/return.png",
+            "sha256": "01cf73b667e474413de956989c9caba0e82790407e73ae32c6cccdb95c64a01c"
+          }
+        },
+        "dusk-full": {
+          "forecast": {
+            "file": "godot-dusk-full-1280x720/forecast.png",
+            "sha256": "fada8803954496487daae2cffd234ff209477b2fd5dfa16ec6d89ef2bd58d37c"
+          },
+          "return": {
+            "file": "godot-dusk-full-1280x720/return.png",
+            "sha256": "abbc614f006176923e4c48e9447781760d517347ae3f95861e98891b1fb70f0c"
+          }
+        },
+        "dusk-reduced": {
+          "forecast": {
+            "file": "godot-dusk-reduced-1280x720/forecast.png",
+            "sha256": "b7f9f664835c5fc3f9627c4cca24dd394719e5d09a6db8bb9670be1afaf60ea0"
+          },
+          "return": {
+            "file": "godot-dusk-reduced-1280x720/return.png",
+            "sha256": "44b269e560b729dc02ac23817599d0064a207c48ced14003a4746bf228ef410f"
+          }
+        }
+      },
+      "dusk": "Lower amber directional light, cool ambient and cool fill",
+      "changed_pixels_reduced": 724155
+    },
+    "godot-small": {
+      "source": "Godot 4.7.2 root Viewport with 480×320 requested window",
+      "capture_size": [
+        480,
+        270
+      ],
+      "conditions": {
+        "day-full": {
+          "forecast": {
+            "file": "godot-day-full-480x320/forecast.png",
+            "sha256": "90434ee3fc85a89c4208181c0dbd61694010855ee03ae50a07dbb575ad575490"
+          },
+          "return": {
+            "file": "godot-day-full-480x320/return.png",
+            "sha256": "6953301d8cf547a1a6046062d6fffc1abb837c187522dcfd7255fe251dad58d6"
+          }
+        },
+        "day-reduced": {
+          "forecast": {
+            "file": "godot-day-reduced-480x320/forecast.png",
+            "sha256": "87af9f97a00b555912c09bb8093b6a0cb9808a63e0d51b0a819745e9b6f6810d"
+          },
+          "return": {
+            "file": "godot-day-reduced-480x320/return.png",
+            "sha256": "b9d8631af585e8f5ede6826d214a4a7c4512b46456348e32b3b240344345d0f3"
+          }
+        },
+        "dusk-full": {
+          "forecast": {
+            "file": "godot-dusk-full-480x320/forecast.png",
+            "sha256": "1a779ed3135ab331b26a1f8c189eead15a7ee8e6a7b7499c6cd2eedd2e4d289c"
+          },
+          "return": {
+            "file": "godot-dusk-full-480x320/return.png",
+            "sha256": "dec0ad25e7b0fddc17c3cfea010b2b722ce63a7908f444dc1ff1881aae6d0b09"
+          }
+        },
+        "dusk-reduced": {
+          "forecast": {
+            "file": "godot-dusk-reduced-480x320/forecast.png",
+            "sha256": "45c9f934aada3551078bad901f9e502e6868bbb5f6102345144003ee734c4e87"
+          },
+          "return": {
+            "file": "godot-dusk-reduced-480x320/return.png",
+            "sha256": "d71e6396255951dfa47ea7da9bb2eced348d7b5f62549d09d2dbe3706197a946"
+          }
+        }
+      },
+      "changed_pixels_reduced": 101786
+    },
+    "playstation": {
+      "source": "PCSX-Redux software GPU display buffer",
+      "capture_size": [
+        320,
+        240
+      ],
+      "conditions": {
+        "day-full": {
+          "forecast": {
+            "file": "ps1-day-full/forecast.png",
+            "sha256": "842520ead2dff017fcbc056a96cf5fa105e74739fbd0695d6283481aa185113d"
+          },
+          "return": {
+            "file": "ps1-day-full/return.png",
+            "sha256": "a51b2b4ae28f4d33a8a9acbc469ea103671645d2efeac0ba8a7117696ee14ab4"
+          }
+        },
+        "day-reduced": {
+          "forecast": {
+            "file": "ps1-day-reduced/forecast.png",
+            "sha256": "2d372af2a5ab8b9668965e83f5c7a9fcfa9d4a63eec2f2f725b77c87fff06dfc"
+          },
+          "return": {
+            "file": "ps1-day-reduced/return.png",
+            "sha256": "e4acbf50a4e02bf7e532b37d3eb7faf729ab78a7749edd09f7cb58d0e031c5c1"
+          }
+        },
+        "dusk-full": {
+          "forecast": {
+            "file": "ps1-dusk-full/forecast.png",
+            "sha256": "243b65e7383c34396512f80ac1d43a8bd85a86e5338e31a630cff1e470282eff"
+          },
+          "return": {
+            "file": "ps1-dusk-full/return.png",
+            "sha256": "adc962b4292665f52099b5d65a9d07469059e0a8c7149eded9a6ce32baa3aad1"
+          }
+        },
+        "dusk-reduced": {
+          "forecast": {
+            "file": "ps1-dusk-reduced/forecast.png",
+            "sha256": "938fba1b1cd453ce5e87f76cd7b608f82cb8428aaa5d5e495d3f3453fa53e581"
+          },
+          "return": {
+            "file": "ps1-dusk-reduced/return.png",
+            "sha256": "cacf933cc489c9820ac8f90272af5093431d9472c4218ea6bdf6eabb876b10e0"
+          }
+        }
+      },
+      "dusk": "Recolored the existing baked ground page",
+      "committed_bytes": 1602712,
+      "artifact_sha256": {
+        "day": "3a9d80954b7fa2671e3825b6fd95d8b750d3ca8e76e1febaf5b17fba73c1beac",
+        "dusk": "e63ce4515e459f5d19de37dd26708cab39e41e5bbe8738a53dc415147b30a24f"
+      },
+      "changed_pixels_reduced": 14531
+    },
+    "nintendo64": {
+      "source": "ares v148 VI scanout before host-window scaling",
+      "capture_size": [
+        640,
+        240
+      ],
+      "conditions": {
+        "day-full": {
+          "forecast": {
+            "file": "n64-day-full-verified/ares/forecast.png",
+            "sha256": "84c858f2398d73201865d7eee74a1b1d86e2635f89d8212a58ceec9b79e819eb"
+          },
+          "review": {
+            "file": "n64-day-full-verified/forecast-review.png",
+            "sha256": "28f198443ef62f6bf244f57ecbc090e7c62b77d2b4ce83dd99820b4438928ad1"
+          },
+          "window": {
+            "file": "n64-day-full-verified/ares/forecast-window.png",
+            "sha256": "13506b79d37eacd5c178b1a4dae7b366f82a98a5c139753fbaaab6a717b1e106"
+          },
+          "opening_free_heap_bytes": 553864,
+          "return": {
+            "file": "n64-day-full-verified/ares/return.png",
+            "sha256": "e1f384bf1f978bb830bb0e2f99f6903077537159fb505478c57e4e1e68ac0a0e"
+          }
+        },
+        "day-reduced": {
+          "forecast": {
+            "file": "n64-day-reduced-verified/ares/forecast.png",
+            "sha256": "75947bee096920fa359c5f01500ab4c8b5f368383bb245f2d6dc954049c443ea"
+          },
+          "review": {
+            "file": "n64-day-reduced-verified/forecast-review.png",
+            "sha256": "49cbe439a988cc196b295410a985e7c19bb36aade6e939b56707bea4867cce04"
+          },
+          "window": {
+            "file": "n64-day-reduced-verified/ares/forecast-window.png",
+            "sha256": "4616e7afa2e7c3531b9692fcbf5a2a03eabbdce8092f6b78c98ac9da126a8afa"
+          },
+          "opening_free_heap_bytes": 553864,
+          "return": {
+            "file": "n64-day-reduced-verified/ares/return.png",
+            "sha256": "f6ce492c9bbd3b002384cc159a8dff50f7d9127dea7d4cb3d3dce1ba5551f537"
+          }
+        },
+        "dusk-full": {
+          "forecast": {
+            "file": "n64-dusk-full-verified/ares/forecast.png",
+            "sha256": "ff78c53c39e513ef1008eba9126204f815e63d064df02fe5a0ee192cb275d188"
+          },
+          "review": {
+            "file": "n64-dusk-full-verified/forecast-review.png",
+            "sha256": "bc7c8d9f574cf4ec305d932a4bf368737c552357379620a1f03238f3ba8e55a3"
+          },
+          "window": {
+            "file": "n64-dusk-full-verified/ares/forecast-window.png",
+            "sha256": "59f7bab05e9887e6197b03426f63d53cc13e014d96f0e28f48097e72997a3c55"
+          },
+          "opening_free_heap_bytes": 553848,
+          "return": {
+            "file": "n64-dusk-full-verified/ares/return.png",
+            "sha256": "89a8bd007af76ec2a6be5bd94d636ac4dfdcd3b4a4885f0e6d6f1701de7846c7"
+          }
+        },
+        "dusk-reduced": {
+          "forecast": {
+            "file": "n64-dusk-reduced-verified/ares/forecast.png",
+            "sha256": "d0e158ee0f1bb369b26948fbe7ca1fd96ed2f682c82ade49461bf4e4a6e3beb6"
+          },
+          "review": {
+            "file": "n64-dusk-reduced-verified/forecast-review.png",
+            "sha256": "98c9ad241f2f7cddf7bb1d191ec8b21adb89cf99c36b989c84fd05e8cd0f3fb7"
+          },
+          "window": {
+            "file": "n64-dusk-reduced-verified/ares/forecast-window.png",
+            "sha256": "1b55fd15da396ac4c1473f80345c83fc65063bc0c8f84d70e6dbdf4e8746e8db"
+          },
+          "opening_free_heap_bytes": 553848,
+          "return": {
+            "file": "n64-dusk-reduced-verified/ares/return.png",
+            "sha256": "403e640eadeeb0eb134047ed84af5c7b216511a5907e55e8180e3179e461285b"
+          }
+        }
+      },
+      "dusk": "Lower amber directional light and cooler ambient",
+      "rdram_bytes": 4194304,
+      "review_size": [
+        320,
+        240
+      ],
+      "artifact_sha256": {
+        "day": "14801d1f57fb85c5f2249e645f0fda57eced6911db4c1e086cc6bb85697e69c9",
+        "dusk": "0d724279075f73938507bea01d4a894794a533a1038dc31b56d781d92951e9bc"
+      },
+      "changed_pixels_reduced": 120848
+    }
+  }
+}

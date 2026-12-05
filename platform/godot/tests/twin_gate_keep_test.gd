@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 extends SceneTree
 
-const BoardView3D = preload("res://scripts/board_view_3d.gd")
 const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const CAPTURE_SIZE := Vector2i(1280, 720)
@@ -31,7 +30,12 @@ func _run() -> void:
 		return
 	_verify_real_footprint(battle)
 	get_root().size = CAPTURE_SIZE
-	var board = BoardView3D.new()
+	var board_script: GDScript = load("res://scripts/board_view_3d.gd")
+	if board_script == null or not board_script.can_instantiate():
+		_fail("board renderer must compile before its presentation checks")
+		quit(1)
+		return
+	var board = board_script.new()
 	board.set_profile("voxel-sprites", GraphicsProfiles.new().profile("voxel-sprites"))
 	get_root().add_child(board)
 	await process_frame
@@ -42,26 +46,40 @@ func _run() -> void:
 			{"stage_id": map_id, "map_id": map_id}
 		)
 		_expect(
-			"Steel and Cedar route %s selects Medieval terrain" % map_id,
+			"Steel and Cedar route %s selects natural terrain" % map_id,
 			board.castle_presentation_state().terrain_family,
-			"medieval_temperate"
+			"natural_temperate"
 		)
 	board.configure(
 		route_fixture, [9], 0, {}, [],
 		{"stage_id": STEEL_AND_CEDAR_MAP_IDS[0], "map_id": "unrelated"}
 	)
 	_expect(
-		"an unrelated map cannot borrow Steel and Cedar terrain",
-		board.castle_presentation_state().terrain_family, "default"
+		"a creator map uses the same natural landscape without demo identifiers",
+		board.castle_presentation_state().terrain_family, "natural_temperate"
 	)
 	board.configure(
-		route_fixture, [9], 1, {}, [],
+		route_fixture, [9], 99, {}, [],
 		{"stage_id": STEEL_AND_CEDAR_MAP_IDS[0], "map_id": STEEL_AND_CEDAR_MAP_IDS[0]}
 	)
 	_expect(
-		"a non-temperate theme cannot borrow Steel and Cedar terrain",
+		"an unsupported theme cannot borrow Steel and Cedar terrain",
 		board.castle_presentation_state().terrain_family, "default"
 	)
+	var authored: Dictionary = GraphicsProfiles.new().profile("voxel-sprites").duplicate(true)
+	authored.landscapeRenderer = "authored"
+	board.set_profile("voxel-sprites", authored)
+	board.configure(route_fixture, [2], 0, {}, [], {})
+	_expect("a creator can keep the built-in authored scenes", board.castle_presentation_state().terrain_family, "default")
+	var custom: Dictionary = GraphicsProfiles.new().profile("voxel-sprites").duplicate(true)
+	custom.assets.terrainScenes.forest = "res://art/terrain/relay_forest.tscn"
+	board.set_profile("voxel-sprites", custom)
+	board.configure(
+		route_fixture, [2], 2, {}, [],
+		{"stage_id": STEEL_AND_CEDAR_MAP_IDS[0], "map_id": STEEL_AND_CEDAR_MAP_IDS[0]}
+	)
+	_expect("an explicit custom scene keeps its authored renderer in winter", board.castle_presentation_state().terrain_family, "default")
+	board.set_profile("voxel-sprites", GraphicsProfiles.new().profile("voxel-sprites"))
 	var approach_snapshot: Dictionary = battle.snapshot.duplicate(true)
 	var rowan_id := _rowan_id(approach_snapshot)
 	var boss_id := _unit_id_named(approach_snapshot, "Masatora")
@@ -79,10 +97,12 @@ func _run() -> void:
 	board._focus_tactical_camera(Vector2i(15, 7))
 	board._update_tactical_camera(10.0)
 	board.set_process(false)
+	_verify_fortress_geometry(board)
+	_verify_gate_clearance(board)
 	board._update_castle_unit_presentation()
 	var state: Dictionary = board.castle_presentation_state()
 	_expect("real source resolves the exact keep footprint", state.bounds, KEEP_BOUNDS)
-	_expect("the real temperate route selects Medieval terrain", state.terrain_family, "medieval_temperate")
+	_expect("the real temperate route selects natural terrain", state.terrain_family, "natural_temperate")
 	_expect("the keep begins closed", state.revealed, false)
 	_expect_true("the keep begins under its grounded roof", float(state.roof_alpha) > 0.99)
 	if boss_id != 0 and board._unit_sprites.has(boss_id):
@@ -173,6 +193,47 @@ func _run() -> void:
 	quit(1 if failures > 0 else 0)
 
 
+func _verify_fortress_geometry(board) -> void:
+	var towers := 0
+	var terrace := false
+	for geometry: GeometryInstance3D in board._scenery_geometries(board._castle_roof):
+		if not geometry is MeshInstance3D:
+			continue
+		var mesh: Mesh = geometry.mesh
+		if mesh is CylinderMesh and mesh.height > 0.5:
+			towers += 1
+			var local: Vector3 = geometry.global_position - board._castle_roof.global_position
+			_expect_true("round towers occupy the four blocked corners", absf(absf(local.x) - 2.5) < 0.01 and absf(absf(local.z) - 2.5) < 0.01)
+		if mesh is BoxMesh and mesh.size.x > 4.0 and mesh.size.z > 4.0:
+			terrace = mesh.size.y < 0.3 and absf(geometry.rotation.x) < 0.001 and absf(geometry.rotation.z) < 0.001
+	_expect("the keep has four substantial round towers", towers, 4)
+	_expect_true("the upper storey has a level stone terrace", terrace)
+	_expect_true("the stone terrace has masonry texture", board._castle_roof_material.albedo_texture != null)
+	for material: StandardMaterial3D in board._castle_upper_materials:
+		_expect("closed castle volumes write depth as opaque geometry", material.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED)
+
+
+func _verify_gate_clearance(board) -> void:
+	var geometry: Array[GeometryInstance3D] = board._scenery_geometries(board._castle_roof)
+	for child: Node in board._terrain_root.get_children():
+		if child is Node3D and str(child.get_meta("landmark_style", "")) in ["medieval_castle_wall", "medieval_castle_door"]:
+			geometry.append_array(board._scenery_geometries(child))
+	var sprite: Dictionary = board.profile_config.get("sprite", {})
+	var animation: Dictionary = board.profile_config.get("animation", {})
+	var body_height := float(sprite.get("worldHeight", 0.8)) + float(sprite.get("groundOffset", 0.118)) + float(animation.get("moveBobHeight", 0.045))
+	var centre: Vector3 = board._castle_roof.global_position
+	var hits := 0
+	for z in [-0.5, 0.5]:
+		for step in 21:
+			var position := centre + Vector3(-3.35 + float(step) * 0.12, 0.14, z)
+			var body := AABB(position + Vector3(-0.25, 0, -0.25), Vector3(0.5, body_height, 0.5))
+			for mesh: GeometryInstance3D in geometry:
+				if mesh is MeshInstance3D and mesh.mesh is PrimitiveMesh:
+					if body.intersects(mesh.global_transform * mesh.get_aabb()):
+						hits += 1
+	_expect("both authored gate lanes clear the walking silhouette", hits, 0)
+
+
 func _verify_portable_visibility_model() -> void:
 	var visibility = VisualVisibility.new()
 	visibility.configure(
@@ -185,12 +246,21 @@ func _verify_portable_visibility_model() -> void:
 	_expect("an ally outside the mask cannot reveal it", visibility.presentation_state().explored_count, 0)
 	visibility.reveal_from_positions([{"x": 1, "y": 1, "side": "first"}])
 	_expect("an ally inside reveals only nearby covered cells", visibility.presentation_state().explored_count, 3)
+	visibility.advance(0.04)
+	_expect("the threshold opens ahead of the adjacent room cells", visibility.visibility_at(5) > 0 and visibility.visibility_at(6) == 0, true)
+	visibility.reveal_from_positions([{"x": 2, "y": 1, "side": "first"}])
+	visibility.advance(0.008)
+	_expect("a second ally brings its own threshold forward", visibility.visibility_at(6) > 0, true)
 	visibility.advance(1.0)
 	var remembered := visibility.visibility_at(5)
 	visibility.reveal_from_positions([])
 	visibility.advance(1.0)
 	_expect("an explored cell remains visible for the battle", visibility.visibility_at(5), remembered)
 	_expect("visual visibility explicitly has no gameplay effect", visibility.presentation_state().gameplay_effect, false)
+	visibility.configure({"hidden_cells": [0, 8, 9], "reveal_radius": 8,
+		"recovered_positions": [{"x": 0, "y": 0}]}, [], 10, 1)
+	_expect("recovery settles even the furthest reached cell without replaying its wave", visibility.visibility_at(8), 1.0)
+	_expect("recovery keeps the next unopened cell concealed", visibility.visibility_at(9), 0.0)
 
 
 func _load_real_twin_gate(source_path: String) -> Dictionary:

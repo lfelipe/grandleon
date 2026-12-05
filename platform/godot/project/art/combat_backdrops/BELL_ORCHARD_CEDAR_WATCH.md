@@ -6,7 +6,7 @@ selection. The six reviewed composites are shown in
 [`steel-cedar-orchard-watch-review.png`](../../../../../docs/screenshots/godot/steel-cedar-orchard-watch-review.png).
 
 Bell Orchard is bright, rural, and welcoming enough for the tutorial. Cedar
-Watch is a cool dusk frontier relay built to withstand a twenty-round siege.
+Watch is a cool dusk frontier relay under siege.
 The lighting, architecture, floor materials, and edge props keep the two stages
 visually distinct even when the same Medieval character cutouts are used.
 

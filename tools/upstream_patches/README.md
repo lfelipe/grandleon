@@ -1,104 +1,106 @@
 # Console engine patches
 
-Pyrite and Mipsync are upstream projects. Grandleon should consume pinned,
-reviewed versions of them—not quietly grow private engine forks inside the game
-repository.
+Grandleon builds Nintendo 64 games with Pyrite and PlayStation games with
+Mipsync. Each engine directory records the upstream repository and exact
+revision in `upstream.env`. Its `series` file lists the patches in application
+order.
 
-This directory keeps the few engine fixes we need as ordinary `git
-format-patch` files. Each engine has:
+The PlayStation build stages the Mipsync series in a disposable checkout
+and records the resulting Git tree ID in the build manifest. This works
+without a Git identity. The Nintendo 64 build applies the Pyrite series to
+the engine source that the pinned CLI puts in the generated game project.
+Game-specific code lives under `platform/`.
 
-- `upstream.env`: the repository and exact base commit;
-- `series`: patch filenames in application order;
-- one patch per upstream-ready commit.
+## Release 0.6 patch status
 
-Grandleon-specific adapters, art conversion, campaign loading and game UI stay
-under `platform/`. They do not belong in these patches.
+Pyrite64 [PR #358](https://github.com/HailToDodongo/pyrite64/pull/358) merged
+after the pinned v0.10.0 release. The local patch preserves the measured
+late-frame pacing improvement on that release. The release scene uses plain
+resampling, so we retired the VI divot and default RDP patch from
+[PR #360](https://github.com/HailToDodongo/pyrite64/pull/360) after the 4 MiB
+[Bell Orchard and Twin Gate comparison](../../docs/COMPONENT_BACKLOG.md#pyrite64-filter-patch-trial).
 
-## Making an engine fix
+The current Mipsync pin includes PRs
+[#1](https://github.com/KasaBranca/Mipsync/pull/1) and
+[#2](https://github.com/KasaBranca/Mipsync/pull/2). Patch `0001` matches the
+texture-compression change in [PR #3](https://github.com/KasaBranca/Mipsync/pull/3),
+which merged after the pin. Patches `0002` through `0010` merged in
+[Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) and patches
+`0011` through `0016` merged in the stacked
+[Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11). The rebase
+preserves upstream's closed-form rotation and authored depth bias. The release
+pin still needs all 24 local patches. The last merged revision was checked
+with `0017` through `0023`, with `0018` refreshed for the upstream
+ordering-table offset. Patch `0024` was verified on the release pin.
+Two co-op measurements exceeded the release comparison's 3% cadence limit.
+[Pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
 
-1. Clone the upstream repository (or your fork) separately.
-2. Check out the revision in that engine's `upstream.env` and create a topic
-   branch.
-3. Make one generic fix per commit. Add the smallest upstream test or static
-   check that proves it.
-4. Run the upstream project's own checks.
-5. Export the topic without rewriting this directory yet:
+Patch `0011` lets campaign exports reuse
+disabled entity cache reservations that fit, reducing long redraws in the
+[dense-board replay](../../docs/COMPONENT_BACKLOG.md#study-02-result).
+Patch `0012` lets the exporter compile the visibility pass for speed on
+larger baked-scroll stages. The exporter checks linked RAM and keeps the
+smaller pass for stages close to the budget.
+Patch `0013` adds a separate speed option for drawing cached flat meshes
+and emitting fogged triangles. The exporter checks the combined link and
+retries with the smaller drawing code if it exceeds available RAM.
+Patch `0014` stores cached screen depth in the GTE's unsigned 16-bit
+format and keeps camera-space clipping coordinates at full width.
+Patch `0015` keeps cached screen position, depth and fog in a single
+eight-byte vertex record. The Three Courts and Bell Orchard exports each
+freed 2,048 linked RAM bytes. [Projection layout replay](../../docs/COMPONENT_BACKLOG.md#playstation-projection-layout-and-presentation-queue)
 
-   ```sh
-   tools/upstream_patches/manage.sh export mipsync \
-     /path/to/Mipsync /tmp/mipsync-patches
-   ```
+Patch `0016` adds packed GPU commands for cached faces, direct floor-depth
+sorting and branchless seam expansion. The exporter tries it with fast
+cached drawing and checks the linked RAM budget before retaining it.
+[Packed face measurements](../../docs/COMPONENT_BACKLOG.md#packed-cached-playstation-faces)
 
-6. Review the generated patches and `export-metadata.env`. Copy the approved
-   patches into `engines/mipsync/`, replace its `series`, then verify:
+Patch `0017` inlines Gouraud triangle emission in the fast cached drawing
+pass. The packet writer can reuse the face's positions and colors in
+registers. This patch is carried locally.
+[Renderer measurements](../../docs/COMPONENT_BACKLOG.md#cached-triangle-inlining-and-early-packet-construction)
 
-   ```sh
-   tools/upstream_patches/manage.sh verify mipsync
-   tools/upstream_patches/manage.sh check mipsync /path/to/clean/Mipsync
-   ```
+Patch `0018` reuses corner projections and shared fog calculations when
+drawing cached quads. Patch `0019` computes the clean viewport and depth
+bounds once per static mesh. Both patches are carried locally.
+[Quad measurements](../../docs/COMPONENT_BACKLOG.md#cached-playstation-quad-drawing) ·
+[Projection measurements](../../docs/COMPONENT_BACKLOG.md#precomputed-playstation-projection-bounds)
 
-Use `pyrite` instead of `mipsync` for N64 work. `check` clones into a temporary
-directory, resets to the pin and applies the whole series with `git am`; it does
-not modify the source checkout supplied to it.
+Patch `0020` stores each temporary visibility vertex stamp in one byte.
+Large arenas clear the stamps before reusing a value. The normal Three
+Courts export freed 1,024 bytes of linked RAM.
+[Visibility stamp verification](../../docs/COMPONENT_BACKLOG.md#playstation-visibility-stamps-and-exported-topology)
 
-## Commit boundaries
+Patch `0021` stores the software clipping flag in the visible triangle
+index for standard cache sizes. Larger caches retain the separate flags
+and full index range. This patch is carried locally. [Clipping flag measurements](../../docs/COMPONENT_BACKLOG.md#playstation-visible-triangle-clip-flags)
 
-Keep these changes reviewable as separate Grandleon commits:
+Patch `0022` extends the packed GPU command writer to cached flat triangles
+with and without textures. The normal Three Courts export freed 2,048 bytes
+of linked RAM. This patch is carried locally. [Flat triangle measurements](../../docs/COMPONENT_BACKLOG.md#packed-playstation-flat-triangle-commands)
 
-1. add or update the upstream patch series;
-2. update the pin if a deliberate rebase is required;
-3. integrate the patched engine into Grandleon;
-4. add or update game assets and captures.
+Patch `0023` recovers full-width camera coordinates when winding or clipping
+needs them. The normal Three Courts export freed 49,632 linked RAM bytes.
+This patch is carried locally. [Camera-coordinate measurements](../../docs/COMPONENT_BACKLOG.md#playstation-camera-coordinate-storage)
 
-That split lets us submit the engine commits upstream later without dragging in
-Grandleon paths, generated assets or campaign behavior. Until an upstream fix
-is accepted and included in a new pinned revision, Grandleon applies the local
-series reproducibly. After acceptance, rebase the series onto the new pin and
-remove only patches that are actually present upstream.
+Patch `0024` packs visible vertices into bitmasks, checks the cached
+topology slot against the mesh, and reduces clipping and packet construction
+work. Together with the Grandleon display update, it raised Three Courts
+horizontal cadence by 10.14% solo and 12.66% with two players in PCSX-Redux.
+This patch is carried locally. [Normal export verification](../../docs/COMPONENT_BACKLOG.md#playstation-renderer-verification-through-the-normal-export)
 
-## Applying a series in a build
+## Verify the series
 
-The build wrapper should create a clean checkout at the pin, then run:
+To check the PlayStation series against a local upstream checkout, run:
 
 ```sh
-tools/upstream_patches/manage.sh apply pyrite /tmp/pyrite-source
+tools/upstream_patches/manage.sh verify mipsync
+tools/upstream_patches/manage.sh check mipsync /path/to/Mipsync
 ```
 
-`apply` refuses a dirty checkout or the wrong base revision. This prevents a
-successful local build from depending on unrecorded engine edits.
-
-## Production cutover
-
-Parity work may keep the legacy console player as an explicit comparison
-baseline. It must never become a silent fallback for the new player. The
-cutover is one deliberate change that:
-
-- points the platform's export command only at the new engine;
-- fails the export when that engine or its pinned inputs are unavailable;
-- embeds a stable renderer identity in every ROM or disc executable;
-- deletes the old renderer's source, art and build references;
-- runs a source-and-artifact gate proving those conditions.
-
-Add a small platform-owned TSV contract when each console is ready. Run it on
-the exact release artifact:
-
-```sh
-tools/upstream_patches/cutover-audit.sh \
-  platform/nintendo64/pyrite/cutover-contract.tsv "$PWD" game.z64
-```
-
-The contract format is tab-separated:
-
-```text
-engine	pyrite
-required-path	platform/nintendo64/pyrite
-forbidden-path	platform/nintendo64/src/old_renderer.cpp
-forbidden-text	platform/nintendo64/scripts	old_renderer|legacy_renderer
-artifact-text	GRANDLEON_RENDERER=pyrite
-```
-
-`required-path` proves the replacement is present. `forbidden-path` and
-`forbidden-text` prove the old path cannot be reached. `artifact-text` checks a
-literal marker embedded in the built binary. The audit refuses incomplete
-contracts, missing artifacts and missing identity markers, so a broken new
-renderer cannot quietly ship an old one instead.
+Use `pyrite` for Nintendo 64. The check stages the series in a temporary
+checkout and leaves the supplied checkout intact. To create topic commits
+for upstream review, use `manage.sh apply` in a separate clean checkout
+at the pin with your normal Git identity. See
+[Setting up](../../docs/SETUP.md#console-builds) for the full build and test
+commands.

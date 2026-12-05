@@ -1,0 +1,36 @@
+From b0fd2d8f8fa371f9afd32a7bb597a27fb1c7d49f Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Fri, 4 Dec 2026 11:34:30 -0800
+Subject: [PATCH] Inline Gouraud triangle emission in fast PlayStation drawing
+
+Use the prepared face positions and colors directly when the target selects the fast cached drawing pass.
+---
+ templates/ps1/starter/runtime/render.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 3c64dbd..8b36f98 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -2691,12 +2691,16 @@ typedef struct {
+     int voff;
+ } ps1_cached_fog_triangle_context;
+ 
+-/* The Gouraud fog case is uncommon but packet-heavy. Keep it out of the
+- * ordinary FT3/F3 loop so that loop remains inside the PS1 instruction cache. */
++/* Fast cached drawing uses the prepared face data directly. Keep the
++ * size-optimized writer separate. */
+ #if defined(PS1_RENDER_FAST_CACHED_FLAT_MESH) && defined(__GNUC__) && !defined(__clang__)
+ __attribute__((optimize("O3")))
+ #endif
++#if defined(PS1_RENDER_FAST_CACHED_FLAT_MESH) && PS1_RENDER_FAST_CACHED_FLAT_MESH
++static inline __attribute__((always_inline)) int draw_cached_flat_fog_triangle(
++#else
+ static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
++#endif
+     const ps1_cached_fog_triangle_context* ctx) {
+ #if PS1_RENDER_PACKED_CACHED_FACES
+     const unsigned words = ctx->use_tex ? 10 : 7;
+-- 
+2.53.0
+

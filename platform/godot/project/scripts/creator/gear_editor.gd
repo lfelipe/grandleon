@@ -91,6 +91,8 @@ var dependency_asset_id := ""
 
 
 func _ready() -> void:
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
@@ -100,6 +102,7 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
+		var viewport := get_viewport()
 		if dependency_layer != null and dependency_layer.visible:
 			_close_dependency_review()
 		elif combat_layer != null and combat_layer.visible:
@@ -110,7 +113,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_new()
 		else:
 			_back_to_army()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _load_project() -> void:
@@ -288,11 +291,12 @@ func _refresh_form() -> void:
 		{"id": "cross", "label_id": "gear.area.cross"},
 		{"id": "diamond", "label_id": "gear.area.diamond"},
 	], str(asset.get("areaShape", "single")))
+	var reach := _effective_range(asset, active_kind == "weapon")
 	for key: String in number_labels:
 		var fallback: int = {
 			"power": 1,
-			"minimumRange": 1,
-			"maximumRange": 1,
+			"minimumRange": reach.x,
+			"maximumRange": reach.y,
 			"accuracy": 100,
 			"stackLimit": 3,
 			"radius": 1,
@@ -302,6 +306,15 @@ func _refresh_form() -> void:
 	form_dirty = false
 	_update_actions()
 	refreshing = false
+
+
+static func _effective_range(asset: Dictionary, weapon: bool) -> Vector2i:
+	var minimum := int(asset.get("minimumRange", 1))
+	if not weapon: return Vector2i(minimum, int(asset.get("maximumRange", 1)))
+	var maximum := int(asset.get("range", 1))
+	if asset.has("minimumRange") or asset.has("maximumRange"):
+		maximum = int(asset.get("maximumRange", minimum))
+	return Vector2i(minimum, maximum)
 
 
 func _populate_type(asset: Dictionary) -> void:
@@ -441,6 +454,7 @@ func _refresh_field_visibility(_index: int = 0) -> void:
 	number_rows.stackLimit.visible = is_item
 	number_rows.radius.visible = is_ability and area == "diamond"
 	if not refreshing:
+		_mark_form_dirty()
 		_commit_form(true)
 
 
@@ -464,12 +478,14 @@ func _change_number(key: String, amount: int) -> void:
 		value = mini(value, _number_value("maximumRange"))
 	elif key == "maximumRange":
 		value = maxi(value, _number_value("minimumRange"))
+	if value == _number_value(key): return
 	number_labels[key].text = str(value)
+	_mark_form_dirty()
 	_commit_form(true)
 
 
 func _commit_form(record_history: bool) -> bool:
-	if active_asset_id.is_empty():
+	if active_asset_id.is_empty() or not form_dirty:
 		return true
 	var name := name_input.text.strip_edges()
 	if name.is_empty():
@@ -488,8 +504,11 @@ func _commit_form(record_history: bool) -> bool:
 	if active_kind == "weapon":
 		_set_optional_id(asset, "weaponTypeId", _selected_metadata(type_select))
 		asset.power = _number_value("power")
-		asset.minimumRange = _number_value("minimumRange")
-		asset.maximumRange = _number_value("maximumRange")
+		var reach := Vector2i(_number_value("minimumRange"), _number_value("maximumRange"))
+		if reach != _effective_range(asset, true):
+			asset.erase("range")
+			asset.minimumRange = reach.x
+			asset.maximumRange = reach.y
 		asset.accuracy = _number_value("accuracy")
 	elif active_kind == "item":
 		_set_optional_id(asset, "itemTypeId", _selected_metadata(type_select))
@@ -1165,6 +1184,26 @@ func _held_weapon(unit: Dictionary) -> Dictionary:
 	return {}
 
 
+func _matchup_bonus(attacker_id: String, defender_id: String, striking_type: String, held_type: String) -> Vector2i:
+	var roles: Dictionary = project.get("roleMatchups", {})
+	var role_damage := int(roles.get("damage", 0))
+	var pairs: Array = roles.get("pairs", [])
+	if roles.get("enabled", true) and role_damage > 0 and not pairs.is_empty():
+		for pair: Dictionary in pairs:
+			if pair.strongRoleId == attacker_id and pair.weakRoleId == defender_id:
+				return Vector2i(role_damage, 0)
+			if pair.strongRoleId == defender_id and pair.weakRoleId == attacker_id:
+				return Vector2i(-role_damage, 0)
+		return Vector2i.ZERO
+	var lean := 0
+	if _weapon_family_beats(striking_type, held_type):
+		lean = 1
+	elif _weapon_family_beats(held_type, striking_type):
+		lean = -1
+	var advantage: Dictionary = project.get("weaponAdvantage", {})
+	return Vector2i(lean * int(advantage.get("damage", 0)), lean * int(advantage.get("accuracy", 0)))
+
+
 func _forecast(attacker_id: String, defender_id: String) -> Dictionary:
 	var attacker := _unit_type(attacker_id)
 	var defender := _unit_type(defender_id)
@@ -1176,29 +1215,22 @@ func _forecast(attacker_id: String, defender_id: String) -> Dictionary:
 	var defender_stats: Dictionary = _class(str(defender.get("classId", ""))).get("baseStats", {})
 	var striking_type := str(striking.get("weaponTypeId", ""))
 	var held_type := str(held.get("weaponTypeId", ""))
-	var lean := 0
-	if _weapon_family_beats(striking_type, held_type):
-		lean = 1
-	elif _weapon_family_beats(held_type, striking_type):
-		lean = -1
-	var advantage: Dictionary = project.get("weaponAdvantage", {})
-	var damage_bonus := lean * int(advantage.get("damage", 0))
-	var accuracy_bonus := lean * int(advantage.get("accuracy", 0))
-	var damage := maxi(1,
+	var bonus := _matchup_bonus(attacker_id, defender_id, striking_type, held_type)
+	var damage := clampi(
 		int(attacker_stats.get("strength", 0)) + int(striking.get("power", 0))
-		+ damage_bonus - int(defender_stats.get("defense", 0))
+		+ bonus.x - int(defender_stats.get("defense", 0)), 1, 32767
 	)
 	var accuracy := clampi(
-		int(striking.get("accuracy", 100)) + accuracy_bonus
+		int(striking.get("accuracy", 100)) + bonus.y
 		+ int(attacker_stats.get("skill", 0)) + int(attacker_stats.get("luck", 0))
 		- int(defender_stats.get("evasion", 0)) - int(defender_stats.get("luck", 0)),
 		0, 100
 	)
+	var reach := _effective_range(striking, true)
 	return {
-		"available": true, "damage": damage, "accuracy": accuracy, "lean": lean,
+		"available": true, "damage": damage, "accuracy": accuracy, "lean": signi(bonus.x if bonus.x != 0 else bonus.y),
 		"weapon": str(striking.get("name", _t("gear.fallback.weapon"))),
-		"minimum": int(striking.get("minimumRange", 1)),
-		"maximum": int(striking.get("maximumRange", 1)),
+		"minimum": reach.x, "maximum": reach.y,
 	}
 
 
@@ -1275,17 +1307,16 @@ func _shape_choice() -> Dictionary:
 
 func _update_shape_preview(_index: int = 0) -> void:
 	var choice := _shape_choice()
-	var minimum := int(choice.get("minimumRange", 1))
-	var maximum := int(choice.get("maximumRange", 1))
+	var reach := _effective_range(choice, choice.get("previewKind", "") == "weapon")
 	var shape := str(choice.get("areaShape", "single"))
 	var radius := int(choice.get("radius", 1)) if shape == "diamond" else (1 if shape == "cross" else 0)
-	_paint_preview_grid(range_preview_grid, 9, minimum, maximum, "range", 0)
+	_paint_preview_grid(range_preview_grid, 9, reach.x, reach.y, "range", 0)
 	_paint_preview_grid(area_preview_grid, 7, 0, 0, shape, radius)
 	shape_summary_label.text = (
 		_t("gear.combat.shape_summary", {
 			"name": str(choice.get("name", _t("gear.combat.choose_preview"))).to_upper(),
-			"minimum": minimum,
-			"maximum": maximum,
+			"minimum": reach.x,
+			"maximum": reach.y,
 			"shape": _shape_label(shape, radius),
 		})
 		if not choice.is_empty() else _t("gear.combat.no_preview")
@@ -1341,6 +1372,8 @@ func _preview_cell_indices(
 
 
 func _build_interface() -> void:
+	set_meta("mobile_editor_root", true)
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -1351,10 +1384,12 @@ func _build_interface() -> void:
 	title_label.size = Vector2(1760, 42)
 	add_child(title_label)
 	var subtitle := _label(_t("gear.subtitle"), 34, Color("f2f7f9"))
+	subtitle.set_meta("mobile_editor_subtitle", true)
 	subtitle.position = Vector2(80, 84)
 	subtitle.size = Vector2(1760, 54)
 	add_child(subtitle)
 	var toolbar := HBoxContainer.new()
+	toolbar.set_meta("mobile_editor_toolbar", true)
 	toolbar.position = Vector2(80, 148)
 	toolbar.size = Vector2(1760, 62)
 	toolbar.add_theme_constant_override("separation", 12)
@@ -1377,8 +1412,10 @@ func _build_interface() -> void:
 	toolbar.add_child(back)
 
 	var list_panel := PanelContainer.new()
+	list_panel.set_meta("mobile_editor_body", true)
 	list_panel.position = Vector2(80, 232)
 	list_panel.size = Vector2(540, 720)
+	list_panel.set_meta("mobile_editor_bottom", list_panel.position.y + list_panel.size.y)
 	list_panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 18, Color(0.72, 0.48, 0.24, 0.52)))
 	add_child(list_panel)
 	var list_column := VBoxContainer.new()
@@ -1417,8 +1454,10 @@ func _build_interface() -> void:
 	list_column.add_child(guidance)
 
 	var editor_panel := PanelContainer.new()
+	editor_panel.set_meta("mobile_editor_body", true)
 	editor_panel.position = Vector2(650, 232)
 	editor_panel.size = Vector2(1190, 720)
+	editor_panel.set_meta("mobile_editor_bottom", editor_panel.position.y + editor_panel.size.y)
 	editor_panel.add_theme_stylebox_override("panel", _panel(Color("091721"), 18, Color(0.72, 0.48, 0.24, 0.42)))
 	add_child(editor_panel)
 	editor_column = VBoxContainer.new()
@@ -1470,8 +1509,9 @@ func _build_interface() -> void:
 	_build_combat_layer()
 
 
-func _option_row(parent: VBoxContainer, label_text: String) -> HBoxContainer:
-	var row := HBoxContainer.new()
+func _option_row(parent: VBoxContainer, label_text: String) -> BoxContainer:
+	var row := BoxContainer.new()
+	row.set_meta("mobile_wrap_actions", true)
 	row.custom_minimum_size = Vector2(1100, 58)
 	row.add_theme_constant_override("separation", 20)
 	parent.add_child(row)
@@ -1487,7 +1527,8 @@ func _option_row(parent: VBoxContainer, label_text: String) -> HBoxContainer:
 
 
 func _add_number_row(key: String, label_text: String, parent: VBoxContainer) -> void:
-	var row := HBoxContainer.new()
+	var row := BoxContainer.new()
+	row.set_meta("mobile_wrap_actions", true)
 	row.custom_minimum_size = Vector2(1100, 58)
 	row.add_theme_constant_override("separation", 12)
 	parent.add_child(row)
@@ -1495,17 +1536,20 @@ func _add_number_row(key: String, label_text: String, parent: VBoxContainer) -> 
 	label.custom_minimum_size = Vector2(300, 58)
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(label)
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 8)
+	row.add_child(controls)
 	var minus := _button("−", 110, 54)
 	minus.pressed.connect(_change_number.bind(key, -1))
-	row.add_child(minus)
+	controls.add_child(minus)
 	var value := _label("1", 22, Color("f2f7f9"))
 	value.custom_minimum_size = Vector2(400, 54)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(value)
+	controls.add_child(value)
 	var plus := _button("+", 110, 54)
 	plus.pressed.connect(_change_number.bind(key, 1))
-	row.add_child(plus)
+	controls.add_child(plus)
 	number_rows[key] = row
 	number_labels[key] = value
 
@@ -1546,7 +1590,8 @@ func _build_new_layer() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.y = 56
 	column.add_child(note)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	new_create_button = _button(_t("gear.create"), 300, 64)
@@ -1593,7 +1638,8 @@ func _build_family_layer() -> void:
 	family_name.custom_minimum_size = Vector2(880, 64)
 	family_name.add_theme_font_size_override("font_size", 22)
 	column.add_child(family_name)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	family_create_button = _button(_t("gear.family.create_use"), 320, 64)
@@ -1653,7 +1699,8 @@ func _build_dependency_layer() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.y = 42
 	column.add_child(note)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	dependency_delete_button = _button(_t("gear.delete.cannot"), 360, 62)
@@ -1685,7 +1732,8 @@ func _build_combat_layer() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
 	panel.add_child(column)
-	var heading := HBoxContainer.new()
+	var heading := BoxContainer.new()
+	heading.set_meta("mobile_wrap_actions", true)
 	heading.add_theme_constant_override("separation", 16)
 	column.add_child(heading)
 	var title := _label(_t("gear.combat.open"), 28, Color("f2f7f9"))
@@ -1709,7 +1757,8 @@ func _build_combat_layer() -> void:
 	strength_column.add_theme_constant_override("separation", 8)
 	strength_panel.add_child(strength_column)
 	strength_column.add_child(_label(_t("gear.combat.strengths"), 18, Color("e6b86d")))
-	var relation_row := HBoxContainer.new()
+	var relation_row := BoxContainer.new()
+	relation_row.set_meta("mobile_wrap_actions", true)
 	relation_row.add_theme_constant_override("separation", 10)
 	strength_column.add_child(relation_row)
 	advantage_family_select = OptionButton.new()
@@ -1726,7 +1775,8 @@ func _build_combat_layer() -> void:
 	advantage_toggle_button = _button(_t("gear.combat.mark_strong"), 330, 48)
 	advantage_toggle_button.pressed.connect(_toggle_weapon_advantage)
 	relation_row.add_child(advantage_toggle_button)
-	var bonus_row := HBoxContainer.new()
+	var bonus_row := BoxContainer.new()
+	bonus_row.set_meta("mobile_wrap_actions", true)
 	bonus_row.add_theme_constant_override("separation", 8)
 	strength_column.add_child(bonus_row)
 	bonus_row.add_child(_label(_t("gear.combat.with_advantage"), 15, Color("a9bdc9")))
@@ -1757,7 +1807,8 @@ func _build_combat_layer() -> void:
 	advantage_summary_label.custom_minimum_size.y = 28
 	strength_column.add_child(advantage_summary_label)
 
-	var preview_row := HBoxContainer.new()
+	var preview_row := BoxContainer.new()
+	preview_row.set_meta("mobile_wrap_actions", true)
 	preview_row.add_theme_constant_override("separation", 12)
 	preview_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(preview_row)
@@ -1770,7 +1821,8 @@ func _build_combat_layer() -> void:
 	matchup_column.add_theme_constant_override("separation", 10)
 	matchup_panel.add_child(matchup_column)
 	matchup_column.add_child(_label(_t("gear.combat.matchup"), 18, Color("b58cff")))
-	var matchup_choices := HBoxContainer.new()
+	var matchup_choices := BoxContainer.new()
+	matchup_choices.set_meta("mobile_wrap_actions", true)
 	matchup_choices.add_theme_constant_override("separation", 8)
 	matchup_column.add_child(matchup_choices)
 	matchup_attacker_select = OptionButton.new()
@@ -1813,7 +1865,8 @@ func _build_combat_layer() -> void:
 	shape_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	shape_summary_label.custom_minimum_size.y = 42
 	shape_column.add_child(shape_summary_label)
-	var grids := HBoxContainer.new()
+	var grids := BoxContainer.new()
+	grids.set_meta("mobile_wrap_actions", true)
 	grids.add_theme_constant_override("separation", 18)
 	shape_column.add_child(grids)
 	var range_box := VBoxContainer.new()
@@ -1891,3 +1944,17 @@ func _panel(fill: Color, radius: int, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 18
 	style.content_margin_bottom = 18
 	return style
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)

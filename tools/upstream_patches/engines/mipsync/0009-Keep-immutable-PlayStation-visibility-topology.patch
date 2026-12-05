@@ -1,0 +1,106 @@
+From ae4de2e8cdfa8985303697f6930a97334840de3b Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 10:56:32 -0800
+Subject: [PATCH] Keep immutable PlayStation visibility topology across
+ projection reclamation
+
+---
+ templates/ps1/starter/runtime/render.c | 43 ++++++++++++++++++++++++--
+ 1 file changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 12aa96d..07791b8 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -486,6 +486,12 @@ static unsigned int active_background_texture_index(void) {
+     return index;
+ }
+ 
++/* Enable only when a mesh's geometry and aliases stay immutable for its lifetime. */
++#ifndef PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++#define PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY 0
++#endif
++
++static void reset_visibility_topology(void);
+ static void reset_static_entity_caches(void);
+ 
+ static void rebuild_render_entity_lists(void) {
+@@ -511,6 +517,9 @@ static void rebuild_render_entity_lists(void) {
+     s_occluder_projected_vertex_count = 0;
+     s_occluder_projected_tri_count = 0;
+     reset_static_entity_caches();
++#if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++    reset_visibility_topology();
++#endif
+ 
+     for (i = 0; i < count && i < PS1_RENDER_ENTITY_LIST_MAX; ++i) {
+         const ps1_entity* ent = ps1_scene_entity(i);
+@@ -774,6 +783,9 @@ static ps1_visibility_batch s_visibility_batches[PS1_VISIBILITY_BATCH_MAX];
+ static uint16_t s_visibility_vertices[PS1_STATIC_TRI_CACHE_TOTAL * 3];
+ static uint32_t s_visibility_vertex_used;
+ static uint16_t s_visibility_batch_used;
++#if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++static uint8_t s_visibility_reclaimable;
++#endif
+ static uint8_t s_visibility_batch_outside[PS1_VISIBILITY_BATCH_MAX];
+ enum {
+     PS1_STATIC_VERTEX_VISIBLE = 1u,
+@@ -829,10 +841,19 @@ static ps1_static_entity_cache s_static_entity_caches[PS1_STATIC_ENTITY_CACHE_MA
+ static uint16_t s_static_vertex_cache_used;
+ static uint16_t s_static_triangle_cache_used;
+ 
+-static void reset_static_entity_caches(void) {
++static void reset_visibility_topology(void) {
+     memset(s_visibility_topology, 0, sizeof(s_visibility_topology));
+     s_visibility_vertex_used = 0;
+     s_visibility_batch_used = 0;
++#if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++    s_visibility_reclaimable = 0;
++#endif
++}
++
++static void reset_static_entity_caches(void) {
++#if !PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++    reset_visibility_topology();
++#endif
+     int i;
+     s_static_vertex_cache_used = 0;
+     s_static_triangle_cache_used = 0;
+@@ -858,9 +879,21 @@ static const ps1_visibility_topology* visibility_topology_for(const ps1_mesh* me
+         if(s_visibility_topology[i].mesh == mesh) return &s_visibility_topology[i];
+         if(!s_visibility_topology[i].mesh && !free_entry) free_entry=&s_visibility_topology[i];
+     }
+-    if(!free_entry || s_visibility_batch_used+batches>PS1_VISIBILITY_BATCH_MAX ||
+-       s_visibility_vertex_used+(uint32_t)mesh->tri_count*3>PS1_STATIC_TRI_CACHE_TOTAL*3)
++#if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++    if (batches > PS1_VISIBILITY_BATCH_MAX || mesh->tri_count > PS1_STATIC_TRI_CACHE_TOTAL)
++        return 0;
++#endif
++    if (!free_entry || s_visibility_batch_used + batches > PS1_VISIBILITY_BATCH_MAX ||
++        s_visibility_vertex_used + (uint32_t)mesh->tri_count * 3 > PS1_STATIC_TRI_CACHE_TOTAL * 3) {
++#if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++        if (!s_visibility_reclaimable)
++            return 0;
++        reset_visibility_topology();
++        free_entry = &s_visibility_topology[0];
++#else
+         return 0;
++#endif
++    }
+     memset(s_visibility_vertex_stamp, 0, mesh->vert_count * sizeof(uint16_t));
+     free_entry->mesh=mesh;free_entry->batch_offset=s_visibility_batch_used;free_entry->batch_count=batches;
+     for(i=0;i<batches;++i) {
+@@ -1028,6 +1061,10 @@ static ps1_static_entity_cache* static_entity_cache_for(
+         if (!reclaimable)
+             return 0;
+         reset_static_entity_caches();
++#if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
++        /* Allow one topology reset on a capacity miss after projection reclamation. */
++        s_visibility_reclaimable = 1;
++#endif
+         free_entry = &s_static_entity_caches[0];
+     }
+     free_entry->entity = entity;
+-- 
+2.53.0
+

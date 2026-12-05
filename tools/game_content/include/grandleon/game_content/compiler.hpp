@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <grandleon/core/map_conversation.hpp>
+#include <grandleon/core/hidden_item.hpp>
+#include <grandleon/core/battle_merchant.hpp>
+#include <grandleon/core/role_matchups.hpp>
+#include <grandleon/core/starting_stats.hpp>
+#include <grandleon/core/level_growth.hpp>
+#include <grandleon/core/weapon_condition.hpp>
+
 #include <grandleon/package_format/package.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -231,6 +240,36 @@ inline constexpr std::uint8_t character_figure_unnamed = character_figure_count;
 //: menu does not hold.
 [[nodiscard]] std::uint8_t character_figure_index(std::string_view name) noexcept;
 
+//: How many character archetypes the art library draws, in every style: knight,
+//: archer, mage, stormcaller, healer, commander, rogue, beast. The roster is
+//: closed at this length: a ninth would cost one draw routine in every style.
+//: A style may not add, remove or rename one, so a class name selects the same
+//: archetype whichever style draws it.
+inline constexpr std::uint8_t archetype_count = 8;
+
+//: No explicit archetype: retain legacy class/name inference.
+inline constexpr std::uint8_t archetype_unnamed = archetype_count;
+
+//: The archetype a unit type that names none wears: the first on the roster,
+//: which is the knight every client already drew for it.
+inline constexpr std::uint8_t archetype_default = 0;
+
+//: The archetype an authored name spells: the first on the art library's
+//: roster whose own name appears in the lowered text, or `archetype_unnamed`.
+//:
+//: This is the whole convention, and it runs over more than unit types (a
+//: console resolves a dialogue speaker's portrait through it too), so it is
+//: published beside the resolved rule rather than hidden inside it.
+[[nodiscard]] std::uint8_t archetype_index(std::string_view name) noexcept;
+
+// Exact source IDs, in the existing presentation byte order. Unlike the
+// legacy keyword lookup, an authored ID must match one complete name.
+inline constexpr std::array<std::string_view, archetype_count> character_archetype_ids{
+    "knight", "archer", "mage", "stormcaller",
+    "healer", "commander", "rogue", "beast",
+};
+[[nodiscard]] std::uint8_t character_archetype_index(std::string_view id) noexcept;
+
 struct UnitType final {
     StableId id{};
     std::string name;
@@ -266,6 +305,18 @@ struct UnitType final {
     //: appended for the same reason: a positionally built unit type names no
     //: figure, which is what every unit type written before figures says.
     std::uint8_t character_figure{character_figure_unnamed};
+    // Presentation only. Omission retains the class/name convention; clones
+    // snapshot the template's resolved appearance before changing its name.
+    std::uint8_t character_archetype{archetype_unnamed};
+    // Optional additional defeat rewards. Zero gold and an absent weapon pair
+    // preserve legacy item drops; appended to preserve positional fixtures.
+    std::uint16_t drop_gold{};
+    StableId drop_weapon_id{};
+    std::uint8_t drop_weapon_chance{};
+    std::uint16_t carry_capacity{};
+    bool states_carry_capacity{false};
+    std::uint16_t healing_experience{};
+    core::RoleStartingStats starting_stats{};
 };
 
 //: How many terrain kinds the art library draws, and therefore how many an
@@ -404,6 +455,7 @@ enum class ObjectiveKind : std::uint8_t {
     // Hold out until a number of rounds has completed. Appended, so no value
     // renumbers and no package written before it re-means anything.
     survive_rounds = 4,
+    reach_tiles = 5,
 };
 
 enum class ObjectiveSide : std::uint8_t {
@@ -423,6 +475,7 @@ struct Objective final {
     // says, and what keeps its record byte-identical: the count is written as a
     // tail only for the kind that can read one.
     std::uint16_t rounds{};
+    std::vector<std::array<std::uint16_t, 2>> exit_tiles{};
 };
 
 enum class AbilityKind : std::uint8_t {
@@ -587,6 +640,10 @@ struct Placement final {
     std::int16_t two_player_x{};
     std::int16_t two_player_y{};
     bool states_two_player_position{false};
+    core::MapConversation conversation{};
+    core::EnemyLevels enemy_levels{};
+    // An allied placement with no campaign roster identity.
+    bool battle_only{};
 };
 
 // What an encounter says about the player's own troops before the first
@@ -641,6 +698,18 @@ struct Moment final {
     std::uint8_t minimum_players{1};
 };
 
+enum class InventoryMode : std::uint8_t {
+    legacy = 0,
+    carried = 1,
+};
+
+struct EntryArea final {
+    StableId id{};
+    std::vector<std::pair<std::int16_t, std::int16_t>> tiles;
+    StableId dialogue_id{};
+    std::vector<StableId> arrivals;
+};
+
 struct Encounter final {
     StableId id{};
     std::string name;
@@ -650,6 +719,12 @@ struct Encounter final {
     TurnOrder turn_order{TurnOrder::alternating};
     DeploymentZone deployment;
     std::vector<Moment> moments;
+    InventoryMode inventory_mode{InventoryMode::legacy};
+    std::vector<core::HiddenItem> hidden_items{};
+    core::EnemyLevels enemy_levels{};
+    std::vector<EntryArea> entry_areas;
+    std::optional<core::BattleMerchant> battle_merchant{};
+    std::uint8_t allied_sight_radius{};
 };
 
 enum class CampaignNodeKind : std::uint8_t {
@@ -713,6 +788,17 @@ struct CampaignConditionalTarget final {
     std::vector<CampaignPredicate> predicates;
 };
 
+// One named offer at a battle's optional shop. A missing stock limit is
+// unlimited; an explicit zero is invalid, not another spelling of omission.
+struct CampaignShopOffer final {
+    StableId id{};
+    StableId item_id{};
+    StableId weapon_id{};
+    std::uint16_t price{};
+    std::uint16_t stock{};
+    bool states_stock{false};
+};
+
 struct CampaignNode final {
     StableId id{};
     CampaignNodeKind kind{CampaignNodeKind::encounter};
@@ -722,6 +808,10 @@ struct CampaignNode final {
     std::vector<StableId> dialogue_ids;
     std::vector<StableId> unconditional_targets;
     std::vector<CampaignConditionalTarget> conditional_targets;
+    // Appended so old positional source definitions keep their meaning.
+    // An authored shop needs at least one offer and carried inventory.
+    std::vector<CampaignShopOffer> shop_offers;
+    bool states_shop{false};
 };
 
 // One character the company holds, as the author wrote them.
@@ -796,6 +886,10 @@ struct CampaignMemberSpecificity final {
     }
 };
 
+enum class DefeatPolicy : std::uint8_t {
+    inherit = 0, permanent = 1, withdraw = 2, lose_battle = 3,
+};
+
 struct CampaignMember final {
     StableId id{};
     std::string name;
@@ -815,6 +909,17 @@ struct CampaignMember final {
     //: every project authored before this option means. Last so positional
     //: aggregate initializers do not change meaning.
     bool player_nameable{false};
+    // Personal permissions replace class permissions only when explicitly set.
+    std::vector<StableId> weapon_affinities;
+    bool states_weapon_affinities{false};
+    // Personal kit does not alter a shared role or its class's valid base kit.
+    std::vector<StableId> starting_weapons;
+    bool states_starting_weapons{false};
+    DefeatPolicy defeat_policy{DefeatPolicy::inherit};
+    std::uint16_t carry_capacity{};
+    bool states_carry_capacity{false};
+    core::CharacterStart start{};
+    std::vector<core::WeaponCondition> starting_weapon_copies{};
 };
 
 // A quantity of one item the campaign puts into its shared store, and where in
@@ -877,6 +982,7 @@ struct Campaign final {
     // Last to preserve aggregate initializers written before launch policy was
     // authorable. One player is the backward-compatible source default.
     LocalPlayerMode player_mode{LocalPlayerMode::one};
+    InventoryMode inventory_mode{InventoryMode::legacy};
 };
 
 //: What a campaign does with a character who falls in battle.
@@ -934,33 +1040,11 @@ inline constexpr std::uint8_t backdrop_count = 7;
 //: not an entry of this menu and must never resolve to one.
 [[nodiscard]] std::uint8_t backdrop_index(std::string_view name) noexcept;
 
-//: How many character archetypes the art library draws, in every style: knight,
-//: archer, mage, stormcaller, healer, commander, rogue, beast. The roster is
-//: closed at this length: a ninth would cost one draw routine in every style.
-//: A style may not add, remove or rename one, so a class name selects the same
-//: archetype whichever style draws it.
-inline constexpr std::uint8_t archetype_count = 8;
-
-//: A name none of the roster's words appear in. Only the keyword lookup ever
-//: returns this; a unit type always resolves to a drawable archetype.
-inline constexpr std::uint8_t archetype_unnamed = archetype_count;
-
-//: The archetype a unit type that names none wears: the first on the roster,
-//: which is the knight every client already drew for it.
-inline constexpr std::uint8_t archetype_default = 0;
-
-//: The archetype an authored name spells: the first on the art library's
-//: roster whose own name appears in the lowered text, or `archetype_unnamed`.
-//:
-//: This is the whole convention, and it runs over more than unit types (a
-//: console resolves a dialogue speaker's portrait through it too), so it is
-//: published beside the resolved rule rather than hidden inside it.
-[[nodiscard]] std::uint8_t archetype_index(std::string_view name) noexcept;
-
 struct TranslationEntry final {
     std::string id;
     std::string source;
     std::string text;
+    bool fuzzy{};
 };
 
 struct TranslationCatalog final {
@@ -1012,11 +1096,15 @@ struct GameSource final {
     //: on for itself would be a client whose battles nobody else could
     //: reproduce.
     bool invulnerable_for_testing{false};
+    bool show_end_statistics{false};
+    bool allow_battle_retry{false};
     // What the better weapon is worth in this game. Both zero is no advantage
     // anywhere, and is what every game written before a triangle could be
     // drawn means. It is resolved onto every weapon type that has an edge,
     // where a runtime that never sees a project can read it.
     WeaponAdvantage weapon_advantage{};
+    core::RoleMatchups role_matchups{};
+    bool role_matchups_enabled{true};
     package_format::VersionRange required_engine{};
     package_format::TargetProfile target{
         package_format::TargetProfile::portable
@@ -1037,9 +1125,8 @@ struct GameSource final {
     std::vector<Campaign> campaigns;
 };
 
-//: The archetype a unit type's characters are drawn as: the one its class name
-//: spells, or, when the class spells none, the one its own name spells, or
-//: `archetype_default` when neither does.
+//: The explicit visual archetype, otherwise the legacy class-name then
+//: unit-name convention, with `archetype_default` when neither name matches.
 //:
 //: The class is searched first because that is what an author keys a role on,
 //: and the unit type's own name after because a game may spell the role only
@@ -1078,6 +1165,8 @@ enum class DiagnosticCode : std::uint8_t {
     disallowed_weapon,
     invalid_map,
     invalid_placement,
+    missing_opening_ally,
+    missing_opening_opponent,
     // A pair of fields that mean nothing apart was authored one half at a
     // time. Today that is a unit type's drop: something to leave with no
     // chance of leaving it, or a chance with nothing to leave.
@@ -1132,6 +1221,7 @@ enum class DiagnosticCode : std::uint8_t {
     // for one fact, on the standard `incomplete_pair` sets: a number an author
     // wrote and nothing will ever consult is a mistake, not a nicety.
     invalid_objective,
+    objective_target_recruited_after_battle,
     // An arrival nothing could honour: a first arrival in the round the battle
     // opens in or earlier, a gap between arrivals with no number of them or a
     // number with no gap, more arrivals than the engine will expand, or a

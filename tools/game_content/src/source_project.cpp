@@ -862,6 +862,48 @@ CampaignMember read_member(
         }
     }
 
+    member.states_weapon_affinities =
+        mapper.member(*object, "weaponAffinityTypeIds", path, false) != nullptr;
+    member.weapon_affinities = mapper.references(*object, "weaponAffinityTypeIds", path);
+    member.states_starting_weapons =
+        mapper.member(*object, "startingWeaponIds", path, false) != nullptr;
+    member.starting_weapons = mapper.references(*object, "startingWeaponIds", path);
+    if (const auto* copies = mapper.array(*object, "startingWeaponCopies", path, false)) {
+        for (std::size_t i = 0; i < copies->size(); ++i) {
+            const auto copy_path = path + ".startingWeaponCopies[" + std::to_string(i) + "]";
+            if (const auto* copy = mapper.object((*copies)[i], copy_path)) {
+                const auto uses = mapper.integer(*copy, "uses", copy_path, 0, UINT16_MAX);
+                member.starting_weapon_copies.push_back({
+                    mapper.reference(*copy, "id", copy_path),
+                    mapper.reference(*copy, "weaponId", copy_path),
+                    static_cast<std::uint16_t>(uses.value_or(0))
+                });
+            }
+        }
+    }
+    member.states_carry_capacity = mapper.member(*object, "carryCapacity", path, false) != nullptr;
+    if (member.states_carry_capacity) {
+        const auto capacity = mapper.integer(*object, "carryCapacity", path, 0, 64);
+        if (capacity) member.carry_capacity = static_cast<std::uint16_t>(*capacity);
+    }
+    const auto policy = mapper.string(*object, "defeatPolicy", path, false);
+    if (policy) {
+        if (*policy == "inherit") member.defeat_policy = DefeatPolicy::inherit;
+        else if (*policy == "permanent") member.defeat_policy = DefeatPolicy::permanent;
+        else if (*policy == "withdraw") member.defeat_policy = DefeatPolicy::withdraw;
+        else if (*policy == "loseBattle") member.defeat_policy = DefeatPolicy::lose_battle;
+        else mapper.error(SourceDiagnosticCode::invalid_value, path + ".defeatPolicy",
+                          "expected inherit, permanent, withdraw, or loseBattle");
+    }
+
+    if (const auto level = mapper.integer(*object, "startingLevel", path, 1, core::maximum_starting_level, false)) {
+        member.start.level = static_cast<std::uint8_t>(*level);
+    }
+    if (const auto* fixed = mapper.member(*object, "fixedStartingStats", path, false)) {
+        if (const auto* flag = std::get_if<bool>(&fixed->value)) member.start.fixed_stats = *flag;
+        else mapper.error(SourceDiagnosticCode::invalid_value, path + ".fixedStartingStats", "expected a boolean");
+    }
+
     // What makes this character more than their class, if the author said
     // anything. Read as written and not checked here: whether a delta is
     // reachable depends on the class it lands on, which this pass does not
@@ -941,6 +983,105 @@ CampaignItemGrant read_grant(
     if (quantity) grant.quantity = static_cast<std::uint32_t>(*quantity);
     grant.join_node_id = join_node_id;
     return grant;
+}
+
+bool valid_source_key(std::string_view value) noexcept;
+
+void read_battle_merchant(Mapper& mapper, const Json& value, const std::string& path,
+                          Encounter& encounter) {
+    if (encounter.inventory_mode != InventoryMode::carried) {
+        mapper.error(SourceDiagnosticCode::invalid_value, path,
+                     "a battle merchant needs a carried-inventory campaign");
+    }
+    const auto* record = mapper.object(value, path);
+    if (record == nullptr) return;
+    for (const auto& [field, unused] : *record) {
+        if (field != "id" && field != "itemId" && field != "x" && field != "y" &&
+            field != "price" && field != "stock") {
+            mapper.error(SourceDiagnosticCode::invalid_value, path + "." + field,
+                         "unknown battle merchant field");
+        }
+    }
+    core::BattleMerchant merchant;
+    if (const auto key = mapper.string(*record, "id", path)) {
+        if (!valid_source_key(*key)) {
+            mapper.error(SourceDiagnosticCode::invalid_value, path + ".id",
+                         "battle merchant offer needs a valid stable identity");
+        }
+        merchant.offer_id = core::stable_content_id_v1(*key);
+    }
+    merchant.item_id = mapper.reference(*record, "itemId", path);
+    merchant.x = static_cast<std::int16_t>(mapper.integer(*record, "x", path, 0, 32767).value_or(0));
+    merchant.y = static_cast<std::int16_t>(mapper.integer(*record, "y", path, 0, 32767).value_or(0));
+    merchant.price = static_cast<std::uint16_t>(mapper.integer(*record, "price", path, 1, 32767).value_or(0));
+    merchant.stock = static_cast<std::uint16_t>(mapper.integer(*record, "stock", path, 1, 65535).value_or(0));
+    encounter.battle_merchant = merchant;
+}
+
+void read_shop(Mapper& mapper, const Json& value, const std::string& path,
+               CampaignNode& node, InventoryMode mode) {
+    node.states_shop = true;
+    if (node.kind != CampaignNodeKind::encounter || mode != InventoryMode::carried) {
+        mapper.error(SourceDiagnosticCode::invalid_value, path,
+                     "shops need an encounter in a carried-inventory campaign");
+    }
+    const auto* shop = mapper.object(value, path);
+    if (shop == nullptr) return;
+    for (const auto& field : *shop) {
+        if (field.first != "offers") mapper.error(SourceDiagnosticCode::invalid_value,
+            path + "." + field.first, "unknown shop field");
+    }
+    const auto* offers = mapper.array(*shop, "offers", path);
+    if (offers == nullptr) return;
+    if (offers->empty() || offers->size() > 32U) {
+        mapper.error(SourceDiagnosticCode::invalid_value, path + ".offers",
+                     "a shop needs between 1 and 32 offers");
+        return;
+    }
+    std::set<StableId> identities;
+    for (std::size_t index = 0; index < offers->size(); ++index) {
+        const auto where = path + ".offers[" + std::to_string(index) + "]";
+        const auto* record = mapper.object((*offers)[index], where);
+        if (record == nullptr) continue;
+        for (const auto& field : *record) {
+            if (field.first != "id" && field.first != "itemId" && field.first != "weaponId" &&
+                field.first != "price" && field.first != "stock") {
+                mapper.error(SourceDiagnosticCode::invalid_value, where + "." + field.first,
+                             "unknown shop offer field");
+            }
+        }
+        CampaignShopOffer offer;
+        const auto key = mapper.string(*record, "id", where);
+        if (key) {
+            if (!valid_source_key(*key)) mapper.error(SourceDiagnosticCode::invalid_value,
+                where + ".id", "offer needs a valid stable identity");
+            offer.id = core::stable_content_id_v1(*key);
+            if (!identities.insert(offer.id).second) mapper.error(SourceDiagnosticCode::invalid_value,
+                where + ".id", "offer identity is repeated in this shop");
+        }
+        offer.item_id = mapper.reference(*record, "itemId", where, false);
+        offer.weapon_id = mapper.reference(*record, "weaponId", where, false);
+        const bool item = record->find("itemId") != record->end();
+        const bool weapon = record->find("weaponId") != record->end();
+        if (item == weapon) mapper.error(SourceDiagnosticCode::invalid_value, where,
+            "an offer names exactly one item or weapon");
+        if (item && std::none_of(mapper.result.source.items.begin(), mapper.result.source.items.end(),
+                [&](const auto& candidate) { return candidate.id == offer.item_id; })) {
+            mapper.error(SourceDiagnosticCode::invalid_value, where + ".itemId", "shop item was not found");
+        }
+        if (weapon && std::none_of(mapper.result.source.weapons.begin(), mapper.result.source.weapons.end(),
+                [&](const auto& candidate) { return candidate.id == offer.weapon_id; })) {
+            mapper.error(SourceDiagnosticCode::invalid_value, where + ".weaponId", "shop weapon was not found");
+        }
+        const auto price = mapper.integer(*record, "price", where, 1, 32767);
+        if (price) offer.price = static_cast<std::uint16_t>(*price);
+        offer.states_stock = record->find("stock") != record->end();
+        if (offer.states_stock) {
+            const auto stock = mapper.integer(*record, "stock", where, 1, 65535);
+            if (stock) offer.stock = static_cast<std::uint16_t>(*stock);
+        }
+        node.shop_offers.push_back(offer);
+    }
 }
 
 }  // namespace
@@ -1089,6 +1230,14 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     }
                     if (source) entry.source = *source;
                     if (text) entry.text = *text;
+                    if (const auto* fuzzy = mapper.member(*entry_object, "fuzzy", entry_path, false)) {
+                        if (const auto* flag = std::get_if<bool>(&fuzzy->value)) {
+                            entry.fuzzy = *flag;
+                        } else {
+                            mapper.error(SourceDiagnosticCode::invalid_value,
+                                         entry_path + ".fuzzy", "expected a boolean");
+                        }
+                    }
                     catalog.entries.push_back(std::move(entry));
                 }
             }
@@ -1236,9 +1385,28 @@ SourceParseResult parse_source_project_json(std::string_view json) {
             mapper.result.source.invulnerable_for_testing = *flag;
         }
     }
+    if (const Json* statistics = mapper.member(*root, "showEndStatistics", "$", false)) {
+        if (const auto* flag = std::get_if<bool>(&statistics->value)) {
+            mapper.result.source.show_end_statistics = *flag;
+        } else {
+            mapper.error(
+                SourceDiagnosticCode::invalid_value,
+                "$.showEndStatistics",
+                "expected a boolean"
+            );
+        }
+    }
     // What the better weapon is worth. Both halves are required together by
     // the schema, so a stated advantage always has both and an omitted one has
     // neither, which is the zero every game meant before this existed.
+    if (const Json* retry = mapper.member(*root, "allowBattleRetry", "$", false)) {
+        if (const auto* flag = std::get_if<bool>(&retry->value)) {
+            mapper.result.source.allow_battle_retry = *flag;
+        } else {
+            mapper.error(SourceDiagnosticCode::invalid_value, "$.allowBattleRetry", "expected a boolean");
+        }
+    }
+
     const Json* advantage = mapper.member(*root, "weaponAdvantage", "$", false);
     if (advantage != nullptr) {
         const Object* fields = mapper.object(*advantage, "$.weaponAdvantage");
@@ -1256,6 +1424,30 @@ SourceParseResult parse_source_project_json(std::string_view json) {
             if (accuracy) {
                 mapper.result.source.weapon_advantage.accuracy =
                     static_cast<std::uint8_t>(*accuracy);
+            }
+        }
+    }
+    if (const auto* authored = mapper.member(*root, "roleMatchups", "$", false)) {
+        const std::string path = "$.roleMatchups";
+        if (const auto* fields = mapper.object(*authored, path)) {
+            auto& rule = mapper.result.source.role_matchups;
+            const auto damage = mapper.integer(*fields, "damage", path, 1, core::RoleMatchups::maximum_damage);
+            if (damage) rule.damage = static_cast<std::int16_t>(*damage);
+            if (const auto* enabled = mapper.member(*fields, "enabled", path, false)) {
+                if (const auto* value = std::get_if<bool>(&enabled->value)) {
+                    mapper.result.source.role_matchups_enabled = *value;
+                } else {
+                    mapper.error(SourceDiagnosticCode::invalid_value, path + ".enabled", "expected a boolean");
+                }
+            }
+            if (const auto* pairs = mapper.array(*fields, "pairs", path)) {
+                for (std::size_t index = 0; index < pairs->size(); ++index) {
+                    const auto pair_path = path + ".pairs[" + std::to_string(index) + "]";
+                    if (const auto* pair = mapper.object((*pairs)[index], pair_path)) {
+                        rule.pairs.push_back({mapper.reference(*pair, "strongRoleId", pair_path),
+                                              mapper.reference(*pair, "weakRoleId", pair_path)});
+                    }
+                }
             }
         }
     }
@@ -1547,6 +1739,20 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                         );
                     }
                 }
+                const auto unit_archetype =
+                    mapper.string(value, "characterArchetypeId", path, false);
+                if (unit_archetype) {
+                    const auto index = character_archetype_index(*unit_archetype);
+                    if (index < archetype_count) {
+                        result.character_archetype = index;
+                    } else {
+                        mapper.error(
+                            SourceDiagnosticCode::invalid_value,
+                            path + ".characterArchetypeId",
+                            "not a character archetype the art library draws"
+                        );
+                    }
+                }
                 // What a battle is worth and what a level costs. Absent means
                 // the defaults every unit type authored before growth existed
                 // reads as: nothing to defeat, a hundred per level.
@@ -1572,12 +1778,36 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                             static_cast<std::uint16_t>(*per_level);
                     }
                 }
+                result.healing_experience = static_cast<std::uint16_t>(
+                    mapper.integer(value, "healingExperience", path, 0,
+                        std::numeric_limits<std::uint16_t>::max(), false).value_or(0)
+                );
                 // What this one leaves behind, and how often. Both absent is a
                 // unit type that leaves nothing and rolls nothing; either one
                 // alone is refused by the compiler, which is where the two
                 // halves can be compared against each other.
                 result.drop_item =
                     mapper.reference(value, "dropItemId", path, false);
+                result.states_carry_capacity = mapper.member(value, "carryCapacity", path, false) != nullptr;
+                if (result.states_carry_capacity) {
+                    const auto capacity = mapper.integer(value, "carryCapacity", path, 0, 64);
+                    if (capacity) result.carry_capacity = static_cast<std::uint16_t>(*capacity);
+                }
+                if (mapper.member(value, "dropGold", path, false) != nullptr) {
+                    const auto gold = mapper.integer(value, "dropGold", path, 1, 32767);
+                    if (gold) result.drop_gold = static_cast<std::uint16_t>(*gold);
+                }
+                result.drop_weapon_id = mapper.reference(value, "dropWeaponId", path, false);
+                const bool has_weapon = mapper.member(value, "dropWeaponId", path, false) != nullptr;
+                const bool has_weapon_chance = mapper.member(value, "dropWeaponChance", path, false) != nullptr;
+                if (has_weapon_chance) {
+                    const auto chance = mapper.integer(value, "dropWeaponChance", path, 1, 100);
+                    if (chance) result.drop_weapon_chance = static_cast<std::uint8_t>(*chance);
+                }
+                if (has_weapon != has_weapon_chance) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, path + ".dropWeaponId",
+                        "dropWeaponId and dropWeaponChance must be authored together");
+                }
                 if (mapper.member(value, "dropChance", path, false) !=
                     nullptr) {
                     const auto chance =
@@ -1619,6 +1849,29 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                             if (chance) {
                                 result.growth.chance[index] =
                                     static_cast<std::uint8_t>(*chance);
+                            }
+                        }
+                    }
+                }
+                if (const auto* authored = mapper.member(value, "startingStats", path, false)) {
+                    const auto stats_path = path + ".startingStats";
+                    if (const auto* fields = mapper.object(*authored, stats_path)) {
+                        if (const auto* varying = mapper.member(*fields, "varyEnemies", stats_path, false)) {
+                            if (const auto* flag = std::get_if<bool>(&varying->value)) result.starting_stats.vary_enemies = *flag;
+                            else mapper.error(SourceDiagnosticCode::invalid_value, stats_path + ".varyEnemies", "expected a boolean");
+                        }
+                        for (std::size_t index = 0; index < core::starting_stat_count; ++index) {
+                            const auto stat = specific_stat_name(static_cast<SpecificStat>(index));
+                            if (const auto* range = mapper.member(*fields, stat, stats_path, false)) {
+                                const auto range_path = stats_path + "." + std::string(stat);
+                                if (const auto* bounds = mapper.object(*range, range_path)) {
+                                    const auto low = mapper.integer(*bounds, "minDelta", range_path,
+                                        -core::maximum_starting_offset, core::maximum_starting_offset);
+                                    const auto high = mapper.integer(*bounds, "maxDelta", range_path,
+                                        -core::maximum_starting_offset, core::maximum_starting_offset);
+                                    if (low && high) result.starting_stats.ranges[index] = {
+                                        static_cast<std::int16_t>(*low), static_cast<std::int16_t>(*high)};
+                                }
                             }
                         }
                     }
@@ -1855,12 +2108,14 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     result.kind = ObjectiveKind::protect_target;
                 } else if (*kind == "surviveRounds") {
                     result.kind = ObjectiveKind::survive_rounds;
+                } else if (*kind == "reachTiles") {
+                    result.kind = ObjectiveKind::reach_tiles;
                 } else {
                     mapper.error(
                         SourceDiagnosticCode::invalid_value,
                         path + ".kind",
                         "expected 'defeatAllOpponents', 'defeatTarget', "
-                        "'protectTarget', or 'surviveRounds'"
+                        "'protectTarget', 'surviveRounds', or 'reachTiles'"
                     );
                 }
                 const auto side = mapper.string(value, "side", path, false);
@@ -1876,14 +2131,15 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                 }
                 const bool needs_target =
                     result.kind == ObjectiveKind::defeat_target ||
-                    result.kind == ObjectiveKind::protect_target;
+                    result.kind == ObjectiveKind::protect_target ||
+                    result.kind == ObjectiveKind::reach_tiles;
                 const auto target =
                     mapper.string(value, "targetPlacementId", path, false);
                 if (needs_target && !target) {
                     mapper.error(
                         SourceDiagnosticCode::missing_value,
                         path + ".targetPlacementId",
-                        "defeatTarget and protectTarget need a target placement"
+                        "this objective needs a target placement"
                     );
                 }
                 // Placements are not a top-level registry, so this is hashed
@@ -1916,6 +2172,22 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                 }
                 if (counts && rounds) {
                     result.rounds = static_cast<std::uint16_t>(*rounds);
+                }
+                const Array* exits = mapper.array(value, "exitTiles", path, false);
+                const bool reaches = result.kind == ObjectiveKind::reach_tiles;
+                if ((reaches && (exits == nullptr || exits->empty() || exits->size() > 16U)) ||
+                    (!reaches && exits != nullptr)) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, path + ".exitTiles",
+                        "reachTiles needs between one and sixteen exits; other goals omit them");
+                } else if (exits != nullptr) {
+                    for (std::size_t index = 0; index < exits->size(); ++index) {
+                        const auto cell_path = path + ".exitTiles[" + std::to_string(index) + "]";
+                        const Object* cell = mapper.object((*exits)[index], cell_path);
+                        if (cell == nullptr) continue;
+                        const auto x = mapper.integer(*cell, "x", cell_path, 0, 4095);
+                        const auto y = mapper.integer(*cell, "y", cell_path, 0, 4095);
+                        if (x && y) result.exit_tiles.push_back({static_cast<std::uint16_t>(*x), static_cast<std::uint16_t>(*y)});
+                    }
                 }
                 return result;
             }
@@ -2188,6 +2460,12 @@ SourceParseResult parse_source_project_json(std::string_view json) {
             const auto campaign_name =
                 mapper.string(*value, "name", campaign_path);
             if (campaign_name) campaign.name = *campaign_name;
+            const auto inventory_mode = mapper.string(*value, "inventoryMode", campaign_path, false);
+            if (inventory_mode) {
+                if (*inventory_mode == "carried") campaign.inventory_mode = InventoryMode::carried;
+                else mapper.error(SourceDiagnosticCode::invalid_value, campaign_path + ".inventoryMode",
+                    "expected carried; omit inventoryMode for legacy behavior");
+            }
             const auto player_mode =
                 mapper.string(*value, "playerMode", campaign_path, false);
             if (!player_mode || *player_mode == "one") {
@@ -2301,14 +2579,56 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     output_node.encounter_id =
                         core::stable_content_id_v1(encounter_key);
                     Encounter encounter;
+                    encounter.inventory_mode = campaign.inventory_mode;
                     encounter.id = output_node.encounter_id;
+                    encounter.enemy_levels.level = static_cast<std::uint8_t>(
+                        mapper.integer(*node, "enemyLevel", node_path, 1, core::maximum_unit_level, false).value_or(0)
+                    );
+                    encounter.enemy_levels.two_player_level = static_cast<std::uint8_t>(
+                        mapper.integer(*node, "enemyLevel2P", node_path, 1, core::maximum_unit_level, false).value_or(0)
+                    );
                     const auto name = mapper.string(*node, "name", node_path);
                     if (name) encounter.name = *name;
                     encounter.map_id =
                         mapper.reference(*node, "mapId", node_path);
+                    if (const auto* merchant = mapper.member(*node, "battleMerchant", node_path, false)) {
+                        read_battle_merchant(mapper, *merchant, node_path + ".battleMerchant", encounter);
+                    }
+                    encounter.allied_sight_radius = static_cast<std::uint8_t>(
+                        mapper.integer(*node, "alliedSightRadius", node_path, 1, 255, false).value_or(0)
+                    );
                     encounter.objective_ids = mapper.references(
                         *node, "objectiveIds", node_path
                     );
+                    if (const auto* hidden = mapper.array(*node, "hiddenItems", node_path, false)) {
+                        if (hidden->size() > core::maximum_hidden_items) {
+                            mapper.error(SourceDiagnosticCode::invalid_value, node_path + ".hiddenItems",
+                                         "a battle can hide up to 64 items");
+                        }
+                        for (std::size_t index = 0; index < hidden->size() && index < core::maximum_hidden_items; ++index) {
+                            const auto path = node_path + ".hiddenItems[" + std::to_string(index) + "]";
+                            const auto* item = mapper.object((*hidden)[index], path);
+                            if (item == nullptr) continue;
+                            const bool item_named = item->find("itemId") != item->end();
+                            const bool weapon_named = item->find("weaponId") != item->end();
+                            if (item_named == weapon_named) {
+                                mapper.error(SourceDiagnosticCode::invalid_value, path,
+                                             "choose an item or a weapon");
+                                continue;
+                            }
+                            core::HiddenItem discovery;
+                            discovery.flag = mapper.reference(*item, "flagId", path);
+                            discovery.item = mapper.reference(*item, weapon_named ? "weaponId" : "itemId", path);
+                            discovery.x = static_cast<std::int16_t>(mapper.integer(*item, "x", path, 0, maximum_map_side - 1).value_or(-1));
+                            discovery.y = static_cast<std::int16_t>(mapper.integer(*item, "y", path, 0, maximum_map_side - 1).value_or(-1));
+                            discovery.weapon = weapon_named;
+                            if (const auto* hint = mapper.member(*item, "glint", path, false)) {
+                                if (const auto* glint = std::get_if<bool>(&hint->value)) discovery.glint = *glint;
+                                else mapper.error(SourceDiagnosticCode::invalid_value, path + ".glint", "expected a boolean");
+                            }
+                            encounter.hidden_items.push_back(discovery);
+                        }
+                    }
                     // A board that states nothing takes the game's default,
                     // which is alternating when the project states none. That
                     // is what a board stating nothing has always meant.
@@ -2369,6 +2689,18 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                                 output_placement.source_key_id =
                                     output_placement.member_id;
                             }
+                            if (const auto* field = mapper.member(
+                                    *placement, "battleOnly", placement_path, false
+                                )) {
+                                const auto* flag = std::get_if<bool>(&field->value);
+                                if (flag == nullptr || !*flag) {
+                                    mapper.error(SourceDiagnosticCode::invalid_value,
+                                        placement_path + ".battleOnly",
+                                        "expected true for a battle-only ally");
+                                } else {
+                                    output_placement.battle_only = true;
+                                }
+                            }
                             output_placement.unit_type_id = mapper.reference(
                                 *placement, "unitTypeId", placement_path
                             );
@@ -2394,6 +2726,17 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                                     placement_path + ".side",
                                     "expected 'first' or 'second'"
                                 );
+                            }
+                            output_placement.enemy_levels.level = static_cast<std::uint8_t>(
+                                mapper.integer(*placement, "level", placement_path, 1, core::maximum_unit_level, false).value_or(0)
+                            );
+                            output_placement.enemy_levels.two_player_level = static_cast<std::uint8_t>(
+                                mapper.integer(*placement, "level2P", placement_path, 1, core::maximum_unit_level, false).value_or(0)
+                            );
+                            if (output_placement.enemy_levels.specified() &&
+                                output_placement.side != EncounterSide::second) {
+                                mapper.error(SourceDiagnosticCode::invalid_value,
+                                    placement_path + ".side", "only enemies can set a placement level");
                             }
                             const auto behavior = mapper.string(
                                 *placement, "behavior", placement_path, false
@@ -2532,6 +2875,56 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                         output_placement.talk_flag_id = mapper.reference(
                             *talk_object, "flagId", placement_path + ".talk"
                         );
+                        const auto questions_path = placement_path + ".talk.questions";
+                        const auto* questions = mapper.array(
+                            *talk_object, "questions", placement_path + ".talk", false
+                        );
+                        if (questions != nullptr) {
+                            auto& conversation = output_placement.conversation;
+                            conversation.result_flag = mapper.reference(
+                                *talk_object, "replyFlagId", placement_path + ".talk"
+                            );
+                            const auto key = talk_object->find("replyFlagId");
+                            if (key != talk_object->end()) {
+                                if (const auto* text = std::get_if<std::string>(&key->second.value)) {
+                                    conversation.key = *text;
+                                }
+                            }
+                            for (const auto& value : *questions) {
+                                const auto* question = mapper.object(value, questions_path);
+                                if (question == nullptr) continue;
+                                core::ConversationQuestion parsed;
+                                parsed.id = static_cast<std::uint16_t>(
+                                    mapper.integer(*question, "id", questions_path, 1, 32767).value_or(0)
+                                );
+                                parsed.text = mapper.string(*question, "text", questions_path).value_or("");
+                                const auto* answers = mapper.array(*question, "answers", questions_path);
+                                if (answers == nullptr) continue;
+                                for (const auto& answer_value : *answers) {
+                                    const auto* answer = mapper.object(answer_value, questions_path + ".answers");
+                                    if (answer == nullptr) continue;
+                                    parsed.answers.push_back({
+                                        mapper.string(*answer, "text", questions_path).value_or(""),
+                                        static_cast<std::uint16_t>(mapper.integer(
+                                            *answer, "nextQuestionId", questions_path, 1, 32767, false
+                                        ).value_or(0)),
+                                        static_cast<std::uint16_t>(mapper.integer(
+                                            *answer, "id", questions_path, 1, 32767
+                                        ).value_or(0)),
+                                    });
+                                }
+                                conversation.questions.push_back(std::move(parsed));
+                            }
+                            if (!core::valid_map_conversation(conversation) ||
+                                conversation.result_flag == output_placement.talk_flag_id) {
+                                mapper.error(
+                                    SourceDiagnosticCode::invalid_value, questions_path,
+                                    "write each question and answer, then link every follow-up from an earlier question"
+                                );
+                            }
+                        } else if (talk_object->find("replyFlagId") != talk_object->end()) {
+                            mapper.error(SourceDiagnosticCode::missing_value, questions_path, "a reply flag needs questions");
+                        }
                     }
                 }
                 // When this character comes in, if it is not here from the
@@ -2585,6 +2978,48 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                     }
                 }
                 encounter.placements.push_back(output_placement);
+                        }
+                    }
+                    if (const auto* areas = mapper.array(*node, "entryAreas", node_path, false)) {
+                        for (std::size_t index = 0; index < areas->size(); ++index) {
+                            const auto path = node_path + ".entryAreas[" + std::to_string(index) + "]";
+                            const auto* value = mapper.object((*areas)[index], path);
+                            if (value == nullptr) continue;
+                            EntryArea area;
+                            const auto id = mapper.string(*value, "id", path);
+                            if (id && valid_source_key(*id)) {
+                                area.id = core::stable_content_id_v1(*id);
+                            } else if (id) {
+                                mapper.error(SourceDiagnosticCode::invalid_value, path + ".id", "expected a stable source key");
+                            }
+                            const auto name = mapper.string(*value, "name", path);
+                            if (name && (name->empty() || name->size() > 160U)) {
+                                mapper.error(SourceDiagnosticCode::invalid_value, path + ".name", "give the area a name up to 160 bytes");
+                            }
+                            const auto* tiles = mapper.array(*value, "tiles", path);
+                            if (tiles != nullptr) {
+                                for (std::size_t tile_index = 0; tile_index < tiles->size(); ++tile_index) {
+                                    const auto tile_path = path + ".tiles[" + std::to_string(tile_index) + "]";
+                                    const auto* tile = mapper.object((*tiles)[tile_index], tile_path);
+                                    if (tile == nullptr) continue;
+                                    area.tiles.emplace_back(
+                                        mapper.integer(*tile, "x", tile_path, 0, maximum_map_side - 1).value_or(-1),
+                                        mapper.integer(*tile, "y", tile_path, 0, maximum_map_side - 1).value_or(-1)
+                                    );
+                                }
+                            }
+                            area.dialogue_id = mapper.reference(*value, "dialogueId", path, false);
+                            if (const auto* waves = mapper.array(*value, "wavePlacementIds", path, false)) {
+                                for (const auto& wave : *waves) {
+                                    if (const auto* id = std::get_if<std::string>(&wave.value)) {
+                                        area.arrivals.push_back(core::stable_content_id_v1(encounter_key + "/" + *id));
+                                    } else {
+                                        mapper.error(SourceDiagnosticCode::invalid_value, path + ".wavePlacementIds",
+                                                     "choose a placement by id");
+                                    }
+                                }
+                            }
+                            encounter.entry_areas.push_back(std::move(area));
                         }
                     }
                     // What is said while this battle is on. Absent is the
@@ -2754,6 +3189,14 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                         "expected 'encounter', 'story', or 'terminal'"
                     );
                 }
+                if (output_node.kind != CampaignNodeKind::encounter) {
+                    for (const char* field : {"enemyLevel", "enemyLevel2P"}) {
+                        if (mapper.member(*node, field, node_path, false) != nullptr) {
+                            mapper.error(SourceDiagnosticCode::invalid_value,
+                                node_path + "." + field, "only battles can set an enemy level");
+                        }
+                    }
+                }
                 // A region on a node that is not a battle is a region nobody
                 // could ever be arranged in, and saying nothing about it would
                 // leave an author looking at a field the compiler silently
@@ -2766,6 +3209,19 @@ SourceParseResult parse_source_project_json(std::string_view json) {
                         node_path + ".deployment",
                         "only an encounter node arranges troops"
                     );
+                }
+                if (const auto* shop = mapper.member(*node, "shop", node_path, false)) {
+                    read_shop(mapper, *shop, node_path + ".shop", output_node, campaign.inventory_mode);
+                }
+                if (output_node.kind != CampaignNodeKind::encounter &&
+                    mapper.member(*node, "battleMerchant", node_path, false) != nullptr) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, node_path + ".battleMerchant",
+                                 "only an encounter node can host a battle merchant");
+                }
+                if (output_node.kind != CampaignNodeKind::encounter &&
+                    mapper.member(*node, "alliedSightRadius", node_path, false) != nullptr) {
+                    mapper.error(SourceDiagnosticCode::invalid_value, node_path + ".alliedSightRadius",
+                                 "only an encounter node can limit allied sight");
                 }
                 output_node.dialogue_ids = mapper.references(
                     *node, "dialogueIds", node_path
@@ -3285,6 +3741,11 @@ const std::int64_t* integer_member(
                : std::get_if<std::int64_t>(&found->second.value);
 }
 
+const Array* array_member(const Object& owner, std::string_view key) {
+    const auto found = owner.find(key);
+    return found == owner.end() ? nullptr : std::get_if<Array>(&found->second.value);
+}
+
 std::string placement_talk_flag(
     std::string_view campaign_id,
     std::string_view node_id,
@@ -3304,6 +3765,35 @@ Array placements_without_talk(const Array& placements) {
         }
     }
     return result;
+}
+
+void copy_chapter_battle_setup(
+    const Object& source, const Array& placements, Object& battle
+) {
+    battle.emplace("placements", Json{placements_without_talk(placements)});
+    for (const std::string_view key : {
+             "objectiveIds", "turnOrder", "deployment", "enemyLevel", "enemyLevel2P",
+         }) {
+        const auto found = source.find(key);
+        if (found != source.end()) battle.emplace(std::string(key), found->second);
+    }
+    const auto* areas = array_member(source, "entryAreas");
+    if (areas == nullptr) return;
+    // A copied reinforcement still needs its trigger. Its original scene
+    // belongs to the previous chapter, just like the placements' Talk lines.
+    Array reinforcement_areas;
+    for (const Json& value : *areas) {
+        const auto* area = std::get_if<Object>(&value.value);
+        if (area == nullptr) continue;
+        const auto* ids = array_member(*area, "wavePlacementIds");
+        if (ids == nullptr || ids->empty()) continue;
+        Object copied = *area;
+        copied.erase("dialogueId");
+        reinforcement_areas.push_back(Json{std::move(copied)});
+    }
+    if (!reinforcement_areas.empty()) {
+        battle.emplace("entryAreas", Json{std::move(reinforcement_areas)});
+    }
 }
 
 bool reads_world_flag(const Json& value, std::string_view flag_id) {
@@ -3509,8 +3999,7 @@ bool placement_destination_is_valid(
     const EditableEncounterDocument& editable,
     std::int64_t x,
     std::int64_t y,
-    const Object* ignored,
-    bool allows_occupied,
+    const Object* moving,
     const std::string& path,
     SourceTextResult& result
 ) {
@@ -3523,17 +4012,58 @@ bool placement_destination_is_valid(
         );
         return false;
     }
-    if (allows_occupied) return true;
+    std::set<std::string_view> entry_waves;
+    if (const auto* areas = array_member(*editable.node, "entryAreas")) {
+        for (const Json& value : *areas) {
+            const auto* area = std::get_if<Object>(&value.value);
+            const auto* ids = area == nullptr ? nullptr : array_member(*area, "wavePlacementIds");
+            if (ids == nullptr) continue;
+            for (const Json& id : *ids) {
+                if (const auto* key = std::get_if<std::string>(&id.value)) {
+                    entry_waves.emplace(*key);
+                }
+            }
+        }
+    }
+    const auto is_later_arrival = [&entry_waves](const Object& placement) {
+        const auto* id = string_member(placement, "id");
+        return placement.find("arrival") != placement.end() ||
+            (id != nullptr && entry_waves.count(*id) != 0U);
+    };
+    if (moving != nullptr && is_later_arrival(*moving)) return true;
+
+    using Position = std::pair<std::int64_t, std::int64_t>;
+    const auto coop_position = [](const Object* placement, Position base) -> Position {
+        const auto* position = placement == nullptr
+            ? nullptr : object_member(*placement, "twoPlayerPosition");
+        if (position != nullptr) {
+            const auto* coop_x = integer_member(*position, "x");
+            const auto* coop_y = integer_member(*position, "y");
+            if (coop_x != nullptr && coop_y != nullptr) return {*coop_x, *coop_y};
+        }
+        return base;
+    };
+    const auto appears_in_solo = [](const Object* placement) {
+        const auto* minimum = placement == nullptr
+            ? nullptr : integer_member(*placement, "minimumPlayers");
+        return minimum == nullptr || *minimum == 1;
+    };
+    const Position solo_destination{x, y};
+    const Position coop_destination = coop_position(moving, solo_destination);
+    const bool check_solo = appears_in_solo(moving);
     for (const Json& value : *editable.placements) {
         const auto* other = std::get_if<Object>(&value.value);
-        if (other == nullptr || other == ignored ||
-            other->find("arrival") != other->end()) {
+        if (other == nullptr || other == moving ||
+            is_later_arrival(*other)) {
             continue;
         }
         const std::int64_t* other_x = integer_member(*other, "x");
         const std::int64_t* other_y = integer_member(*other, "y");
-        if (other_x != nullptr && other_y != nullptr && *other_x == x &&
-            *other_y == y) {
+        if (other_x == nullptr || other_y == nullptr) continue;
+        const Position other_base{*other_x, *other_y};
+        const bool solo_taken = check_solo && appears_in_solo(other) &&
+                                other_base == solo_destination;
+        if (solo_taken || coop_position(other, other_base) == coop_destination) {
             refuse_edit(
                 result,
                 SourceDiagnosticCode::invalid_value,
@@ -3690,6 +4220,49 @@ void finish_dialogue_edit(
         editable.path + ".lines",
         "dialogue edit would make this playable project invalid"
     );
+}
+
+template <typename Remap>
+void remap_dialogue_line_translations(
+    Object& root, std::string_view dialogue_id, Remap remap
+) {
+    auto* catalogs = mutable_array(root, "translations");
+    if (!catalogs) return;
+    const std::string prefix = "dialogues." + std::string(dialogue_id) + ".lines.";
+    for (Json& value : *catalogs) {
+        auto* catalog = std::get_if<Object>(&value.value);
+        auto* entries = catalog ? mutable_array(*catalog, "entries") : nullptr;
+        if (!entries) continue;
+        for (auto entry = entries->begin(); entry != entries->end();) {
+            auto* object = std::get_if<Object>(&entry->value);
+            const auto* key = object ? string_member(*object, "id") : nullptr;
+            if (!key || key->compare(0, prefix.size(), prefix) != 0) {
+                ++entry;
+                continue;
+            }
+            const std::string_view suffix = std::string_view(*key).substr(prefix.size());
+            const auto dot = suffix.find('.');
+            const auto index_text = suffix.substr(0, dot);
+            const auto field = dot == std::string_view::npos ? std::string_view{} : suffix.substr(dot);
+            std::size_t index = 0;
+            const auto parsed = std::from_chars(index_text.begin(), index_text.end(), index);
+            if ((field != ".text" && field != ".speaker") ||
+                parsed.ec != std::errc{} || parsed.ptr != index_text.end() ||
+                index >= 4096U || index_text != std::to_string(index)) {
+                ++entry;
+                continue;
+            }
+            const std::optional<std::size_t> new_index = remap(index);
+            if (!new_index) {
+                entry = entries->erase(entry);
+            } else {
+                if (*new_index != index) {
+                    (*object)["id"] = Json{prefix + std::to_string(*new_index) + std::string(field)};
+                }
+                ++entry;
+            }
+        }
+    }
 }
 
 }  // namespace
@@ -4091,7 +4664,8 @@ SourceTextResult add_source_campaign_chapter_json(
     std::string_view story_name,
     std::string_view battle_node_id,
     std::string_view battle_name,
-    std::string_view fill_terrain
+    std::string_view fill_terrain,
+    std::string_view transition_id
 ) {
     SourceTextResult result;
     const SourceParseResult before = parse_source_project_json(source_json);
@@ -4247,31 +4821,31 @@ SourceTextResult add_source_campaign_chapter_json(
         );
         return result;
     }
-    if (preceding_transitions->size() != 1) {
-        refuse_edit(
-            result,
-            SourceDiagnosticCode::invalid_value,
-            node_path + ".transitions",
-            "Add Next Chapter needs one linear transition; use the future "
-            "campaign graph editor for a branch"
+    Object* previous_transition = nullptr;
+    if (!transition_id.empty()) {
+        previous_transition = find_object_by_id(
+            *preceding_transitions, transition_id
         );
-        return result;
+    } else if (preceding_transitions->size() == 1) {
+        auto* only_route =
+            std::get_if<Object>(&preceding_transitions->front().value);
+        if (only_route != nullptr &&
+            only_route->find("when") == only_route->end()) {
+            previous_transition = only_route;
+        }
     }
-    auto* previous_transition =
-        std::get_if<Object>(&preceding_transitions->front().value);
     const std::string* previous_target = previous_transition == nullptr
                                              ? nullptr
                                              : string_member(
                                                    *previous_transition,
                                                    "targetNodeId"
                                                );
-    if (previous_transition == nullptr || previous_target == nullptr ||
-        previous_transition->find("when") != previous_transition->end()) {
+    if (previous_target == nullptr) {
         refuse_edit(
             result,
             SourceDiagnosticCode::invalid_value,
-            node_path + ".transitions[0]",
-            "Add Next Chapter needs one unconditional transition"
+            node_path + ".transitions",
+            "choose an existing route for the new chapter"
         );
         return result;
     }
@@ -4338,26 +4912,18 @@ SourceTextResult add_source_campaign_chapter_json(
     battle.emplace("name", Json{std::string(battle_name)});
     battle.emplace("kind", Json{std::string{"encounter"}});
     battle.emplace("mapId", Json{std::string(map_id)});
-    for (const std::string_view key : {
-             "placements", "objectiveIds", "turnOrder", "deployment",
-         }) {
-        const auto found = preceding->find(key);
-        if (found != preceding->end()) {
-            battle.emplace(
-                std::string(key),
-                key == "placements"
-                    ? Json{placements_without_talk(*preceding_placements)}
-                    : found->second
-            );
-        }
-    }
+    copy_chapter_battle_setup(*preceding, *preceding_placements, battle);
     battle.emplace(
         "transitions",
         Json{Array{transition(battle_complete_id, old_target)}}
     );
 
-    *preceding_transitions =
-        Array{transition(to_story_id, std::string(story_node_id))};
+    if (transition_id.empty()) {
+        *preceding_transitions =
+            Array{transition(to_story_id, std::string(story_node_id))};
+    } else {
+        (*previous_transition)["targetNodeId"] = Json{std::string(story_node_id)};
+    }
     nodes->insert(
         nodes->begin() + static_cast<std::ptrdiff_t>(after_index + 1),
         Json{std::move(story)}
@@ -4468,12 +5034,33 @@ SourceTextResult move_source_campaign_chapter_json(
         return result;
     }
 
-    const auto primary_transition = [](Object& node) -> Object* {
+    std::set<std::string> event_flags;
+    for (Json& value : *nodes) {
+        auto* node = std::get_if<Object>(&value.value);
+        if (node == nullptr) continue;
+        if (Array* hidden = mutable_array(*node, "hiddenItems")) {
+            for (const Json& stored : *hidden) {
+                const auto* item = std::get_if<Object>(&stored.value);
+                const auto* flag = item == nullptr ? nullptr : string_member(*item, "flagId");
+                if (flag != nullptr) event_flags.insert(*flag);
+            }
+        }
+        Array* placements = mutable_array(*node, "placements");
+        if (placements == nullptr) continue;
+        for (Json& stored : *placements) {
+            auto* placement = std::get_if<Object>(&stored.value);
+            Object* talk = placement == nullptr ? nullptr : mutable_object(*placement, "talk");
+            const std::string* flag = talk == nullptr ? nullptr : string_member(*talk, "replyFlagId");
+            if (flag != nullptr) event_flags.insert(*flag);
+        }
+    }
+    const auto primary_transition = [&event_flags](Object& node) -> Object* {
         Array* transitions = mutable_array(node, "transitions");
         if (transitions == nullptr) return nullptr;
         Object* best = nullptr;
         std::int64_t best_priority =
             std::numeric_limits<std::int64_t>::max();
+        bool chosen_event = true;
         for (Json& value : *transitions) {
             auto* transition = std::get_if<Object>(&value.value);
             const std::int64_t* priority =
@@ -4484,12 +5071,19 @@ SourceTextResult move_source_campaign_chapter_json(
                 transition == nullptr
                     ? nullptr
                     : string_member(*transition, "targetNodeId");
-            if (priority == nullptr || target == nullptr || target->empty() ||
-                *priority >= best_priority) {
+            if (priority == nullptr || target == nullptr || target->empty()) {
                 continue;
             }
+            const auto when = transition->find("when");
+            const bool event_route = when != transition->end() && std::any_of(
+                event_flags.begin(), event_flags.end(),
+                [&](const auto& flag) { return reads_world_flag(when->second, flag); }
+            );
+            if ((event_route && !chosen_event) ||
+                (event_route == chosen_event && *priority >= best_priority)) continue;
             best = transition;
             best_priority = *priority;
+            chosen_event = event_route;
         }
         return best;
     };
@@ -4956,19 +5550,7 @@ SourceTextResult add_source_campaign_branch_json(
     battle.emplace("name", Json{std::string(battle_name)});
     battle.emplace("kind", Json{std::string{"encounter"}});
     battle.emplace("mapId", Json{std::string(map_id)});
-    for (const std::string_view key : {
-             "placements", "objectiveIds", "turnOrder", "deployment",
-         }) {
-        const auto found = from->find(key);
-        if (found != from->end()) {
-            battle.emplace(
-                std::string(key),
-                key == "placements"
-                    ? Json{placements_without_talk(*from_placements)}
-                    : found->second
-            );
-        }
-    }
+    copy_chapter_battle_setup(*from, *from_placements, battle);
     battle.emplace(
         "transitions",
         Json{Array{transition(
@@ -5214,9 +5796,8 @@ SourceTextResult move_source_placement_json(
         return result;
     }
 
-    const bool moving_arrival = placement->find("arrival") != placement->end();
     if (!placement_destination_is_valid(
-            editable, x, y, placement, moving_arrival, placement_path, result
+            editable, x, y, placement, placement_path, result
         )) {
         return result;
     }
@@ -5236,7 +5817,8 @@ SourceTextResult add_source_placement_json(
     std::string_view side,
     std::string_view member_id,
     std::int64_t x,
-    std::int64_t y
+    std::int64_t y,
+    bool battle_only
 ) {
     SourceTextResult result;
     EditableEncounterDocument editable;
@@ -5264,13 +5846,14 @@ SourceTextResult add_source_placement_json(
         );
         return result;
     }
-    if ((side == "first" && !valid_source_key(member_id)) ||
+    if ((battle_only && (side != "first" || !member_id.empty())) ||
+        (!battle_only && side == "first" && !valid_source_key(member_id)) ||
         (side == "second" && !member_id.empty())) {
         refuse_edit(
             result,
             SourceDiagnosticCode::invalid_value,
             placements_path,
-            "allied placements require a member id and enemies must omit it"
+            "allies need a roster member or battle-only status; enemies use neither"
         );
         return result;
     }
@@ -5293,14 +5876,28 @@ SourceTextResult add_source_placement_json(
         return result;
     }
     if (!placement_destination_is_valid(
-            editable, x, y, nullptr, false, placements_path, result
+            editable, x, y, nullptr, placements_path, result
         )) {
         return result;
     }
 
     Object added;
     added.emplace("id", Json{std::string(placement_id)});
-    if (!member_id.empty()) {
+    if (battle_only) {
+        const auto& campaigns = editable.before.source.campaigns;
+        const auto campaign_key = core::stable_content_id_v1(campaign_id);
+        const auto campaign = std::find_if(campaigns.begin(), campaigns.end(),
+            [campaign_key](const auto& candidate) { return candidate.id == campaign_key; });
+        const auto key = core::stable_content_id_v1(placement_id);
+        const auto matches = [key](const auto& member) { return member.id == key; };
+        if (campaign != campaigns.end() &&
+            std::any_of(campaign->roster.begin(), campaign->roster.end(), matches)) {
+            refuse_edit(result, SourceDiagnosticCode::invalid_value, placements_path,
+                "a battle-only ally cannot reuse a roster member id");
+            return result;
+        }
+        added.emplace("battleOnly", Json{true});
+    } else if (!member_id.empty()) {
         added.emplace("memberId", Json{std::string(member_id)});
     }
     added.emplace("unitTypeId", Json{std::string(unit_type_id)});
@@ -5495,8 +6092,10 @@ SourceTextResult set_source_placement_talkable_json(
                                                  *existing_talk, "flagId"
                                              );
     if (!talkable) {
-        if (existing_flag != nullptr &&
-            reads_world_flag(editable.document, *existing_flag)) {
+        const std::string* reply_flag = existing_talk == nullptr
+            ? nullptr : string_member(*existing_talk, "replyFlagId");
+        if ((existing_flag != nullptr && reads_world_flag(editable.document, *existing_flag)) ||
+            (reply_flag != nullptr && reads_world_flag(editable.document, *reply_flag))) {
             refuse_edit(
                 result,
                 SourceDiagnosticCode::invalid_value,
@@ -5632,8 +6231,10 @@ SourceTextResult remove_source_placement_json(
                                                : string_member(
                                                      *removed_talk, "flagId"
                                                  );
-    if (removed_talk_flag != nullptr &&
-        reads_world_flag(editable.document, *removed_talk_flag)) {
+    const std::string* removed_reply_flag = removed_talk == nullptr
+        ? nullptr : string_member(*removed_talk, "replyFlagId");
+    if ((removed_talk_flag != nullptr && reads_world_flag(editable.document, *removed_talk_flag)) ||
+        (removed_reply_flag != nullptr && reads_world_flag(editable.document, *removed_reply_flag))) {
         refuse_edit(
             result,
             SourceDiagnosticCode::invalid_value,
@@ -6123,10 +6724,10 @@ SourceTextResult add_source_dialogue_scene_json(
         return result;
     }
     const std::string* kind = string_member(*node, "kind");
-    if (kind == nullptr || *kind != "story") {
+    if (kind == nullptr || (*kind != "story" && *kind != "terminal")) {
         refuse_edit(
             result, SourceDiagnosticCode::invalid_value, node_path,
-            "new dialogue scenes must attach to a story node"
+            "new dialogue scenes must attach to a story node or ending"
         );
         return result;
     }
@@ -6525,6 +7126,8 @@ SourceTextResult insert_source_dialogue_line_json(
         editable.lines->begin() + static_cast<std::ptrdiff_t>(insertion),
         Json{std::move(line)}
     );
+    remap_dialogue_line_translations(*editable.root, dialogue_id,
+        [insertion](std::size_t index) { return index >= insertion ? index + 1 : index; });
     finish_dialogue_edit(editable, result);
     return result;
 }
@@ -6560,6 +7163,12 @@ SourceTextResult remove_source_dialogue_line_json(
     editable.lines->erase(
         editable.lines->begin() + static_cast<std::ptrdiff_t>(line_index)
     );
+    const auto removed = static_cast<std::size_t>(line_index);
+    remap_dialogue_line_translations(*editable.root, dialogue_id,
+        [removed](std::size_t index) -> std::optional<std::size_t> {
+            if (index == removed) return std::nullopt;
+            return index > removed ? index - 1 : index;
+        });
     finish_dialogue_edit(editable, result);
     return result;
 }
@@ -6602,6 +7211,13 @@ SourceTextResult move_source_dialogue_line_json(
         editable.lines->begin() + static_cast<std::ptrdiff_t>(new_position),
         std::move(moved)
     );
+    remap_dialogue_line_translations(*editable.root, dialogue_id,
+        [old_position, new_position](std::size_t index) {
+            if (index == old_position) return new_position;
+            if (old_position < index && index <= new_position) return index - 1;
+            if (new_position <= index && index < old_position) return index + 1;
+            return index;
+        });
     finish_dialogue_edit(editable, result);
     return result;
 }
@@ -6849,6 +7465,15 @@ SourceTextResult add_source_unit_type_from_template_json(
         return result;
     }
     Object copied = *role;
+    const StableId template_id = core::stable_content_id_v1(template_unit_type_id);
+    for (const UnitType& unit : before.source.unit_types) {
+        if (unit.id == template_id) {
+            copied["characterArchetypeId"] = Json{std::string(
+                character_archetype_ids[resolved_archetype(before.source, unit)]
+            )};
+            break;
+        }
+    }
     copied["id"] = Json{std::string(unit_type_id)};
     copied["name"] = Json{std::string(name)};
     unit_types->push_back(Json{std::move(copied)});
@@ -7303,6 +7928,118 @@ SourceTextResult set_source_campaign_member_player_nameable_json(
         (*member)["playerNameable"] = Json{true};
     } else {
         member->erase("playerNameable");
+    }
+    const bool was_playable = static_cast<bool>(compile(before.source));
+    finish_document_edit(document, result);
+    if (!result || !was_playable) return result;
+    const SourceParseResult after = parse_source_project_json(result.json);
+    const CompileResult compiled = after ? compile(after.source) : CompileResult{};
+    if (after && compiled) return result;
+    result.json.clear();
+    refuse_edit(
+        result, SourceDiagnosticCode::invalid_value, member_path,
+        "character edit would make this playable project invalid"
+    );
+    return result;
+}
+
+SourceTextResult set_source_campaign_member_rules_json(
+    std::string_view source_json,
+    std::string_view campaign_id,
+    std::string_view member_id,
+    std::string_view rules_json
+) {
+    SourceTextResult result;
+    if (!valid_source_key(campaign_id) || !valid_source_key(member_id)) {
+        refuse_edit(
+            result, SourceDiagnosticCode::invalid_value, "$.campaigns",
+            "campaign and member identities must be stable source-key strings"
+        );
+        return result;
+    }
+    const SourceParseResult before = parse_source_project_json(source_json);
+    if (!before) {
+        result.diagnostics = before.diagnostics;
+        return result;
+    }
+    Json document;
+    try {
+        document = JsonParser(source_json).parse();
+    } catch (const JsonError& error) {
+        refuse_edit(
+            result, SourceDiagnosticCode::invalid_json, "$",
+            "JSON parse error at byte " + std::to_string(error.offset()) +
+                ": " + error.what()
+        );
+        return result;
+    }
+    auto* root = std::get_if<Object>(&document.value);
+    Array* campaigns =
+        root == nullptr ? nullptr : mutable_array(*root, "campaigns");
+    std::size_t campaign_index = 0;
+    Object* campaign = campaigns == nullptr
+                           ? nullptr
+                           : find_object_by_id(
+                                 *campaigns, campaign_id, &campaign_index
+                             );
+    if (campaign == nullptr) {
+        refuse_edit(
+            result, SourceDiagnosticCode::invalid_value, "$.campaigns",
+            "campaign was not found"
+        );
+        return result;
+    }
+    const std::string campaign_path =
+        "$.campaigns[" + std::to_string(campaign_index) + "]";
+    Object* member = nullptr;
+    std::string member_path = campaign_path + ".roster";
+    Array* roster = mutable_array(*campaign, "roster");
+    if (roster != nullptr) member = find_object_by_id(*roster, member_id);
+    Object* flow = mutable_object(*campaign, "flow");
+    Array* nodes = flow == nullptr ? nullptr : mutable_array(*flow, "nodes");
+    for (std::size_t node_index = 0;
+         member == nullptr && nodes != nullptr && node_index < nodes->size();
+         ++node_index) {
+        auto* node = std::get_if<Object>(&(*nodes)[node_index].value);
+        Array* recruits =
+            node == nullptr ? nullptr : mutable_array(*node, "recruits");
+        if (recruits == nullptr) continue;
+        member = find_object_by_id(*recruits, member_id);
+        if (member != nullptr) {
+            member_path = campaign_path + ".flow.nodes[" +
+                          std::to_string(node_index) + "].recruits";
+        }
+    }
+    if (member == nullptr) {
+        refuse_edit(
+            result, SourceDiagnosticCode::invalid_value, member_path,
+            "character was not found"
+        );
+        return result;
+    }
+    Json requested;
+    try { requested = JsonParser(rules_json).parse(); }
+    catch (const JsonError&) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_json, member_path, "character rules must be JSON");
+        return result;
+    }
+    const auto* fields = std::get_if<Object>(&requested.value);
+    if (fields == nullptr) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, member_path, "character rules must be an object");
+        return result;
+    }
+    for (const auto& entry : *fields) {
+        if (entry.first != "weaponAffinityTypeIds" && entry.first != "startingWeaponIds" && entry.first != "defeatPolicy" && entry.first != "carryCapacity" &&
+            entry.first != "startingLevel" && entry.first != "fixedStartingStats") {
+            refuse_edit(result, SourceDiagnosticCode::invalid_value, member_path, "unknown character rule");
+            return result;
+        }
+    }
+    for (const char* key : {"weaponAffinityTypeIds", "startingWeaponIds", "defeatPolicy", "carryCapacity",
+                            "startingLevel", "fixedStartingStats"}) {
+        const auto value = fields->find(key);
+        if (value == fields->end()) member->erase(key);
+        else (*member)[key] = value->second;
     }
     const bool was_playable = static_cast<bool>(compile(before.source));
     finish_document_edit(document, result);
@@ -7862,6 +8599,174 @@ SourceTextResult set_source_unit_type_kit_entry_json(
         "$.unitTypes[" + std::to_string(unit_index) + "]." + field,
         "role loadout edit would make this playable project invalid"
     );
+    return result;
+}
+
+
+SourceTextResult set_source_unit_type_drops_json(
+    std::string_view source_json,
+    std::string_view unit_type_id,
+    std::string_view drops_json
+) {
+    SourceTextResult result;
+    const SourceParseResult before = parse_source_project_json(source_json);
+    if (!before) { result.diagnostics = before.diagnostics; return result; }
+    Json document;
+    Json requested;
+    try {
+        document = JsonParser(source_json).parse();
+        requested = JsonParser(drops_json).parse();
+    } catch (const JsonError&) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_json, "$.unitTypes", "drops must be JSON");
+        return result;
+    }
+    auto* root = std::get_if<Object>(&document.value);
+    auto* units = root == nullptr ? nullptr : mutable_array(*root, "unitTypes");
+    std::size_t index = 0;
+    auto* unit = units == nullptr ? nullptr : find_object_by_id(*units, unit_type_id, &index);
+    const std::string path = "$.unitTypes[" + std::to_string(index) + "]";
+    if (!valid_source_key(unit_type_id) || unit == nullptr) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, "$.unitTypes", "role was not found");
+        return result;
+    }
+    const auto* fields = std::get_if<Object>(&requested.value);
+    if (fields == nullptr) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, path, "drops must be an object");
+        return result;
+    }
+    for (const auto& entry : *fields) {
+        if (entry.first != "dropGold" && entry.first != "dropWeaponId" && entry.first != "dropWeaponChance" &&
+            entry.first != "dropItemId" && entry.first != "dropChance") {
+            refuse_edit(result, SourceDiagnosticCode::invalid_value, path, "unknown drop field");
+            return result;
+        }
+    }
+    for (const auto& pair : {std::pair{"dropItemId", "dropChance"}, std::pair{"dropWeaponId", "dropWeaponChance"}}) {
+        const auto identity = fields->find(pair.first);
+        if ((identity == fields->end()) != (fields->find(pair.second) == fields->end())) {
+            refuse_edit(result, SourceDiagnosticCode::invalid_value, path, "drop identity and chance must be authored together");
+            return result;
+        }
+        if (identity == fields->end()) continue;
+        const auto* key = std::get_if<std::string>(&identity->second.value);
+        const char* collection = std::string_view(pair.first) == "dropItemId" ? "items" : "weapons";
+        auto* assets = mutable_array(*root, collection);
+        if (key == nullptr || !valid_source_key(*key) || assets == nullptr || find_object_by_id(*assets, *key) == nullptr) {
+            refuse_edit(result, SourceDiagnosticCode::invalid_value, path + "." + pair.first, "drop was not found in the project");
+            return result;
+        }
+    }
+    for (const char* key : {"dropGold", "dropWeaponId", "dropWeaponChance", "dropItemId", "dropChance"}) {
+        const auto value = fields->find(key);
+        if (value == fields->end()) unit->erase(key);
+        else (*unit)[key] = value->second;
+    }
+    const bool was_playable = static_cast<bool>(compile(before.source));
+    finish_document_edit(document, result);
+    if (!result || !was_playable) return result;
+    const SourceParseResult after = parse_source_project_json(result.json);
+    if (after && compile(after.source)) return result;
+    result.json.clear();
+    refuse_edit(result, SourceDiagnosticCode::invalid_value, path, "drop edit would make this playable project invalid");
+    return result;
+}
+
+namespace {
+SourceTextResult set_source_inventory_field(
+    std::string_view source_json, std::string_view collection,
+    std::string_view identity, std::string_view field, const Json* value
+) {
+    SourceTextResult result;
+    const auto before = parse_source_project_json(source_json);
+    if (!before) { result.diagnostics = before.diagnostics; return result; }
+    Json document;
+    try { document = JsonParser(source_json).parse(); }
+    catch (const JsonError&) { return result; }
+    auto* root = std::get_if<Object>(&document.value);
+    auto* records = root == nullptr ? nullptr : mutable_array(*root, collection);
+    auto* record = records == nullptr ? nullptr : find_object_by_id(*records, identity);
+    const std::string path = "$." + std::string(collection);
+    if (!valid_source_key(identity) || record == nullptr) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, path, "inventory owner was not found");
+        return result;
+    }
+    if (value == nullptr) record->erase(std::string(field));
+    else (*record)[std::string(field)] = *value;
+    const bool was_playable = static_cast<bool>(compile(before.source));
+    finish_document_edit(document, result);
+    if (!result || !was_playable) return result;
+    const auto after = parse_source_project_json(result.json);
+    if (after && compile(after.source)) return result;
+    result.json.clear();
+    refuse_edit(result, SourceDiagnosticCode::invalid_value, path,
+        "inventory edit would make this playable project invalid");
+    return result;
+}
+}  // namespace
+
+SourceTextResult set_source_unit_type_carry_capacity_json(
+    std::string_view source_json, std::string_view unit_type_id,
+    std::int64_t capacity, bool stated
+) {
+    if (stated && (capacity < 0 || capacity > 64)) {
+        SourceTextResult result;
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, "$.unitTypes", "carryCapacity must be between 0 and 64");
+        return result;
+    }
+    const Json value{capacity};
+    return set_source_inventory_field(source_json, "unitTypes", unit_type_id, "carryCapacity", stated ? &value : nullptr);
+}
+
+SourceTextResult set_source_campaign_inventory_mode_json(
+    std::string_view source_json, std::string_view campaign_id, std::string_view mode
+) {
+    if (!mode.empty() && mode != "carried") {
+        SourceTextResult result;
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, "$.campaigns", "inventory mode must be carried, or empty to omit it");
+        return result;
+    }
+    const Json value{std::string(mode)};
+    return set_source_inventory_field(source_json, "campaigns", campaign_id, "inventoryMode", mode.empty() ? nullptr : &value);
+}
+
+SourceTextResult set_source_campaign_node_shop_json(
+    std::string_view source_json, std::string_view campaign_id,
+    std::string_view node_id, std::string_view shop_json
+) {
+    SourceTextResult result;
+    const auto before = parse_source_project_json(source_json);
+    if (!before) { result.diagnostics = before.diagnostics; return result; }
+    Json document;
+    Json shop;
+    try {
+        document = JsonParser(source_json).parse();
+        shop = JsonParser(shop_json).parse();
+    } catch (const JsonError& error) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_json, "$.campaigns.flow.nodes.shop",
+                    "shop is not readable JSON: " + std::string(error.what()));
+        return result;
+    }
+    auto* root = std::get_if<Object>(&document.value);
+    auto* campaigns = root == nullptr ? nullptr : mutable_array(*root, "campaigns");
+    auto* campaign = campaigns == nullptr ? nullptr : find_object_by_id(*campaigns, campaign_id);
+    auto* flow = campaign == nullptr ? nullptr : mutable_object(*campaign, "flow");
+    auto* nodes = flow == nullptr ? nullptr : mutable_array(*flow, "nodes");
+    auto* node = nodes == nullptr ? nullptr : find_object_by_id(*nodes, node_id);
+    if (!valid_source_key(campaign_id) || !valid_source_key(node_id) || node == nullptr) {
+        refuse_edit(result, SourceDiagnosticCode::invalid_value, "$.campaigns.flow.nodes",
+                    "shop battle was not found");
+        return result;
+    }
+    if (std::holds_alternative<std::nullptr_t>(shop.value)) node->erase("shop");
+    else (*node)["shop"] = std::move(shop);
+    const bool was_playable = static_cast<bool>(compile(before.source));
+    finish_document_edit(document, result);
+    if (!result || !was_playable) return result;
+    const auto after = parse_source_project_json(result.json);
+    if (after && compile(after.source)) return result;
+    result.json.clear();
+    refuse_edit(result, SourceDiagnosticCode::invalid_value, "$.campaigns.flow.nodes.shop",
+                "shop edit would make this playable project invalid");
     return result;
 }
 

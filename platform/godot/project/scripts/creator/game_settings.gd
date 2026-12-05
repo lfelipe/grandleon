@@ -40,6 +40,8 @@ var character_loss_select: OptionButton
 var character_loss_help: Label
 var testing_toggle: CheckButton
 var battle_closeups_toggle: CheckButton
+var end_statistics_toggle: CheckButton
+var battle_retry_toggle: CheckButton
 var revision_label: Label
 var battle_list: VBoxContainer
 var status_label: Label
@@ -49,6 +51,8 @@ var redo_button: Button
 
 
 func _ready() -> void:
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
@@ -58,8 +62,9 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
+		var viewport := get_viewport()
 		_back_to_projects()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _load_project() -> void:
@@ -95,6 +100,8 @@ func _refresh_form() -> void:
 	_refresh_character_loss_help()
 	testing_toggle.button_pressed = bool(project.get("invulnerableForTesting", false))
 	battle_closeups_toggle.button_pressed = bool(project.get("battleCloseups", true))
+	end_statistics_toggle.button_pressed = bool(project.get("showEndStatistics", false))
+	battle_retry_toggle.button_pressed = bool(project.get("allowBattleRetry", false))
 	revision_label.text = str(project.get("contentRevision", "0.1.0"))
 	_refresh_battles()
 	refreshing = false
@@ -176,6 +183,31 @@ func _toggle_battle_closeups(enabled: bool) -> void:
 		candidate,
 		_t("settings.status.closeups", {"state": _state_label(enabled)})
 	)
+
+
+func _toggle_end_statistics(enabled: bool) -> void:
+	if refreshing:
+		return
+	var candidate := project.duplicate(true)
+	if enabled:
+		candidate["showEndStatistics"] = true
+	else:
+		candidate.erase("showEndStatistics")
+	_accept_candidate(
+		candidate,
+		_t("settings.status.end_statistics", {"state": _state_label(enabled)})
+	)
+
+
+func _toggle_battle_retry(enabled: bool) -> void:
+	if refreshing:
+		return
+	var candidate := project.duplicate(true)
+	if enabled:
+		candidate["allowBattleRetry"] = true
+	else:
+		candidate.erase("allowBattleRetry")
+	_accept_candidate(candidate, _t("settings.status.battle_retry", {"state": _state_label(enabled)}))
 
 
 func _bump_revision(part: String) -> void:
@@ -374,6 +406,7 @@ func _back_to_projects() -> void:
 
 
 func _build_interface() -> void:
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -478,8 +511,11 @@ func _build_interface() -> void:
 	revision_help.text = _t("settings.revision_help")
 	revision_column.add_child(revision_help)
 
+	var presentation := HBoxContainer.new()
+	presentation.add_theme_constant_override("separation", 18)
+	column.add_child(presentation)
 	var presentation_panel := _settings_panel()
-	column.add_child(presentation_panel)
+	presentation.add_child(presentation_panel)
 	var presentation_column: VBoxContainer = presentation_panel.get_child(0)
 	presentation_column.add_child(_label(_t("settings.presentation"), 15, Color("69d9ff")))
 	battle_closeups_toggle = CheckButton.new()
@@ -491,6 +527,26 @@ func _build_interface() -> void:
 	var closeups_help := _help_label()
 	closeups_help.text = _t("settings.closeups_help")
 	presentation_column.add_child(closeups_help)
+
+	var statistics_panel := _settings_panel()
+	presentation.add_child(statistics_panel)
+	var statistics_column: VBoxContainer = statistics_panel.get_child(0)
+	statistics_column.add_child(_label(_t("settings.end_statistics_header"), 15, Color("69d9ff")))
+	end_statistics_toggle = CheckButton.new()
+	end_statistics_toggle.text = _t("settings.end_statistics")
+	end_statistics_toggle.custom_minimum_size = Vector2(535, 58)
+	end_statistics_toggle.add_theme_font_size_override("font_size", 17)
+	end_statistics_toggle.toggled.connect(_toggle_end_statistics)
+	statistics_column.add_child(end_statistics_toggle)
+	battle_retry_toggle = CheckButton.new()
+	battle_retry_toggle.text = _t("settings.battle_retry")
+	battle_retry_toggle.custom_minimum_size = Vector2(535, 58)
+	battle_retry_toggle.add_theme_font_size_override("font_size", 17)
+	battle_retry_toggle.toggled.connect(_toggle_battle_retry)
+	statistics_column.add_child(battle_retry_toggle)
+	var statistics_help := _help_label()
+	statistics_help.text = _t("settings.end_statistics_help")
+	statistics_column.add_child(statistics_help)
 
 	column.add_child(_label(_t("settings.battle_turn_order"), 15, Color("69d9ff")))
 	var scroll := ScrollContainer.new()
@@ -646,3 +702,17 @@ func _panel(fill: Color, radius: int, border := Color.TRANSPARENT) -> StyleBoxFl
 	style.content_margin_top = 14
 	style.content_margin_bottom = 14
 	return style
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)

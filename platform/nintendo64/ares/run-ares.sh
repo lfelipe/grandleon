@@ -36,6 +36,10 @@
 # capture tools set them and name their own log, trail, shot and film so a film
 # run cannot overwrite the evidence of a check run.
 #
+# A `native-shot:NAME.png` action in GRANDLEON_N64_ARES_INPUT_SEQUENCE records
+# ares' video output before the host stretches it to the emulator window.
+# The core's scanout dimensions can differ from the game's framebuffer.
+#
 # GRANDLEON_N64_ARES_MIN_CHECKS is the number of assertions the ROM must have
 # reached for the run to count, and it is what stops `RESULT PASS 0/0` being
 # read as a pass. It is a floor rather than a number to match, because the
@@ -81,6 +85,7 @@ seconds="${GRANDLEON_N64_ARES_SECONDS:-300}"
 saves_dir="${GRANDLEON_N64_ARES_SAVES:-}"
 
 # An optional CaptureContainerfile layer adds ffmpeg without rebuilding ares.
+# A metrics capture can pin and record the resolved image rather than its tag.
 image="${GRANDLEON_N64_ARES_IMAGE:-grandleon/n64-ares:${ares_commit}}"
 
 rebuild_image=0
@@ -145,6 +150,10 @@ if [ "${rebuild_image}" -eq 1 ] || ! "${docker}" image inspect "${image}" >/dev/
         "${repository_root}/platform/nintendo64/ares"
 fi
 
+record_image="${GRANDLEON_N64_ARES_RECORD_IMAGE:-0}"
+if [ "${record_image}" -eq 1 ]; then
+    image="$("${docker}" image inspect --format '{{.Id}}' "${image}")"
+fi
 installed_commit="$(
     "${docker}" run --rm "${image}" cat /opt/ares/ARES_COMMIT
 )"
@@ -158,6 +167,9 @@ fi
 
 out_dir="${build_dir}/ares"
 mkdir -p "${out_dir}"
+if [ "${record_image}" -eq 1 ]; then
+    printf '%s\n' "${image}" "${installed_commit}" > "${out_dir}/run-image.txt"
+fi
 
 # The previous run's log goes before this one starts. headless.sh truncates it
 # inside the container, so a run that got as far as starting cannot be judged
@@ -166,6 +178,7 @@ mkdir -p "${out_dir}"
 # Removing it makes "the container never ran" indistinguishable from "the ROM
 # said nothing", which is the honest reading of both.
 rm -f "${out_dir}/${log_name}"
+rm -f "${out_dir}/input-sequence.status" "${out_dir}/input-sequence.log"
 
 save_mount=()
 container_saves=/tmp/saves
@@ -176,10 +189,14 @@ if [ -n "${saves_dir}" ]; then
     save_mount=(--volume "${saves_dir}:/saves")
 fi
 
-# headless.sh is mounted rather than baked into the image so that changing the
-# run procedure does not require rebuilding the emulator. The outer timeout is
+# Snapshot the mounted helpers so edits in the workspace cannot change a
+# running shell's input beneath its current file offset. The outer timeout is
 # a hard ceiling over headless.sh's own bounded waits: even a bug there cannot
 # hang a CI run.
+runner_snapshot="$(mktemp -d "${out_dir}/.runner.XXXXXX")"
+trap 'rm -rf -- "${runner_snapshot}"' EXIT
+cp "${repository_root}/platform/nintendo64/ares/headless.sh" "${runner_snapshot}/headless.sh"
+cp "${repository_root}/platform/nintendo64/ares/send-x11-input.py" "${runner_snapshot}/send-x11-input.py"
 set +e
 "${docker}" run --rm \
     --user "$(id -u):$(id -g)" \
@@ -197,11 +214,12 @@ set +e
     --env "ARES_FILM_NAME=${GRANDLEON_N64_ARES_FILM:-film}" \
     --env "ARES_POLL_SECONDS=${GRANDLEON_N64_ARES_POLL_SECONDS:-1}" \
     --env "ARES_INPUT_SEQUENCE=${GRANDLEON_N64_ARES_INPUT_SEQUENCE:-}" \
+    --env "ARES_SECOND_CONTROLLER=${GRANDLEON_N64_ARES_SECOND_CONTROLLER:-0}" \
     --env "ARES_AUDIO_DRIVER=${GRANDLEON_N64_ARES_AUDIO_DRIVER:-None}" \
     "${save_mount[@]}" \
     --volume "${rom_dir}:/rom:ro" \
-    --volume "${repository_root}/platform/nintendo64/ares/headless.sh:/headless.sh:ro" \
-    --volume "${repository_root}/platform/nintendo64/ares/send-x11-input.py:/send-x11-input.py:ro" \
+    --volume "${runner_snapshot}/headless.sh:/headless.sh:ro" \
+    --volume "${runner_snapshot}/send-x11-input.py:/send-x11-input.py:ro" \
     --volume "${out_dir}:/out" \
     --workdir /tmp \
     "${image}" \
@@ -213,10 +231,25 @@ set -e
 log="${out_dir}/${log_name}"
 require="${GRANDLEON_N64_ARES_REQUIRE:-^RESULT PASS }"
 min_checks="${GRANDLEON_N64_ARES_MIN_CHECKS:-0}"
-if [ "${GRANDLEON_N64_ARES_ALLOW_TIMEOUT:-0}" = "1" ] && [ "${status}" -ne 0 ]; then
+report_guest_log() {
+    echo "Log: ${log}"
+    if [ -s "${log}" ]; then
+        tail -n 60 "${log}"
+    else
+        echo "  (no ROM output at all)"
+    fi
+} >&2
+
+if [ -n "${GRANDLEON_N64_ARES_INPUT_SEQUENCE:-}" ] &&
+        [ "$(cat "${out_dir}/input-sequence.status" 2>/dev/null)" != 0 ]; then
+    echo "error: external controller sequence did not complete successfully." >&2
+    report_guest_log
+    exit 1
+fi
+if [ "${GRANDLEON_N64_ARES_ALLOW_TIMEOUT:-0}" = "1" ] && [ "${status}" -eq 124 ]; then
     # A ROM with no script never ends, so the timeout killing it is the
     # expected way for this run to stop. The required line still has to be
-    # there: the run is judged on what the ROM said, never on how it stopped.
+    # there. Emulator, container and controller failures remain failures.
     status=0
 fi
 # The verdict, the count behind it, and the exit code: all three. The verdict is
@@ -237,7 +270,5 @@ fi
 if [ "${status}" -ne 0 ]; then
     echo "error: ares exited ${status} running ${rom_name}." >&2
 fi
-echo "Log: ${log}" >&2
-grep -E "^(ok |FAIL|info|RESULT|grandleon)" "${log}" 2>/dev/null | tail -n 40 >&2 \
-    || echo "  (no ROM output at all)" >&2
+report_guest_log
 exit 1

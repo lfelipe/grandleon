@@ -124,6 +124,17 @@ func _run() -> void:
 	})
 	_expect("diagnostic recovery resolves the exact map", str(map_target.map_id), "first_crossing")
 	_expect("diagnostic recovery resolves the exact battle", str(map_target.node_id), "first_battle")
+	var other_campaign: Dictionary = editor.campaign.duplicate(true)
+	other_campaign.id = "alternate_review"
+	editor.project.campaigns.append(other_campaign)
+	var other_target: Dictionary = editor._map_target_for_diagnostic({
+		"category": "encounters",
+		"owner_id": editor.compiler.stable_source_id("alternate_review/first_battle"),
+	})
+	_expect("diagnostic recovery resolves the exact campaign when maps and battle IDs are shared",
+		str(other_target.campaign_id), "alternate_review")
+	_expect("diagnostic recovery keeps the shared battle ID", str(other_target.node_id), "first_battle")
+	editor.project.campaigns.pop_back()
 	_expect(
 		"diagnostic summary names a map object and cell",
 		editor._diagnostic_summary({
@@ -200,6 +211,67 @@ func _run() -> void:
 	var independently_edited: Dictionary = _parse(editor.source)
 	_expect("first campaign is not silently edited", str(independently_edited.campaigns[0].playerMode), "choice")
 	_expect("selected campaign receives its player policy", str(independently_edited.campaigns[1].playerMode), "one")
+	var before_review: String = library.load_source(created.id).source
+	var review_undo: Array[String] = editor.undo_stack.duplicate()
+	var review_nodes: Array = editor.campaign.flow.nodes
+	var original_node_count := review_nodes.size()
+	var review_maps: Array = editor.project.maps
+	var review_map: Dictionary = review_maps[0]
+	var original_width: int = review_map.width
+	var original_height: int = review_map.height
+	review_map.width = 33
+	review_map.height = 24
+	var alternate_map := {"id": "review_deep_crossing", "name": "Deep Crossing", "width": 32,
+		"height": 24, "surroundings": {"mode": "continue", "depth": 8}}
+	review_maps.append(alternate_map)
+	var review_transitions: Array = review_nodes[1].transitions
+	review_transitions.append({"targetNodeId": "review_deep_battle"})
+	review_nodes.append({"id": "review_deep_battle", "name": "Deep Battle", "kind": "encounter",
+		"mapId": alternate_map.id, "transitions": []})
+	for index in 20:
+		review_nodes.append({"id": "review_ending_%d" % index, "name": "Draft ending %d" % index,
+			"kind": "terminal", "transitions": []})
+	editor.review_button.pressed.emit()
+	await process_frame
+	_expect("campaign review opens from the outline", editor.review_dialog.visible, true)
+	_expect("review uses the selected editor language", editor.review_dialog.title, "Revisão da campanha")
+	_expect("review preserves the selected campaign", str(editor.campaign.id), "campaign_2")
+	var map_actions := 0
+	var second_budget_visible := false
+	var ending_action: Button
+	for row: Node in editor.review_rows.get_children():
+		var detail := row.get_child(0) as Label
+		if detail.text.contains("Draft ending 0") and row.get_child_count() == 2:
+			ending_action = row.get_child(1) as Button
+		if _tree_has_text(row, editor._t("campaign.review.open_map")):
+			map_actions += 1
+			second_budget_visible = second_budget_visible or (
+				detail.text.contains("Deep Battle") and detail.text.contains("exterior cells"))
+	_expect("campaign review links both reachable map constraints", map_actions, 2)
+	_expect("campaign review names the alternate battle's exterior budget", second_budget_visible, true)
+	var review_scroll := editor.review_rows.get_parent() as ScrollContainer
+	review_scroll.scroll_vertical = int(review_scroll.get_v_scroll_bar().max_value)
+	_expect("the long report scrolls", review_scroll.scroll_vertical > 0, true)
+	_expect("review offers an action for the detached ending", ending_action != null, true)
+	if ending_action != null:
+		ending_action.pressed.emit()
+		_expect("review stays open until the button event finishes", editor.review_dialog.visible, true)
+	await process_frame
+	_expect("the detached ending action closes the review", editor.review_dialog.visible, false)
+	editor.review_button.pressed.emit()
+	await process_frame
+	_expect("reopening review starts at its first row", review_scroll.scroll_vertical, 0)
+	editor.review_dialog.get_ok_button().pressed.emit()
+	await process_frame
+	review_nodes.resize(original_node_count)
+	review_transitions.pop_back()
+	review_maps.pop_back()
+	review_map.width = original_width
+	review_map.height = original_height
+	_expect("review has a close action", editor.review_dialog.visible, false)
+	_expect("review preserves the unsaved changes", editor.dirty, true)
+	_expect("review preserves undo history", editor.undo_stack, review_undo)
+	_expect("opening review preserves the on-disk project", library.load_source(created.id).source, before_review)
 	_exercise_unused_battle_delete(editor)
 	var first_campaign_before_delete: Dictionary = _parse(editor.source).campaigns[0].duplicate(true)
 	var campaign_delete_undo_size: int = editor.undo_stack.size()
@@ -476,6 +548,32 @@ func _run() -> void:
 		_expect("saved alternate ending persists", str(stored.project.campaigns[0].flow.nodes[3].name), "The Road Falls")
 		_expect("saved outcome flow still compiles", editor.compiler.compile_source_json(stored.source).ok, true)
 
+	var out_of_order := _parse(editor.source)
+	var victory: Dictionary = out_of_order.campaigns[0].flow.nodes[1].transitions[0]
+	var defeat: Dictionary = out_of_order.campaigns[0].flow.nodes[1].transitions[1]
+	victory.priority = 20
+	defeat.priority = 30
+	var first_victory := victory.duplicate(true)
+	first_victory.id = "first_victory"
+	first_victory.priority = 10
+	var fallback := {"id": "default_fallback", "targetNodeId": str(victory.targetNodeId), "priority": 0}
+	out_of_order.campaigns[0].flow.nodes[1].transitions = [fallback, victory, first_victory, defeat]
+	editor.source = JSON.stringify(out_of_order)
+	editor._read_source()
+	editor._open_outcomes("first_battle", str(defeat.id))
+	_expect("the outcome picker lists actual priority first", editor.outcome_select.get_item_metadata(0), "first_victory")
+	_expect("fallback displays last even with a low numeric priority", editor.outcome_select.get_item_metadata(3), "default_fallback")
+	editor._remove_outcome()
+	var surviving_routes: Array = _parse(editor.source).campaigns[0].flow.nodes[1].transitions
+	_expect("removal keeps every surviving priority", surviving_routes.map(func(route: Dictionary) -> int: return int(route.priority)), [0, 20, 10])
+	editor._select_metadata(editor.outcome_select, "default_fallback")
+	editor._refresh_selected_outcome()
+	_expect("unconditional fallback cannot move before conditions", editor.outcome_earlier_button.disabled, true)
+	editor._undo()
+	editor.source = stored.source
+	editor._read_source()
+	editor._close_outcomes()
+
 	var branch_nodes: Array = [
 		{
 			"id": "battle",
@@ -626,7 +724,7 @@ func _run() -> void:
 				_expect(
 					"session menu names its editor return",
 					current_scene.session_menu_projects.text,
-					"RETURN TO CAMPAIGN EDITOR"
+					"VOLTAR AO EDITOR DA CAMPANHA" # The fixture selects pt-BR above.
 				)
 				current_scene._open_projects()
 				await process_frame
@@ -677,10 +775,127 @@ func _run() -> void:
 	_expect("add chapter opens its focused dialog", map_editor.chapter_layer.visible, true)
 	_expect("add chapter dialog receives controller focus", map_editor.chapter_title.has_focus(), true)
 
+	await _exercise_review_player_assignment(library, creator_context, packed, template, 2)
+	await _exercise_review_player_assignment(library, creator_context, packed, template, 1)
+	await _exercise_review_solo_opponent(library, creator_context, packed, template)
 	localization.call("select_language", prior_language, false)
+	for child in root.get_children():
+		if child is Control: child.queue_free()
 	if failures == 0:
 		print("campaign outline smoke passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
+
+
+func _exercise_review_player_assignment(
+	library: ProjectLibrary, context: Node, packed: PackedScene, template: String, player: int
+) -> void:
+	var project := _parse(template)
+	var placements: Array = project.campaigns[0].flow.nodes[1].placements
+	if player == 2:
+		placements[1].erase("player")
+	else:
+		placements[0].player = 2
+	var created := library.create_project("Review Opening Roster", JSON.stringify(library._integer_numbers(project)))
+	_expect("review fixture can be saved as an editable draft", created.ok, true)
+	if not created.ok:
+		return
+	current_scene.queue_free()
+	context.open_project(created.id)
+	var outline := packed.instantiate() as Control
+	root.add_child(outline)
+	current_scene = outline
+	await process_frame
+	_expect("the missing Player %d assignment still compiles" % player,
+		outline.compiler.compile_source_json(outline.source).ok, true)
+	var readiness := CampaignReadiness.playable_export(outline.project, "first_adventure")
+	var seat := "one" if player == 1 else "two"
+	_expect("export blocks the missing Player %d assignment" % player, readiness.code, "player_%s_ownership_missing" % seat)
+	var solo: Dictionary = outline.campaign.duplicate(true)
+	solo.playerMode = "one"
+	_expect("the same lineup is ready when 2P is unavailable", CampaignReadiness.opening_issues(solo).is_empty(), true)
+	var source_before: String = library.load_source(created.id).source
+	outline.review_button.pressed.emit()
+	await process_frame
+	var guidance: String = outline._t("campaign.players.assign_" + seat, {"battles": "Hold the Crossing"})
+	var ownership_help: String = outline._t("map.ownership.choose_player_" + seat)
+	var fix := _review_action(outline.review_rows, guidance, outline._t("first_battle.assign_player_" + seat))
+	_expect("campaign review names the battle and offers the Player %d action" % player, fix != null, true)
+	_expect("checking the opening lineup preserves the source", library.load_source(created.id).source, source_before)
+	if fix == null:
+		return
+	fix.pressed.emit()
+	for frame in 5:
+		await process_frame
+	_expect("review opens the map editor", current_scene.scene_file_path, "res://map_editor.tscn")
+	if current_scene.scene_file_path != "res://map_editor.tscn":
+		return
+	var map_editor := current_scene as Control
+	_expect("review targets the affected battle", context.encounter_id, "first_battle")
+	_expect("review opens the ownership tool", map_editor.active_tool, "ownership")
+	_expect("review opens the 2P formation", map_editor.preview_players, 2)
+	_expect("ownership guidance names the intended seat", map_editor.status_label.text, ownership_help)
+	_expect("opening ownership leaves the saved roster untouched", library.load_source(created.id).source, source_before)
+	map_editor._paint_cell(4 * int(map_editor._current_map().width) + 1)
+	_expect("assigning an ally to the missing seat restores export readiness",
+		CampaignReadiness.playable_export(map_editor.project, "first_adventure").ok, true)
+	_expect("the corrected lineup saves", map_editor._save(), true)
+	map_editor._request_projects()
+	for frame in 5:
+		await process_frame
+	_expect("the corrected lineup returns to the outline", current_scene.scene_file_path, "res://campaign_editor.tscn")
+	if current_scene.scene_file_path == "res://campaign_editor.tscn":
+		current_scene.review_button.pressed.emit()
+		await process_frame
+		_expect("reopened review clears the repaired opening warning", _tree_has_text(current_scene.review_rows, guidance), false)
+
+
+func _exercise_review_solo_opponent(
+	library: ProjectLibrary, context: Node, packed: PackedScene, template: String
+) -> void:
+	var project := _parse(template)
+	for placement: Dictionary in project.campaigns[0].flow.nodes[1].placements:
+		if placement.side == "second":
+			placement.minimumPlayers = 2
+	var created := library.create_project("Review Solo Opponent", JSON.stringify(library._integer_numbers(project)))
+	_expect("the solo opponent fixture opens as an editable draft", created.ok, true)
+	if not created.ok:
+		return
+	current_scene.queue_free()
+	context.open_project(created.id)
+	context.map_preview_players = 2
+	var outline := packed.instantiate() as Control
+	root.add_child(outline)
+	current_scene = outline
+	await process_frame
+	var source_before: String = library.load_source(created.id).source
+	var guidance: String = outline._t("campaign.review.place_opponent", {"battles": "Hold the Crossing", "players": 1})
+	outline.review_button.pressed.emit()
+	await process_frame
+	var fix := _review_action(outline.review_rows, guidance, outline._t("first_battle.place_sides"))
+	_expect("review offers placement for the missing solo opponent", fix != null, true)
+	if fix == null:
+		return
+	fix.pressed.emit()
+	for frame in 5:
+		await process_frame
+	var map_editor := current_scene as Control
+	_expect("opponent placement opens the affected map", map_editor.scene_file_path, "res://map_editor.tscn")
+	if map_editor.scene_file_path != "res://map_editor.tscn":
+		return
+	_expect("the solo warning opens the 1P formation after a 2P preview", map_editor.preview_players, 1)
+	_expect("review opens the enemy placement picker", map_editor.placement_layer.visible and map_editor.placement_kind == "enemy", true)
+	_expect("opening the picker preserves the source", library.load_source(created.id).source, source_before)
+	map_editor.placement_apply_button.pressed.emit()
+	map_editor._paint_cell(2 * int(map_editor._current_map().width) + 3)
+	_expect("placing the enemy makes the campaign eligible for export",
+		CampaignReadiness.playable_export(map_editor.project, "first_adventure").ok, true)
+
+
+func _review_action(rows: Control, message: String, label: String) -> Button:
+	for row: Node in rows.get_children():
+		if row.get_child_count() == 2 and row.get_child(0).text == message and row.get_child(1).text == label:
+			return row.get_child(1) as Button
+	return null
 
 
 func _exercise_unused_battle_delete(editor: Control) -> void:

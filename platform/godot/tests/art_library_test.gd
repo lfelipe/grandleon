@@ -304,30 +304,21 @@ func _test_team_colour_support() -> void:
 	_expect("all six faction colours are distinct", palette_values.size(), 6)
 	_expect("profile may tune a faction colour", art.team_colour("bone"), Color("a9a38f"))
 
-	var source := Image.create(2, 1, false, Image.FORMAT_RGBA8)
-	var original := Color(0.18, 0.46, 0.72, 0.64)
-	source.set_pixel(0, 0, original)
-	source.set_pixel(1, 0, original)
-	var mask := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	var original := PackedByteArray([45, 117, 183, 163, 45, 117, 183, 163, 45, 117, 183, 163])
+	var expected := PackedByteArray([45, 117, 183, 163, 96, 110, 106, 163, 147, 102, 29, 163])
+	var source := Image.create_from_data(3, 1, false, Image.FORMAT_RGBA8, original)
+	var mask := Image.create(3, 1, false, Image.FORMAT_RGBA8)
+	mask.set_pixel(0, 0, Color.BLACK)
+	mask.set_pixel(1, 0, Color8(128, 128, 128))
+	mask.set_pixel(2, 0, Color.WHITE)
+	var tint := art.team_colour("amber")
+	var grayscale_result: Image = art._recolour_image(source, mask, tint)
+	_expect("grayscale mask preserves exact partial tint and source alpha", grayscale_result.get_data(), expected)
 	mask.set_pixel(0, 0, Color(1.0, 1.0, 1.0, 0.0))
-	mask.set_pixel(1, 0, Color.WHITE)
-	var recoloured: Image = art._recolour_image(
-		source, mask, art.team_colour("amber")
-	)
-	var unchanged := recoloured.get_pixel(0, 0)
-	var changed := recoloured.get_pixel(1, 0)
-	var source_pixel := source.get_pixel(1, 0)
-	_expect("unmasked pixels remain unchanged", unchanged, source.get_pixel(0, 0))
-	_expect("masked pixels receive a faction hue", changed != source_pixel, true)
-	_expect(
-		"masked alpha remains unchanged",
-		is_equal_approx(changed.a, source_pixel.a), true
-	)
-	_expect(
-		"masked source luminance is preserved",
-		absf(art._luminance(changed) - art._luminance(source_pixel)) < 0.01,
-		true
-	)
+	mask.set_pixel(1, 0, Color8(255, 255, 255, 128))
+	var alpha_result: Image = art._recolour_image(source, mask, tint)
+	_expect("alpha mask preserves exact partial tint and source alpha", alpha_result.get_data(), expected)
+	_expect("recolouring leaves the source image unchanged", source.get_data(), original)
 
 
 func _test_relay_terrain_pack() -> void:

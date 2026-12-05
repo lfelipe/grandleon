@@ -21,6 +21,8 @@ struct Version final {
     std::uint16_t patch{};
 };
 
+[[nodiscard]] Version current_engine_version() noexcept;
+
 [[nodiscard]] constexpr bool operator==(Version lhs, Version rhs) noexcept {
     return lhs.major == rhs.major && lhs.minor == rhs.minor &&
            lhs.patch == rhs.patch;
@@ -54,6 +56,15 @@ enum class TargetProfile : std::uint32_t {
     desktop = 1,
     nintendo64 = 2,
 };
+
+inline constexpr std::uint64_t feature_map_conversations = 1ULL << 16U;
+inline constexpr std::uint64_t feature_hidden_items = 1ULL << 17U;
+inline constexpr std::uint64_t feature_entry_areas = 1ULL << 18U;
+inline constexpr std::uint64_t feature_battle_merchants = 1ULL << 19U;
+inline constexpr std::uint64_t feature_allied_sight = 1ULL << 20U;
+inline constexpr std::uint64_t feature_weapon_condition = 1ULL << 21U;
+inline constexpr std::uint64_t desktop_campaign_features =
+    feature_map_conversations | feature_hidden_items | feature_entry_areas;
 
 // Values are serialized and therefore append-only.
 enum class SectionType : std::uint32_t {
@@ -158,6 +169,25 @@ enum class SectionType : std::uint32_t {
     // Optional and sparse: runtimes that do not know it draw the same playable
     // board fully visible, while rules and canonical state remain unchanged.
     map_visual_visibility = 27,
+    // Sparse character permissions, personal kit and defeat policy. Required:
+    // ignoring any of these changes the authored rules. Absent preserves bytes.
+    member_rules = 28,
+    unit_loot = 29,
+    campaign_inventory = 30,
+    encounter_inventory = 31,
+    currencies = 32,
+    campaign_shops = 33,
+    map_conversations = 34,
+    hidden_items = 35,
+    enemy_levels = 36,
+    healing_experience = 37,
+    role_matchups = 38,
+    starting_stat_ranges = 39,
+    character_starts = 40,
+    entry_areas = 41,
+    battle_merchants = 42,
+    allied_sight = 43,
+    weapon_condition = 44,
 };
 
 // The presentation section holds records about the whole game, the way the
@@ -183,6 +213,9 @@ inline constexpr std::uint64_t localization_record_id = 1;
 // because two sides read it, and a number written twice is a number that can
 // be written differently twice.
 inline constexpr std::uint64_t manifest_title_record_id = 1;
+inline constexpr std::uint64_t manifest_end_statistics_record_id = 2;
+inline constexpr std::uint64_t manifest_battle_retry_record_id = 3;
+inline constexpr std::uint64_t role_matchups_record_id = 1;
 inline constexpr std::uint64_t presentation_terrain_record_id = 2;
 inline constexpr std::uint64_t presentation_archetype_record_id = 3;
 // Which of the art library's character styles each unit type is drawn in,

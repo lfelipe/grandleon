@@ -102,12 +102,20 @@ def package_has_copyright(
 ) -> bool:
     package = package.split(":", 1)[0]
     direct = f"usr-share-doc/{package}/copyright"
-    if resolve_member(members, direct) is not None:
+    if has_license_file(members, direct):
         return True
     directory = resolve_member(members, f"usr-share-doc/{package}")
-    return directory is not None and resolve_member(
+    return directory is not None and members[directory].isdir() and has_license_file(
         members, directory + "/copyright"
-    ) is not None
+    )
+
+
+def has_license_file(members: dict[str, tarfile.TarInfo], path: str) -> bool:
+    resolved = resolve_member(members, path)
+    if resolved is None:
+        return False
+    member = members[resolved]
+    return member.isfile() and member.size > 0
 
 
 def main() -> int:
@@ -272,7 +280,7 @@ def main() -> int:
         "common-licenses/GPL-2",
         "common-licenses/GPL-3",
     }
-    missing = sorted(name for name in required if resolve_member(members, name) is None)
+    missing = sorted(name for name in required if not has_license_file(members, name))
     if missing:
         fail("license archive is missing: " + ", ".join(missing))
 

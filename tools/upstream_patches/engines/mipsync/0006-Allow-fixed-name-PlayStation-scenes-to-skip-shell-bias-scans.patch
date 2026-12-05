@@ -1,0 +1,48 @@
+From 0123f84c295eae49f877300198dad15d4b8fdde2 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Tue, 1 Dec 2026 22:57:34 -0800
+Subject: [PATCH] Allow fixed-name PlayStation scenes to skip shell bias scans
+
+---
+ templates/ps1/starter/runtime/render.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 8ba16ce..6a2434e 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -187,6 +187,13 @@ static int floor_surface_otz(const ps1_entity* ent, const ps1_mesh_tri* triangle
+     return farthest_otz > current_otz ? farthest_otz : current_otz;
+ }
+ 
++/* Generated scenes with fixed names can omit the per-entity label scan.
++ * Keep it enabled for starter scenes and arbitrary authored names. */
++#ifndef PS1_RENDER_NAMED_SHELL_OT_BIAS
++#define PS1_RENDER_NAMED_SHELL_OT_BIAS 1
++#endif
++
++#if PS1_RENDER_NAMED_SHELL_OT_BIAS
+ static int ascii_contains_folded(const char* text, const char* needle) {
+     int i;
+     if (!text || !needle || !needle[0])
+@@ -223,6 +230,7 @@ static int character_shell_ot_bias(const ps1_entity* ent) {
+         return 3;
+     return 0;
+ }
++#endif
+ 
+ typedef struct {
+     int16_t v0, v1, v2, v3;
+@@ -3285,7 +3293,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+      * animation. Baked meshes are separate material parts too, so submitting
+      * Hat after Head in one coarse OT bucket would draw Hat first and then let
+      * Head overwrite it. Keep costume shells in a nearer bucket. */
++#if PS1_RENDER_NAMED_SHELL_OT_BIAS
+     shell_ot_bias = character_shell_ot_bias(ent);
++#endif
+     if (rigid_frame) {
+         const ps1_rigid_anim_frame* rigid_next = entity_rigid_next_frame(ent);
+         fix16_t rigid_pos[3];
+-- 
+2.53.0
+

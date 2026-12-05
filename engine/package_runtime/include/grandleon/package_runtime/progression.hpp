@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <grandleon/package_format/package.hpp>
-
+#include <grandleon/core/starting_stats.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+
+namespace grandleon::package_format {
+struct LoadedPackage;
+}
 
 // What a unit type says about growing, decoded out of a package.
 //
@@ -96,6 +99,7 @@ struct UnitProgression final {
     // [0, 100], indexed by `GrowableStat`. The authored number is the rolled
     // number.
     std::array<std::uint8_t, growable_stat_count> growth{};
+    std::uint16_t healing_experience{};
 
     [[nodiscard]] std::uint8_t chance_of(GrowableStat stat) const noexcept {
         return growth[static_cast<std::size_t>(stat)];
@@ -131,6 +135,11 @@ struct UnitProgressionLoad final {
 [[nodiscard]] UnitProgressionLoad load_unit_progression(
     const package_format::LoadedPackage& package,
     std::uint64_t unit_type_id
+);
+
+[[nodiscard]] bool load_role_starting_stats(
+    const package_format::LoadedPackage& package, std::uint64_t unit_type_id,
+    core::RoleStartingStats& stats
 );
 
 }  // namespace grandleon::package_runtime

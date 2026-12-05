@@ -14,8 +14,16 @@ static func export_catalog(
 		"# Grandleon translation catalog",
 		"msgid \"\"",
 		"msgstr %s" % _quote(
-			"Project-Id-Version: %s\nLanguage: %s\nX-Grandleon-Source-Language: %s\nX-Generator: Grandleon 0.5\n"
-			% [project_title, language, source_language]
+			"\n".join([
+				"Project-Id-Version: " + project_title.replace("\r", " ").replace("\n", " "),
+				"Language: " + language,
+				"MIME-Version: 1.0",
+				"Content-Type: text/plain; charset=UTF-8",
+				"Content-Transfer-Encoding: 8bit",
+				"X-Grandleon-Source-Language: " + source_language,
+				"X-Generator: Grandleon",
+				"",
+			])
 		),
 		"",
 	]
@@ -34,9 +42,9 @@ static func export_catalog(
 		var reviewed_source := str(entry.get("source", ""))
 		var translated := str(entry.get("text", ""))
 		rows.append("#. %s" % str(message.get("context", "")).replace("\n", " "))
-		if not translated.is_empty() and reviewed_source != source:
+		if not translated.is_empty() and (entry.get("fuzzy", false) or reviewed_source != source):
 			rows.append("#, fuzzy")
-			if not reviewed_source.is_empty():
+			if not reviewed_source.is_empty() and reviewed_source != source:
 				rows.append("#| msgid %s" % _quote(reviewed_source))
 		rows.append("msgctxt %s" % _quote(message_id))
 		rows.append("msgid %s" % _quote(source))
@@ -52,7 +60,7 @@ static func export_catalog(
 	for entry_id: String in orphan_ids:
 		var orphan: Dictionary = entries[entry_id]
 		rows.append("#. Preserved entry whose source field is no longer in this project")
-		rows.append("#, grandleon-orphaned")
+		rows.append("#, fuzzy, grandleon-orphaned" if orphan.get("fuzzy", false) else "#, grandleon-orphaned")
 		rows.append("msgctxt %s" % _quote(entry_id))
 		rows.append("msgid %s" % _quote(str(orphan.get("source", ""))))
 		rows.append("msgstr %s" % _quote(str(orphan.get("text", ""))))
@@ -78,7 +86,7 @@ static func import_catalog(
 		if str(record.get("context", "")).is_empty() and str(record.get("id", "")).is_empty():
 			language = _header_value(str(record.get("text", "")), "Language")
 			break
-	if not language.is_empty() and language != expected_language:
+	if not language.is_empty() and _locale_key(language) != _locale_key(expected_language):
 		return {
 			"ok": false,
 			"error": "language_mismatch",
@@ -87,7 +95,7 @@ static func import_catalog(
 
 	var current: Dictionary = {}
 	for message: Dictionary in messages:
-		current[str(message.get("id", ""))] = message
+		current[str(message.get("id", ""))] = true
 	var merged: Dictionary = {}
 	for entry_value: Variant in catalog.get("entries", []):
 		if entry_value is Dictionary:
@@ -117,21 +125,25 @@ static func import_catalog(
 			if merged.erase(message_id):
 				cleared += 1
 			continue
-		var source := str(record.get("id", ""))
+		var reviewed_source := str(record.get("id", ""))
+		var fuzzy := flags.has("fuzzy")
 		if known:
-			var current_source := str(current[message_id].get("source", ""))
-			if _placeholders(current_source) != _placeholders(translated):
-				return {"ok": false, "error": "placeholder_mismatch", "id": message_id}
-			if flags.has("fuzzy"):
+			if fuzzy:
 				var previous := str(record.get("previous_id", ""))
-				source = previous if not previous.is_empty() else source
-			elif source == current_source:
-				source = current_source
-		merged[message_id] = {
+				if not previous.is_empty():
+					reviewed_source = previous
+			# Older translations stay in the catalog for review. Only entries with
+			# the current source snapshot are used in the game.
+			if _placeholders(reviewed_source) != _placeholders(translated):
+				return {"ok": false, "error": "placeholder_mismatch", "id": message_id}
+		var entry := {
 			"id": message_id,
-			"source": source,
+			"source": reviewed_source,
 			"text": translated,
 		}
+		if fuzzy:
+			entry["fuzzy"] = true
+		merged[message_id] = entry
 		imported += 1
 
 	var entries: Array[Dictionary] = []
@@ -149,6 +161,12 @@ static func import_catalog(
 		"cleared": cleared,
 		"ignored": ignored,
 	}
+
+
+static func _locale_key(language: String) -> String:
+	# Gettext locale names use underscores where project language tags use a
+	# hyphen. Retain every subtag when checking that the two names agree.
+	return language.replace("_", "-").to_lower()
 
 
 static func _parse(po_text: String) -> Dictionary:
@@ -170,17 +188,16 @@ static func _parse(po_text: String) -> Dictionary:
 				if not cleaned.is_empty():
 					record.flags.append(cleaned)
 			continue
-		if line.begins_with("#| msgid "):
-			var previous := _unquote(line.trim_prefix("#| msgid "))
-			if not bool(previous.get("ok", false)):
-				return {"ok": false, "error": "invalid_string"}
-			record.previous_id = str(previous.value)
-			field = "previous_id"
-			continue
-		if line.begins_with("#"):
-			continue
 		var directive := ""
-		if line.begins_with("msgctxt "):
+		if line.begins_with("#| msgid "):
+			directive = "previous_id"
+			line = line.trim_prefix("#| msgid ")
+		elif line.begins_with('#| "') and field == "previous_id":
+			directive = field
+			line = line.trim_prefix("#| ")
+		elif line.begins_with("#"):
+			continue
+		elif line.begins_with("msgctxt "):
 			directive = "context"
 			line = line.trim_prefix("msgctxt ")
 		elif line.begins_with("msgid "):

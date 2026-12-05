@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 extends SceneTree
 
+const ConsoleBuilder = preload("res://scripts/creator/console_builder.gd")
 const StandaloneExporter = preload("res://scripts/creator/standalone_exporter.gd")
 
 var failures := 0
@@ -59,7 +60,7 @@ func _run() -> void:
 			await process_frame
 		get_root().get_texture().get_image().save_png(new_campaign_screenshot_path)
 		print("new campaign capture saved: %s" % new_campaign_screenshot_path)
-		quit(1 if failures > 0 else 0)
+		root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 		return
 	screen.new_campaign_title.text = "Signal Road"
 	screen._create_named_campaign(false)
@@ -135,6 +136,7 @@ func _run() -> void:
 		)
 		screen._refresh_projects()
 		_exercise_migration_cards(screen, original_id, single_source.source)
+		_exercise_recovery_card(screen, single_source.source)
 		_expect("project options open", screen.project_actions_layer.visible, true)
 		_expect("project options focus story", screen.project_actions_first_button.has_focus(), true)
 		screen._export_selected_project()
@@ -160,8 +162,9 @@ func _run() -> void:
 				await process_frame
 			get_root().get_texture().get_image().save_png(export_screenshot_path)
 			print("creator export center capture saved: %s" % export_screenshot_path)
-			quit(1 if failures > 0 else 0)
+			root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 			return
+		_check_console_builder_captions(screen)
 		if not real_shell.is_empty():
 			screen._export_linux_from_center()
 			await process_frame
@@ -174,6 +177,13 @@ func _run() -> void:
 		screen._export_portable_from_center()
 		_expect("export center reports portable archive", screen.export_status_label.text.begins_with("READY  /  "), true)
 		_expect("export center does not display a user path", screen.export_status_label.text.contains("user://"), false)
+		var scroll_warning := "First Battle uses standard PlayStation scrolling. Trim unused map edges."
+		screen._finish_console_export({"ok": true, "target": "playstation", "name": "payload-road",
+			"warnings": [scroll_warning]})
+		_expect("a console warning leaves a successful export visible",
+			screen.export_status_label.text.begins_with("READY  /  "), true)
+		_expect("the editor shows the stage warning in the export center",
+			screen.export_status_label.text.contains(scroll_warning), true)
 		screen._close_export_center()
 		await process_frame
 		_expect("export center returns to project options", screen.project_actions_layer.visible, true)
@@ -195,7 +205,7 @@ func _run() -> void:
 				await process_frame
 			get_root().get_texture().get_image().save_png(rename_screenshot_path)
 			print("creator rename capture saved: %s" % rename_screenshot_path)
-			quit(1 if failures > 0 else 0)
+			root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 			return
 		screen.rename_input.text = "Relay Adventure"
 		screen._apply_rename()
@@ -230,7 +240,7 @@ func _run() -> void:
 				await process_frame
 			get_root().get_texture().get_image().save_png(import_screenshot_path)
 			print("creator import capture saved: %s" % import_screenshot_path)
-			quit(1 if failures > 0 else 0)
+			root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 			return
 		screen._open_import_dialog()
 		_expect("optional desktop archive picker opens", screen.import_dialog.visible, true)
@@ -256,7 +266,7 @@ func _run() -> void:
 				await process_frame
 			get_root().get_texture().get_image().save_png(screenshot_path)
 			print("creator project actions capture saved: %s" % screenshot_path)
-			quit(1 if failures > 0 else 0)
+			root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 			return
 		screen._play_project(original_id)
 		await process_frame
@@ -268,7 +278,7 @@ func _run() -> void:
 
 	if failures == 0:
 		print("creator screen smoke passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 
 
 func _exercise_migration_cards(screen: Control, project_id: String, source: String) -> void:
@@ -285,7 +295,7 @@ func _exercise_migration_cards(screen: Control, project_id: String, source: Stri
 	if screen.project_notice_labels.has(project_id):
 		_expect(
 			"legacy project card explains recovery copy",
-			screen.project_notice_labels[project_id].text.contains("1.3 → 1.4"),
+			screen.project_notice_labels[project_id].text.contains("1.3 → 1.5"),
 			true
 		)
 	_expect(
@@ -330,21 +340,127 @@ func _exercise_migration_cards(screen: Control, project_id: String, source: Stri
 	_expect("unreadable fixture directory removes", DirAccess.remove_absolute(unreadable_directory), OK)
 	screen._refresh_projects()
 	screen._open_project_actions(project_id, "Signal Road")
+	_expect("opening legacy project asks before changing it", screen.migration_layer.visible, true)
+	_expect("migration describes both steps", screen.migration_body.text.contains("language") and screen.migration_body.text.contains("Heroes"), true)
+	_expect("migration defaults focus to cancel", screen.migration_cancel_button.has_focus(), true)
+	_expect("confirmation does not write yet", FileAccess.get_file_as_string(project_file), legacy_source)
+	screen.migration_cancel_button.pressed.emit()
+	_expect("cancel closes migration", screen.migration_layer.visible, false)
+	_expect("cancel preserves exact source", FileAccess.get_file_as_string(project_file), legacy_source)
+	_expect("cancel creates no recovery directory", DirAccess.dir_exists_absolute(project_directory.path_join("recovered")), false)
+	screen._open_project_actions(project_id, "Signal Road")
+	screen.migration_confirm_button.pressed.emit()
+	_expect("confirmed upgrade resumes the requested More action", screen.project_actions_layer.visible, true)
+	_expect("confirmation closes the prompt", screen.migration_layer.visible, false)
 	_expect(
 		"opening legacy project reports completed migration",
 		screen.status_label.text,
-		"UPDATED 1.3 → 1.4  /  ORIGINAL RECOVERY COPY KEPT"
+		"UPDATED 1.3 → 1.5  /  ORIGINAL RECOVERY COPY KEPT"
 	)
 	_expect(
 		"opened legacy source reaches current schema",
 		str(screen.library.inspect_source(project_id).project.schemaVersion),
-		"1.4.0"
+		"1.5.0"
 	)
 	_expect(
 		"completed migration stays visible on project card",
 		screen.project_notice_labels[project_id].text.contains("RECOVERY COPY AVAILABLE"),
 		true
 	)
+
+	# Import has the same explicit choice, before a project is added to the library.
+	var archive_path: String = screen.library.root_path.path_join("older-import.grandleon.zip")
+	var archive_source: Dictionary = JSON.parse_string(legacy_source)
+	archive_source.schemaVersion = "1.4.0"
+	archive_source.sourceLanguage = "pt-BR"
+	archive_source.packageId = "00000000-0000-4000-8000-000000000098"
+	archive_source.gameId = "older_import"
+	var archive_bytes := JSON.stringify(screen.library._integer_numbers(archive_source), "  ", true).to_utf8_buffer()
+	var archive_entries: Array[Dictionary] = [{"path": "project.json", "bytes": archive_bytes}]
+	_expect("legacy import archive writes", screen.library.archive._write_stored_zip(archive_path, archive_entries).ok, true)
+	var original_archive := FileAccess.get_file_as_bytes(archive_path)
+	var count_before: int = screen.library.list_projects().size()
+	screen._import_project(archive_path)
+	_expect("old import asks before adding a project", screen.migration_layer.visible, true)
+	var staged_path: String = screen.pending_import.path
+	_expect("legacy confirmation keeps its staged archive", FileAccess.file_exists(staged_path), true)
+	_expect("1.4 import shows the combined release step",
+		screen.migration_body.text.contains(screen._t("creator.migration.release_06")), true)
+	_expect("1.4 import skips the source-language step",
+		screen.migration_body.text.contains(screen._t("creator.migration.source_language")), false)
+	screen.migration_cancel_button.pressed.emit()
+	_expect("cancelling removes the staged archive", FileAccess.file_exists(staged_path), false)
+	_expect("cancelled import adds no project", screen.library.list_projects().size(), count_before)
+	_expect("cancelled import preserves archive", FileAccess.get_file_as_bytes(archive_path), original_archive)
+	screen._import_project(archive_path)
+	staged_path = screen.pending_import.path
+	_expect("external archive may change while confirmation is open", _write_file(archive_path, "different bytes"), true)
+	screen.migration_confirm_button.pressed.emit()
+	_expect("confirmed import adds project", screen.library.list_projects().size(), count_before + 1)
+	_expect("confirmation leaves the changed external archive alone", FileAccess.get_file_as_string(archive_path), "different bytes")
+	_expect("confirmation removes the staged snapshot", FileAccess.file_exists(staged_path), false)
+	var imported: Dictionary = screen.library.inspect_source(str(archive_source.packageId))
+	_expect("confirmed import preserves source language", imported.project.sourceLanguage, "pt-BR")
+	_expect("confirmed import reaches 1.5", imported.project.schemaVersion, "1.5.0")
+	_expect("confirmed import keeps exact recovery source", FileAccess.get_file_as_bytes(screen.library.root_path.path_join(str(archive_source.packageId)).path_join(str(imported.migration.backup.file))), archive_bytes)
+	screen.library._remove_tree(screen.library.root_path.path_join(str(archive_source.packageId)))
+	screen._refresh_projects()
+	screen.project_actions_first_button.grab_focus()
+
+
+func _exercise_recovery_card(screen: Control, source: String) -> void:
+	var fixture: Dictionary = screen.library.create_project("Recovery fixture", source)
+	if not fixture.ok:
+		_expect("recovery card fixture creates", fixture.ok, true)
+		return
+	var folder: String = screen.library.root_path.path_join(str(fixture.id))
+	var target := folder.path_join("project.json")
+	_expect("damaged project write succeeds", _write_file(target, "{broken"), true)
+	var previous := folder.path_join("project.previous.json")
+	_expect("recovery prior snapshot writes", _write_file(previous, str(fixture.source)), true)
+	screen._refresh_projects()
+	var recovery_buttons: Array[Node] = screen.project_list.find_children("*", "Button", true, false)
+	var recover: Button
+	for button: Button in recovery_buttons:
+		if button.get_meta("recover_project", "") == fixture.id:
+			recover = button
+			break
+	_expect("damaged project offers a recovery action", recover != null, true)
+	if recover != null:
+		recover.pressed.emit()
+		for project: Dictionary in screen.library.list_projects():
+			if project.title == "Recovered copy of Recovery fixture":
+				screen.library._remove_tree(screen.library.root_path.path_join(str(project.id)))
+				break
+		_expect("recovery reports success", screen.status_label.text,
+			root.get_node("Localization").text("creator.recovery.saved"))
+		_expect("recovering leaves the original card source damaged", FileAccess.get_file_as_string(target), "{broken")
+	var empty := folder.path_join("empty")
+	var transfer = load("res://scripts/creator/document_transfer.gd")
+	_expect("empty transfer fixture writes", _write_file(empty, ""), true)
+	_expect("empty document is refused", transfer._copy_document(empty, previous), false)
+	_expect("invalid document leaves destination unchanged", FileAccess.get_file_as_string(previous), str(fixture.source))
+	var regional_source := folder.path_join("revisão.zip")
+	var regional_copy := folder.path_join("cópia.zip")
+	var long_document := "grandleon".repeat(32_800)
+	_expect("stream fixture spans two reads", _write_file(regional_source, long_document), true)
+	var streaming := FileAccess.open(regional_source, FileAccess.READ)
+	_expect("unknown-length stream copies until EOF", transfer._copy_stream(streaming, 0, regional_copy), true)
+	_expect("stream preserves all bytes at an accented path", FileAccess.get_file_as_string(regional_copy), long_document)
+	streaming.close()
+	var empty_stream := FileAccess.open(empty, FileAccess.READ)
+	_expect("empty stream still fails after EOF", transfer._copy_stream(empty_stream, 0, regional_copy), false)
+	empty_stream.close()
+	if OS.get_name() == "Linux":
+		var alias := folder.path_join("alias.zip")
+		var dir := DirAccess.open(folder)
+		_expect("save alias fixture created", dir.create_link(previous, alias), OK)
+		_expect("save to a source alias succeeds", transfer._copy_document(previous, alias), true)
+		_expect("source survives save to an alias", FileAccess.get_file_as_string(previous), str(fixture.source))
+		_expect("alias receives complete bytes", FileAccess.get_file_as_string(alias), str(fixture.source))
+	screen.library._remove_tree(folder)
+	screen._refresh_projects()
+	screen.project_actions_first_button.grab_focus()
 
 
 func _expect(label: String, actual: Variant, expected: Variant) -> void:
@@ -377,6 +493,39 @@ func _to_legacy_source(source: String) -> String:
 	project["schemaVersion"] = "1.3.0"
 	project.erase("sourceLanguage")
 	return JSON.stringify(_integer_numbers(project), "  ", true) + "\n"
+
+
+func _check_console_builder_captions(screen) -> void:
+	var original_root: String = screen.console_builder.builders_root
+	var builders_root := ProjectSettings.globalize_path("user://creator-caption-builders")
+	var payload := builders_root.path_join("nintendo64")
+	var manifest_path := payload.path_join("builder.json")
+	var manifest := {
+		"format": ConsoleBuilder.FORMAT,
+		"contractVersion": ConsoleBuilder.CONTRACT_VERSION + 1,
+		"target": "nintendo64",
+		"builderVersion": "test-1",
+		"executable": "build-rom.sh",
+		"executableSha256": "a".repeat(64),
+	}
+	var button: Button = screen.export_nintendo_64_button
+	_expect("creates caption test payload", DirAccess.make_dir_recursive_absolute(payload), OK)
+	screen.console_builder.builders_root = builders_root
+	_expect("writes caption test manifest", _write_file(manifest_path, JSON.stringify(manifest)), true)
+	screen._refresh_console_export_availability()
+	_expect("wrong builder contract is shown as incompatible", button.text.contains("INCOMPATIBLE BUILDER"), true)
+	_expect("incompatible builder cannot be selected", button.disabled, true)
+	manifest.contractVersion = ConsoleBuilder.CONTRACT_VERSION
+	_expect("writes compatible manifest", _write_file(manifest_path, JSON.stringify(manifest)), true)
+	screen._refresh_console_export_availability()
+	_expect("a missing launcher is shown as invalid", button.text.contains("INVALID BUILDER"), true)
+	_expect("invalid builder cannot be selected", button.disabled, true)
+	_expect("writes caption test launcher", _write_file(payload.path_join("build-rom.sh"), "#!/bin/sh\n"), true)
+	screen._refresh_console_export_availability()
+	_expect("installed builder shows its version", button.text.contains("Builder test-1"), true)
+	_expect("installed builder can be selected for verification", button.disabled, false)
+	screen.console_builder.builders_root = original_root
+	screen._refresh_console_export_availability()
 
 
 func _write_file(path: String, value: String) -> bool:

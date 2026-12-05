@@ -265,6 +265,40 @@ def check_example_accepted() -> None:
                       "because it is the file a contributor copies")
 
 
+def check_indexed_footprints() -> None:
+    def indexed_png(width: int, data: List[int]) -> bytes:
+        image = Image.new("P", (width, SPRITE))
+        # An authored indexed PNG may put transparent RGB outside the master
+        # palette and use a different index for the visible material.
+        colour = palette.RGB[palette.RAMPS["bone"][2]]
+        image.putpalette([255, 0, 255, *colour] + [0] * (256 * 3 - 6))
+        image.putdata(data)
+        output = io.BytesIO()
+        image.save(output, format="PNG", transparency=0)
+        return output.getvalue()
+
+    minimum = [int((x, y) == (SPRITE // 2, SPRITE - 1))
+               for y in range(SPRITE) for x in range(SPRITE)]
+    maximum = [int(y < provided.MARGIN_ROW or 0 < x < SPRITE - 1)
+               for y in range(SPRITE) for x in range(SPRITE)]
+    width = SPRITE * frames.FRAME_COUNT
+    strip = [
+        (minimum if frame % 2 == 0 else maximum)[y * SPRITE + x]
+        for y in range(SPRITE)
+        for frame in range(frames.FRAME_COUNT)
+        for x in range(SPRITE)
+    ]
+    accepted = _accepted({
+        STANDING: indexed_png(SPRITE, minimum),
+        STRIP: indexed_png(width, strip),
+    })
+    for key, expected in [(STANDING, minimum), (STRIP, strip)]:
+        measurement = accepted[key].measurements
+        if measurement["opaque_texels"] != sum(expected) or measurement["colours"] != 1:
+            raise Failure(f"{key}: indexed PNG changed its footprint or exposed transparent RGB")
+    print("Indexed transparency and both directional footprint bounds passed.")
+
+
 def check_substitution_is_local() -> None:
     """Substituting moves exactly the assets the provided files name.
 
@@ -433,6 +467,7 @@ def main(argv: List[str]) -> int:
 
         check_example_accepted()
         print("The worked sheet example is accepted.")
+        check_indexed_footprints()
 
         check_substitution_is_local()
         print("Substitution moves exactly the assets the provided files name.")

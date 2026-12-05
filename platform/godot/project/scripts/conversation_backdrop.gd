@@ -6,12 +6,18 @@ extends Control
 # lower scrim deliberately encloses that panel's portrait and text rectangle;
 # art may add detail around a conversation, but it never competes with words.
 
-const SAFE_RECT := Rect2(140, 640, 1640, 380)
+const DEFAULT_READING_FRAME := Rect2(170, 680, 1580, 300)
+const BackdropMotes = preload("res://scripts/backdrop_motes.gd")
+const ConversationLighting = preload("res://shaders/conversation_lighting.gdshader")
 
 var _selection: Dictionary = {}
 var _layer_nodes: Array[TextureRect] = []
 var _tone: ColorRect
-var _safe_scrim: ColorRect
+var _safe_scrim: Panel
+var _reading_frame := DEFAULT_READING_FRAME
+var _starfield: Control
+var _motes: Control
+var _motion_enabled := false
 
 
 func _ready() -> void:
@@ -20,18 +26,49 @@ func _ready() -> void:
 	visible = false
 
 
+func set_motion_enabled(value: bool) -> void:
+	_motion_enabled = value
+	if _motes != null:
+		_motes.visible = value
+
+
+func set_reading_frame(frame: Rect2) -> void:
+	_reading_frame = frame
+	if _safe_scrim != null:
+		_safe_scrim.position = frame.position
+		_safe_scrim.size = frame.size
+
+
 func present(selection: Dictionary) -> bool:
+	var mode := String(selection.get("mode", "fallback"))
+	var textured := mode == "layers" or mode == "plate"
+	if visible and mode == "stars" and _starfield != null:
+		_selection = selection.duplicate(true)
+		return true
 	if (
 		visible
-		and String(selection.get("mode", "fallback")) == "layers"
+		and textured
+		and mode == _selection.get("mode", "")
 		and selection.get("layer_paths", []) == _selection.get("layer_paths", [])
 		and int(selection.get("variant", -1)) == int(_selection.get("variant", -2))
 		and String(selection.get("pack_id", "")) == String(_selection.get("pack_id", ""))
+		and selection.get("lighting", {}) == _selection.get("lighting", {})
 	):
 		_selection = selection.duplicate(true)
 		return true
 	clear()
-	if String(selection.get("mode", "fallback")) != "layers":
+	if mode == "stars":
+		_starfield = Control.new()
+		_starfield.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_starfield.draw.connect(_draw_starfield)
+		_starfield.resized.connect(_starfield.queue_redraw)
+		add_child(_starfield)
+		_starfield.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_add_reading_scrim()
+		_selection = selection.duplicate(true)
+		visible = true
+		return true
+	if not textured:
 		return false
 	var paths_value: Variant = selection.get("layer_paths", [])
 	if not paths_value is Array or paths_value.is_empty():
@@ -43,6 +80,17 @@ func present(selection: Dictionary) -> bool:
 			clear()
 			return false
 		textures.append(resource as Texture2D)
+	var lighting: Dictionary = selection.get("lighting", {})
+	var material: ShaderMaterial
+	if not lighting.is_empty():
+		material = ShaderMaterial.new()
+		material.shader = ConversationLighting
+		for parameter: String in ["ambient", "warm"]:
+			var rgb: Array = lighting[parameter]
+			material.set_shader_parameter(parameter, Vector3(rgb[0], rgb[1], rgb[2]))
+		for parameter: String in ["focus", "radius"]:
+			var coordinate: Array = lighting[parameter]
+			material.set_shader_parameter(parameter, Vector2(coordinate[0], coordinate[1]))
 	for texture: Texture2D in textures:
 		var layer := TextureRect.new()
 		layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -51,22 +99,51 @@ func present(selection: Dictionary) -> bool:
 		layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		layer.texture = texture
+		layer.material = material
 		add_child(layer)
 		_layer_nodes.append(layer)
+	if mode == "layers":
+		_motes = BackdropMotes.new()
+		_motes.visible = _motion_enabled
+		add_child(_motes)
 	_tone = ColorRect.new()
 	_tone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tone.color = Color(0.004, 0.008, 0.014, 0.12)
 	_tone.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_tone)
-	_safe_scrim = ColorRect.new()
-	_safe_scrim.position = SAFE_RECT.position
-	_safe_scrim.size = SAFE_RECT.size
-	_safe_scrim.color = Color(0.004, 0.009, 0.017, 0.44)
-	_safe_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_safe_scrim)
+	_add_reading_scrim()
 	_selection = selection.duplicate(true)
 	visible = true
 	return true
+
+
+func _add_reading_scrim() -> void:
+	_safe_scrim = Panel.new()
+	var scrim_style := StyleBoxFlat.new()
+	scrim_style.bg_color = Color(0.004, 0.009, 0.017, 0.45)
+	scrim_style.set_corner_radius_all(22)
+	scrim_style.shadow_color = Color(0.004, 0.009, 0.017, 0.65)
+	scrim_style.shadow_size = 30
+	scrim_style.shadow_offset = Vector2(0, 6)
+	_safe_scrim.add_theme_stylebox_override("panel", scrim_style)
+	_safe_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_safe_scrim)
+	set_reading_frame(_reading_frame)
+
+
+func _draw_starfield() -> void:
+	var scale := _starfield.size / Vector2(320, 240)
+	_starfield.draw_rect(Rect2(Vector2.ZERO, _starfield.size), Color8(20, 17, 46))
+	# Match console_starfield.h and retain the same pattern on resize.
+	for index in 40:
+		var key := ((index + 1) * 0x9e3779b9) & 0xffffffff
+		key ^= key >> 16
+		var point := Vector2(8 + ((key & 511) * 304 >> 9),
+			4 + (((key >> 9) & 511) * 216 >> 9))
+		var shade := (key >> 18) & 3
+		var colour := Color8(70 + shade * 44, 105 + shade * 40, 144 + shade * 33)
+		var side := 2 if shade == 3 else 1
+		_starfield.draw_rect(Rect2(point * scale, Vector2.ONE * side * scale.y), colour)
 
 
 func clear() -> void:
@@ -74,6 +151,8 @@ func clear() -> void:
 		remove_child(child)
 		child.free()
 	_layer_nodes.clear()
+	_motes = null
+	_starfield = null
 	_tone = null
 	_safe_scrim = null
 	_selection.clear()
@@ -84,8 +163,10 @@ func presentation_state() -> Dictionary:
 	return {
 		"visible": visible,
 		"layer_count": _layer_nodes.size(),
-		"safe_rect": SAFE_RECT,
+		"safe_rect": _reading_frame,
 		"has_overview_tone": _tone != null,
 		"has_text_safe_scrim": _safe_scrim != null,
+		"has_starfield": _starfield != null,
+		"ambient_motion": _motes != null and _motes.is_visible_in_tree(),
 		"selection": _selection.duplicate(true),
 	}

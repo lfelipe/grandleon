@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/desktop/presenters.hpp>
 
+#include <grandleon/core/currency.hpp>
+#include <grandleon/package_runtime/dialogue.hpp>
 #include <grandleon/sheet/unit_sheet.hpp>
+#include <grandleon/simulation/carried_inventory.hpp>
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include <iostream>
@@ -74,8 +78,9 @@ public:
     void present_dialogue(const package_runtime::Dialogue& dialogue) override {
         std::cout << '\n';
         for (const package_runtime::DialogueLine& line : dialogue.lines) {
-            std::cout << "  " << paint(line.speaker, "1;33") << ": "
-                      << line.text << '\n';
+            const auto speaker = client::substitute_campaign_member_names(line.speaker, roster_);
+            const auto message = client::substitute_campaign_member_names(line.text, roster_);
+            std::cout << "  " << paint(speaker, "1;33") << ": " << message << '\n';
         }
         std::cout << '\n';
     }
@@ -87,6 +92,7 @@ public:
         const std::vector<std::uint64_t>&
     ) override {
         player_side_ = player_side;
+        merchant_.reset();
         // Which colour on the board is theirs, said once. Every line after
         // this one says "your side" and "the enemy", so this is the single
         // place the two vocabularies are tied together.
@@ -94,10 +100,14 @@ public:
                   << (player_side == sim::Side::first ? paint("blue", "1;34")
                                                       : paint("red", "1;31"))
                   << ". Type 'help' for commands.\n";
+        if (!snapshot.player_sight.empty())
+            std::cout << "Sight  ? unseen  , remembered  w remembered wall  # visible wall\n";
         board_ = roster;
         remember_board(snapshot);
         list_units(snapshot, roster);
     }
+
+    void battle_merchant(const client::BattleMerchantStatus& merchant) override { merchant_ = merchant; }
 
     // Kept because `info` prints a character's whole sheet, and a snapshot
     // names only the identities a unit holds: what a weapon's band and accuracy
@@ -112,6 +122,14 @@ public:
         abilities_ = abilities;
         items_ = items;
         (void)objectives;
+    }
+
+    void battle_moments(
+        const std::vector<package_runtime::EncounterMoment>& moments,
+        const std::vector<package_runtime::PlacementIdentity>&
+    ) override {
+        moments_ = moments;
+        present_moments(package_runtime::MomentTrigger::stage_opens);
     }
 
     // The region, once, before the first frame of the phase. The tiles are
@@ -144,6 +162,11 @@ public:
         const sim::EncounterSnapshot& snapshot,
         const Roster& roster
     ) override {
+        if (snapshot.collecting_loot && !last_snapshot_.collecting_loot) {
+            std::cout << "\nVictory. Type 'loot' to see what you can collect, "
+                         "or 'continue' to leave the rest and move on.\n";
+        }
+        board_ = roster;
         remember_board(snapshot);
         std::cout << "\n    ";
         for (std::uint16_t x = 0; x < snapshot.width; ++x) {
@@ -155,6 +178,15 @@ public:
             for (std::uint16_t x = 0; x < snapshot.width; ++x) {
                 const sim::UnitSnapshot* occupant =
                     occupant_at(snapshot, x, y);
+                if (!snapshot.player_sight.empty() && occupant == nullptr) {
+                    const auto slot = static_cast<std::size_t>(y) * snapshot.width + x;
+                    const auto sight = snapshot.player_sight[slot];
+                    const bool wall = slot < snapshot.terrain.size() && snapshot.terrain[slot] == sim::Terrain::heights;
+                    const char marker = sight == sim::SightTile::unseen ? '?' :
+                        sight == sim::SightTile::remembered ? (wall ? 'w' : ',') : (wall ? '#' : '.');
+                    std::cout << marker << ' ';
+                    continue;
+                }
                 if (occupant == nullptr) {
                     // An empty region tile is lit while the phase is open, and
                     // is an ordinary tile the moment it closes: the region is
@@ -200,6 +232,11 @@ public:
                               << " waited\n";
                     break;
                 case sim::EventType::unit_damaged:
+                    if (event.related_unit_id == 0U && !last_snapshot_.player_sight.empty()) {
+                        std::cout << "    " << roster.label(event.unit_id) << " took "
+                                  << event.amount << " damage from out of sight\n";
+                        break;
+                    }
                     std::cout << "    " << roster.label(event.related_unit_id)
                               << " hit " << roster.label(event.unit_id)
                               << " for " << event.amount << '\n';
@@ -239,6 +276,7 @@ public:
                     std::cout << "    " << character_called(event.unit_id)
                               << " (" << roster.label(event.unit_id) << ") "
                               << fall_word(event.unit_id) << '\n';
+                    present_moments(package_runtime::MomentTrigger::character_falls, event.unit_id);
                     break;
                 // And the blow that did not do it, where the content asked for
                 // a floor under everybody's health. It follows the damage line
@@ -251,6 +289,35 @@ public:
                     std::cout << "    " << character_called(event.unit_id)
                               << " (" << roster.label(event.unit_id)
                               << ") held on\n";
+                    break;
+                case sim::EventType::gold_gained:
+                    std::cout << "    Found " << event.amount << " gold\n";
+                    break;
+                case sim::EventType::area_entered:
+                    if (package_ != nullptr && event.content_id != 0U) {
+                        client::present_dialogue_sequence(*package_, {event.content_id}, *this);
+                    }
+                    break;
+                case sim::EventType::hidden_item_found: {
+                    const auto equipment = event.content_category == core::ContentCategory::weapon
+                        ? sheet::weapon_name(package_, event.content_id)
+                        : sheet::item_name(package_, event.content_id);
+                    std::cout << "    " << roster.label(event.unit_id)
+                              << " found " << equipment.c_str();
+                    if (event.ground_item_id != 0) std::cout << " on the ground";
+                    std::cout << '\n';
+                    break;
+                }
+                case sim::EventType::inventory_picked_up:
+                case sim::EventType::inventory_dropped:
+                    std::cout << "    " << roster.label(event.unit_id)
+                              << (event.type == sim::EventType::inventory_picked_up
+                                      ? " picked up equipment " : " dropped equipment ")
+                              << event.content_id << '\n';
+                    break;
+                case sim::EventType::inventory_purchased:
+                    std::cout << "    " << roster.label(event.unit_id) << " bought "
+                              << sheet::item_name(package_, event.content_id).c_str() << '\n';
                     break;
                 case sim::EventType::item_used:
                     std::cout << "    " << roster.label(event.unit_id)
@@ -282,6 +349,7 @@ public:
                     std::cout << "    " << roster.label(event.related_unit_id)
                               << " talked " << roster.label(event.unit_id)
                               << " off the field\n";
+                    present_moments(package_runtime::MomentTrigger::character_talked, event.unit_id);
                     break;
                 case sim::EventType::unit_deployed:
                     std::cout << "    " << roster.label(event.unit_id)
@@ -313,11 +381,16 @@ public:
         std::uint64_t canonical_hash,
         const std::vector<sim::ObjectiveDefinition>& objectives
     ) override {
-        std::cout << "  turn: " << side_name(snapshot.active_side)
-                  << "  round " << snapshot.round
-                  << "  activations " << snapshot.activation_count
-                  << "\n  canonical hash: " << std::hex << canonical_hash
-                  << std::dec << '\n';
+        std::cout << "  turn: " << side_name(snapshot.active_side);
+        const bool sight = !snapshot.player_sight.empty();
+        if (sight) {
+            std::cout << "\n  initiative:";
+            for (const auto id : sim::upcoming_initiative(snapshot)) std::cout << ' ' << board_.label(id);
+            std::cout << '\n';
+        } else {
+            std::cout << "  round " << snapshot.round << "  activations " << snapshot.activation_count
+                      << "\n  canonical hash: " << std::hex << canonical_hash << std::dec << '\n';
+        }
         // The battle's own terms, and the progress against them. Printed only
         // where a board authors objectives at all: a board that authors none
         // prints exactly the two lines above and nothing else.
@@ -325,6 +398,8 @@ public:
             std::cout << "  objective: "
                       << grandleon::sheet::objective_name(objective.kind)
                       << " (" << side_name(objective.side) << ')';
+            if (sight && objective.target_unit_id != 0U)
+                std::cout << "  target " << board_.label(objective.target_unit_id);
             if (objective.kind == sim::ObjectiveKind::survive_rounds) {
                 char line[32];
                 grandleon::sheet::round_line(
@@ -336,6 +411,16 @@ public:
         }
     }
 
+    client::IntentKind choose_after_defeat(
+        const sim::EncounterSnapshot&, const Roster&
+    ) override {
+        std::cout << "Defeat. Type retry to try again or press Enter to continue.\n";
+        std::string response;
+        if (!std::getline(std::cin, response)) return client::IntentKind::quit;
+        return response == "retry" ? client::IntentKind::retry_battle
+                                   : client::IntentKind::accept_defeat;
+    }
+
     void battle_ended(
         const sim::EncounterSnapshot& snapshot,
         std::uint64_t canonical_hash
@@ -343,8 +428,10 @@ public:
         std::cout << (snapshot.outcome == sim::Outcome::first_side_won
                           ? side_name(sim::Side::first)
                           : side_name(sim::Side::second))
-                  << " won.  canonical hash: " << std::hex << canonical_hash
-                  << std::dec << '\n';
+                  << " won.";
+        if (snapshot.player_sight.empty())
+            std::cout << "  canonical hash: " << std::hex << canonical_hash << std::dec;
+        std::cout << '\n';
     }
 
     void campaign_ended() override {
@@ -444,8 +531,7 @@ public:
             // recognise the second. Which word that is belongs to the campaign
             // and not to this screen, so it is read off the aftermath rather
             // than decided here.
-            const bool buried = aftermath.character_loss ==
-                                package_runtime::CharacterLoss::permanent;
+            const bool buried = entry->availability == campaign::Availability::dead;
             std::cout << "  " << member_name(*entry, package_) << ", unit "
                       << board_.label(
                              aftermath.binding.battle_of(member).value
@@ -520,6 +606,10 @@ public:
         // Said the way a level-up is said: read off the committed batch, in
         // the order the author wrote them, deriving nothing.
         for (const client::RosterEntry& entry : joined) {
+            const auto present = std::find_if(roster_.begin(), roster_.end(),
+                [&entry](const auto& member) { return member.member == entry.member; });
+            if (present == roster_.end()) roster_.push_back(entry);
+            else *present = entry;
             std::cout << "  " << member_name(entry, package_)
                       << " joined the company.\n";
         }
@@ -749,7 +839,8 @@ public:
         const sim::EncounterSnapshot& snapshot,
         const Roster& roster
     ) override {
-        std::cout << side_name(snapshot.active_side) << "> " << std::flush;
+        std::cout << (snapshot.collecting_loot ? "Loot" : side_name(snapshot.active_side))
+                  << "> " << std::flush;
         std::string line;
         if (!std::getline(std::cin, line)) {
             std::cout << "\nInput ended.\n";
@@ -761,7 +852,38 @@ public:
 
         if (verb == "quit") return {IntentKind::quit, 0, 0, {}};
         if (verb == "board") return {IntentKind::redraw, 0, 0, {}};
-        if (verb == "help") { print_help(); return {IntentKind::help, 0, 0, {}}; }
+        const bool carried = snapshot.inventory_mode == sim::InventoryMode::carried;
+        if (verb == "help") {
+            print_help(carried, snapshot.collecting_loot);
+            if (merchant_ && !snapshot.collecting_loot) {
+                std::cout << "  shop              show the merchant's position, price, and stock\n"
+                             "  buy <n>           buy the offer for adjacent unit n\n";
+            }
+            return {IntentKind::help, 0, 0, {}};
+        }
+        if (verb == "shop" && merchant_ && !snapshot.collecting_loot) {
+            const auto& offer = merchant_->offer;
+            std::cout << "  Merchant at (" << offer.x << ',' << offer.y << "): "
+                      << sheet::item_name(package_, offer.item_id).c_str() << " costs " << offer.price
+                      << " gold. Stock " << merchant_->remaining << ". Company gold " << merchant_->gold << ".\n";
+            return {};
+        }
+        if (verb == "continue" && snapshot.collecting_loot) {
+            return {IntentKind::finish_collection};
+        }
+        if (verb == "loot" && carried) {
+            for (const auto& pile : snapshot.ground_items) {
+                std::cout << "  #" << pile.id << ' ' << carried_name(pile.stack).c_str()
+                          << " x" << pile.stack.quantity << " at " << pile.position.x
+                          << ',' << pile.position.y;
+#ifdef GRANDLEON_WEAPON_CONDITION
+                if (pile.condition.copy_id != 0) std::cout << " [uses " << pile.condition.uses << ']';
+#endif
+                std::cout << '\n';
+            }
+            if (snapshot.ground_items.empty()) std::cout << "  No equipment on the ground.\n";
+            return {};
+        }
         if (verb == "units") {
             list_units(snapshot, roster);
             return {IntentKind::list_units, 0, 0, {}};
@@ -788,6 +910,24 @@ public:
         if (unit == 0) {
             std::cout << "  no such unit\n";
             return {};
+        }
+        if (verb == "buy" && merchant_ && !snapshot.collecting_loot) {
+            const auto buyer = std::find_if(snapshot.units.begin(), snapshot.units.end(),
+                [unit](const auto& candidate) { return candidate.id == unit; });
+            if (buyer == snapshot.units.end()) return {};
+            Intent intent{IntentKind::buy_battle_offer, unit};
+            intent.offer_id = merchant_->offer.offer_id;
+            intent.buying_player = buyer->local_player;
+            return intent;
+        }
+
+        if (carried && (verb == "pack" || verb == "pickup" || verb == "drop" || verb == "exchange")) {
+            const auto subject = std::find_if(
+                snapshot.units.begin(), snapshot.units.end(),
+                [unit](const auto& candidate) { return candidate.id == unit; }
+            );
+            if (subject == snapshot.units.end()) return {};
+            return carried_intent(input, verb, *subject);
         }
 
         // The same sheet the consoles put on screen, printed. A terminal has no
@@ -843,10 +983,10 @@ public:
                 {static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)}
             };
         }
-        if (verb == "attack") {
+        if (verb == "attack" || verb == "forecast") {
             std::string target;
             if (!(input >> target)) {
-                std::cout << "  attack <n> <m>\n";
+                std::cout << "  " << verb << " <n> <m>" << (carried ? " [pack slot]" : "") << '\n';
                 return {};
             }
             const sim::UnitId other = roster.resolve(target);
@@ -854,7 +994,51 @@ public:
                 std::cout << "  no such target\n";
                 return {};
             }
-            return {IntentKind::attack, unit, other, {}};
+            Intent strike{IntentKind::attack, unit, other};
+#ifdef GRANDLEON_WEAPON_CONDITION
+            if (input >> std::ws && !input.eof()) {
+                const auto subject = std::find_if(snapshot.units.begin(), snapshot.units.end(),
+                    [unit](const auto& candidate) { return candidate.id == unit; });
+                const auto pack = subject != snapshot.units.end() ? sim::carried_entries(*subject)
+                                                                  : std::vector<sim::CarriedEntry>{};
+                std::size_t slot{};
+                std::string trailing;
+                if (!(input >> slot) || slot == 0 || slot > pack.size() ||
+                    pack[slot - 1].stack.category != core::ContentCategory::weapon || input >> trailing) {
+                    std::cout << "  Choose a weapon slot shown by 'pack'.\n";
+                    return {};
+                }
+                strike.weapon_id = pack[slot - 1].stack.content_id;
+                strike.weapon_copy_id = pack[slot - 1].copy_selector;
+            }
+#endif
+            if (verb == "forecast") {
+                const auto result = sim::forecast_attack(snapshot, unit, other, weapons_, strike.weapon_id
+#ifdef GRANDLEON_WEAPON_CONDITION
+                    , strike.weapon_copy_id
+#endif
+                );
+                if (!result) {
+                    std::cout << "  Forecast unavailable (" << sim::error_name(result.error) << ").\n";
+                    return {};
+                }
+                std::cout << "  Forecast: " << result.damage << " damage, "
+                          << unsigned(result.hit_chance) << "% hit";
+#ifdef GRANDLEON_WEAPON_CONDITION
+                if (result.strike_condition.copy_id != 0)
+                    std::cout << " [uses " << result.strike_condition.uses << ']';
+#endif
+                if (result.counter) {
+                    std::cout << "; counter " << result.counter_damage << " damage";
+#ifdef GRANDLEON_WEAPON_CONDITION
+                    if (result.counter_condition.copy_id != 0)
+                        std::cout << " [uses " << result.counter_condition.uses << ']';
+#endif
+                }
+                std::cout << '\n';
+                return {};
+            }
+            return strike;
         }
         // The action menu's item row, as a verb: the same shape `info` takes
         // here, and for the same reason. The item is named by its place in the
@@ -873,6 +1057,23 @@ public:
             if (subject == nullptr) {
                 std::cout << "  no such unit\n";
                 return {};
+            }
+            if (carried) {
+#ifdef GRANDLEON_WEAPON_CONDITION
+                const auto entries = sim::carried_entries(*subject);
+                const auto* stack = slot > 0 && static_cast<std::size_t>(slot) <= entries.size()
+                    ? &entries[static_cast<std::size_t>(slot) - 1].stack : nullptr;
+#else
+                const auto& pack = subject->carried_inventory;
+                const auto* stack = slot > 0 && static_cast<std::size_t>(slot) <= pack.size()
+                    ? &pack[static_cast<std::size_t>(slot) - 1] : nullptr;
+#endif
+                if (!stack || stack->category != core::ContentCategory::item) {
+                    std::cout << "  Choose an item slot shown by 'pack'.\n";
+                    return {};
+                }
+                return {IntentKind::use_item, unit, 0, {}, 0, 0,
+                        stack->content_id};
             }
             if (slot < 1 ||
                 static_cast<std::size_t>(slot) > subject->item_ids.size()) {
@@ -906,6 +1107,12 @@ public:
                 std::cout << "  no such target\n";
                 return {};
             }
+            if (package_ != nullptr && sim::forecast_talk(snapshot, unit, other)) {
+                const auto conversation = package_runtime::load_map_conversation(*package_, other);
+                if (!conversation.questions.empty()) {
+                    return conversation_intent(unit, other, conversation);
+                }
+            }
             return {IntentKind::talk, unit, other, {}};
         }
         if (verb == "wait") return {IntentKind::wait, unit, 0, {}};
@@ -915,6 +1122,100 @@ public:
     }
 
 private:
+    void present_moments(package_runtime::MomentTrigger trigger, sim::UnitId unit = 0) {
+        if (package_ == nullptr) return;
+        for (const auto& moment : moments_) {
+            if (moment.trigger == trigger && moment.placement_id == unit) {
+                client::present_dialogue_sequence(*package_, {moment.dialogue_id}, *this);
+            }
+        }
+    }
+
+    static Intent conversation_intent(
+        sim::UnitId actor, sim::UnitId target, const core::MapConversation& conversation
+    ) {
+        auto question = conversation.questions.begin();
+        while (question != conversation.questions.end()) {
+            std::cout << "\n  " << question->text << '\n';
+            for (std::size_t index = 0; index < question->answers.size(); ++index) {
+                std::cout << "  " << index + 1 << ") " << question->answers[index].text << '\n';
+            }
+            std::cout << "  0) Cancel\nAnswer> " << std::flush;
+            std::string line;
+            if (!std::getline(std::cin, line)) return {IntentKind::quit};
+            std::istringstream input(line);
+            std::size_t answer = 0;
+            std::string extra;
+            if (!(input >> answer) || answer > question->answers.size() || input >> extra) {
+                std::cout << "  Choose one of the answers shown.\n";
+                continue;
+            }
+            if (answer == 0) return {};
+            const auto& selected = question->answers[answer - 1];
+            if (selected.next == 0) {
+                return {IntentKind::talk, actor, target, {}, selected.result};
+            }
+            question = std::find_if(conversation.questions.begin(), conversation.questions.end(),
+                [&selected](const core::ConversationQuestion& next) { return next.id == selected.next; });
+        }
+        return {};
+    }
+
+    [[nodiscard]] sheet::ContentName carried_name(const sim::CarriedStack& stack) const {
+        return stack.category == core::ContentCategory::weapon
+            ? sheet::weapon_name(package_, stack.content_id)
+            : sheet::item_name(package_, stack.content_id);
+    }
+
+    Intent carried_intent(std::istringstream& input, std::string_view verb,
+                          const sim::UnitSnapshot& subject) const {
+#ifdef GRANDLEON_WEAPON_CONDITION
+        const auto pack = sim::carried_entries(subject);
+        const auto stack_at = [&](std::size_t i) -> const sim::CarriedStack& { return pack[i].stack; };
+#else
+        const auto& pack = subject.carried_inventory;
+        const auto stack_at = [&](std::size_t i) -> const sim::CarriedStack& { return pack[i]; };
+#endif
+        if (verb == "pack") {
+            for (std::size_t index = 0; index < pack.size(); ++index) {
+                const auto& stack = stack_at(index);
+                std::cout << "  " << index + 1 << ' ' << carried_name(stack).c_str()
+                          << " x" << stack.quantity;
+#ifdef GRANDLEON_WEAPON_CONDITION
+                if (pack[index].condition.copy_id != 0)
+                    std::cout << " [uses " << pack[index].condition.uses << ']';
+                else if (pack[index].copy_selector == sim::ordinary_weapon_copy)
+                    std::cout << " [ordinary]";
+#endif
+                std::cout << '\n';
+            }
+            if (pack.empty()) std::cout << "  The pack is empty.\n";
+            return {};
+        }
+        Intent intent;
+        intent.unit_id = subject.id;
+        if (verb != "drop" && (!(input >> intent.ground_item_id) || !intent.ground_item_id)) {
+            std::cout << "  Enter the ground number shown by 'loot'.\n";
+            return {};
+        }
+        if (verb == "pickup") {
+            intent.kind = IntentKind::pick_up;
+            return intent;
+        }
+        std::size_t slot = 0;
+        if (!(input >> slot) || slot == 0 || slot > pack.size()) {
+            std::cout << "  Enter a slot shown by 'pack'.\n";
+            return {};
+        }
+        intent.kind = verb == "drop" ? IntentKind::drop_carried : IntentKind::exchange_carried;
+        intent.carried_category = stack_at(slot - 1).category;
+        intent.carried_content_id = stack_at(slot - 1).content_id;
+#ifdef GRANDLEON_WEAPON_CONDITION
+        intent.weapon_copy_id = pack[slot - 1].copy_selector;
+#endif
+        return intent;
+    }
+
     [[nodiscard]] std::string paint(
         const std::string& text,
         const char* code
@@ -976,10 +1277,14 @@ private:
     // know is a death whatever rule the company plays under, as is everybody on
     // a board played outside a campaign at all.
     [[nodiscard]] const char* fall_word(sim::UnitId id) const {
-        if (loss_ != package_runtime::CharacterLoss::recoverable) return "died";
-        return binding_.persistent_of(campaign::BattleEntityId{id}).value != 0U
-                   ? "fell"
-                   : "died";
+        const auto member = binding_.persistent_of(campaign::BattleEntityId{id});
+        for (const auto& entry : roster_) {
+            if (entry.member != member) continue;
+            const bool permanent = entry.defeat_policy == package_runtime::DefeatPolicy::permanent ||
+                (entry.defeat_policy == package_runtime::DefeatPolicy::inherit && loss_ == package_runtime::CharacterLoss::permanent);
+            return permanent ? "died" : "fell";
+        }
+        return "died";
     }
 
     // The campaign's own name for whoever stands in a board unit, or null when
@@ -1027,6 +1332,10 @@ private:
         const sim::EncounterSnapshot& snapshot,
         const Roster& roster
     ) const {
+        const bool split_army = std::any_of(snapshot.units.begin(), snapshot.units.end(),
+            [this](const sim::UnitSnapshot& unit) {
+                return unit.side == player_side_ && unit.local_player == 2;
+            });
         for (const sim::UnitSnapshot& unit : snapshot.units) {
             const char* standing = "";
             if (unit.health <= 0) {
@@ -1037,8 +1346,11 @@ private:
                 standing = " (not here yet)";
             }
             std::cout << "  " << roster.label(unit.id) << ") "
-                      << side_name(unit.side)
-                      << standing
+                      << side_name(unit.side);
+            if (split_army && unit.side == player_side_) {
+                std::cout << " [P" << static_cast<int>(unit.local_player) << ']';
+            }
+            std::cout << standing
                       << "  hp " << unit.health << '/' << unit.maximum_health
                       << "  at " << unit.position.x << ',' << unit.position.y
                       << "  reach " << static_cast<int>(unit.minimum_reach)
@@ -1057,13 +1369,24 @@ private:
     // A list of stacks, as one line of "2 x TONIC, 1 x TOKEN". Used for both
     // owners a campaign keeps, because they are the same shape and a reader
     // should be able to compare them at a glance.
-    static void print_stacks(
+    void print_stack(const campaign::InventoryStack& stack) const {
+        std::cout << stack.quantity << " x ";
+        if (stack.item.category == core::ContentCategory::currency && stack.item.stable_id == core::gold_currency_id) {
+            std::cout << "GOLD";
+        } else if (stack.item.category == core::ContentCategory::weapon) {
+            std::cout << sheet::weapon_name(package_, stack.item.stable_id).c_str();
+        } else {
+            std::cout << sheet::item_name(package_, stack.item.stable_id).c_str();
+        }
+    }
+
+    void print_stacks(
         const std::vector<campaign::InventoryStack>& stacks
-    ) {
+    ) const {
         bool any = false;
         for (const campaign::InventoryStack& stack : stacks) {
-            std::cout << (any ? ", " : "") << stack.quantity << " x "
-                      << grandleon::sheet::item_name(stack.item.stable_id);
+            if (any) std::cout << ", ";
+            print_stack(stack);
             any = true;
         }
         if (!any) std::cout << "nothing";
@@ -1138,10 +1461,10 @@ private:
 
     // A numbered list of stacks, one per line, so that `give 2 1` has something
     // to name. The battle prompt numbers a unit's pack the same way.
-    static void print_numbered_stacks(
+    void print_numbered_stacks(
         const std::vector<campaign::InventoryStack>& stacks,
         const char* indent
-    ) {
+    ) const {
         if (stacks.empty()) {
             std::cout << indent << "nothing\n";
             return;
@@ -1149,9 +1472,9 @@ private:
         int slot = 0;
         for (const campaign::InventoryStack& stack : stacks) {
             ++slot;
-            std::cout << indent << slot << ") " << stack.quantity << " x "
-                      << grandleon::sheet::item_name(stack.item.stable_id)
-                      << '\n';
+            std::cout << indent << slot << ") ";
+            print_stack(stack);
+            std::cout << '\n';
         }
     }
 
@@ -1281,7 +1604,7 @@ private:
         return total;
     }
 
-    static void print_help() {
+    static void print_help(bool carried, bool collecting) {
         std::cout <<
             "  units             list every unit and its numbered label\n"
             "  roster            the company: level, experience, fate, packs\n"
@@ -1289,12 +1612,25 @@ private:
             "  board             redraw the board\n"
             "  move <n> <x> <y>  move unit n to a tile\n"
             "  attack <n> <m>    unit n attacks unit m\n"
+            "  forecast <n> <m>  show the expected attack and counter\n"
             "  use <n> <k>       unit n spends the kth item in its pack\n"
-            "  talk <n> <m>      unit n talks unit m off the board\n"
+            "  talk <n> <m>      unit n talks to unit m and chooses an answer\n"
             "  wait <n>          unit n ends its activation\n"
             "  state             show the turn and round\n"
             "  help              this list\n"
             "  quit              leave\n";
+        if (carried) {
+            std::cout <<
+                "  loot              list ground equipment and coordinates\n"
+                "  pack <n>          list the numbered equipment in unit n's pack\n"
+#ifdef GRANDLEON_WEAPON_CONDITION
+                "  attack or forecast <n> <m> <k>  choose weapon slot k\n"
+#endif
+                "  pickup <n> <g>    collect ground equipment g from unit n's tile\n"
+                "  drop <n> <k>      drop one piece from pack slot k\n"
+                "  exchange <n> <g> <k>  pick up g and drop one piece from slot k\n";
+        }
+        if (collecting) std::cout << "  continue          leave the remaining loot and advance\n";
     }
 
     static void print_management_help() {
@@ -1336,6 +1672,7 @@ private:
     std::vector<sim::WeaponDefinition> weapons_;
     std::vector<sim::AbilityDefinition> abilities_;
     std::vector<sim::ItemDefinition> items_;
+    std::vector<package_runtime::EncounterMoment> moments_;
     // Everything below is the campaign's, and stays empty for a session that
     // has none. `campaign_` is what makes the difference visible: the verbs and
     // the sheet block appear when a campaign is running and not otherwise.
@@ -1345,6 +1682,7 @@ private:
     // the session told this front end. Cached beside the roster for the same
     // reason: `roster` may be typed between battles, when nothing is narrating.
     std::vector<campaign::InventoryStack> store_;
+    std::optional<client::BattleMerchantStatus> merchant_;
     // Which members the next board has a placement for, as the management view
     // last stated it. The one thing the prompt refuses on its own, and it
     // refuses it out of the board's answer rather than out of a rule of its

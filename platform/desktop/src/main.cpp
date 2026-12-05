@@ -10,10 +10,12 @@
 #include <grandleon/client/campaign_session.hpp>
 #include <grandleon/client/session.hpp>
 #include <grandleon/package_format/package.hpp>
+#include <grandleon/package_runtime/campaign.hpp>
 #include <grandleon/package_runtime/presentation.hpp>
 #include <grandleon/storage/filesystem_storage.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -40,6 +42,7 @@ int main(int argc, char** argv) {
     // client accepts, whatever this build can do with them.
     [[maybe_unused]] bool probe = false;
     bool resume = false;
+    std::uint8_t requested_players = 0;
 
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index];
@@ -52,18 +55,29 @@ int main(int argc, char** argv) {
             probe = true;
         } else if (argument == "--resume") {
             resume = true;
+        } else if (argument == "--players=1" || argument == "--players=2") {
+            requested_players = argument.back() == '1' ? 1 : 2;
+        } else if (argument.rfind("--players=", 0) == 0) {
+            std::cerr << "--players must be 1 or 2\n";
+            return 64;
         } else if (argument.rfind("--campaign=", 0) == 0) {
             campaign_key = argument.substr(11);
-        } else if (argument.rfind("--slot=", 0) == 0) {
+        } else if (argument.rfind("--slot=", 0) == 0 && argument.size() > 7) {
             slot = argument.substr(7);
-        } else if (argument.rfind("--saves=", 0) == 0) {
+        } else if (argument.rfind("--saves=", 0) == 0 && argument.size() > 8) {
             saves = argument.substr(8);
-        } else if (path.empty()) {
+        } else if (argument == "--" && path.empty() && index + 2 == argc) {
+            path = argv[++index];
+        } else if (path.empty() && !argument.empty() && argument.front() != '-') {
             path = argument;
+        } else {
+            std::cerr << "unexpected argument: " << argument << '\n';
+            return 64;
         }
     }
     if (path.empty() || campaign_key.empty()) {
         std::cerr << "usage: grandleon_play <game.gpk> --campaign=<key> "
+                     "[--players=1|2] "
                      "[--slot=<name> [--resume] [--saves=<dir>]] "
                      "[--sdl] [--probe] [--no-colour]\n";
         return 64;
@@ -91,13 +105,39 @@ int main(int argc, char** argv) {
         std::istreambuf_iterator<char>(input),
         std::istreambuf_iterator<char>()
     };
-    const auto loaded = pf::load_mock_package(
-        bytes, {{0, 1, 0}, pf::TargetProfile::desktop, 0, 32, 10'000}
-    );
+    pf::LoadOptions load_options{pf::current_engine_version(), pf::TargetProfile::desktop, pf::desktop_campaign_features, 41, 10'000};
+    if (!slot.empty()) {
+        load_options.supported_features |= pf::feature_battle_merchants;
+        load_options.maximum_sections = 42;
+    }
+    if (!graphical) {
+        load_options.supported_features |= pf::feature_allied_sight;
+        load_options.maximum_sections = 43;
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (!slot.empty()) {
+            load_options.supported_features |= pf::feature_weapon_condition;
+            load_options.maximum_sections = 44;
+        }
+#endif
+    }
+    const auto loaded = pf::load_mock_package(bytes, load_options);
     if (!loaded) {
         std::cerr << "package rejected: " << pf::error_name(loaded.error)
                   << '\n';
         return 65;
+    }
+    const auto campaign_id = core::stable_content_id_v1(campaign_key);
+    const auto campaign = pr::load_campaign(loaded.package, campaign_id);
+    if (!campaign) {
+        std::cerr << "campaign rejected: " << pr::error_name(campaign.error) << '\n';
+        return 65;
+    }
+    const auto mode = campaign.definition.player_mode;
+    const auto players = pr::select_local_player_count(mode, requested_players);
+    if (players == 0) {
+        std::cerr << "campaign player mode is " << pr::local_player_mode_name(mode)
+                  << " and does not support --players=" << static_cast<int>(requested_players) << '\n';
+        return 64;
     }
 
     // What the author chose about how the game looks. A package that carries
@@ -118,6 +158,9 @@ int main(int argc, char** argv) {
     if (!slot.empty()) {
         const std::unique_ptr<grandleon::client::CampaignFrontEnd> front_end =
             desktop::make_terminal_front_end(colour, &loaded.package);
+        if (players == 2 && mode == pr::LocalPlayerMode::choice) {
+            saves = (std::filesystem::u8path(saves) / "local-2").u8string();
+        }
         storage::FilesystemSlotStorage device(saves);
         if (!device.available()) {
             std::cerr << "cannot use save directory " << saves << '\n';
@@ -127,9 +170,10 @@ int main(int argc, char** argv) {
         options.slot = slot;
         options.resume = resume;
         options.player_side = sim::Side::first;
+        options.local_players = players;
         const auto status = grandleon::client::run_persistent_campaign(
             loaded.package,
-            core::stable_content_id_v1(campaign_key),
+            campaign_id,
             *front_end,
             *front_end,
             device,
@@ -161,9 +205,10 @@ int main(int argc, char** argv) {
 
     const auto status = grandleon::client::run_campaign(
         loaded.package,
-        core::stable_content_id_v1(campaign_key),
+        campaign_id,
         sim::Side::first,
-        *presenter
+        *presenter,
+        {players}
     );
     if (status != grandleon::client::SessionError::none) {
         std::cerr << "session failed: " << grandleon::client::error_name(status) << '\n';

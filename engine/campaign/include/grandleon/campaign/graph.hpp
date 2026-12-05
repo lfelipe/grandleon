@@ -59,7 +59,7 @@
 
 namespace grandleon::campaign {
 
-// What a transition asks of the campaign. These are the three questions a
+// What a transition asks of the campaign. These describe the questions a
 // campaign condition can ask in `schemas/source/v1/campaign.schema.json`, and
 // no more: the authored vocabulary is the runtime vocabulary, so a predicate a
 // creator can write is a predicate this evaluates and a predicate this
@@ -72,6 +72,8 @@ enum class TransitionPredicateKind : std::uint8_t {
     inventory_at_least = 2,
     // The world value `subject` is of type `selector` and equals `amount`.
     world_flag_equals = 3,
+    // Company inventory across available and benched members and the store.
+    company_inventory_at_least = 4,
 };
 
 [[nodiscard]] std::string_view transition_predicate_name(
@@ -103,6 +105,11 @@ struct TransitionPredicate final {
 
 [[nodiscard]] TransitionPredicate inventory_at_least(
     PersistentEntityId owner,
+    const DefinitionRef& item,
+    std::uint32_t quantity
+) noexcept;
+
+[[nodiscard]] TransitionPredicate company_inventory_at_least(
     const DefinitionRef& item,
     std::uint32_t quantity
 ) noexcept;

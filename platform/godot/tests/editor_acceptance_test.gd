@@ -14,6 +14,7 @@ func _run() -> void:
 	var shell_root := _argument("--player-shell=")
 	var export_root := _argument("--export-root=")
 	var result_path := _argument("--result-path=")
+	var choice_export := "--choice-export" in OS.get_cmdline_user_args()
 	if shell_root.is_empty() or export_root.is_empty() or result_path.is_empty():
 		_fail("acceptance test needs player-shell, export-root, and result-path arguments")
 		quit(1)
@@ -52,8 +53,11 @@ func _run() -> void:
 	map_editor._select_tool("brush")
 	map_editor._select_terrain("water")
 	map_editor._paint_cell(0)
+	map_editor._select_tool("landmark_orchard_bell")
+	map_editor._paint_cell(44)
 	map_editor._select_tool("ownership")
-	map_editor._paint_cell(33)
+	if not choice_export:
+		map_editor._paint_cell(33)
 	map_editor._select_tool("remove_unit")
 	map_editor._paint_cell(38)
 	_expect(
@@ -79,6 +83,8 @@ func _run() -> void:
 	_expect("Map & Battle saves authored terrain and setup", map_editor._save(), true)
 	var mapped := _parse(map_editor.source)
 	_expect("terrain was painted", str(mapped.maps[0].terrain[0]), "water")
+	_expect("complete orchard bell was stamped", mapped.maps[0].terrain.slice(44, 46),
+		["paved_orchard_bell", "paved_orchard_bell"])
 	var battle: Dictionary = mapped.campaigns[0].flow.nodes[1]
 	var allied_placements := 0
 	var opposing_placements := 0
@@ -97,9 +103,9 @@ func _run() -> void:
 	_expect("enemy was placed beside the lead hero", int(battle.placements[2].x), 2)
 	_expect("deployment zone was authored", battle.deployment.tiles.size(), 2)
 	_expect(
-		"one-player ownership reaches the second hero",
+		"the second hero has the intended player assignment",
 		int(battle.placements[1].get("player", 1)),
-		1
+		2 if choice_export else 1
 	)
 	map_editor.queue_free()
 	await process_frame
@@ -155,7 +161,8 @@ func _run() -> void:
 	root.add_child(campaign_editor)
 	await process_frame
 	await process_frame
-	campaign_editor._select_metadata(campaign_editor.player_mode_select, "one")
+	var player_mode := "choice" if choice_export else "one"
+	campaign_editor._select_metadata(campaign_editor.player_mode_select, player_mode)
 	campaign_editor._change_player_mode(campaign_editor.player_mode_select.selected)
 	campaign_editor._open_outcomes("first_battle")
 	campaign_editor._select_metadata(campaign_editor.outcome_condition, "victory")
@@ -163,7 +170,7 @@ func _run() -> void:
 	campaign_editor._apply_outcome()
 	_expect("Campaign saves player count and route", campaign_editor._save(), true)
 	var outlined := _parse(campaign_editor.source)
-	_expect("campaign requires one player", str(outlined.campaigns[0].playerMode), "one")
+	_expect("campaign preserves its authored player mode", str(outlined.campaigns[0].playerMode), player_mode)
 	_expect(
 		"battle victory opens the ending",
 		str(outlined.campaigns[0].flow.nodes[1].transitions[0].when.result),
@@ -179,8 +186,8 @@ func _run() -> void:
 	_expect("finished project validates", compiled.ok, true)
 	_expect("validation reports no diagnostics", compiled.get("diagnostics", []).size(), 0)
 	var exporter = StandaloneExporter.new(library, shell_root, export_root)
-	var exported: Dictionary = exporter.export_linux_player(project_id)
-	_expect("validated campaign exports as a player-only game", exported.ok, true)
+	var exported: Dictionary = exporter.export_player(project_id)
+	_expect("validated campaign exports as a player-only game (%s)" % exported.get("message", ""), exported.ok, true)
 	if exported.get("ok", false):
 		_expect(
 			"export selects the authored campaign",
@@ -188,10 +195,40 @@ func _run() -> void:
 			"first_adventure"
 		)
 		_write_result(result_path, str(exported.path))
+		await _verify_exported_landscape(str(exported.path))
 
 	if failures == 0:
 		print("editor authoring and export acceptance passed")
-	quit(1 if failures > 0 else 0)
+	# The landscape check starts music. Exit through the application's normal
+	# shutdown path so the mixer can retire that playback before the tree exits.
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
+
+
+func _verify_exported_landscape(export_root: String) -> void:
+	# Start the actual exported bytes through the player, without demo map IDs.
+	var package := FileAccess.get_file_as_bytes(export_root.path_join("project/game.gpk"))
+	_expect("export contains its playable package", not package.is_empty(), true)
+	if package.is_empty():
+		return
+	root.get_node("LaunchContext").stage_package(package, "first_adventure", true, 1, "", "", "en")
+	var player = load("res://main.tscn").instantiate()
+	root.add_child(player)
+	var deadline := Time.get_ticks_msec() + 30000
+	while (player.snapshot.is_empty() or player._dialogue_visible()) and Time.get_ticks_msec() < deadline:
+		if player._dialogue_visible():
+			player._advance_dialogue()
+		if player._management_visible():
+			player._on_management_intent("proceed", 0, 0, 0)
+		await process_frame
+	_expect("the creator's exported campaign starts", not player.snapshot.is_empty(), true)
+	if not player.snapshot.is_empty():
+		_expect("a new campaign receives the natural landscape", player.board.castle_presentation_state().terrain_family, "natural_temperate")
+		_expect("the authored bell reaches the exported player's board", player.battle_terrain_features.slice(44, 46),
+			["orchard_bell", "orchard_bell"])
+	player.queue_free()
+	await process_frame
+	# Drain deferred viewport/resource teardown before SceneTree shuts down.
+	await process_frame
 
 
 func _argument(prefix: String) -> String:

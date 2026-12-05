@@ -1,0 +1,752 @@
+{
+  "schema": "grandleon.n64.active-board-timing.v1",
+  "source_base": "3993688c",
+  "sources": {
+    "platform/nintendo64/pyrite/project/src/user/ProjectBoard.cpp": "a11cf7cf1e3c5b189182e20bd1d24f2929a32d5bb9c1bb625213b08609af7179",
+    "platform/nintendo64/pyrite/README.md": "247153fb0ea3739c9ca4c1a029c67fb29565e73aca71759d2852420bb5b3e74a"
+  },
+  "method": "Review-driver-only observations at existing update and draw callbacks. No extra waits, GPU fences, input or simulation changes. Interval classifications describe the previous drawn frame; stage-loading and story transitions are excluded. CPU submission span includes backpressure and Pyrite camera work before the 2D callback, but does not wait for completed GPU work. Contexts overlap; all is the unique frame total. The 40 ms count is observational, not a validation gate.",
+  "artifacts": {
+    "review_rom": {
+      "path": "out/n64-board-timing06/project/grandleon_pyrite_game.z64",
+      "sha256": "31e1d1f8abc02fd59d08224484f8c256c896453b499d19407f9356d7e301740e"
+    },
+    "review_elf": {
+      "path": "out/n64-board-timing06/project/build/grandleon_pyrite_game.elf",
+      "sha256": "933b54bd731e5fbc063113c750350dc8395f5cad3298fba5f77efd07ececd669"
+    },
+    "review_log": {
+      "path": "out/n64-board-timing06/ares/timings.log",
+      "sha256": "1bac21e1892efc61aa5350ecfa79dec35b4d7d1f7dad1e6d86ed8f39a8db7abc"
+    },
+    "normal_rom": {
+      "path": "out/n64-board-timing06/normal/project/grandleon_pyrite_game.z64",
+      "sha256": "a29102e998707c166c145fca6afebf774d1be497cbe7219590cc76ba947b7076"
+    },
+    "normal_elf": {
+      "path": "out/n64-board-timing06/normal/project/build/grandleon_pyrite_game.elf",
+      "sha256": "1dbe1e92e88730d85ce1103410e0398eb8dc465d45837fc9de1d6c2774f6cb3b"
+    }
+  },
+  "observations": [
+    {
+      "context": "all",
+      "stage": 1,
+      "intervals": 694,
+      "interval_avg_us": 40292,
+      "interval_max_us": 46959,
+      "intervals_over_40ms": 298,
+      "submissions": 695,
+      "submit_avg_us": 35651,
+      "submit_max_us": 38230
+    },
+    {
+      "context": "overview",
+      "stage": 1,
+      "intervals": 44,
+      "interval_avg_us": 39606,
+      "interval_max_us": 40826,
+      "intervals_over_40ms": 4,
+      "submissions": 44,
+      "submit_avg_us": 36903,
+      "submit_max_us": 37383
+    },
+    {
+      "context": "camera",
+      "stage": 1,
+      "intervals": 123,
+      "interval_avg_us": 38068,
+      "interval_max_us": 40496,
+      "intervals_over_40ms": 8,
+      "submissions": 123,
+      "submit_avg_us": 35042,
+      "submit_max_us": 37396
+    },
+    {
+      "context": "units",
+      "stage": 1,
+      "intervals": 130,
+      "interval_avg_us": 40242,
+      "interval_max_us": 45585,
+      "intervals_over_40ms": 57,
+      "submissions": 130,
+      "submit_avg_us": 36967,
+      "submit_max_us": 37556
+    },
+    {
+      "context": "combat",
+      "stage": 1,
+      "intervals": 243,
+      "interval_avg_us": 37390,
+      "interval_max_us": 41703,
+      "intervals_over_40ms": 8,
+      "submissions": 243,
+      "submit_avg_us": 33072,
+      "submit_max_us": 37396
+    },
+    {
+      "context": "settled",
+      "stage": 1,
+      "intervals": 276,
+      "interval_avg_us": 42981,
+      "interval_max_us": 46959,
+      "intervals_over_40ms": 228,
+      "submissions": 277,
+      "submit_avg_us": 37094,
+      "submit_max_us": 38230
+    },
+    {
+      "context": "all",
+      "stage": 2,
+      "intervals": 870,
+      "interval_avg_us": 33382,
+      "interval_max_us": 40079,
+      "intervals_over_40ms": 1,
+      "submissions": 871,
+      "submit_avg_us": 16541,
+      "submit_max_us": 17442
+    },
+    {
+      "context": "overview",
+      "stage": 2,
+      "intervals": 119,
+      "interval_avg_us": 33077,
+      "interval_max_us": 34321,
+      "intervals_over_40ms": 0,
+      "submissions": 119,
+      "submit_avg_us": 16447,
+      "submit_max_us": 17408
+    },
+    {
+      "context": "camera",
+      "stage": 2,
+      "intervals": 442,
+      "interval_avg_us": 33337,
+      "interval_max_us": 40079,
+      "intervals_over_40ms": 1,
+      "submissions": 442,
+      "submit_avg_us": 16424,
+      "submit_max_us": 17408
+    },
+    {
+      "context": "units",
+      "stage": 2,
+      "intervals": 135,
+      "interval_avg_us": 33426,
+      "interval_max_us": 34327,
+      "intervals_over_40ms": 0,
+      "submissions": 135,
+      "submit_avg_us": 17064,
+      "submit_max_us": 17329
+    },
+    {
+      "context": "combat",
+      "stage": 2,
+      "intervals": 183,
+      "interval_avg_us": 33429,
+      "interval_max_us": 35155,
+      "intervals_over_40ms": 0,
+      "submissions": 183,
+      "submit_avg_us": 15147,
+      "submit_max_us": 17153
+    },
+    {
+      "context": "settled",
+      "stage": 2,
+      "intervals": 272,
+      "interval_avg_us": 33428,
+      "interval_max_us": 35539,
+      "intervals_over_40ms": 0,
+      "submissions": 273,
+      "submit_avg_us": 17127,
+      "submit_max_us": 17442
+    },
+    {
+      "context": "all",
+      "stage": 3,
+      "intervals": 1409,
+      "interval_avg_us": 33849,
+      "interval_max_us": 43073,
+      "intervals_over_40ms": 4,
+      "submissions": 1410,
+      "submit_avg_us": 26382,
+      "submit_max_us": 28190
+    },
+    {
+      "context": "overview",
+      "stage": 3,
+      "intervals": 119,
+      "interval_avg_us": 33339,
+      "interval_max_us": 34254,
+      "intervals_over_40ms": 0,
+      "submissions": 119,
+      "submit_avg_us": 26578,
+      "submit_max_us": 27464
+    },
+    {
+      "context": "camera",
+      "stage": 3,
+      "intervals": 467,
+      "interval_avg_us": 33379,
+      "interval_max_us": 43073,
+      "intervals_over_40ms": 1,
+      "submissions": 467,
+      "submit_avg_us": 26195,
+      "submit_max_us": 28190
+    },
+    {
+      "context": "units",
+      "stage": 3,
+      "intervals": 390,
+      "interval_avg_us": 33420,
+      "interval_max_us": 38458,
+      "intervals_over_40ms": 0,
+      "submissions": 390,
+      "submit_avg_us": 26922,
+      "submit_max_us": 27330
+    },
+    {
+      "context": "combat",
+      "stage": 3,
+      "intervals": 243,
+      "interval_avg_us": 33430,
+      "interval_max_us": 35109,
+      "intervals_over_40ms": 0,
+      "submissions": 243,
+      "submit_avg_us": 24401,
+      "submit_max_us": 27493
+    },
+    {
+      "context": "settled",
+      "stage": 3,
+      "intervals": 504,
+      "interval_avg_us": 34660,
+      "interval_max_us": 40560,
+      "intervals_over_40ms": 3,
+      "submissions": 505,
+      "submit_avg_us": 26937,
+      "submit_max_us": 27347
+    },
+    {
+      "context": "all",
+      "stage": 4,
+      "intervals": 1012,
+      "interval_avg_us": 33592,
+      "interval_max_us": 41020,
+      "intervals_over_40ms": 1,
+      "submissions": 1013,
+      "submit_avg_us": 25764,
+      "submit_max_us": 28845
+    },
+    {
+      "context": "overview",
+      "stage": 4,
+      "intervals": 119,
+      "interval_avg_us": 33123,
+      "interval_max_us": 34436,
+      "intervals_over_40ms": 0,
+      "submissions": 119,
+      "submit_avg_us": 27176,
+      "submit_max_us": 28707
+    },
+    {
+      "context": "camera",
+      "stage": 4,
+      "intervals": 476,
+      "interval_avg_us": 33323,
+      "interval_max_us": 41020,
+      "intervals_over_40ms": 1,
+      "submissions": 476,
+      "submit_avg_us": 26323,
+      "submit_max_us": 28845
+    },
+    {
+      "context": "units",
+      "stage": 4,
+      "intervals": 185,
+      "interval_avg_us": 33423,
+      "interval_max_us": 36766,
+      "intervals_over_40ms": 0,
+      "submissions": 185,
+      "submit_avg_us": 25440,
+      "submit_max_us": 25840
+    },
+    {
+      "context": "combat",
+      "stage": 4,
+      "intervals": 183,
+      "interval_avg_us": 33427,
+      "interval_max_us": 34767,
+      "intervals_over_40ms": 0,
+      "submissions": 183,
+      "submit_avg_us": 24653,
+      "submit_max_us": 26014
+    },
+    {
+      "context": "settled",
+      "stage": 4,
+      "intervals": 324,
+      "interval_avg_us": 34095,
+      "interval_max_us": 36465,
+      "intervals_over_40ms": 0,
+      "submissions": 325,
+      "submit_avg_us": 25472,
+      "submit_max_us": 27266
+    },
+    {
+      "context": "all",
+      "stage": 5,
+      "intervals": 1299,
+      "interval_avg_us": 33802,
+      "interval_max_us": 40347,
+      "intervals_over_40ms": 1,
+      "submissions": 1300,
+      "submit_avg_us": 26677,
+      "submit_max_us": 30219
+    },
+    {
+      "context": "overview",
+      "stage": 5,
+      "intervals": 119,
+      "interval_avg_us": 33303,
+      "interval_max_us": 34163,
+      "intervals_over_40ms": 0,
+      "submissions": 119,
+      "submit_avg_us": 27590,
+      "submit_max_us": 28398
+    },
+    {
+      "context": "camera",
+      "stage": 5,
+      "intervals": 726,
+      "interval_avg_us": 33397,
+      "interval_max_us": 40347,
+      "intervals_over_40ms": 1,
+      "submissions": 726,
+      "submit_avg_us": 27228,
+      "submit_max_us": 30219
+    },
+    {
+      "context": "units",
+      "stage": 5,
+      "intervals": 190,
+      "interval_avg_us": 33426,
+      "interval_max_us": 37624,
+      "intervals_over_40ms": 0,
+      "submissions": 190,
+      "submit_avg_us": 26235,
+      "submit_max_us": 27580
+    },
+    {
+      "context": "combat",
+      "stage": 5,
+      "intervals": 243,
+      "interval_avg_us": 33429,
+      "interval_max_us": 34813,
+      "intervals_over_40ms": 0,
+      "submissions": 243,
+      "submit_avg_us": 25887,
+      "submit_max_us": 27585
+    },
+    {
+      "context": "settled",
+      "stage": 5,
+      "intervals": 312,
+      "interval_avg_us": 35063,
+      "interval_max_us": 38476,
+      "intervals_over_40ms": 0,
+      "submissions": 313,
+      "submit_avg_us": 26261,
+      "submit_max_us": 29946
+    }
+  ],
+  "normal_build": {
+    "baseline_sections": {
+      "text": 1708690,
+      "data": 82404,
+      "bss": 65760,
+      "total": 1856854
+    },
+    "current_sections": {
+      "text": 1708690,
+      "data": 82404,
+      "bss": 65760,
+      "total": 1856854
+    },
+    "contains_board_timing_symbols": false,
+    "note": "Identical section sizes and no timing symbols: counters and callbacks are eliminated from the normal build. ROM bytes differ because source line numbers embedded in assertions changed."
+  },
+  "review_final_sample": "GRANDLEON_PYRITE_GAMEPLAY frames=120 avg_frame_us=33335 min_frame_us=22626 max_frame_us=33975 fps_x100=3000 heap_used=2007568 heap_total=2262808 heap_free=255240 rdram=4194304 battles=5 commands=287 enemy_commands=165 combat=5 trees=122 forms=194 slot_bytes=1340 hash=600017321675168062",
+  "validation": "Full five-battle native campaign driver passed; commands 287 and enemy commands 165 and final canonical hash 600017321675168062 equal the preceding mixed-forest review. The 18-cell castle reveal remains complete. Base 4 MiB. Not a new physical hardware or two-player review.",
+  "finding": "Bell Orchard averages 40.292 ms between active updates (~24.8Hz), including 42.981 ms settled (~23.3Hz). Deepwood averages 33.382 ms (~30Hz). The post-campaign 30 fps number did not characterize actual play. No new 30 fps pass assertion is claimed.",
+  "terrain_submission_and_late_campaign_retest": {
+    "source_base": "96788447",
+    "scope": "Full Steel and Cedar solo main route, with the normal campaign and the existing review driver in base 4 MiB Ares. Matched stages before the finale use the same controller-independent route. The timings are emulator observations.",
+    "reference": {
+      "rom": "out/n64-form-batching06/reference-review/platform/nintendo64/grandleon_n64.z64",
+      "sha256": "c6c2937ccb7c6ba7b80814ac76fcfd1fe15f99c969949ff42fc5f1ebe9931e73",
+      "log": "out/n64-form-batching06/reference-review/ares/replay.log",
+      "stages": {
+        "1": {
+          "intervals": 771,
+          "interval_avg_us": 36251,
+          "interval_max_us": 69732,
+          "intervals_over_40ms": 28,
+          "submissions": 772,
+          "submit_avg_us": 4607,
+          "submit_max_us": 35404
+        },
+        "3": {
+          "intervals": 947,
+          "interval_avg_us": 33382,
+          "interval_max_us": 43282,
+          "intervals_over_40ms": 38,
+          "submissions": 948,
+          "submit_avg_us": 7537,
+          "submit_max_us": 15920
+        },
+        "5": {
+          "intervals": 1409,
+          "interval_avg_us": 33404,
+          "interval_max_us": 44914,
+          "intervals_over_40ms": 10,
+          "submissions": 1410,
+          "submit_avg_us": 8111,
+          "submit_max_us": 17610
+        },
+        "6": {
+          "intervals": 1013,
+          "interval_avg_us": 33432,
+          "interval_max_us": 47368,
+          "intervals_over_40ms": 50,
+          "submissions": 1014,
+          "submit_avg_us": 21491,
+          "submit_max_us": 26344
+        }
+      },
+      "outcome": "terrain growth allocation failed entering the keep"
+    },
+    "batched_forms": {
+      "rom": "out/n64-form-batching06/batched-review/platform/nintendo64/grandleon_n64.z64",
+      "sha256": "ebe17377ecade3c33a56c56c996225a1da4d9d1586296257ae5cff4a6eba3a0d",
+      "log": "out/n64-form-batching06/batched-review/ares/replay.log",
+      "stages": {
+        "1": {
+          "intervals": 771,
+          "interval_avg_us": 36181,
+          "interval_max_us": 69591,
+          "intervals_over_40ms": 23,
+          "submissions": 772,
+          "submit_avg_us": 4486,
+          "submit_max_us": 35241
+        },
+        "3": {
+          "intervals": 947,
+          "interval_avg_us": 33382,
+          "interval_max_us": 43631,
+          "intervals_over_40ms": 113,
+          "submissions": 948,
+          "submit_avg_us": 7490,
+          "submit_max_us": 15630
+        },
+        "5": {
+          "intervals": 1409,
+          "interval_avg_us": 33404,
+          "interval_max_us": 45964,
+          "intervals_over_40ms": 9,
+          "submissions": 1410,
+          "submit_avg_us": 7706,
+          "submit_max_us": 17632
+        },
+        "6": {
+          "intervals": 1013,
+          "interval_avg_us": 33404,
+          "interval_max_us": 48375,
+          "intervals_over_40ms": 36,
+          "submissions": 1014,
+          "submit_avg_us": 20611,
+          "submit_max_us": 26027
+        }
+      },
+      "outcome": "terrain growth allocation failed entering the keep"
+    },
+    "batched_forms_and_early_reservation": {
+      "rom": "out/n64-form-batching06/fixed-review/platform/nintendo64/grandleon_n64.z64",
+      "sha256": "bd54051cbe37c64f223ecffab39078e288d43d541e72ae3a9e70261b0016be39",
+      "log": "out/n64-form-batching06/fixed-review/ares/replay.log",
+      "stages": {
+        "1": {
+          "intervals": 771,
+          "interval_avg_us": 36202,
+          "interval_max_us": 69351,
+          "intervals_over_40ms": 36,
+          "submissions": 772,
+          "submit_avg_us": 4536,
+          "submit_max_us": 35314
+        },
+        "3": {
+          "intervals": 947,
+          "interval_avg_us": 33379,
+          "interval_max_us": 50543,
+          "intervals_over_40ms": 109,
+          "submissions": 948,
+          "submit_avg_us": 7585,
+          "submit_max_us": 15637
+        },
+        "5": {
+          "intervals": 1409,
+          "interval_avg_us": 33401,
+          "interval_max_us": 46604,
+          "intervals_over_40ms": 9,
+          "submissions": 1410,
+          "submit_avg_us": 7784,
+          "submit_max_us": 17622
+        },
+        "6": {
+          "intervals": 1013,
+          "interval_avg_us": 33399,
+          "interval_max_us": 48138,
+          "intervals_over_40ms": 33,
+          "submissions": 1014,
+          "submit_avg_us": 20684,
+          "submit_max_us": 26115
+        },
+        "7": {
+          "intervals": 1296,
+          "interval_avg_us": 33401,
+          "interval_max_us": 41924,
+          "intervals_over_40ms": 1,
+          "submissions": 1297,
+          "submit_avg_us": 19389,
+          "submit_max_us": 22613
+        }
+      },
+      "outcome": "completed"
+    },
+    "production": {
+      "rom": "out/n64-form-batching06/fixed-production/platform/nintendo64/grandleon_n64.z64",
+      "sha256": "5f2df960e7ca1095bc7ea0ddd0a23474d6da3ffa6b59953c5b483490301b86e4",
+      "manual_start": "out/n64-form-batching06/fixed-normal-start/ares/manual.log",
+      "board_comparison": "out/n64-form-batching06/bell-orchard-board-comparison.png"
+    },
+    "early_terrain_arena": {
+      "maximum_reachable_cells": 280,
+      "allocated_bytes": 71680,
+      "rdram_bytes": 4194304,
+      "heap_free_on_entering_twin_gate_bytes": 80096,
+      "heap_free_after_campaign_bytes": 68528
+    },
+    "decision": "Batch the existing terrain form geometry and reserve the largest reachable map once at startup. Batching reduces average submission time on the denser boards without a material change in presentation rate. The previous allocator could not grow into a contiguous region after the village.",
+    "three_courts": {
+      "rom": "out/n64-form-batching06/fixed-large/platform/nintendo64/grandleon_n64.z64",
+      "sha256": "b4ba5bfc1b9945bd641e02994ee0d7df36639d51b5bd4650c6ec1352d331b8e5",
+      "scope": "Normal 32 \u00d7 24 Three Courts ROM in 4 MiB Ares. Ordinary controller input opens nine of 170 covered cells, then verifies horizontal and vertical scrolling.",
+      "players": {
+        "1": {
+          "log": "out/n64-form-batching06/fixed-large-scroll-1p/ares/castle.log",
+          "entry_capture": "out/n64-form-batching06/fixed-large-scroll-1p/ares/castle-entry.png",
+          "far_corner_capture": "out/n64-form-batching06/fixed-large-scroll-1p/ares/castle-far-corner.png"
+        },
+        "2": {
+          "log": "out/n64-form-batching06/fixed-large-verified-2p/ares/castle.log",
+          "entry_capture": "out/n64-form-batching06/fixed-large-verified-2p/ares/castle-entry.png",
+          "far_corner_capture": "out/n64-form-batching06/fixed-large-verified-2p/ares/castle-far-corner.png"
+        }
+      }
+    }
+  },
+  "display_deadline_trials": {
+    "source_base": "5e722aa3",
+    "method": "Read VI_ORIGIN on base 4 MiB Ares along the same Bell Orchard campaign review. Count displayed buffers and how long the screen holds each one. The active-stage sample excludes transitions. Camera intervals are a subset of the whole stage.",
+    "trials": {
+      "baseline": {
+        "change": "Current board at native resolution.",
+        "log": "out/console-research06/n64/baseline/ares/replay.log",
+        "all": {
+          "frames": 770,
+          "total_vi": 1670,
+          "hold2": 705,
+          "hold3": 0,
+          "hold4": 65,
+          "max_vi": 4,
+          "nominal_fps": 27.66
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 256,
+          "hold2": 118,
+          "hold3": 0,
+          "hold4": 5,
+          "max_vi": 4,
+          "nominal_fps": 28.83
+        }
+      },
+      "draw_base_after_board": {
+        "change": "Move the background ground and apron behind the opaque board in draw order.",
+        "log": "out/console-research06/n64/reorder/ares/replay.log",
+        "all": {
+          "frames": 769,
+          "total_vi": 1668,
+          "hold2": 704,
+          "hold3": 0,
+          "hold4": 65,
+          "max_vi": 4,
+          "nominal_fps": 27.66
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 256,
+          "hold2": 118,
+          "hold3": 0,
+          "hold4": 5,
+          "max_vi": 4,
+          "nominal_fps": 28.83
+        }
+      },
+      "skip_base_full_screen_triangles": {
+        "change": "Diagnostic that drops the two large ground triangles behind the apron.",
+        "log": "out/console-research06/n64/no-base/ares/replay.log",
+        "all": {
+          "frames": 769,
+          "total_vi": 1666,
+          "hold2": 705,
+          "hold3": 0,
+          "hold4": 64,
+          "max_vi": 4,
+          "nominal_fps": 27.7
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 256,
+          "hold2": 118,
+          "hold3": 0,
+          "hold4": 5,
+          "max_vi": 4,
+          "nominal_fps": 28.83
+        }
+      },
+      "scaled_board": {
+        "change": "Render the board at 224 by 168 and scale it into the 320 by 240 framebuffer before drawing the native HUD. Colour and depth views share the original depth allocation.",
+        "log": "out/console-research06/n64/small-board/ares/replay.log",
+        "all": {
+          "frames": 769,
+          "total_vi": 1732,
+          "hold2": 672,
+          "hold3": 0,
+          "hold4": 97,
+          "max_vi": 4,
+          "nominal_fps": 26.64
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 260,
+          "hold2": 116,
+          "hold3": 0,
+          "hold4": 7,
+          "max_vi": 4,
+          "nominal_fps": 28.38
+        }
+      },
+      "cull_tree_blocks": {
+        "change": "Test tight, sway-padded bounds for groups of eight trees.",
+        "log": "out/console-research06/n64/tree-cull/ares/replay.log",
+        "all": {
+          "frames": 769,
+          "total_vi": 1670,
+          "hold2": 703,
+          "hold3": 0,
+          "hold4": 66,
+          "max_vi": 4,
+          "nominal_fps": 27.63
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 256,
+          "hold2": 118,
+          "hold3": 0,
+          "hold4": 5,
+          "max_vi": 4,
+          "nominal_fps": 28.83
+        }
+      },
+      "cull_opaque_tree_backfaces": {
+        "change": "Rewind closed tree geometry for backface culling and remove duplicate reverse-wound triangles from double-sided crossed scenery.",
+        "log": "out/console-research06/n64/opaque-faces/ares/replay.log",
+        "all": {
+          "frames": 769,
+          "total_vi": 1642,
+          "hold2": 717,
+          "hold3": 0,
+          "hold4": 52,
+          "max_vi": 4,
+          "nominal_fps": 28.1
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 256,
+          "hold2": 118,
+          "hold3": 0,
+          "hold4": 5,
+          "max_vi": 4,
+          "nominal_fps": 28.83
+        }
+      },
+      "retry_a_late_display": {
+        "change": "Retry a missed display deadline at the next refresh while observing a two-refresh minimum between successful swaps.",
+        "log": "out/console-research06/n64/deadline-retry/verified/ares/replay.log",
+        "all": {
+          "frames": 769,
+          "total_vi": 1668,
+          "hold2": 639,
+          "hold3": 130,
+          "hold4": 0,
+          "max_vi": 3,
+          "nominal_fps": 27.66
+        },
+        "camera": {
+          "frames": 123,
+          "total_vi": 255,
+          "hold2": 114,
+          "hold3": 9,
+          "hold4": 0,
+          "max_vi": 3,
+          "nominal_fps": 28.94
+        }
+      }
+    },
+    "decision": "Keep the display deadline retry. It removes the four-refresh holds in this replay, with the same average display rate. Background ordering and tree groups gave no meaningful gain. The scaled board reduced image quality and pacing. Backface culling tested as a combined scenery change gave a modest average gain with four-refresh holds still present, so it remains an experiment.",
+    "validation": {
+      "review": {
+        "battles_completed": 5,
+        "player_commands": 290,
+        "opponent_commands": 165,
+        "final_canonical_hash": "9326112965417549050",
+        "review_heap_free_bytes": 61592,
+        "rdram_bytes": 4194304,
+        "method": "Automated full solo review replay with the presentation observer. Combat outcomes, battle aftermath, final counters and castle reveal match the recent full review."
+      },
+      "normal_steel_and_cedar": {
+        "rom": "out/console-research06/n64/final-steel/project/grandleon_pyrite_game.z64",
+        "log": "out/console-research06/n64/final-steel-manual/ares/manual.log",
+        "result": "Normal export waits at the title until controller input, starts Bell Orchard and waits for battle commands.",
+        "sha256": "2b6d983a6ad8fab55a5151ad526d875c060ae4177815062a0d613b89081d088a"
+      },
+      "normal_three_courts": {
+        "rom": "out/console-research06/n64/final-three-courts/project/grandleon_pyrite_game.z64",
+        "result": "Both player modes reveal nine of 170 roof tiles and scroll along both axes in 4 MiB Ares.",
+        "capture_comparison": "out/console-research06/n64/castle-validation.png",
+        "players": {
+          "1": {
+            "log": "out/console-research06/n64/final-castle-1p/ares/castle.log",
+            "board_heap_free_bytes": 217184
+          },
+          "2": {
+            "log": "out/console-research06/n64/final-castle-2p/ares/castle.log",
+            "board_heap_free_bytes": 212272
+          }
+        },
+        "sha256": "9b3faef59324afe11198323edecf184f25cf82ba17c2cc91706eb8d9ebe718a5"
+      }
+    }
+  }
+}

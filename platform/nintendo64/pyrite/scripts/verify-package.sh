@@ -30,7 +30,8 @@ for file in \
     scripts/generate-soft-shadow.py scripts/generate-console-font.py \
     scripts/generate-audio.py scripts/prepare-project.py \
     scripts/export-toolchain.sh scripts/check-pins.sh \
-    toolchain/Containerfile
+    toolchain/Containerfile toolchain/recipe-id.sh \
+    toolchain/n64sym-deterministic-workers.patch
 do
     test -f "$package_root/$file"
 done

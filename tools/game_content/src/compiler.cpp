@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/game_content/compiler.hpp>
+#include <grandleon/core/currency.hpp>
 
 #include <grandleon/simulation/encounter.hpp>
 
@@ -630,10 +631,6 @@ std::uint8_t backdrop_index(std::string_view name) noexcept {
 // archetype a name spelling two of them wears, and it is the order every
 // client searched in before this function existed.
 std::uint8_t archetype_index(std::string_view name) noexcept {
-    constexpr std::string_view roster[archetype_count] = {
-        "knight", "archer", "mage", "stormcaller",
-        "healer", "commander", "rogue", "beast",
-    };
     std::string lowered(name);
     for (char& character : lowered) {
         if (character >= 'A' && character <= 'Z') {
@@ -641,7 +638,14 @@ std::uint8_t archetype_index(std::string_view name) noexcept {
         }
     }
     for (std::uint8_t index = 0; index < archetype_count; ++index) {
-        if (lowered.find(roster[index]) != std::string::npos) return index;
+        if (lowered.find(character_archetype_ids[index]) != std::string::npos) return index;
+    }
+    return archetype_unnamed;
+}
+
+std::uint8_t character_archetype_index(std::string_view id) noexcept {
+    for (std::uint8_t index = 0; index < archetype_count; ++index) {
+        if (character_archetype_ids[index] == id) return index;
     }
     return archetype_unnamed;
 }
@@ -650,6 +654,9 @@ std::uint8_t resolved_archetype(
     const GameSource& source,
     const UnitType& unit_type
 ) noexcept {
+    if (unit_type.character_archetype != archetype_unnamed) {
+        return unit_type.character_archetype;
+    }
     for (const UnitClass& unit_class : source.classes) {
         if (unit_class.id != unit_type.class_id) continue;
         const std::uint8_t named = archetype_index(unit_class.name);
@@ -719,12 +726,16 @@ std::string_view diagnostic_name(DiagnosticCode code) noexcept {
         case DiagnosticCode::disallowed_weapon: return "disallowed_weapon";
         case DiagnosticCode::invalid_map: return "invalid_map";
         case DiagnosticCode::invalid_placement: return "invalid_placement";
+        case DiagnosticCode::missing_opening_ally: return "missing_opening_ally";
+        case DiagnosticCode::missing_opening_opponent: return "missing_opening_opponent";
         case DiagnosticCode::incomplete_pair: return "incomplete_pair";
         case DiagnosticCode::empty_roster: return "empty_roster";
         case DiagnosticCode::invalid_member: return "invalid_member";
         case DiagnosticCode::invalid_deployment: return "invalid_deployment";
         case DiagnosticCode::invalid_grant: return "invalid_grant";
         case DiagnosticCode::invalid_objective: return "invalid_objective";
+        case DiagnosticCode::objective_target_recruited_after_battle:
+            return "objective_target_recruited_after_battle";
         case DiagnosticCode::invalid_arrival: return "invalid_arrival";
         case DiagnosticCode::invalid_specificity:
             return "invalid_specificity";
@@ -792,10 +803,12 @@ CompileResult compile(const GameSource& source) {
     // whole encounter.
     for (const Objective& objective : source.objectives) {
         const bool counts = objective.kind == ObjectiveKind::survive_rounds;
-        if (counts == (objective.rounds != 0)) continue;
-        result.diagnostics.push_back(
-            {DiagnosticCode::invalid_objective, "objectives", objective.id}
-        );
+        const bool reaches = objective.kind == ObjectiveKind::reach_tiles;
+        if (counts != (objective.rounds != 0) || reaches != !objective.exit_tiles.empty() ||
+            objective.exit_tiles.size() > 16U ||
+            std::set(objective.exit_tiles.begin(), objective.exit_tiles.end()).size() != objective.exit_tiles.size()) {
+            result.diagnostics.push_back({DiagnosticCode::invalid_objective, "objectives", objective.id});
+        }
     }
     validate_identity(source.dialogues, "dialogues", result.diagnostics);
     validate_identity(source.encounters, "encounters", result.diagnostics);
@@ -807,6 +820,18 @@ CompileResult compile(const GameSource& source) {
     const auto weapon_ids = id_set(source.weapons);
     const auto item_ids = id_set(source.items);
     const auto unit_type_ids = id_set(source.unit_types);
+    auto role_matchups = source.role_matchups;
+    std::sort(role_matchups.pairs.begin(), role_matchups.pairs.end(), [](const auto& left, const auto& right) {
+        return left.pair() < right.pair();
+    });
+    if (!role_matchups.valid()) {
+        result.diagnostics.push_back({DiagnosticCode::invalid_range, "roleMatchups.pairs", 0});
+    }
+    for (const auto& role_pair : role_matchups.pairs) {
+        if (!unit_type_ids.count(role_pair.strong) || !unit_type_ids.count(role_pair.weak)) {
+            result.diagnostics.push_back({DiagnosticCode::missing_reference, "roleMatchups.pairs", 0});
+        }
+    }
     const auto map_ids = id_set(source.maps);
     const auto ability_ids = id_set(source.abilities);
     const auto objective_ids = id_set(source.objectives);
@@ -948,6 +973,24 @@ CompileResult compile(const GameSource& source) {
         unit_types_by_id.emplace(definition.id, &definition);
         const std::string path =
             "unit_types[" + std::to_string(definition.id) + "]";
+        const auto base = classes_by_id.find(definition.class_id);
+        for (std::size_t index = 0; index < core::starting_stat_count; ++index) {
+            const auto& range = definition.starting_stats.ranges[index];
+            const auto stat = static_cast<SpecificStat>(index);
+            const auto bounds = bounds_of(stat);
+            const auto value = base == classes_by_id.end() ? 0 : base_of(base->second->base_stats, stat);
+            if (!range.valid() || (range.authored() && base != classes_by_id.end() &&
+                (value + range.low < bounds.minimum || value + range.high > bounds.maximum))) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,
+                    path + ".startingStats." + std::string(specific_stat_name(stat)), definition.id});
+            }
+        }
+        if (definition.character_archetype > archetype_unnamed) {
+            result.diagnostics.push_back({
+                DiagnosticCode::invalid_range,
+                path + ".character_archetype", definition.id
+            });
+        }
         validate_reference(
             definition.class_id,
             class_ids,
@@ -1223,9 +1266,23 @@ CompileResult compile(const GameSource& source) {
     for (const Objective& definition : source.objectives) {
         objectives_by_id.emplace(definition.id, &definition);
     }
+    std::set<StableId> event_flags;
+    std::map<StableId, std::set<std::uint16_t>> reply_results;
+    bool has_hidden_items = false;
+    bool has_entry_areas = false;
+    for (const auto& encounter : source.encounters) {
+        for (const auto& placement : encounter.placements) {
+            if (placement.talk_flag_id != 0) event_flags.insert(placement.talk_flag_id);
+        }
+    }
     for (const Encounter& definition : source.encounters) {
         const std::string path =
             "encounters[" + std::to_string(definition.id) + "]";
+        if (!definition.enemy_levels.valid()) {
+            result.diagnostics.push_back(
+                {DiagnosticCode::invalid_placement, path + ".enemy_levels", definition.id}
+            );
+        }
         validate_reference(
             definition.map_id, map_ids, path + ".map_id", result.diagnostics
         );
@@ -1260,6 +1317,13 @@ CompileResult compile(const GameSource& source) {
         // that places them.
         std::set<StableId> placement_keys;
         for (const Placement& placement : definition.placements) {
+            if (!placement.enemy_levels.valid() ||
+                (placement.enemy_levels.specified() &&
+                 placement.side != EncounterSide::second)) {
+                result.diagnostics.push_back(
+                    {DiagnosticCode::invalid_placement, path + ".placements.level", placement.id}
+                );
+            }
             // A target must exist in every supported player configuration.
             // Conditional enemies may still speak and arrive, but making one
             // the win condition would leave the one-player form without the
@@ -1268,12 +1332,86 @@ CompileResult compile(const GameSource& source) {
                 placement_keys.insert(placement.source_key_id);
             }
         }
+        const auto found_map = maps_by_id.find(definition.map_id);
+        if (definition.allied_sight_radius != 0U) {
+            const bool uses_other_actions = std::any_of(definition.placements.begin(),
+                definition.placements.end(), [&](const auto& placement) {
+                    const auto role = unit_types_by_id.find(placement.unit_type_id);
+                    return placement.talk_flag_id != 0U || placement.conversation.result_flag != 0U ||
+                        placement.arrival_round != 0U || (role != unit_types_by_id.end() &&
+                            (!role->second->abilities.empty() || !role->second->starting_items.empty()));
+                });
+            if (definition.inventory_mode != InventoryMode::legacy || definition.battle_merchant ||
+                !definition.deployment.tiles.empty() || definition.deployment.capacity != 0U ||
+                !definition.entry_areas.empty() ||
+                !definition.hidden_items.empty() || uses_other_actions) {
+                result.diagnostics.push_back(
+                    {DiagnosticCode::invalid_placement, path + ".alliedSightRadius", definition.id}
+                );
+            }
+        }
+        if (definition.battle_merchant) {
+            const auto& merchant = *definition.battle_merchant;
+            const auto merchant_path = path + ".battleMerchant";
+            if (definition.inventory_mode != InventoryMode::carried || found_map == maps_by_id.end() ||
+                !core::valid_battle_merchant(merchant, found_map->second->width, found_map->second->height)) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_placement, merchant_path, definition.id});
+            }
+            validate_reference(merchant.item_id, item_ids, merchant_path + ".itemId", result.diagnostics);
+            const auto occupies_merchant = [&](std::int16_t x, std::int16_t y) {
+                return x == merchant.x && y == merchant.y;
+            };
+            const bool conflicts = std::any_of(definition.placements.begin(), definition.placements.end(),
+                [&](const auto& placement) {
+                    return occupies_merchant(placement.x, placement.y) || (placement.states_two_player_position &&
+                        occupies_merchant(placement.two_player_x, placement.two_player_y));
+                }) || std::any_of(definition.deployment.tiles.begin(), definition.deployment.tiles.end(),
+                [&](const auto& tile) { return occupies_merchant(tile.x, tile.y); });
+            if (conflicts) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_placement, merchant_path, definition.id});
+            }
+        }
+        const auto crossings_for = [&](StableId unit_type) -> std::uint8_t {
+            const auto role = unit_types_by_id.find(unit_type);
+            if (role == unit_types_by_id.end()) return crossing_none;
+            const auto unit_class = classes_by_id.find(role->second->class_id);
+            return unit_class == classes_by_id.end() ? crossing_none : unit_class->second->crossings;
+        };
+        std::set<StableId> area_ids;
+        std::set<StableId> gated_arrivals;
+        if (!definition.entry_areas.empty()) has_entry_areas = true;
+        validate_count(definition.entry_areas.size(), 32U, path + ".entryAreas", definition.id, result.diagnostics);
+        for (const auto& area : definition.entry_areas) {
+            const auto area_path = path + ".entryAreas";
+            if (area.id == 0 || !area_ids.insert(area.id).second ||
+                area.tiles.empty() || area.tiles.size() > 16U || area.arrivals.size() > 32U ||
+                (area.dialogue_id == 0 && area.arrivals.empty()) ||
+                std::set(area.tiles.begin(), area.tiles.end()).size() != area.tiles.size() ||
+                std::any_of(area.tiles.begin(), area.tiles.end(), [&found_map, &maps_by_id](const auto& cell) {
+                    return found_map == maps_by_id.end() || cell.first < 0 || cell.second < 0 ||
+                        cell.first >= found_map->second->width || cell.second >= found_map->second->height;
+                })) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_placement, area_path, area.id});
+            }
+            if (area.dialogue_id != 0U) {
+                validate_reference(area.dialogue_id, dialogue_ids, area_path + ".dialogue", result.diagnostics);
+            }
+            for (const auto id : area.arrivals) {
+                const auto placement = std::find_if(definition.placements.begin(), definition.placements.end(),
+                    [id](const Placement& candidate) { return candidate.id == id; });
+                if (placement == definition.placements.end() || placement->arrival_round != 0 ||
+                    placement->member_id != 0 || placement->talk_flag_id != 0 ||
+                    !gated_arrivals.insert(id).second) {
+                    result.diagnostics.push_back({DiagnosticCode::invalid_arrival, area_path, id});
+                }
+            }
+        }
         for (StableId objective_id : definition.objective_ids) {
             const auto found_objective = objectives_by_id.find(objective_id);
             if (found_objective == objectives_by_id.end()) continue;
             const ObjectiveKind kind = found_objective->second->kind;
             if (kind != ObjectiveKind::defeat_target &&
-                kind != ObjectiveKind::protect_target) {
+                kind != ObjectiveKind::protect_target && kind != ObjectiveKind::reach_tiles) {
                 continue;
             }
             validate_reference(
@@ -1281,6 +1419,29 @@ CompileResult compile(const GameSource& source) {
                 path + ".objective_ids.target_placement_id",
                 result.diagnostics
             );
+            if (kind != ObjectiveKind::reach_tiles || found_map == maps_by_id.end()) continue;
+            const Objective& objective = *found_objective->second;
+            const auto unit = std::find_if(definition.placements.begin(), definition.placements.end(),
+                [&objective](const Placement& placement) { return placement.source_key_id == objective.target_placement_id; });
+            const auto side = objective.side == ObjectiveSide::first ? EncounterSide::first : EncounterSide::second;
+            const Map& map = *found_map->second;
+            if (unit == definition.placements.end() || unit->side != side ||
+                unit->arrival_round != 0 || gated_arrivals.count(unit->id) != 0) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_objective,
+                    path + ".objective_ids.escort_target", objective.id});
+                continue;
+            }
+            const auto crossings = crossings_for(unit->unit_type_id);
+            if (std::any_of(objective.exit_tiles.begin(), objective.exit_tiles.end(),
+                    [&map, crossings](const auto& tile) {
+                        if (tile[0] >= map.width || tile[1] >= map.height) return true;
+                        const auto cell = static_cast<std::size_t>(tile[1]) * map.width + tile[0];
+                        if (cell >= map.terrain_kinds.size()) return false;
+                        return !crossing_admits(terrain_passability(map.terrain_kinds[cell]), crossings);
+                    })) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_objective,
+                    path + ".objective_ids.exit_tiles", objective.id});
+            }
         }
         // What the encounter record's own widths admit: the arrangement, each
         // patrol route inside it, and the deployment region.
@@ -1295,10 +1456,42 @@ CompileResult compile(const GameSource& source) {
         std::set<StableId> placement_ids;
         std::set<std::pair<std::int16_t, std::int16_t>> solo_placement_tiles;
         std::set<std::pair<std::int16_t, std::int16_t>> two_placement_tiles;
-        bool has_unscaled_opponent = false;
-        bool has_scaled_placement = false;
-        const auto found_map = maps_by_id.find(definition.map_id);
+        bool has_opening_ally = false;
+        bool has_opening_opponent = false;
+        std::set<std::pair<std::int16_t, std::int16_t>> hidden_cells;
+        if (!definition.hidden_items.empty()) has_hidden_items = true;
+        validate_count(definition.hidden_items.size(), core::maximum_hidden_items, path + ".hidden_items",
+                       definition.id, result.diagnostics);
+        for (const auto& hidden : definition.hidden_items) {
+            const bool on_map = found_map != maps_by_id.end() && hidden.x >= 0 && hidden.y >= 0 &&
+                                hidden.x < found_map->second->width && hidden.y < found_map->second->height;
+            if (!on_map || definition.inventory_mode != InventoryMode::carried ||
+                hidden.flag == 0 || !event_flags.insert(hidden.flag).second ||
+                !hidden_cells.emplace(hidden.x, hidden.y).second) {
+                result.diagnostics.push_back({
+                    DiagnosticCode::invalid_placement, path + ".hidden_items", hidden.flag
+                });
+            }
+            validate_reference(hidden.item, hidden.weapon ? weapon_ids : item_ids,
+                               path + ".hidden_items.item", result.diagnostics);
+        }
         for (const Placement& placement : definition.placements) {
+            const auto& offer = placement.conversation;
+            if (!offer.questions.empty()) {
+                if (!core::valid_map_conversation(offer) || placement.talk_flag_id == 0 ||
+                    placement.arrival_round != 0 || !event_flags.insert(offer.result_flag).second) {
+                    result.diagnostics.push_back({
+                        DiagnosticCode::invalid_placement, path + ".placements.talk", placement.id
+                    });
+                } else {
+                    auto& results = reply_results[offer.result_flag];
+                    for (const auto& question : offer.questions) {
+                        for (const auto& answer : question.answers) {
+                            if (answer.next == 0) results.insert(answer.result);
+                        }
+                    }
+                }
+            }
             validate_count(
                 placement.patrol.size(), count_limit_u16,
                 path + ".placements.patrol", placement.id, result.diagnostics
@@ -1307,6 +1500,12 @@ CompileResult compile(const GameSource& source) {
                 placement.unit_type_id, unit_type_ids,
                 path + ".placements.unit_type_id", result.diagnostics
             );
+            if (placement.battle_only &&
+                (placement.side != EncounterSide::first || placement.member_id != 0)) {
+                result.diagnostics.push_back({
+                    DiagnosticCode::invalid_placement, path + ".placements.battle_only", placement.id
+                });
+            }
             // A placement's name is written as a length-prefixed string like
             // every other, so it is bounded like every other: before a byte is
             // encoded, rather than by a `uint16` that wrapped.
@@ -1329,13 +1528,13 @@ CompileResult compile(const GameSource& source) {
             // where its tile is held when its round comes it takes the nearest
             // one it could stand on instead. So two waves may be authored onto
             // one tile, and a wave onto a tile somebody starts on.
-            const bool arrives = placement.arrival_round != 0;
-            has_scaled_placement =
-                has_scaled_placement || placement.minimum_players > 1;
-            has_unscaled_opponent =
-                has_unscaled_opponent ||
-                (placement.side == EncounterSide::second &&
-                 placement.minimum_players == 1);
+            const bool timed_arrival = placement.arrival_round != 0;
+            const bool arrives = timed_arrival || gated_arrivals.count(placement.id) != 0;
+            if (!arrives) {
+                has_opening_ally = has_opening_ally || placement.side == EncounterSide::first;
+                has_opening_opponent = has_opening_opponent ||
+                    (placement.side == EncounterSide::second && placement.minimum_players == 1);
+            }
             const std::int16_t two_x = placement.states_two_player_position
                 ? placement.two_player_x
                 : placement.x;
@@ -1374,7 +1573,7 @@ CompileResult compile(const GameSource& source) {
                      (placement.side == EncounterSide::second &&
                       placement.member_id == 0) ||
                      (placement.side == EncounterSide::first &&
-                      placement.member_id != 0 &&
+                      (placement.member_id != 0 || placement.battle_only) &&
                       placement.local_player == 2)
                  ))) {
                 result.diagnostics.push_back(
@@ -1408,10 +1607,10 @@ CompileResult compile(const GameSource& source) {
             const bool half_stated =
                 (placement.arrival_every == 0) !=
                 (placement.arrival_times == 0);
-            if ((arrives &&
+            if ((timed_arrival &&
                  (placement.member_id != 0 || placement.arrival_round < 2 ||
                   placement.arrival_times > 64)) ||
-                (!arrives && (placement.arrival_every != 0 ||
+                (!timed_arrival && (placement.arrival_every != 0 ||
                               placement.arrival_times != 0)) ||
                 half_stated) {
                 result.diagnostics.push_back(
@@ -1435,16 +1634,7 @@ CompileResult compile(const GameSource& source) {
                 static_cast<std::size_t>(placement.y) * map.width +
                 static_cast<std::size_t>(placement.x);
             if (cell >= map.terrain_kinds.size()) continue;
-            std::uint8_t crossings = crossing_none;
-            const auto found_unit_type =
-                unit_types_by_id.find(placement.unit_type_id);
-            if (found_unit_type != unit_types_by_id.end()) {
-                const auto found_placed_class =
-                    classes_by_id.find(found_unit_type->second->class_id);
-                if (found_placed_class != classes_by_id.end()) {
-                    crossings = found_placed_class->second->crossings;
-                }
-            }
+            const auto crossings = crossings_for(placement.unit_type_id);
             const std::size_t two_cell =
                 static_cast<std::size_t>(two_y) * map.width +
                 static_cast<std::size_t>(two_x);
@@ -1466,11 +1656,6 @@ CompileResult compile(const GameSource& source) {
                 );
             }
         }
-        if (definition.placements.empty()) {
-            result.diagnostics.push_back(
-                {DiagnosticCode::invalid_placement, path + ".placements", 0}
-            );
-        }
         for (const Moment& moment : definition.moments) {
             if (moment.minimum_players < 1 || moment.minimum_players > 2) {
                 result.diagnostics.push_back(
@@ -1481,9 +1666,14 @@ CompileResult compile(const GameSource& source) {
                 );
             }
         }
-        if (has_scaled_placement && !has_unscaled_opponent) {
+        if (!has_opening_ally) {
             result.diagnostics.push_back(
-                {DiagnosticCode::invalid_placement, path + ".placements", 0}
+                {DiagnosticCode::missing_opening_ally, path + ".placements", definition.id}
+            );
+        }
+        if (!has_opening_opponent) {
+            result.diagnostics.push_back(
+                {DiagnosticCode::missing_opening_opponent, path + ".placements", definition.id}
             );
         }
         // The deployment region, checked here rather than at the map because
@@ -1506,18 +1696,18 @@ CompileResult compile(const GameSource& source) {
             bool sound = zone.id != 0 &&
                 (!zone.tiles.empty() || zone.capacity != 0);
             // A cap no company could ever exceed refuses nothing, ever. The
-            // board has as many first-side placements as it has, and a cap at
+            // board has as many roster placements as it has, and a cap at
             // or above that number is a knob that cannot turn, which is an
             // author's mistake and not a permissive setting.
             if (zone.capacity != 0) {
-                std::size_t first_side_placements = 0;
+                std::size_t roster_placements = 0;
                 for (const Placement& placement : definition.placements) {
-                    if (placement.side == EncounterSide::first) {
-                        ++first_side_placements;
+                    if (placement.side == EncounterSide::first && !placement.battle_only) {
+                        ++roster_placements;
                     }
                 }
                 if (static_cast<std::size_t>(zone.capacity) >=
-                    first_side_placements) {
+                    roster_placements) {
                     sound = false;
                 }
             }
@@ -1655,6 +1845,7 @@ CompileResult compile(const GameSource& source) {
         // before the nodes are walked because a node's placements are checked
         // against it, and a node's recruits are part of it.
         std::map<StableId, const CampaignMember*> members_by_id;
+        std::set<StableId> weapon_copy_ids;
         std::size_t founding_members = 0;
         for (const CampaignMember& member : definition.roster) {
             const std::string member_path = path + ".roster";
@@ -1685,8 +1876,53 @@ CompileResult compile(const GameSource& source) {
                 member, unit_types_by_id, classes_by_id, member_path,
                 result.diagnostics
             );
+            if (member.start.level == 0 || member.start.level > core::maximum_starting_level) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_range, member_path + ".startingLevel", member.id});
+            }
+            validate_references(member.weapon_affinities, weapon_type_ids,
+                                member_path + ".weapon_affinities", result.diagnostics);
+            validate_references(member.starting_weapons, weapon_ids,
+                                member_path + ".starting_weapons", result.diagnostics);
+            for (const auto& copy : member.starting_weapon_copies) {
+                const auto copy_path = member_path + ".startingWeaponCopies";
+                if (copy.copy_id == 0 || copy.copy_id == UINT64_MAX || !weapon_copy_ids.insert(copy.copy_id).second)
+                    result.diagnostics.push_back({DiagnosticCode::duplicate_id, copy_path, copy.copy_id});
+                validate_reference(copy.weapon_id, weapon_ids, copy_path, result.diagnostics);
+            }
+            if (!member.starting_weapon_copies.empty() && definition.inventory_mode != InventoryMode::carried)
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,
+                    member_path + ".startingWeaponCopies", member.id});
+            if ((!member.states_weapon_affinities && !member.weapon_affinities.empty()) ||
+                (!member.states_starting_weapons && !member.starting_weapons.empty()) ||
+                static_cast<std::uint8_t>(member.defeat_policy) > 3U) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,
+                    member_path + ".character_rules", member.id});
+            }
+            const auto type = unit_types_by_id.find(member.unit_type_id);
+            if (type != unit_types_by_id.end()) {
+                const auto& kit = member.states_starting_weapons
+                    ? member.starting_weapons : type->second->starting_weapons;
+                const auto cls = classes_by_id.find(type->second->class_id);
+                const bool constrained = member.states_weapon_affinities ||
+                    (member.states_starting_weapons && cls != classes_by_id.end() &&
+                     cls->second->states_allowed_weapon_types);
+                if (constrained) {
+                    const auto& allowed = member.states_weapon_affinities
+                        ? member.weapon_affinities : cls->second->allowed_weapon_types;
+                    for (const StableId weapon : kit) {
+                        const auto family = weapon_type_by_weapon_id.find(weapon);
+                        if (family != weapon_type_by_weapon_id.end() &&
+                            std::find(allowed.begin(), allowed.end(), family->second) == allowed.end()) {
+                            result.diagnostics.push_back({DiagnosticCode::disallowed_weapon,
+                                member_path + ".starting_weapons", weapon});
+                        }
+                    }
+                }
+            }
             if (member.join_node_id == 0) ++founding_members;
         }
+        validate_count(weapon_copy_ids.size(), core::maximum_weapon_copies,
+                       path + ".roster.startingWeaponCopies", definition.id, result.diagnostics);
         // A campaign nobody can be founded from: no roster at all, or a roster
         // whose every member joins later. Both leave a company somebody would
         // otherwise have to invent, and inventing one is exactly what this
@@ -1736,6 +1972,10 @@ CompileResult compile(const GameSource& source) {
         std::set<std::pair<StableId, StableId>> granted;
         std::set<std::pair<StableId, StableId>> granted_weapons;
         for (const CampaignItemGrant& grant : definition.grants) {
+            if (definition.inventory_mode == InventoryMode::carried) {
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,
+                    path + ".grants", definition.id});
+            }
             const std::string grant_path =
                 grant.join_node_id == 0 ? path + ".starting_store"
                                         : path + ".nodes.grants";
@@ -1835,6 +2075,18 @@ CompileResult compile(const GameSource& source) {
                     result.diagnostics
                 );
                 for (const CampaignPredicate& predicate : branch.predicates) {
+                    if (predicate.kind == CampaignPredicateKind::world_flag_equals) {
+                        const auto reply = reply_results.find(predicate.subject);
+                        if (reply != reply_results.end() &&
+                            (predicate.value_type != 2 || predicate.value < 1 ||
+                             predicate.value > 32767 ||
+                             reply->second.count(static_cast<std::uint16_t>(predicate.value)) == 0)) {
+                            result.diagnostics.push_back({
+                                DiagnosticCode::invalid_transition, path + ".nodes.transitions.when.reply",
+                                node.id
+                            });
+                        }
+                    }
                     // A world flag names no record, so there is nothing to
                     // resolve it against: the key *is* the identity. Objective
                     // and inventory predicates name records in their own
@@ -1872,10 +2124,8 @@ CompileResult compile(const GameSource& source) {
             if (node.kind != CampaignNodeKind::encounter) continue;
             const auto found = encounters_by_id.find(node.encounter_id);
             if (found == encounters_by_id.end()) continue;
-            // Who stands on this board, in both directions: every first-side
-            // placement fields exactly one member the campaign holds, no
-            // second-side placement fields any, and no member is asked to
-            // stand in two places at once.
+            // First-side placements field a unique roster member or an
+            // explicitly battle-only ally. The roster joins by source key.
             std::set<StableId> fielded;
             for (const Placement& placement : found->second->placements) {
                 const std::string placement_path = path + ".nodes.placements";
@@ -1891,6 +2141,14 @@ CompileResult compile(const GameSource& source) {
                     }
                     continue;
                 }
+                if (placement.battle_only) {
+                    if (members_by_id.count(placement.source_key_id) != 0) {
+                        result.diagnostics.push_back({
+                            DiagnosticCode::invalid_member, placement_path, placement.id
+                        });
+                    }
+                    continue;
+                }
                 if (placement.member_id == 0 ||
                     member == members_by_id.end() ||
                     !fielded.insert(placement.member_id).second ||
@@ -1901,6 +2159,18 @@ CompileResult compile(const GameSource& source) {
                             placement.id
                         }
                     );
+                }
+                if (member != members_by_id.end() && member->second->join_node_id == node.id &&
+                    std::any_of(found->second->objective_ids.begin(), found->second->objective_ids.end(),
+                        [&](StableId id) {
+                            const auto objective = objectives_by_id.find(id);
+                            return objective != objectives_by_id.end() &&
+                                objective->second->target_placement_id == placement.source_key_id;
+                        })) {
+                    result.diagnostics.push_back({
+                        DiagnosticCode::objective_target_recruited_after_battle,
+                        path + ".nodes.objective_ids", placement.member_id
+                    });
                 }
             }
         }
@@ -1950,6 +2220,84 @@ CompileResult compile(const GameSource& source) {
         }
     }
 
+    // Inventory rules are explicit; importing an old campaign never enables them.
+    for (const auto& type : source.unit_types) {
+        const auto path = "unit_types[" + std::to_string(type.id) + "]";
+        if (type.drop_gold > 32767U || type.drop_weapon_chance > 100U ||
+            type.carry_capacity > 64U || (!type.states_carry_capacity && type.carry_capacity))
+            result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".inventory",type.id});
+        if ((type.drop_weapon_id == 0U) != (type.drop_weapon_chance == 0U))
+            result.diagnostics.push_back({DiagnosticCode::incomplete_pair,path+".drop_weapon",type.id});
+        if(type.drop_weapon_id) validate_reference(type.drop_weapon_id,weapon_ids,path+".drop_weapon_id",result.diagnostics);
+        if(type.states_carry_capacity && type.starting_weapons.size()+type.starting_items.size()>type.carry_capacity)
+            result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".carry_capacity",type.id});
+    }
+    for (const auto& encounter : source.encounters) {
+        if (static_cast<unsigned>(encounter.inventory_mode) > 1U)
+            result.diagnostics.push_back({DiagnosticCode::invalid_range, "encounters.inventory_mode", encounter.id});
+        if (encounter.inventory_mode != InventoryMode::carried) {
+            for (const auto& placement : encounter.placements) {
+                const auto role = unit_types_by_id.find(placement.unit_type_id);
+                if (role != unit_types_by_id.end() && (role->second->states_carry_capacity || role->second->drop_weapon_id))
+                    result.diagnostics.push_back({DiagnosticCode::invalid_range, "encounters.inventory_mode", encounter.id});
+            }
+        }
+    }
+    for (const auto& campaign : source.campaigns) {
+        const bool carried=campaign.inventory_mode==InventoryMode::carried;
+        const auto path="campaigns["+std::to_string(campaign.id)+"]";
+        if(static_cast<unsigned>(campaign.inventory_mode)>1U)
+            result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".inventory_mode",campaign.id});
+        const auto check_role=[&](StableId id) {
+            const auto type=unit_types_by_id.find(id);
+            if(type!=unit_types_by_id.end() && !carried &&
+               (type->second->states_carry_capacity || type->second->drop_weapon_id))
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".inventory_mode",id});
+        };
+        for(const auto& member:campaign.roster){
+            check_role(member.unit_type_id);
+            if(member.carry_capacity>64U || (!member.states_carry_capacity && member.carry_capacity) ||
+               (member.states_carry_capacity && !carried))
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".roster.carry_capacity",member.id});
+            const auto type=unit_types_by_id.find(member.unit_type_id);
+            if(type==unit_types_by_id.end()) continue;
+            const auto& role=*type->second;
+            const auto& weapons=member.states_starting_weapons?member.starting_weapons:role.starting_weapons;
+            const bool stated=member.states_carry_capacity || role.states_carry_capacity;
+            const auto capacity=member.states_carry_capacity?member.carry_capacity:role.carry_capacity;
+            if (carried && stated &&
+                weapons.size() + role.starting_items.size() + member.starting_weapon_copies.size() > capacity)
+                result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".roster.carry_capacity",member.id});
+        }
+        for (const auto& node : campaign.nodes) {
+            const bool present = !node.shop_offers.empty();
+            const auto shop_path = path + ".nodes.shop";
+            if (node.states_shop != present || (present &&
+                (!carried || node.kind != CampaignNodeKind::encounter || node.shop_offers.size() > 32U)))
+                result.diagnostics.push_back({DiagnosticCode::invalid_range, shop_path, node.id});
+            std::set<StableId> offers;
+            const auto encounter = encounters_by_id.find(node.encounter_id);
+            if (encounter != encounters_by_id.end() && encounter->second->battle_merchant) {
+                offers.insert(encounter->second->battle_merchant->offer_id);
+            }
+            for (const auto& offer : node.shop_offers) {
+                if (!offer.id || !offers.insert(offer.id).second || !offer.price || offer.price > 32767U ||
+                    ((offer.item_id == 0U) == (offer.weapon_id == 0U)) ||
+                    (offer.states_stock ? offer.stock == 0U : offer.stock != 0U))
+                    result.diagnostics.push_back({DiagnosticCode::invalid_range, shop_path, node.id});
+                if (offer.item_id) validate_reference(offer.item_id, item_ids, shop_path, result.diagnostics);
+                if (offer.weapon_id) validate_reference(offer.weapon_id, weapon_ids, shop_path, result.diagnostics);
+            }
+        }
+        for(const auto& node:campaign.nodes){
+            for(const auto& encounter:source.encounters){
+                if(encounter.id!=node.encounter_id || node.kind!=CampaignNodeKind::encounter) continue;
+                if(encounter.inventory_mode!=campaign.inventory_mode)
+                    result.diagnostics.push_back({DiagnosticCode::invalid_range,path+".inventory_mode",encounter.id});
+                for(const auto& placement:encounter.placements) check_role(placement.unit_type_id);
+            }
+        }
+    }
     if (!result.diagnostics.empty()) {
         return result;
     }
@@ -1960,6 +2308,15 @@ CompileResult compile(const GameSource& source) {
     package.required_engine = source.required_engine;
     package.target = source.target;
     package.required_features = source.required_features;
+    if (!reply_results.empty()) {
+        package.required_features |= package_format::feature_map_conversations;
+    }
+    if (has_hidden_items) package.required_features |= package_format::feature_hidden_items;
+    if (has_entry_areas) package.required_features |= package_format::feature_entry_areas;
+    if (std::any_of(source.encounters.begin(), source.encounters.end(),
+                    [](const auto& encounter) { return encounter.battle_merchant.has_value(); })) {
+        package.required_features |= package_format::feature_battle_merchants;
+    }
     package.sections = {
         package_format::SectionSource{
             package_format::SectionType::manifest,
@@ -2328,6 +2685,12 @@ CompileResult compile(const GameSource& source) {
                 // always stopped reads exactly the objective it always did.
                 if (value.kind == ObjectiveKind::survive_rounds) {
                     put_u16(bytes, value.rounds);
+                } else if (value.kind == ObjectiveKind::reach_tiles) {
+                    bytes.push_back(static_cast<std::uint8_t>(value.exit_tiles.size()));
+                    for (const auto& [x, y] : value.exit_tiles) {
+                        put_u16(bytes, x);
+                        put_u16(bytes, y);
+                    }
                 }
                 return bytes;
             }
@@ -2742,6 +3105,122 @@ CompileResult compile(const GameSource& source) {
             }
             return section;
         }(),
+        [&source]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::map_conversations;
+            for (const auto& encounter : source.encounters) {
+                for (const auto& placement : encounter.placements) {
+                    const auto& offer = placement.conversation;
+                    if (offer.questions.empty()) continue;
+                    Bytes bytes;
+                    put_u64(bytes, offer.result_flag);
+                    put_string(bytes, offer.key);
+                    bytes.push_back(static_cast<std::uint8_t>(offer.questions.size()));
+                    for (const auto& question : offer.questions) {
+                        put_u16(bytes, question.id);
+                        put_string(bytes, question.text);
+                        bytes.push_back(static_cast<std::uint8_t>(question.answers.size()));
+                        for (const auto& answer : question.answers) {
+                            put_u16(bytes, answer.result);
+                            put_u16(bytes, answer.next);
+                            put_string(bytes, answer.text);
+                        }
+                    }
+                    section.records.push_back({placement.id, std::move(bytes)});
+                }
+            }
+            std::sort(section.records.begin(), section.records.end(),
+                      [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
+            return section;
+        }(),
+        [&source]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::hidden_items;
+            for (const auto& encounter : source.encounters) {
+                if (encounter.hidden_items.empty()) continue;
+                Bytes bytes;
+                put_u16(bytes, static_cast<std::uint16_t>(encounter.hidden_items.size()));
+                for (const auto& hidden : encounter.hidden_items) {
+                    put_u64(bytes, hidden.flag);
+                    put_u64(bytes, hidden.item);
+                    put_i16(bytes, hidden.x);
+                    put_i16(bytes, hidden.y);
+                    bytes.push_back(static_cast<std::uint8_t>(hidden.weapon));
+                    bytes.push_back(static_cast<std::uint8_t>(hidden.glint));
+                }
+                section.records.push_back({encounter.id, std::move(bytes)});
+            }
+            std::sort(section.records.begin(), section.records.end(),
+                      [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
+            return section;
+        }(),
+        [&source]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::entry_areas;
+            for (const auto& encounter : source.encounters) {
+                if (encounter.entry_areas.empty()) continue;
+                Bytes bytes;
+                put_u16(bytes, static_cast<std::uint16_t>(encounter.entry_areas.size()));
+                for (const auto& area : encounter.entry_areas) {
+                    put_u64(bytes, area.id);
+                    put_u64(bytes, area.dialogue_id);
+                    bytes.push_back(static_cast<std::uint8_t>(area.tiles.size()));
+                    for (const auto& [x, y] : area.tiles) {
+                        put_i16(bytes, x);
+                        put_i16(bytes, y);
+                    }
+                    put_ids(bytes, area.arrivals);
+                }
+                section.records.push_back({encounter.id, std::move(bytes)});
+            }
+            std::sort(section.records.begin(), section.records.end(),
+                      [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
+            return section;
+        }(),
+        // This required section is sparse so battles without authored levels
+        // keep the package they already produced.
+        [&source]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::enemy_levels;
+            for (const Encounter& encounter : source.encounters) {
+                const auto count = std::count_if(
+                    encounter.placements.begin(), encounter.placements.end(),
+                    [](const Placement& placement) {
+                        return placement.enemy_levels.specified();
+                    }
+                );
+                if (!encounter.enemy_levels.specified() && count == 0) continue;
+                Bytes bytes{encounter.enemy_levels.level,
+                            encounter.enemy_levels.two_player_level};
+                put_u16(bytes, static_cast<std::uint16_t>(count));
+                for (const Placement& placement : encounter.placements) {
+                    if (!placement.enemy_levels.specified()) continue;
+                    put_u64(bytes, placement.id);
+                    bytes.push_back(placement.enemy_levels.level);
+                    bytes.push_back(placement.enemy_levels.two_player_level);
+                }
+                section.records.push_back({encounter.id, std::move(bytes)});
+            }
+            std::sort(section.records.begin(), section.records.end(),
+                      [](const auto& lhs, const auto& rhs) {
+                          return lhs.stable_id < rhs.stable_id;
+                      });
+            return section;
+        }(),
+        [&role_matchups, enabled = source.role_matchups_enabled]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::role_matchups;
+            if (!enabled || !role_matchups.active()) return section;
+            Bytes bytes;
+            put_u16(bytes, static_cast<std::uint16_t>(role_matchups.damage));
+            put_u16(bytes, static_cast<std::uint16_t>(role_matchups.pairs.size()));
+            for (const auto& pair : role_matchups.pairs) {
+                put_u64(bytes, pair.strong);
+                put_u64(bytes, pair.weak);
+            }
+            section.records.push_back({package_format::role_matchups_record_id, std::move(bytes)});
+            return section;
+        }(),
         // What is said during a battle, per encounter. Built by hand and pruned
         // for the talks section's reasons, and optional where that one is
         // required: a runtime that skips this plays the same battle without the
@@ -2989,6 +3468,36 @@ CompileResult compile(const GameSource& source) {
             }
             return section;
         }(),
+        [&source]() {
+            package_format::SectionSource section;
+            section.type = package_format::SectionType::member_rules;
+            for (const Campaign& campaign : source.campaigns) {
+                Bytes rows;
+                std::uint16_t count = 0;
+                for (const CampaignMember& member : campaign.roster) {
+                    const auto policy = static_cast<std::uint8_t>(member.defeat_policy);
+                    const std::uint8_t flags =
+                        (member.states_weapon_affinities ? 1U : 0U) |
+                        (member.states_starting_weapons ? 2U : 0U) |
+                        (policy != 0U ? 4U : 0U) |
+                        (member.states_carry_capacity ? 8U : 0U);
+                    if (flags == 0U) continue;
+                    ++count;
+                    put_u64(rows, member.id);
+                    rows.push_back(flags);
+                    if (member.states_weapon_affinities) put_ids(rows, member.weapon_affinities);
+                    if (member.states_starting_weapons) put_ids(rows, member.starting_weapons);
+                    if (policy != 0U) rows.push_back(policy);
+                    if (member.states_carry_capacity) put_u16(rows,member.carry_capacity);
+                }
+                if (count == 0U) continue;
+                Bytes bytes;
+                put_u16(bytes, count);
+                bytes.insert(bytes.end(), rows.begin(), rows.end());
+                section.records.push_back({campaign.id, std::move(bytes)});
+            }
+            return section;
+        }(),
         // Permission to replace an authored character name. The authored name
         // stays in the ordinary campaign record and remains required; this
         // optional sparse join only says which defaults a player may replace.
@@ -3070,6 +3579,64 @@ CompileResult compile(const GameSource& source) {
             return section;
         }()
     };
+
+    package_format::SectionSource healing_experience;
+    healing_experience.type = package_format::SectionType::healing_experience;
+    for (const auto& unit : source.unit_types) {
+        if (unit.healing_experience == 0) continue;
+        Bytes bytes;
+        put_u16(bytes, unit.healing_experience);
+        healing_experience.records.push_back({unit.id, std::move(bytes)});
+    }
+    std::sort(healing_experience.records.begin(), healing_experience.records.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
+    if (!healing_experience.records.empty()) {
+        package.sections.push_back(std::move(healing_experience));
+    }
+    package_format::SectionSource starting_ranges;
+    starting_ranges.type = package_format::SectionType::starting_stat_ranges;
+    for (const auto& unit : source.unit_types) {
+        if (!unit.starting_stats.authored()) continue;
+        Bytes bytes{static_cast<std::uint8_t>(unit.starting_stats.vary_enemies)};
+        for (const auto& range : unit.starting_stats.ranges) {
+            put_u16(bytes, static_cast<std::uint16_t>(range.low));
+            put_u16(bytes, static_cast<std::uint16_t>(range.high));
+        }
+        starting_ranges.records.push_back({unit.id, std::move(bytes)});
+    }
+    package_format::SectionSource character_starts;
+    character_starts.type = package_format::SectionType::character_starts;
+    for (const auto& campaign : source.campaigns) {
+        const auto count = std::count_if(campaign.roster.begin(), campaign.roster.end(),
+            [](const CampaignMember& member) { return member.start.authored(); });
+        if (count == 0) continue;
+        Bytes bytes;
+        put_u16(bytes, static_cast<std::uint16_t>(count));
+        for (const auto& member : campaign.roster) {
+            if (!member.start.authored()) continue;
+            put_u64(bytes, member.id);
+            bytes.push_back(member.start.level);
+            bytes.push_back(static_cast<std::uint8_t>(member.start.fixed_stats));
+        }
+        character_starts.records.push_back({campaign.id, std::move(bytes)});
+    }
+    for (auto* section : {&starting_ranges, &character_starts}) {
+        if (section->records.empty()) continue;
+        std::sort(section->records.begin(), section->records.end(),
+            [](const auto& lhs, const auto& rhs) { return lhs.stable_id < rhs.stable_id; });
+        package.sections.push_back(std::move(*section));
+    }
+
+    if (source.allow_battle_retry) {
+        package.sections.front().records.push_back({
+            package_format::manifest_battle_retry_record_id, {1U}
+        });
+    }
+    if (source.show_end_statistics) {
+        package.sections.front().records.push_back({
+            package_format::manifest_end_statistics_record_id, {1U}
+        });
+    }
     // Which of the art library's styles each character is drawn in and which
     // body it is drawn with, appended to the presentation section beside the
     // archetype join they complete: that record says which role a unit type
@@ -3155,7 +3722,8 @@ CompileResult compile(const GameSource& source) {
     // A runtime that does not know the section skips it and uses the source
     // strings already present in normal content records. A runtime that does
     // know it compares each entry's source snapshot before using its text, so
-    // edited copy never silently displays an obsolete translation.
+    // edited copy never silently displays an obsolete translation. Drafts
+    // marked fuzzy are kept in the source project and omitted here.
     {
         std::vector<const TranslationCatalog*> catalogs;
         catalogs.reserve(source.translations.size());
@@ -3177,7 +3745,7 @@ CompileResult compile(const GameSource& source) {
             std::vector<const TranslationEntry*> entries;
             entries.reserve(catalog->entries.size());
             for (const TranslationEntry& entry : catalog->entries) {
-                entries.push_back(&entry);
+                if (!entry.fuzzy) entries.push_back(&entry);
             }
             std::sort(
                 entries.begin(), entries.end(),
@@ -3204,6 +3772,129 @@ CompileResult compile(const GameSource& source) {
                 }}
             }
         );
+    }
+    // Sparse required records preserve all old bytes when these rules are absent.
+    {
+        package_format::SectionSource rules;
+        rules.type=package_format::SectionType::unit_loot;
+        const bool any_carried=std::any_of(source.encounters.begin(),source.encounters.end(),[](const auto& encounter){
+            return encounter.inventory_mode==InventoryMode::carried;
+        });
+        for(const auto& role:source.unit_types){
+            const auto cls=classes_by_id.find(role.class_id);
+            const bool permitted=any_carried && cls!=classes_by_id.end() && cls->second->states_allowed_weapon_types;
+            if(!role.states_carry_capacity && !role.drop_gold && !role.drop_weapon_id && !permitted) continue;
+            Bytes bytes;
+            bytes.push_back(static_cast<std::uint8_t>((role.states_carry_capacity?1U:0U)|(permitted?2U:0U)));
+            put_u16(bytes,role.carry_capacity);put_u16(bytes,role.drop_gold);
+            bytes.push_back(role.drop_weapon_chance);put_u64(bytes,role.drop_weapon_id);
+            put_ids(bytes,permitted?cls->second->allowed_weapon_types:std::vector<StableId>{});
+            rules.records.push_back({role.id,std::move(bytes)});
+        }
+        if(!rules.records.empty()) package.sections.push_back(std::move(rules));
+        if(std::any_of(source.unit_types.begin(),source.unit_types.end(),[](const auto& type){return type.drop_gold!=0;}) ||
+           std::any_of(source.campaigns.begin(),source.campaigns.end(),[](const auto& campaign){
+               return std::any_of(campaign.nodes.begin(),campaign.nodes.end(),[](const auto& node){return !node.shop_offers.empty();});
+           })){
+            package_format::SectionSource currencies;
+            currencies.type=package_format::SectionType::currencies;
+            Bytes name;put_string(name,"Gold");
+            currencies.records.push_back({core::gold_currency_id,std::move(name)});
+            package.sections.push_back(std::move(currencies));
+        }
+        package_format::SectionSource campaigns;
+        campaigns.type=package_format::SectionType::campaign_inventory;
+        for(const auto& campaign:source.campaigns)
+            if(campaign.inventory_mode==InventoryMode::carried) campaigns.records.push_back({campaign.id,{1U}});
+        if(!campaigns.records.empty()) package.sections.push_back(std::move(campaigns));
+        package_format::SectionSource encounters;
+        encounters.type=package_format::SectionType::encounter_inventory;
+        for(const auto& encounter:source.encounters)
+            if(encounter.inventory_mode==InventoryMode::carried) encounters.records.push_back({encounter.id,{1U}});
+        if(!encounters.records.empty()) package.sections.push_back(std::move(encounters));
+    }
+    {
+        package_format::SectionSource shops;
+        shops.type = package_format::SectionType::campaign_shops;
+        for (const auto& campaign : source.campaigns) {
+            const auto count = std::count_if(campaign.nodes.begin(), campaign.nodes.end(),
+                [](const auto& node) { return !node.shop_offers.empty(); });
+            if (!count) continue;
+            Bytes bytes;
+            put_u16(bytes, static_cast<std::uint16_t>(count));
+            for (const auto& node : campaign.nodes) {
+                if (node.shop_offers.empty()) continue;
+                put_u64(bytes, node.id);
+                put_u16(bytes, static_cast<std::uint16_t>(node.shop_offers.size()));
+                for (const auto& offer : node.shop_offers) {
+                    put_u64(bytes, offer.id);
+                    put_u32(bytes, static_cast<std::uint32_t>(offer.weapon_id ? core::ContentCategory::weapon : core::ContentCategory::item));
+                    put_u64(bytes, offer.weapon_id ? offer.weapon_id : offer.item_id);
+                    put_u16(bytes, offer.price);
+                    put_u16(bytes, offer.states_stock ? offer.stock : 0U);
+                }
+            }
+            shops.records.push_back({campaign.id, std::move(bytes)});
+        }
+        if (!shops.records.empty()) package.sections.push_back(std::move(shops));
+    }
+    {
+        package_format::SectionSource merchants;
+        merchants.type = package_format::SectionType::battle_merchants;
+        merchants.flags = package_format::section_flag_required;
+        for (const auto& encounter : source.encounters) {
+            if (!encounter.battle_merchant) continue;
+            const auto& merchant = *encounter.battle_merchant;
+            Bytes bytes;
+            put_u64(bytes, merchant.offer_id);
+            put_u64(bytes, merchant.item_id);
+            put_i16(bytes, merchant.x);
+            put_i16(bytes, merchant.y);
+            put_u16(bytes, merchant.price);
+            put_u16(bytes, merchant.stock);
+            merchants.records.push_back({encounter.id, std::move(bytes)});
+        }
+        if (!merchants.records.empty()) package.sections.push_back(std::move(merchants));
+    }
+    {
+        package_format::SectionSource sight;
+        sight.type = package_format::SectionType::allied_sight;
+        sight.flags = package_format::section_flag_required;
+        for (const auto& encounter : source.encounters) {
+            if (encounter.allied_sight_radius != 0U)
+                sight.records.push_back({encounter.id, Bytes{encounter.allied_sight_radius}});
+        }
+        if (!sight.records.empty()) {
+            package.required_features |= package_format::feature_allied_sight;
+            package.sections.push_back(std::move(sight));
+        }
+    }
+    {
+        package_format::SectionSource condition;
+        condition.type = package_format::SectionType::weapon_condition;
+        condition.flags = package_format::section_flag_required;
+        for (const auto& campaign : source.campaigns) {
+            Bytes rows;
+            std::uint16_t count{};
+            for (const auto& member : campaign.roster) {
+                for (const auto& copy : member.starting_weapon_copies) {
+                    ++count;
+                    put_u64(rows, member.id);
+                    put_u64(rows, copy.copy_id);
+                    put_u64(rows, copy.weapon_id);
+                    put_u16(rows, copy.uses);
+                }
+            }
+            if (count == 0) continue;
+            Bytes bytes;
+            put_u16(bytes, count);
+            bytes.insert(bytes.end(), rows.begin(), rows.end());
+            condition.records.push_back({campaign.id, std::move(bytes)});
+        }
+        if (!condition.records.empty()) {
+            package.required_features |= package_format::feature_weapon_condition;
+            package.sections.push_back(std::move(condition));
+        }
     }
     package.sections.erase(
         std::remove_if(

@@ -1,14 +1,24 @@
 # SPDX-License-Identifier: MIT
 extends SceneTree
 
-const BoardView3D = preload("res://scripts/board_view_3d.gd")
 const BoardView2D = preload("res://scripts/board_view.gd")
 const PresentationFacing = preload("res://scripts/presentation_facing.gd")
 
+var board_view_3d: Script
 var failures := 0
 
 
 func _init() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	# The 3D board uses the RenderQuality autoload.
+	board_view_3d = load("res://scripts/board_view_3d.gd")
+	if board_view_3d == null or not board_view_3d.can_instantiate():
+		push_error("3D board renderer must compile before facing checks")
+		quit(1)
+		return
 	_test_direction_math()
 	_test_pixel_board_facing()
 	_test_board_facing()
@@ -109,7 +119,7 @@ func _test_pixel_board_facing() -> void:
 
 
 func _test_board_facing() -> void:
-	var board = BoardView3D.new()
+	var board = board_view_3d.new()
 	var camera := Camera3D.new()
 	var actor := Node3D.new()
 	var target := Node3D.new()
@@ -162,7 +172,7 @@ func _test_board_facing() -> void:
 
 
 func _test_tactical_camera() -> void:
-	var board = BoardView3D.new()
+	var board = board_view_3d.new()
 	board.snapshot = {"width": 8, "height": 6}
 	_expect(
 		"legacy maps receive a presentation-only 3D ground apron",
@@ -182,14 +192,14 @@ func _test_tactical_camera() -> void:
 			!= board._surroundings_visual_signature({"mode": "continue", "depth": 2}),
 		true
 	)
-	var fitting := board.tactical_focus_for_cell(Vector2i(7, 5), 8.4, 16.0 / 9.0)
+	var fitting: Vector3 = board.tactical_focus_for_cell(Vector2i(7, 5), 8.4, 16.0 / 9.0)
 	_expect("a fitting Godot board stays horizontally centred", fitting.x, 0.0)
 	_expect("a fitting Godot board stays vertically centred", fitting.z, 0.0)
 
 	board.snapshot = {"width": 20, "height": 14}
-	var northwest := board.tactical_focus_for_cell(Vector2i(0, 0), 8.4, 16.0 / 9.0)
-	var southeast := board.tactical_focus_for_cell(Vector2i(19, 13), 8.4, 16.0 / 9.0)
-	var portrait_southeast := board.tactical_focus_for_cell(
+	var northwest: Vector3 = board.tactical_focus_for_cell(Vector2i(0, 0), 8.4, 16.0 / 9.0)
+	var southeast: Vector3 = board.tactical_focus_for_cell(Vector2i(19, 13), 8.4, 16.0 / 9.0)
+	var portrait_southeast: Vector3 = board.tactical_focus_for_cell(
 		Vector2i(19, 13), 8.4, 0.75
 	)
 	_expect(
@@ -198,7 +208,7 @@ func _test_tactical_camera() -> void:
 		true
 	)
 	board.surroundings = {"mode": "blend", "depth": 8, "terrain": []}
-	var with_decorative_ring := board.tactical_focus_for_cell(
+	var with_decorative_ring: Vector3 = board.tactical_focus_for_cell(
 		Vector2i(19, 13), 8.4, 16.0 / 9.0
 	)
 	_expect(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <grandleon/simulation/battle_statistics.hpp>
 #include <grandleon/package_runtime/dialogue.hpp>
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/simulation/encounter.hpp>
@@ -60,6 +61,13 @@ enum class IntentKind : std::uint8_t {
     // `client::CampaignSession::jump_to_stage`, which is the only thing in this
     // library that reads the field.
     jump_to_stage,
+    pick_up,
+    drop_carried,
+    exchange_carried,
+    finish_collection,
+    retry_battle,
+    accept_defeat,
+    buy_battle_offer,
 };
 
 struct Intent final {
@@ -80,6 +88,14 @@ struct Intent final {
     // campaign node is the one thing in this record that is not the board's:
     // nothing below the presenter seam reads it.
     std::uint64_t stage_id{};
+    std::uint64_t ground_item_id{};
+    core::ContentCategory carried_category{core::ContentCategory::item};
+    simulation::ContentId carried_content_id{};
+    std::uint64_t offer_id{};
+    std::uint8_t buying_player{};
+#ifdef GRANDLEON_WEAPON_CONDITION
+    std::uint64_t weapon_copy_id{};
+#endif
 };
 
 // Which of `side`'s characters still owes the board an activation, or zero
@@ -229,6 +245,7 @@ struct Intent final {
 class Roster final {
 public:
     void rebuild(const simulation::EncounterSnapshot& snapshot);
+    void remember_visible(const simulation::EncounterSnapshot& snapshot);
     [[nodiscard]] std::string label(simulation::UnitId id) const;
     [[nodiscard]] simulation::UnitId resolve(const std::string& token) const;
     [[nodiscard]] simulation::UnitId at(std::size_t index) const;
@@ -236,6 +253,12 @@ public:
 
 private:
     std::vector<simulation::UnitId> order_;
+};
+
+struct BattleMerchantStatus final {
+    core::BattleMerchant offer;
+    std::uint32_t gold{};
+    std::uint16_t remaining{};
 };
 
 // Everything a client has to provide. The session owns the rules; a presenter
@@ -278,6 +301,8 @@ public:
     ) {
         static_cast<void>(surroundings);
     }
+    virtual void battle_merchant(const BattleMerchantStatus&) {}
+    virtual void battle_recovered(const std::vector<simulation::Position>&) {}
     // Optional presentation-only cells that begin covered and reveal locally.
     // Default no-op preserves clients that have no fog surface; simulation and
     // input never consult this value.
@@ -365,11 +390,18 @@ public:
         std::uint64_t canonical_hash,
         const std::vector<simulation::ObjectiveDefinition>& objectives
     ) = 0;
+    virtual IntentKind choose_after_defeat(
+        const simulation::EncounterSnapshot&, const Roster&
+    ) { return IntentKind::accept_defeat; }
     virtual void battle_ended(
         const simulation::EncounterSnapshot& snapshot,
         std::uint64_t canonical_hash
     ) = 0;
     virtual void campaign_ended() = 0;
+    virtual void campaign_defeated() { campaign_ended(); }
+    virtual void campaign_ended(const simulation::CampaignStatistics&) {
+        campaign_ended();
+    }
 
     // Blocks until the player expresses an intent. Returning `quit` ends the
     // session; returning `none` is a no-op the session simply re-asks after.

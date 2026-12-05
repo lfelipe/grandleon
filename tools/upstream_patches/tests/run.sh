@@ -21,8 +21,8 @@ git -C "$upstream" commit --quiet -m 'Base'
 base=$(git -C "$upstream" rev-parse HEAD)
 
 git clone --quiet "$upstream" "$topic"
-git -C "$topic" config user.name 'Patch Test'
-git -C "$topic" config user.email 'patch-test@example.invalid'
+git -C "$topic" config user.name 'Patch Author'
+git -C "$topic" config user.email 'patch-author@example.invalid'
 printf 'first\n' >>"$topic/value.txt"
 git -C "$topic" commit --quiet -am 'Add first line'
 printf 'second\n' >>"$topic/value.txt"
@@ -39,14 +39,43 @@ find "$engine_dir" -maxdepth 1 -name '*.patch' -printf '%f\n' | sort >"$engine_d
 
 GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" verify example >/dev/null
 git clone --quiet "$upstream" "$scratch/apply"
+git -C "$scratch/apply" config user.name 'Patch Reviewer'
+git -C "$scratch/apply" config user.email 'patch-reviewer@example.invalid'
 GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" apply example "$scratch/apply" >/dev/null
+test "$(git -C "$scratch/apply" log --format='%an <%ae> | %cn <%ce>' "$base..HEAD" | sort -u)" = \
+    'Patch Author <patch-author@example.invalid> | Patch Reviewer <patch-reviewer@example.invalid>'
 expected='base
 first
 second'
 actual=$(cat "$scratch/apply/value.txt")
 test "$actual" = "$expected"
 
-GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" check example "$upstream" >/dev/null
+expected_tree=$(git -C "$topic" rev-parse 'HEAD^{tree}')
+(
+    unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true
+    git clone --quiet "$upstream" "$scratch/stage"
+    tree=$(GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" stage example "$scratch/stage")
+    test "$tree" = "$expected_tree"
+    test "$(git -C "$scratch/stage" rev-parse HEAD)" = "$base"
+    test "$(cat "$scratch/stage/value.txt")" = "$expected"
+    git -C "$scratch/stage" diff --quiet
+    GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" check example "$upstream" >/dev/null
+)
+
+git clone --quiet "$upstream" "$scratch/refused"
+last_patch=$engine_dir/$(tail -n 1 "$engine_dir/series")
+cp "$last_patch" "$scratch/valid.patch"
+sed 's/^ first$/ wrong-context/' "$scratch/valid.patch" >"$last_patch"
+if GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" stage example "$scratch/refused" >/dev/null 2>&1; then
+    printf '%s\n' 'stage accepted a patch series with a mismatched prerequisite' >&2
+    exit 1
+fi
+test -z "$(git -C "$scratch/refused" status --porcelain)"
+test "$(git -C "$scratch/refused" rev-parse HEAD)" = "$base"
+mv "$scratch/valid.patch" "$last_patch"
+
 GRANDLEON_UPSTREAM_PATCH_ROOT=$patch_root "$tool" export example "$topic" "$scratch/export" >/dev/null
 test "$(sed -e '/^[[:space:]]*$/d' "$scratch/export/series" | wc -l)" -eq 2
 grep -q "UPSTREAM_BASE_REVISION=$base" "$scratch/export/export-metadata.env"

@@ -16,8 +16,18 @@ cmake --build build --target grandleon_play
 ./build/grandleon_play game.gpk --campaign=tarnholt_line --sdl   # windowed
 ```
 
-`--no-colour` disables ANSI colour. `--sdl` opens a window; without a display it
-says so and exits rather than hanging.
+`--no-colour` disables ANSI colour. `--sdl` opens a window. A build configured
+with `-DGRANDLEON_DESKTOP_SDL=OFF` supports terminal play and refuses window
+options with a diagnostic.
+
+The terminal player can open Steel and Cedar and other campaigns with map
+conversations, hidden items, and entry areas. When `talk <n> <m>` opens a
+conversation, enter the number of an answer or enter `0` to cancel. The
+terminal also prints authored battle scenes as their triggers occur.
+
+Use `--players=2` to share the terminal in a campaign that offers a choice.
+The unit list marks the two army owners. A campaign with a fixed player count
+uses that count by default.
 
 ## Campaign mode: a campaign the player keeps
 
@@ -34,6 +44,13 @@ A named save slot turns the run above into a persistent campaign.
 first. A slot name is what every platform could carry: lowercase letters,
 digits, `_` and `-`, up to thirty-one characters. The same name is a file here
 and a save block on a cartridge later.
+
+In a campaign that offers a choice, two-player saves use the `local-2`
+subdirectory of the save directory. Pass `--players=2` again when resuming
+that campaign in co-op.
+
+If an existing checkpoint cannot be opened, the terminal reports why and
+keeps the slot intact. An empty slot can start a fresh campaign.
 
 What changes when a slot is given:
 
@@ -126,6 +143,9 @@ and one line in `main.cpp`.
 | Board | ANSI text grid | autotiled terrain and character sprites |
 | Author's theme and colours | ignored | drawn |
 | Dialogue | inline | console (no font dependency yet) |
+| Battle input | movement, wait, attack, items, conversations and deployment | selection, movement, attack and wait |
+| Save workflow | named campaign checkpoint and resume | ephemeral session |
+| Language | English commands and source-language dialogue | source-language dialogue on standard output |
 | Input | one line at a time | mouse click, Escape, Space |
 | Available | always | when SDL2 is found at configure time |
 

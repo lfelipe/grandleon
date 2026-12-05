@@ -1,0 +1,129 @@
+{
+  "schema": "grandleon.scenery_style.v1",
+  "houses": {
+    "sourceSide": 768,
+    "portableCanvasSide": 1.92,
+    "drawings": [
+      "art/map_features/medieval_house_townhouse.png",
+      "art/map_features/medieval_house_thatched.png",
+      "art/map_features/medieval_house_inn.png",
+      "art/map_features/medieval_house_craftsperson.png",
+      "art/map_features/sengoku_house_merchant.png",
+      "art/map_features/sengoku_house_farmstead.png",
+      "art/map_features/pirates_house_chandler.png",
+      "art/map_features/pirates_house_tavern.png",
+      "art/map_features/scifi_house_habitat.png",
+      "art/map_features/scifi_house_workshop.png",
+      "art/map_features/mythical_house_observatory.png",
+      "art/map_features/mythical_house_apothecary.png",
+      "art/map_features/nature_house_bower.png",
+      "art/map_features/nature_house_rootlodge.png",
+      "art/map_features/undead_house_crypt.png",
+      "art/map_features/undead_house_manor.png"
+    ],
+    "placements": [
+      {
+        "drawing": 0,
+        "mirror": false,
+        "offset": [
+          -0.035,
+          0.025
+        ]
+      },
+      {
+        "drawing": 1,
+        "mirror": true,
+        "offset": [
+          0.025,
+          -0.035
+        ]
+      },
+      {
+        "drawing": 2,
+        "mirror": false,
+        "offset": [
+          -0.02,
+          -0.03
+        ]
+      },
+      {
+        "drawing": 3,
+        "mirror": true,
+        "offset": [
+          0.035,
+          0.02
+        ]
+      },
+      {
+        "drawing": 1,
+        "mirror": false,
+        "offset": [
+          -0.03,
+          0.035
+        ]
+      },
+      {
+        "drawing": 3,
+        "mirror": false,
+        "offset": [
+          0.03,
+          -0.02
+        ]
+      },
+      {
+        "drawing": 0,
+        "mirror": true,
+        "offset": [
+          0.02,
+          0.03
+        ]
+      },
+      {
+        "drawing": 2,
+        "mirror": true,
+        "offset": [
+          -0.025,
+          -0.025
+        ]
+      }
+    ],
+    "families": {
+      "medieval": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "sengoku": [
+        4,
+        5
+      ],
+      "pirates": [
+        6,
+        7
+      ],
+      "scifi": [
+        8,
+        9
+      ],
+      "mythical": [
+        10,
+        11
+      ],
+      "nature": [
+        12,
+        13
+      ],
+      "undead": [
+        14,
+        15
+      ]
+    }
+  },
+  "ancientGrove": {
+    "drawing": "art/map_features/ancient_tree_cluster_2x2.png",
+    "pixelSize": 0.00172,
+    "centreAboveGround": 0.62,
+    "portableCanvasSide": 2.49
+  }
+}

@@ -26,6 +26,7 @@ std::string_view storage_error_name(StorageError error) noexcept {
         case StorageError::out_of_space: return "out_of_space";
         case StorageError::unavailable: return "unavailable";
         case StorageError::io_failure: return "io_failure";
+        case StorageError::damaged: return "damaged";
     }
     return "unknown";
 }

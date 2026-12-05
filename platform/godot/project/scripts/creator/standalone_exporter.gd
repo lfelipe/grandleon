@@ -12,8 +12,18 @@ const REQUIRED_SHELL_FILES := [
 	"project/project.godot",
 	"project/bin/libgrandleon_godot.so",
 ]
+const WINDOWS_SHELL_FILES := [
+	"BUILD-INFO.txt",
+	"Godot_v4.7.2-stable_win64.exe",
+	"Godot_v4.7.2-stable_win64_console.exe",
+	"launch-pc.cmd",
+	"project/project.godot",
+	"project/bin/grandleon_godot.dll",
+]
+const RUNTIME_DIRECTORY := "runtime"
 const EXCLUDED_DIRECTORIES := [
-	"runtime",
+	RUNTIME_DIRECTORY,
+	"builders",
 	"project/content/templates",
 	"project/content/included",
 ]
@@ -23,6 +33,8 @@ const EXCLUDED_FILES := [
 	"project/graphics.local.json",
 	"project/controls.local.json",
 	"project/creator.tscn",
+	"project/first_battle.tscn",
+	"project/campaign_editor.tscn",
 	"project/map_editor.tscn",
 	"project/story_editor.tscn",
 	"project/army_editor.tscn",
@@ -30,8 +42,15 @@ const EXCLUDED_FILES := [
 	"project/game_settings.tscn",
 	"project/translations_editor.tscn",
 	"project/scripts/creator/creator_screen.gd",
+	"project/scripts/creator/first_battle.gd",
+	"project/scripts/creator/campaign_editor.gd",
+	"project/scripts/creator/document_transfer.gd",
+	"project/scripts/creator/mobile_creator_layout.gd",
+	"project/scripts/creator/local_campaigns.gd",
+	"project/scripts/creator/portable_campaign_exporter.gd",
 	"project/scripts/creator/campaign_readiness.gd",
 	"project/scripts/creator/console_builder.gd",
+	"project/scripts/creator/console-builder-wsl.sh",
 	"project/scripts/creator/map_editor.gd",
 	"project/scripts/creator/story_editor.gd",
 	"project/scripts/creator/army_editor.gd",
@@ -69,20 +88,29 @@ func _init(
 
 func linux_availability() -> Dictionary:
 	if not OS.has_feature("linux"):
-		return _failure(
-			"host_not_linux",
-			"Linux PC export is available from the Linux edition."
-		)
-	if export_root == shell_root or export_root.begins_with(shell_root + "/"):
+		return _failure("host_not_linux", "Linux PC export is available from the Linux edition.")
+	return availability()
+
+
+func availability() -> Dictionary:
+	if not OS.has_feature("linux") and not OS.has_feature("windows"):
+		return _failure("host_not_supported", "PC export requires the Linux or Windows edition.")
+	var compared_export := export_root.to_lower() if OS.has_feature("windows") else export_root
+	var compared_shell := shell_root.to_lower() if OS.has_feature("windows") else shell_root
+	var inside_shell := compared_export == compared_shell or compared_export.begins_with(compared_shell + "/")
+	# The Linux launcher keeps user:// in runtime, which is skipped during copying.
+	var inside_runtime := compared_export.begins_with(compared_shell.path_join(RUNTIME_DIRECTORY) + "/")
+	if inside_shell and not inside_runtime:
 		return _failure(
 			"export_directory_unsafe",
-			"The game export directory must be outside the installed player shell."
+			"The game export directory cannot be inside the installed program files."
 		)
-	for relative: String in REQUIRED_SHELL_FILES:
+	var required := WINDOWS_SHELL_FILES if OS.has_feature("windows") else REQUIRED_SHELL_FILES
+	for relative: String in required:
 		if not FileAccess.file_exists(shell_root.path_join(relative)):
 			return _failure(
 				"player_shell_unavailable",
-				"The tested Linux player shell is not installed in this build."
+				"The PC player shell is not installed in this build."
 			)
 	var build_info := FileAccess.get_file_as_string(
 		shell_root.path_join("BUILD-INFO.txt")
@@ -97,6 +125,13 @@ func linux_availability() -> Dictionary:
 
 func export_linux_player(project_id: String, campaign_id := "") -> Dictionary:
 	var available := linux_availability()
+	if not available.ok:
+		return available
+	return export_player(project_id, campaign_id)
+
+
+func export_player(project_id: String, campaign_id := "") -> Dictionary:
+	var available := availability()
 	if not available.ok:
 		return available
 	if compiler == null:
@@ -125,7 +160,7 @@ func export_linux_player(project_id: String, campaign_id := "") -> Dictionary:
 	elif campaigns.size() > 1:
 		return _failure(
 			"campaign_selection_required",
-			"Choose which campaign this Linux game should start."
+			"Choose which campaign this PC game should start."
 		)
 	if selected_campaign.is_empty():
 		return _failure(
@@ -138,6 +173,9 @@ func export_linux_player(project_id: String, campaign_id := "") -> Dictionary:
 	var ready := CampaignReadiness.playable_export(project, campaign_id)
 	if not ready.ok:
 		return ready
+	if library.has_unsupported_player_assets(project_id):
+		return _failure("unsupported_assets",
+			"PC game export uses built-in artwork and sound. Export the editable project to keep custom files.")
 	var compiled: Dictionary = compiler.compile_source_json(str(loaded.source))
 	if not compiled.ok:
 		return {
@@ -148,7 +186,8 @@ func export_linux_player(project_id: String, campaign_id := "") -> Dictionary:
 		}
 	var game_id := str(project.get("gameId", "game"))
 	var package_id := str(project.get("packageId", project_id))
-	var stem := _safe_stem(game_id) + "-linux"
+	var platform_suffix := "-windows" if OS.has_feature("windows") else "-linux"
+	var stem := _safe_stem(game_id) + platform_suffix
 	if DirAccess.make_dir_recursive_absolute(export_root) != OK:
 		return _failure(
 			"export_directory_failed",
@@ -303,10 +342,11 @@ func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_buffer(bytes)
+	var stored := file.store_buffer(bytes)
 	file.flush()
+	var complete := stored and file.get_error() == OK and file.get_length() == bytes.size()
 	file.close()
-	return true
+	return complete
 
 
 func _write_text(path: String, value: String) -> bool:

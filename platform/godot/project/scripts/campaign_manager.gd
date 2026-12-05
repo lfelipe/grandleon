@@ -3,8 +3,11 @@ extends Control
 
 signal intent_requested(kind: String, member_id: int, item_id: int, stage_id: int)
 signal player_name_requested(member_id: int, name: String)
+signal shop_purchase_requested(player: int, member_id: int, offer_id: int)
+signal shop_ready_requested(player: int, ready: bool)
 signal session_menu_requested
 
+const MobileLayout = preload("res://scripts/mobile_layout.gd")
 const ACCENT := Color("69d9ff")
 const TEXT := Color("e9f0f4")
 const MUTED := Color("8ba5b3")
@@ -22,9 +25,13 @@ var _font_bindings: Array[Dictionary] = []
 var _roster_buttons: Dictionary = {}
 var _action_buttons: Array[Button] = []
 
+var shop: Control
+var _normal_panel: PanelContainer
+var _finished_shop_node := 0
 var _heading: Label
 var _fielded_label: Label
 var _refusal_label: Label
+var _store_heading: Label
 var _store_label: RichTextLabel
 var _roster_list: VBoxContainer
 var _member_name: Label
@@ -56,6 +63,13 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build_interface()
+	shop = load("res://scripts/player_shop.gd").new()
+	add_child(shop)
+	shop.purchase_requested.connect(func(player: int, member: int, offer: int):
+		shop_purchase_requested.emit(player, member, offer)
+	)
+	shop.ready_requested.connect(func(player: int, ready: bool): shop_ready_requested.emit(player, ready))
+	shop.session_menu_requested.connect(func(): session_menu_requested.emit())
 	set_text_scale(_text_scale)
 	visible = false
 
@@ -64,6 +78,16 @@ func present(company: Dictionary) -> void:
 	_company = company.duplicate(true)
 	_pending = false
 	_actions_open = false
+	var refused: bool = str(company.get("refused", "none")) not in ["", "none"]
+	if refused: _finished_shop_node = int(company.get("node_id", 0))
+	var shopping: bool = not company.get("shop_offers", []).is_empty() and not refused and int(company.get("node_id", 0)) != _finished_shop_node
+	_normal_panel.visible = not shopping
+	shop.visible = shopping
+	if shopping:
+		_name_layer.hide()
+		visible = true
+		shop.present(company)
+		return
 	var roster: Array = _company.get("roster", [])
 	if not _has_member(_selected_member_id) and not roster.is_empty():
 		_selected_member_id = int(roster[0].get("member_id", 0))
@@ -77,10 +101,27 @@ func dismiss() -> void:
 	visible = false
 	_pending = false
 	_actions_open = false
+	_finished_shop_node = 0
+
+
+func _finish_shop() -> void:
+	_finished_shop_node = int(_company.get("node_id", 0))
+	# Shopping must not hide an authored deployment/name/stage choice, nor
+	# force a ready fixed formation through a second preparation screen.
+	var has_choices: bool = bool(_company.get("has_deployment_options", false)) or not _company.get("stages", []).is_empty()
+	for member: Dictionary in _company.get("roster", []):
+		has_choices = has_choices or bool(member.get("player_nameable", false))
+	if has_choices:
+		present(_company)
+	else:
+		_request("proceed")
 
 
 func submission_refused() -> void:
 	_pending = false
+	if shop.visible:
+		shop.submission_refused()
+		return
 	_set_pending_state()
 	_footer.text = _ui("player.company.command_choose_again")
 	if _actions_open:
@@ -91,6 +132,9 @@ func submission_refused() -> void:
 
 func resume_focus() -> void:
 	visible = true
+	if shop.visible:
+		shop.resume_focus()
+		return
 	if _actions_open:
 		_focus_first_action()
 	else:
@@ -107,7 +151,8 @@ func set_text_scale(value: float) -> void:
 			)
 
 
-func handle_input(event: InputEvent, controls) -> bool:
+func handle_input(event: InputEvent, controls, player := 1) -> bool:
+	if visible and shop.visible: return shop.handle_input(event, controls, player)
 	if _name_layer != null and _name_layer.visible:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
@@ -192,6 +237,7 @@ func _build_interface() -> void:
 	add_child(shade)
 
 	var panel := PanelContainer.new()
+	_normal_panel = panel
 	panel.position = Vector2(120, 72)
 	panel.size = Vector2(1680, 936)
 	panel.add_theme_stylebox_override(
@@ -201,7 +247,18 @@ func _build_interface() -> void:
 
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 14)
-	panel.add_child(root)
+	if OS.has_feature("android"):
+		var safe := MobileLayout.current_rect(get_viewport())
+		panel.position = safe.position + Vector2(24, 24)
+		panel.size = safe.size - Vector2(48, 48)
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.follow_focus = true
+		panel.add_child(scroll)
+		root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(root)
+	else:
+		panel.add_child(root)
 	root.add_child(_label(_ui("player.company.header"), 16, ACCENT))
 	_heading = _label(_ui("player.company.prepare"), 38, TEXT)
 	root.add_child(_heading)
@@ -239,7 +296,8 @@ func _build_interface() -> void:
 	_roster_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_roster_list.add_theme_constant_override("separation", 9)
 	roster_scroll.add_child(_roster_list)
-	roster_column.add_child(_label(_ui("player.company.store"), 16, MUTED))
+	_store_heading = _label(_ui("player.company.store"), 16, MUTED)
+	roster_column.add_child(_store_heading)
 	_store_label = RichTextLabel.new()
 	_store_label.bbcode_enabled = true
 	_store_label.fit_content = true
@@ -288,6 +346,7 @@ func _build_interface() -> void:
 	action_scroll.add_child(_actions_list)
 
 	_footer = _label("", 16, MUTED)
+	_footer.visible = not OS.has_feature("android")
 	_footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(_footer)
 	_update_control_hints()
@@ -386,21 +445,23 @@ func _rebuild_member() -> void:
 				field_button.text += "  /  " + _ui("player.company.party_full")
 				field_button.set_meta("blocked", true)
 				field_button.disabled = true
-		for item: Dictionary in _company.get("store", []):
+		for item: Dictionary in ([] if _company.get("inventory_mode") == "carried" else _company.get("store", [])):
 			_add_action(
 				_ui("player.company.give_item", {
 					"item": String(item.get("name", _ui("player.company.item"))),
 					"count": int(item.get("count", 0)),
 				}),
-				"give", _selected_member_id, int(item.get("id", 0))
+				"give_weapon" if item.get("category", "item") == "weapon" else "give",
+				_selected_member_id, int(item.get("id", 0))
 			)
-		for item: Dictionary in member.get("carried", []):
+		for item: Dictionary in ([] if _company.get("inventory_mode") == "carried" else member.get("carried", [])):
 			_add_action(
 				_ui("player.company.return_item", {
 					"item": String(item.get("name", _ui("player.company.item"))),
 					"count": int(item.get("count", 0)),
 				}),
-				"take", _selected_member_id, int(item.get("id", 0))
+				"take_weapon" if item.get("category", "item") == "weapon" else "take",
+				_selected_member_id, int(item.get("id", 0))
 			)
 	if _action_buttons.is_empty():
 		var unavailable := _label(_ui("player.company.no_orders"), 18, MUTED)
@@ -428,10 +489,19 @@ func _update_summary() -> void:
 	_store_label.text = _inventory_text(
 		_company.get("store", []), _ui("player.company.nothing_stored")
 	)
+	_store_heading.text = _ui("player.pack.wallet") if _company.get("inventory_mode") == "carried" else _ui("player.company.store")
+	if _company.get("inventory_mode") == "carried":
+		_store_label.text = _ui("player.pack.gold", {"amount": int(_company.get("gold", 0))})
+	elif int(_company.get("gold", 0)) > 0:
+		_store_label.text = _ui("player.pack.gold", {"amount": int(_company.gold)}) + "\n" + _store_label.text
 	_update_control_hints()
 
 
 func _update_control_hints() -> void:
+	if OS.has_feature("android"):
+		_proceed_button.text = _ui("player.hud.begin")
+		_session_button.text = _ui("player.touch.menu")
+		return
 	_proceed_button.text = _ui("player.company.start_battle", {
 		"menu": _menu_label, "confirm": _confirm_label,
 	})
@@ -497,7 +567,18 @@ func _build_name_layer() -> void:
 	_name_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 16)
-	panel.add_child(column)
+	if OS.has_feature("android"):
+		var safe := MobileLayout.current_rect(get_viewport())
+		panel.size = Vector2(minf(1200, safe.size.x - 64), safe.size.y - 64)
+		panel.position = Vector2(safe.get_center().x - panel.size.x * 0.5, safe.position.y + 32)
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.follow_focus = true
+		panel.add_child(scroll)
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(column)
+	else:
+		panel.add_child(column)
 	column.add_child(_label(_ui("player.company.name_header"), 16, ACCENT))
 	_name_heading = _label(_ui("player.company.name_choose"), 32, TEXT)
 	column.add_child(_name_heading)
@@ -506,7 +587,7 @@ func _build_name_layer() -> void:
 	column.add_child(_name_default)
 	_name_input = LineEdit.new()
 	_name_input.max_length = 64
-	_name_input.custom_minimum_size = Vector2(900, 64)
+	_name_input.custom_minimum_size = Vector2(900, maxf(96, 48 * MobileLayout.units_per_dp(get_viewport())) if OS.has_feature("android") else 64)
 	_bind_font(_name_input, "font_size", 22)
 	_name_input.text_changed.connect(_validate_player_name)
 	column.add_child(_name_input)
@@ -728,7 +809,7 @@ func _label(value: String, size: int, colour: Color) -> Label:
 func _button(value: String) -> Button:
 	var button := Button.new()
 	button.text = value
-	button.custom_minimum_size = Vector2(0, 62)
+	button.custom_minimum_size = Vector2(0, maxf(112, 48 * MobileLayout.units_per_dp(get_viewport())) if OS.has_feature("android") else 62)
 	_bind_font(button, "font_size", 19)
 	button.add_theme_color_override("font_color", Color("dcebf0"))
 	button.add_theme_color_override("font_disabled_color", Color("607682"))
@@ -749,8 +830,14 @@ func _button(value: String) -> Button:
 
 
 func _bind_font(control: Control, key: String, size: int) -> void:
-	_font_bindings.append({"control": control, "key": key, "base": size})
-	control.add_theme_font_size_override(StringName(key), roundi(size * _text_scale))
+	if OS.has_feature("android"):
+		size = maxi(size, roundi(16 * MobileLayout.units_per_dp(get_viewport())))
+	var keys: Array[String] = [key]
+	if OS.has_feature("android") and control is RichTextLabel and key == "normal_font_size":
+		keys.append_array(["bold_font_size", "italics_font_size", "bold_italics_font_size", "mono_font_size"])
+	for font_key: String in keys:
+		_font_bindings.append({"control": control, "key": font_key, "base": size})
+		control.add_theme_font_size_override(StringName(font_key), roundi(size * _text_scale))
 
 
 func _panel(fill: Color, radius: int, border: Color, padding: int) -> StyleBoxFlat:
@@ -764,3 +851,16 @@ func _panel(fill: Color, radius: int, border: Color, padding: int) -> StyleBoxFl
 	style.content_margin_top = padding
 	style.content_margin_bottom = padding
 	return style
+
+
+func mobile_back() -> bool:
+	if shop.visible:
+		if not shop.pending: session_menu_requested.emit()
+		return true
+	if _name_layer != null and _name_layer.visible:
+		_close_name_entry()
+		return true
+	if _actions_open:
+		_back_to_roster()
+		return true
+	return false

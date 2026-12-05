@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/package_runtime/dialogue.hpp>
+#include <grandleon/package_runtime/localization.hpp>
 
 #include <cstddef>
 #include <utility>
@@ -80,6 +81,49 @@ std::string_view error_name(DialogueError error) noexcept {
         case DialogueError::malformed_payload: return "malformed_payload";
     }
     return "unknown";
+}
+
+core::MapConversation load_map_conversation(
+    const LoadedPackage& package, std::uint64_t placement_id
+) {
+    const auto* record = package.find(SectionType::map_conversations, placement_id);
+    if (record == nullptr) return {};
+    Reader reader(package, *record);
+    core::MapConversation result;
+    std::uint8_t count = 0;
+    if (!reader.u64(result.result_flag) || !reader.string(result.key) ||
+        !reader.u8(count) || count > 32) return {};
+    for (std::uint8_t index = 0; index < count; ++index) {
+        core::ConversationQuestion question;
+        std::uint8_t answers = 0;
+        if (!reader.u16(question.id) || !reader.string(question.text) ||
+            !reader.u8(answers) || answers > 4) return {};
+        for (std::uint8_t answer_index = 0; answer_index < answers; ++answer_index) {
+            core::ConversationAnswer answer;
+            if (!reader.u16(answer.result) || !reader.u16(answer.next) ||
+                !reader.string(answer.text)) return {};
+            question.answers.push_back(std::move(answer));
+        }
+        result.questions.push_back(std::move(question));
+    }
+    return reader.finished() && core::valid_map_conversation(result) ? result : core::MapConversation{};
+}
+
+core::MapConversation localized_map_conversation(
+    const LoadedPackage& package, std::uint64_t placement_id, std::string_view language
+) {
+    auto offer = load_map_conversation(package, placement_id);
+    if (offer.questions.empty()) return offer;
+    const std::string prefix = "talk." + offer.key;
+    for (auto& question : offer.questions) {
+        question.text = localized_text(package, language,
+            prefix + ".questions." + std::to_string(question.id), question.text);
+        for (auto& answer : question.answers) {
+            answer.text = localized_text(package, language,
+                prefix + ".answers." + std::to_string(answer.result), answer.text);
+        }
+    }
+    return offer;
 }
 
 DialogueLoadResult load_dialogue(

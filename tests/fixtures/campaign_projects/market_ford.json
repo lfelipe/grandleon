@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "1.5.0",
+  "sourceLanguage": "en",
+  "packageId": "b566bb29-0533-420f-9f2c-58e351eb7e55",
+  "gameId": "market_ford",
+  "title": "Market Ford",
+  "contentRevision": "0.1.0",
+  "characterLoss": "recoverable",
+  "characterStyleId": "medieval",
+  "themeId": "temperate",
+  "defaultTurnOrder": "sideBlocks",
+  "weaponTypes": [{"id": "blade", "name": "Blade"}],
+  "itemTypes": [{"id": "medicine", "name": "Medicine"}],
+  "factions": [{"id": "company", "name": "Company"}, {"id": "raiders", "name": "Raiders"}],
+  "classes": [
+    {"id": "guard", "name": "Guard", "allowedWeaponTypeIds": ["blade"], "actsAfterAttacking": true,
+     "baseStats": {"actionPoints": 2, "health": 12, "strength": 5, "defense": 2, "movement": 2}},
+    {"id": "raider", "name": "Raider", "allowedWeaponTypeIds": ["blade"],
+     "baseStats": {"actionPoints": 2, "health": 1, "strength": 1, "defense": 0, "movement": 2}}
+  ],
+  "unitTypes": [
+    {"id": "guard", "name": "Guard", "classId": "guard", "factionId": "company", "carryCapacity": 2, "startingWeaponIds": ["sword"]},
+    {"id": "toll_raider", "name": "Toll Raider", "classId": "raider", "factionId": "raiders", "dropGold": 10, "startingWeaponIds": ["sword"]},
+    {"id": "ford_raider", "name": "Ford Raider", "classId": "raider", "factionId": "raiders", "startingWeaponIds": ["sword"]}
+  ],
+  "weapons": [{"id": "sword", "name": "Sword", "weaponTypeId": "blade", "power": 1, "range": 1, "accuracy": 100}],
+  "items": [{"id": "tonic", "name": "Field Tonic", "itemTypeId": "medicine", "stackLimit": 3, "kind": "restore", "power": 4}],
+  "maps": [{"id": "ford", "name": "Market Ford", "width": 5, "height": 3, "terrain": [
+    "grass", "grass", "grass", "grass", "grass",
+    "grass", "grass", "grass", "grass", "grass",
+    "grass", "grass", "grass", "grass", "grass"
+  ]}],
+  "objectives": [{"id": "defeat_all_opponents", "name": "Defeat the raiders"}],
+  "campaigns": [{
+    "id": "market_ford", "name": "Market Ford", "inventoryMode": "carried", "playerMode": "choice",
+    "roster": [{"id": "aren", "name": "Aren", "unitTypeId": "guard"}, {"id": "mira", "name": "Mira", "unitTypeId": "guard"}],
+    "flow": {"contractVersion": "1.0.0", "entryNodeId": "collect_toll", "nodes": [
+      {"id": "collect_toll", "name": "The Toll Road", "kind": "encounter", "mapId": "ford",
+       "objectiveIds": ["defeat_all_opponents"], "placements": [
+         {"id": "aren", "memberId": "aren", "unitTypeId": "guard", "side": "first", "x": 1, "y": 1},
+         {"id": "mira", "memberId": "mira", "unitTypeId": "guard", "side": "first", "player": 2, "x": 0, "y": 1},
+         {"id": "toll_raider", "unitTypeId": "toll_raider", "side": "second", "behavior": "hold", "x": 2, "y": 1}
+       ], "transitions": [{"id": "toll_recovered", "priority": 0, "targetNodeId": "market"}]},
+      {"id": "market", "name": "Market Ford", "kind": "encounter", "mapId": "ford",
+       "objectiveIds": ["defeat_all_opponents"], "placements": [
+         {"id": "aren", "memberId": "aren", "unitTypeId": "guard", "side": "first", "x": 0, "y": 1},
+         {"id": "mira", "memberId": "mira", "unitTypeId": "guard", "side": "first", "player": 2, "x": 4, "y": 1},
+         {"id": "ford_raider", "unitTypeId": "ford_raider", "side": "second", "behavior": "hold", "x": 4, "y": 2}
+       ], "battleMerchant": {"id": "ford_tonic", "itemId": "tonic", "x": 2, "y": 1, "price": 6, "stock": 1},
+       "transitions": [{"id": "ford_crossed", "priority": 0, "targetNodeId": "end"}]},
+      {"id": "end", "name": "Across the Ford", "kind": "terminal", "transitions": []}
+    ]}
+  }]
+}

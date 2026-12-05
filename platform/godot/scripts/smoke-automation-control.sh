@@ -74,6 +74,18 @@ home="$(${command[@]} inspect)"
 grep -Fq 'res://home.tscn' <<<"${home}"
 grep -Fq 'INCLUDED GAME' <<<"${home}"
 grep -Fq 'DEFAULT CAMPAIGN' <<<"${home}"
+measurement="$(${command[@]} measure 1)"
+python3 -c '
+import json
+import sys
+
+result = json.load(sys.stdin)
+assert result["ok"], result
+timing = result["performance"]
+assert timing["source"] == "frame_post_draw", timing
+assert timing["frames"] > 0 and timing["seconds"] >= 1 and timing["fps"] > 0, timing
+assert 0 < timing["p95_msec"] <= timing["p99_msec"] <= timing["peak_msec"], timing
+' <<<"${measurement}"
 "${command[@]}" screenshot home-smoke >/dev/null
 test -s "${state_dir}/automation/screenshots/home-smoke.png"
 pad_result="$(${command[@]} pad 0 dpad_right)"
@@ -90,13 +102,18 @@ for _attempt in $(seq 1 100); do
 done
 grep -Fq 'res://main.tscn' <<<"${opening}"
 grep -Fq 'western road has vanished' <<<"${opening}"
-for _line in 1 2 3 4 5 6; do
-    "${command[@]}" press enter >/dev/null
-    sleep 0.15
+battle="${opening}"
+for _attempt in $(seq 1 40); do
+    if grep -Fq '"dialogue":true' <<<"${battle}"; then
+        "${command[@]}" press enter >/dev/null
+    elif grep -Fq 'A  SELECT' <<<"${battle}" && grep -Fq 'X  FINISH' <<<"${battle}"; then
+        break
+    fi
+    sleep 0.2
+    battle="$("${command[@]}" inspect)"
 done
-sleep 0.5
 
-battle="$(${command[@]} inspect)"
+grep -Fq '"dialogue":false' <<<"${battle}"
 grep -Fq 'ROUND 1' <<<"${battle}"
 grep -Fq '•  TEAM' <<<"${battle}"
 grep -Fq 'A  SELECT' <<<"${battle}"
@@ -109,4 +126,10 @@ test -s "${state_dir}/automation/screenshots/opening-battle-smoke.png"
 "${command[@]}" quit >/dev/null
 wait "${game_pid}"
 game_pid=""
+XDG_DATA_HOME="${state_dir}/data" \
+XDG_CONFIG_HOME="${state_dir}/config" \
+XDG_CACHE_HOME="${state_dir}/cache" \
+    timeout 20s "${runner[@]}" --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/automation_timing_test.gd" -- \
+    "--automation-dir=${state_dir}/timing"
 printf 'PC automation and fixed-formation smoke passed\n'

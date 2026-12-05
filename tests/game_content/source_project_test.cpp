@@ -32,7 +32,7 @@ void expect(bool condition, std::string_view message) {
 }
 
 constexpr std::string_view source = R"json({
-  "schemaVersion": "1.4.0",
+  "schemaVersion": "1.5.0",
   "sourceLanguage": "en",
   "packageId": "d05f4dc5-592f-4c6a-9093-f4090a722ffc",
   "gameId": "vertical.demo",
@@ -1883,6 +1883,106 @@ void maps_a_characters_own_style() {
     );
 }
 
+void maps_explicit_character_archetypes_and_preserves_cloned_appearance() {
+    const std::string needle = R"json("factionId":"blue",)json";
+    const auto with_archetype = [&needle](std::string_view value) {
+        std::string project{source};
+        project.insert(project.find(needle) + needle.size(),
+                       "\"characterArchetypeId\":" + std::string(value) + ",");
+        return project;
+    };
+    const auto plain = gc::parse_source_project_json(source);
+    expect(plain && plain.source.unit_types.front().character_archetype ==
+                       gc::archetype_unnamed,
+           "an omitted visual archetype retains legacy inference");
+    constexpr std::array<std::string_view, 8> ids{
+        "knight", "archer", "mage", "stormcaller",
+        "healer", "commander", "rogue", "beast",
+    };
+    for (std::uint8_t index = 0; index < ids.size(); ++index) {
+        const auto parsed = gc::parse_source_project_json(
+            with_archetype("\"" + std::string(ids[index]) + "\"")
+        );
+        expect(parsed && parsed.source.unit_types.front().character_archetype == index,
+               "every exact archetype ID maps to its established presentation byte");
+        expect(gc::character_archetype_index(ids[index]) == index &&
+                   gc::character_archetype_ids[index] == ids[index],
+               "exact source lookup and clone serialization share the art-library order");
+    }
+    for (const std::string_view invalid : {
+             "\"scholar\"", "\"Mage\"", "\"royal mage\"", "\"mage \"", "\"\"",
+             "2", "null", "true", "[]", "{}"
+         }) {
+        const auto parsed = gc::parse_source_project_json(with_archetype(invalid));
+        expect(!parsed && std::any_of(
+            parsed.diagnostics.begin(), parsed.diagnostics.end(),
+            [](const gc::SourceDiagnostic& diagnostic) {
+                return diagnostic.path == "$.unitTypes[0].characterArchetypeId";
+            }), "invalid archetype values are rejected at the character's exact field");
+    }
+    const auto explicit_default = gc::parse_source_project_json(with_archetype("\"knight\""));
+    expect(explicit_default && gc::compile(explicit_default.source).package ==
+                                  gc::compile(plain.source).package,
+           "recording the inferred default introduces no package bytes or format changes");
+
+    for (const bool infer_from_class : {false, true}) {
+        std::string mage_source{source};
+        const std::string old_name = infer_from_class ? "Vanguard" : "Blue unit";
+        mage_source.replace(mage_source.find(old_name), old_name.size(), "Mage");
+        for (const bool independent_class : {false, true}) {
+            const auto copied = independent_class
+                ? gc::add_source_role_from_template_json(
+                      mage_source, "blue_unit", "scholar", "scholar_class", "Scholar")
+                : gc::add_source_unit_type_from_template_json(
+                      mage_source, "blue_unit", "scholar", "Scholar");
+            const auto reopened = gc::parse_source_project_json(copied.json);
+            expect(copied && reopened, "copied appearance survives source serialization and reopen");
+            if (!reopened) continue;
+            const auto& scholar = reopened.source.unit_types.back();
+            expect(scholar.name == "Scholar" && scholar.character_archetype == 2 &&
+                       gc::resolved_archetype(reopened.source, scholar) == 2 &&
+                       reopened.source.unit_types.front().character_archetype == gc::archetype_unnamed,
+                   "copying a Mage preserves its appearance and the exact custom name without rewriting its template");
+            if (independent_class) {
+                expect(reopened.source.classes.back().name == "Scholar",
+                       "an independent class keeps the author's exact custom name");
+            }
+            auto renamed = reopened.source;
+            renamed.unit_types.back().name = "Sage";
+            for (auto& role : renamed.classes) {
+                if (role.id == scholar.class_id) role.name = "Healer";
+            }
+            expect(gc::resolved_archetype(renamed, renamed.unit_types.back()) == 2,
+                   "later class and role renames cannot redraw a cloned character");
+            const auto compiled = gc::compile(renamed);
+            const auto loaded = pf::load_mock_package(
+                compiled.package, {{0, 1, 0}, pf::TargetProfile::desktop, 0, 32, 1024}
+            );
+            expect(compiled && loaded, "the renamed role remains a valid portable package");
+            if (!loaded) continue;
+            const auto* record = loaded.package.find(
+                pf::SectionType::presentation, pf::presentation_archetype_record_id
+            );
+            bool retained = false;
+            if (record != nullptr) {
+                for (std::uint32_t offset = 4; offset + 9 <= record->payload_size; offset += 9) {
+                    std::uint64_t id = 0;
+                    for (unsigned byte = 0; byte < 8; ++byte) {
+                        id |= static_cast<std::uint64_t>(loaded.package.bytes[record->payload_offset + offset + byte]) << (byte * 8U);
+                    }
+                    if (id == scholar.id) retained = loaded.package.bytes[record->payload_offset + offset + 8] == 2;
+                }
+            }
+            expect(retained, "the compiled presentation still draws the renamed Scholar as the original Mage");
+        }
+    }
+    const auto explicit_beast = gc::add_source_role_from_template_json(
+        with_archetype("\"beast\""), "blue_unit", "companion", "companion_class", "Companion");
+    const auto beast = gc::parse_source_project_json(explicit_beast.json);
+    expect(beast && beast.source.unit_types.back().character_archetype == 7,
+           "cloning also preserves an already-explicit visual archetype");
+}
+
 // What a conversation between maps is drawn against. The fourth presentation
 // choice and the first authored per record rather than per project, so the
 // three things worth asserting are that a named backdrop is carried, that a
@@ -2586,7 +2686,7 @@ std::string source_with(std::string_view needle, std::string_view replacement) {
 }
 
 void updates_one_dialogue_line_without_retyping_the_project() {
-    const std::string with_dialogue = source_with(
+    std::string with_dialogue = source_with(
         R"json("campaigns": [{)json",
         R"json("dialogues": [{
     "id":"briefing","name":"Briefing",
@@ -2598,6 +2698,19 @@ void updates_one_dialogue_line_without_retyping_the_project() {
   }],
   "campaigns": [{)json"
     );
+    const std::string_view entries = R"json("entries":[)json";
+    with_dialogue.insert(with_dialogue.find(entries) + entries.size(), R"json(
+      {"id":"dialogues.briefing.lines.0.text","source":"The old line.","text":"Primeira fala."},
+      {"id":"dialogues.briefing.lines.1.text","source":"The second line.","text":"Segunda fala."},
+      {"id":"dialogues.briefing.lines.1.speaker","source":"Guide","text":"Guia"},
+    )json");
+    const auto translation = [](const gc::SourceParseResult& parsed, std::string_view id) {
+        if (!parsed || parsed.source.translations.empty()) return std::string{};
+        const auto& messages = parsed.source.translations.front().entries;
+        const auto found = std::find_if(messages.begin(), messages.end(),
+            [id](const auto& entry) { return entry.id == id; });
+        return found == messages.end() ? std::string{} : found->text;
+    };
     const auto updated = gc::update_source_dialogue_line_json(
         with_dialogue, "briefing", 0, "Guide", "A new \"portable\" line."
     );
@@ -2667,6 +2780,12 @@ void updates_one_dialogue_line_without_retyping_the_project() {
             gc::compile(parsed_inserted.source),
         "a new line is inserted after the selected line and stays playable"
     );
+    expect(
+        translation(parsed_inserted, "dialogues.briefing.lines.1.text").empty() &&
+            translation(parsed_inserted, "dialogues.briefing.lines.2.text") == "Segunda fala." &&
+            translation(parsed_inserted, "dialogues.briefing.lines.2.speaker") == "Guia",
+        "insertion leaves the new line untranslated and moves the later text and speaker together"
+    );
 
     const auto moved = gc::move_source_dialogue_line_json(
         inserted.json, "briefing", 1, 0
@@ -2679,6 +2798,13 @@ void updates_one_dialogue_line_without_retyping_the_project() {
             parsed_moved.source.dialogues.front().lines[1].text ==
                 "The old line.",
         "a dialogue line can move earlier without changing its neighbours"
+    );
+    const auto later = gc::move_source_dialogue_line_json(moved.json, "briefing", 1, 2);
+    const auto parsed_later = gc::parse_source_project_json(later.json);
+    expect(
+        translation(parsed_later, "dialogues.briefing.lines.1.text") == "Segunda fala." &&
+            translation(parsed_later, "dialogues.briefing.lines.2.text") == "Primeira fala.",
+        "moving a translated line later keeps each translation with its line"
     );
 
     const auto removed = gc::remove_source_dialogue_line_json(
@@ -2696,6 +2822,14 @@ void updates_one_dialogue_line_without_retyping_the_project() {
 
     const auto one_line = gc::remove_source_dialogue_line_json(
         removed.json, "briefing", 1
+    );
+    const auto parsed_one_line = gc::parse_source_project_json(one_line.json);
+    expect(
+        translation(parsed_one_line, "dialogues.briefing.lines.0.text") == "Primeira fala." &&
+            translation(parsed_one_line, "dialogues.briefing.lines.1.text").empty() &&
+            translation(parsed_one_line, "dialogues.briefing.lines.1.speaker").empty() &&
+            translation(parsed_one_line, "campaigns.demo.members.blue_one.name") == "Azul Um",
+        "removal drops only the deleted line's translations"
     );
     expect(
         one_line &&
@@ -2799,6 +2933,74 @@ void updates_one_dialogue_line_without_retyping_the_project() {
         ),
         "a backdrop outside the shared art library is refused"
     );
+}
+
+void placement_edits_use_each_opening_formation() {
+    const auto with_guard = source_with(
+        R"json("placements":[)json",
+        R"json("placements":[
+           {"id":"coop_guard","unitTypeId":"red_unit","side":"second","x":1,"y":1,
+            "minimumPlayers":2,"twoPlayerPosition":{"x":0,"y":1}},)json"
+    );
+    const auto fixture = gc::resize_source_map_json(with_guard, "field", 2, 2, "plain");
+    const auto initial = gc::parse_source_project_json(fixture.json);
+    expect(initial && gc::compile(initial.source), "both opening formations compile with the guard's override");
+    const auto moved = gc::move_source_placement_json(fixture.json, "demo", "battle", "blue_1", 1, 1);
+    expect(static_cast<bool>(moved), "move accepts a tile unused in both formations");
+    const auto added = gc::add_source_placement_json(
+        fixture.json, "demo", "battle", "red_2", "red_unit", "second", "", 1, 1
+    );
+    expect(static_cast<bool>(added), "add accepts a tile unused in both formations");
+    expect(!gc::move_source_placement_json(fixture.json, "demo", "battle", "blue_1", 0, 1),
+        "moving onto a co-op opening tile is refused");
+    expect(!gc::move_source_placement_json(fixture.json, "demo", "battle", "blue_1", 1, 0),
+        "moving onto a shared opening tile is refused");
+}
+
+void chapter_reuse_preserves_reinforcement_triggers() {
+    auto fixture = source_with(
+        R"json("placements":[)json",
+        R"json("entryAreas":[
+           {"id":"gate","name":"Gate","tiles":[{"x":1,"y":0}],
+            "wavePlacementIds":["wave"]}
+         ],
+         "placements":[
+           {"id":"wave","unitTypeId":"red_unit","side":"second","x":1,"y":0},)json"
+    );
+    const auto initial = gc::parse_source_project_json(fixture);
+    expect(initial && gc::compile(initial.source),
+        "an entry reinforcement can wait on an opening opponent's cell");
+    const auto moved = gc::move_source_placement_json(
+        fixture, "demo", "battle", "wave", 0, 0
+    );
+    expect(static_cast<bool>(moved),
+        "an entry reinforcement can move to another occupied opening cell");
+    const auto moved_opening = gc::move_source_placement_json(
+        fixture, "demo", "battle", "blue_1", 1, 0
+    );
+    expect(!moved_opening,
+        "two opening placements still cannot share a cell");
+    const auto next = gc::add_source_campaign_chapter_json(
+        fixture, "demo", "battle", "next_map", "Next Map", "next_story",
+        "Next Story", "next_battle", "Next Battle", "forest"
+    );
+    const auto alternate = gc::add_source_campaign_branch_json(
+        fixture, "demo", "battle", "end", "defeat_all_opponents", "defeat",
+        "alternate_map", "Alternate Map", "alternate_story", "Alternate Story",
+        "alternate_battle", "Alternate Battle", "forest"
+    );
+    for (const auto* chapter : {&next, &alternate}) {
+        const auto parsed = gc::parse_source_project_json(chapter->json);
+        expect(*chapter && parsed && parsed.source.encounters.size() == 2 &&
+            gc::compile(parsed.source),
+            "new chapters preserve playable entry-gated reinforcements");
+        if (!parsed || parsed.source.encounters.size() != 2) continue;
+        const auto& encounter = parsed.source.encounters.back();
+        expect(encounter.entry_areas.size() == 1 &&
+            encounter.entry_areas[0].arrivals ==
+                std::vector<gc::StableId>{encounter.placements.front().id},
+            "the copied trigger points to the new chapter's own wave");
+    }
 }
 
 void adds_and_renames_campaign_members_without_retyping_the_project() {
@@ -3260,8 +3462,22 @@ void creates_and_attaches_one_portable_dialogue_scene() {
             with_story, "demo", "battle", "scene_2", "Wrong Node",
             "star_field", "Blue One", "blue_unit", "Not here."
         ),
-        "scene creation refuses a non-story campaign node"
+        "scene creation refuses a battle node on the story attachment path"
     );
+    const auto closing = gc::add_source_dialogue_scene_json(
+        added.json, "demo", "end", "scene_2", "The Crossing at Dawn",
+        "star_field", "Blue One", "blue_unit", "The ferry can sail again."
+    );
+    const auto with_ending = gc::parse_source_project_json(closing.json);
+    expect(closing && with_ending && gc::compile(with_ending.source),
+           "a closing scene attaches through the native authoring path");
+    if (with_ending) {
+        const auto& terminal = with_ending.source.campaigns.front().nodes.back();
+        expect(terminal.kind == gc::CampaignNodeKind::terminal &&
+               terminal.dialogue_ids == std::vector{grandleon::core::stable_content_id_v1("scene_2")} &&
+               terminal.unconditional_targets.empty() && terminal.conditional_targets.empty(),
+               "the ending plays its own dialogue and remains terminal");
+    }
     expect(
         !gc::add_source_dialogue_scene_json(
             with_story, "demo", "intro", "scene_2", "Unknown Cast",
@@ -3576,11 +3792,14 @@ void names_both_versions_when_it_refuses_one() {
     };
     for (const auto& item : {
              Case{"0.9.0", "upgrade.mjs", "Upgrade the tools"},
+             Case{"1.4.0", "upgrade.mjs", "Upgrade the tools"},
+             Case{"1.6.0", "Upgrade the tools", "upgrade.mjs"},
+             Case{"1.7.0", "Upgrade the tools", "upgrade.mjs"},
              Case{"2.0.0", "Upgrade the tools", "upgrade.mjs"},
              Case{"nonsense", "", "upgrade.mjs"},
          }) {
         const auto parsed = gc::parse_source_project_json(
-            source_with(R"json("schemaVersion": "1.4.0")json",
+            source_with(R"json("schemaVersion": "1.5.0")json",
                         std::string(R"json("schemaVersion": ")json") +
                             std::string(item.declared) + "\"")
         );
@@ -3606,10 +3825,158 @@ void names_both_versions_when_it_refuses_one() {
         );
     }
     expect(
-        gc::supported_source_schema == "1.4.0",
+        gc::supported_source_schema == "1.5.0",
         "the version this compiler reads; tools/source_schema/test.mjs holds "
         "it level with the schema and the migration registry"
     );
+}
+
+void personal_rules_parse_edit_and_reopen() {
+    const auto original = gc::parse_source_project_json(source);
+    const auto bytes = gc::compile(original.source).package;
+    for (const std::string_view policy : {"inherit", "permanent", "withdraw", "loseBattle"}) {
+        const std::string rules = "{\"weaponAffinityTypeIds\":[\"blade\"],\"startingWeaponIds\":[\"sword\"],\"defeatPolicy\":\"" + std::string(policy) + "\"}";
+        const auto edited = gc::set_source_campaign_member_rules_json(source, "demo", "blue_one", rules);
+        expect(bool(edited), "personal rules use native atomic character edit");
+        const auto reopened = gc::parse_source_project_json(edited.json);
+        expect(reopened && reopened.source.campaigns[0].roster[0].states_weapon_affinities &&
+            reopened.source.campaigns[0].roster[0].states_starting_weapons &&
+            reopened.source.campaigns[0].roster[0].starting_weapons.size() == 1,
+            "save/reopen retains personal permissions and kit");
+        const auto renamed = gc::rename_source_campaign_member_json(edited.json, "demo", "blue_one", "Lia");
+        expect(renamed && renamed.json.find("weaponAffinityTypeIds") != std::string::npos,
+            "normal character rename preserves personal fields");
+        const auto cleared = gc::set_source_campaign_member_rules_json(edited.json, "demo", "blue_one", "{}");
+        const auto legacy = gc::parse_source_project_json(cleared.json);
+        expect(legacy && gc::compile(legacy.source).package == bytes,
+            "removing optional rules restores legacy package bytes");
+    }
+    const auto empty = gc::set_source_campaign_member_rules_json(source, "demo", "blue_one",
+        R"({"weaponAffinityTypeIds":[],"startingWeaponIds":[]})");
+    expect(bool(empty), "explicit empty permissions and empty kit remain valid");
+    for (const std::string_view bad : {R"({"defeatPolicy":"dead"})", R"({"defeatPolicy":2})", R"({"defeatPolicy":null})", R"({"weaponAffinityTypeIds":"blade"})", R"({"weaponAffinityTypeIds":["blade","blade"]})", R"({"weaponAffinityTypeIds":["unknown"]})", R"({"startingWeaponIds":["unknown"]})", R"({"startingWeaponIds":true})", R"({"weaponAffinityTypeIds":[]})", R"({"unexpected":true})"}) {
+        expect(!gc::set_source_campaign_member_rules_json(source, "demo", "blue_one", bad),
+            "malformed or incompatible personal rules are refused atomically");
+    }
+}
+
+void authors_physical_inventory_without_rewriting_legacy_source() {
+    const auto legacy = gc::parse_source_project_json(source);
+    const auto legacy_bytes = gc::compile(legacy.source).package;
+    expect(!legacy.source.unit_types[0].states_carry_capacity &&
+        !legacy.source.campaigns[0].roster[0].states_carry_capacity &&
+        legacy.source.campaigns[0].inventory_mode == gc::InventoryMode::legacy,
+        "omitted inventory rules remain legacy and unlimited");
+    const auto enabled = gc::set_source_campaign_inventory_mode_json(source, "demo", "carried");
+    expect(bool(enabled), "author explicitly enables carried inventory atomically");
+    auto parsed = gc::parse_source_project_json(enabled.json);
+    expect(parsed && parsed.source.campaigns[0].inventory_mode == gc::InventoryMode::carried &&
+        parsed.source.encounters[0].inventory_mode == gc::InventoryMode::carried &&
+        !parsed.source.unit_types[0].states_carry_capacity, "opt-in never invents a capacity");
+    auto supplied = parsed.source;
+    supplied.campaigns[0].grants.push_back({0, 1, 0, grandleon::core::stable_content_id_v1("sword")});
+    expect(!gc::compile(supplied), "personal equipment cannot be authored into shared supplies");
+    supplied.campaigns[0].inventory_mode = gc::InventoryMode::legacy;
+    for (auto& encounter : supplied.encounters) encounter.inventory_mode = gc::InventoryMode::legacy;
+    expect(bool(gc::compile(supplied)), "existing shared-supply campaigns remain valid legacy games");
+    const auto capacity = gc::set_source_unit_type_carry_capacity_json(enabled.json, "blue_unit", 5, true);
+    expect(bool(capacity), "role capacity uses native atomic edit");
+    const auto personal = gc::set_source_campaign_member_rules_json(capacity.json, "demo", "blue_one", R"({"carryCapacity":4})");
+    expect(bool(personal), "named hero can override role capacity");
+    const auto drops = gc::set_source_unit_type_drops_json(personal.json, "red_unit",
+        R"({"dropGold":32767,"dropWeaponId":"sword","dropWeaponChance":75,"dropItemId":"tonic","dropChance":100})");
+    expect(bool(drops), "gold, weapon and legacy item rewards coexist");
+    parsed = gc::parse_source_project_json(drops.json);
+    expect(parsed && parsed.source.unit_types[0].carry_capacity == 5 && parsed.source.unit_types[0].states_carry_capacity &&
+        parsed.source.campaigns[0].roster[0].carry_capacity == 4 && parsed.source.campaigns[0].roster[0].states_carry_capacity,
+        "save/reopen retains role and personal capacity separately");
+    expect(parsed && parsed.source.unit_types[1].drop_gold == 32767 && parsed.source.unit_types[1].drop_weapon_chance == 75 &&
+        parsed.source.unit_types[1].drop_weapon_id == grandleon::core::stable_content_id_v1("sword") && parsed.source.unit_types[1].drop_item != 0,
+        "parser maps typed gold and weapon drops beside the existing item drop");
+    expect(!gc::set_source_campaign_inventory_mode_json(drops.json, "demo", ""),
+        "cannot silently disable physical inventory while authored rules need it");
+    for (const auto bad : {R"({"dropGold":0})", R"({"dropGold":32768})", R"({"dropGold":true})", R"({"dropGold":1.5})",
+        R"({"dropGold":null})", R"({"dropWeaponId":"sword"})", R"({"dropWeaponChance":50})", R"({"dropWeaponId":"missing","dropWeaponChance":100})",
+        R"({"dropWeaponId":"sword","dropWeaponChance":0})", R"({"dropWeaponId":"sword","dropWeaponChance":101})",
+        R"({"dropItemId":"tonic"})", R"({"dropChance":100})", R"({"name":"renamed"})", R"([])"}) {
+        expect(!gc::set_source_unit_type_drops_json(drops.json, "red_unit", bad), "malformed drop edit is refused atomically");
+    }
+    for (const auto bad : {-1, 65}) expect(!gc::set_source_unit_type_carry_capacity_json(enabled.json, "blue_unit", bad, true), "capacity bounds are strict");
+    for (const auto bad : {R"({"carryCapacity":-1})", R"({"carryCapacity":65})", R"({"carryCapacity":null})", R"({"carryCapacity":true})"})
+        expect(!gc::set_source_campaign_member_rules_json(enabled.json, "demo", "blue_one", bad), "personal capacity rejects invalid types and ranges");
+    expect(!gc::set_source_unit_type_carry_capacity_json(enabled.json, "blue_unit", 0, true), "initial equipment cannot silently exceed zero capacity");
+    const auto empty_kit = gc::set_source_campaign_member_rules_json(enabled.json, "demo", "blue_one", R"({"startingWeaponIds":[],"carryCapacity":0})");
+    parsed = gc::parse_source_project_json(empty_kit.json);
+    expect(parsed && parsed.source.campaigns[0].roster[0].states_carry_capacity && parsed.source.campaigns[0].roster[0].carry_capacity == 0,
+        "explicit empty kit and zero capacity stay distinct from omission");
+    expect(!gc::set_source_unit_type_drops_json(source, "red_unit", R"({"dropWeaponId":"sword","dropWeaponChance":100})"), "weapon drops require explicit campaign opt-in");
+    expect(!gc::set_source_campaign_inventory_mode_json(source, "demo", "shared"), "unsupported inventory mode is refused");
+    const auto no_drops = gc::set_source_unit_type_drops_json(drops.json, "red_unit", "{}");
+    const auto no_personal = gc::set_source_campaign_member_rules_json(no_drops.json, "demo", "blue_one", "{}");
+    const auto no_capacity = gc::set_source_unit_type_carry_capacity_json(no_personal.json, "blue_unit", 0, false);
+    const auto restored = gc::set_source_campaign_inventory_mode_json(no_capacity.json, "demo", "");
+    parsed = gc::parse_source_project_json(restored.json);
+    expect(parsed && gc::compile(parsed.source).package == legacy_bytes, "removing opt-in fields restores identical legacy compiled bytes");
+}
+
+
+void shops_parse_edit_and_reopen_without_legacy_defaults() {
+    const auto enabled = gc::set_source_campaign_inventory_mode_json(source, "demo", "carried");
+    expect(bool(enabled), "shop fixture explicitly opts into carried inventory");
+    const auto before = gc::parse_source_project_json(enabled.json);
+    const auto old_bytes = gc::compile(before.source).package;
+    const auto shop = R"({"offers":[{"id":"healing","itemId":"tonic","price":1},{"id":"blade","weaponId":"sword","price":32767,"stock":65535}]})";
+    const auto edited = gc::set_source_campaign_node_shop_json(enabled.json, "demo", "battle", shop);
+    expect(bool(edited), "atomic native shop edit accepts limited weapons and unlimited healing items");
+    if (edited) {
+        const auto parsed = gc::parse_source_project_json(edited.json);
+        expect(bool(parsed), "authored shop survives save/reopen");
+        if (parsed) {
+            const auto& node = parsed.source.campaigns.front().nodes.front();
+            expect(node.states_shop && node.shop_offers.size() == 2U, "shop presence and both offers are retained");
+            if (node.shop_offers.size() == 2U) {
+                const auto& first = node.shop_offers[0];
+                const auto& second = node.shop_offers[1];
+                expect(first.item_id != 0U && first.weapon_id == 0U && first.price == 1U && !first.states_stock && first.stock == 0U,
+                       "unlimited stock stays omitted, never an invented default");
+                expect(second.weapon_id != 0U && second.item_id == 0U && second.price == 32767U && second.states_stock && second.stock == 65535U,
+                       "finite stock and price retain their bounded exact values");
+            }
+            expect(bool(gc::compile(parsed.source)), "real shop source compiles after reopening");
+        }
+        const auto removed = gc::set_source_campaign_node_shop_json(edited.json, "demo", "battle", "null");
+        const auto restored = gc::parse_source_project_json(removed.json);
+        expect(restored && !restored.source.campaigns.front().nodes.front().states_shop &&
+               gc::compile(restored.source).package == old_bytes,
+               "removing an optional shop restores identical shop-free package bytes");
+        expect(!gc::set_source_campaign_inventory_mode_json(edited.json, "demo", ""),
+               "a shop cannot silently survive switching to legacy inventory");
+    }
+    expect(!gc::set_source_campaign_node_shop_json(source, "demo", "battle", shop), "shops do not silently opt a legacy campaign into carried mode");
+    expect(!gc::set_source_campaign_node_shop_json(enabled.json, "demo", "end", shop), "terminal nodes cannot host shops");
+    expect(!gc::set_source_campaign_node_shop_json(enabled.json, "missing", "battle", shop), "unknown shop owner is refused");
+    std::string many_offers;
+    for (int index = 0; index < 33; ++index) {
+        if (index) many_offers += ',';
+        many_offers += "{\"id\":\"offer_" + std::to_string(index) + "\",\"itemId\":\"tonic\",\"price\":1}";
+        if (index == 31 || index == 32) {
+            const auto bounded = gc::set_source_campaign_node_shop_json(
+                enabled.json, "demo", "battle", "{\"offers\":[" + many_offers + "]}");
+            expect(bool(bounded) == (index == 31), "source shop boundary agrees with the portable 32-offer limit");
+        }
+    }
+    for (const auto bad : {"[]", "true", "{}", R"({"offers":[]})", R"({"offers":[],"name":"Shop"})",
+        R"({"offers":[{"id":"x","price":1}]})", R"({"offers":[{"id":"x","itemId":"tonic","weaponId":"sword","price":1}]})",
+        R"({"offers":[{"id":"x","itemId":"missing","price":1}]})", R"({"offers":[{"id":"x","weaponId":"missing","price":1}]})",
+        R"({"offers":[{"id":"x","itemId":"tonic","price":0}]})", R"({"offers":[{"id":"x","itemId":"tonic","price":32768}]})",
+        R"({"offers":[{"id":"x","itemId":"tonic","price":1.5}]})", R"({"offers":[{"id":"x","itemId":"tonic","price":true}]})",
+        R"({"offers":[{"id":"x","itemId":"tonic","price":1,"stock":0}]})", R"({"offers":[{"id":"x","itemId":"tonic","price":1,"stock":65536}]})",
+        R"({"offers":[{"id":"x","itemId":"tonic","price":1,"stock":null}]})", R"({"offers":[{"id":"x","itemId":"tonic","price":1,"stock":false}]})",
+        R"({"offers":[{"id":"bad id","itemId":"tonic","price":1}]})", R"({"offers":[{"id":"x","itemId":"tonic","price":1,"extra":2}]})",
+        R"({"offers":[{"id":"x","itemId":"tonic","price":1},{"id":"x","weaponId":"sword","price":2}]})"}) {
+        expect(!gc::set_source_campaign_node_shop_json(enabled.json, "demo", "battle", bad),
+               "invalid shop edits are refused atomically, with no partial source");
+    }
 }
 
 }  // namespace
@@ -3633,6 +4000,8 @@ int main() {
     instantiates_a_template_without_float_round_tripping();
     updates_one_map_cell_without_retyping_the_project();
     updates_one_dialogue_line_without_retyping_the_project();
+    placement_edits_use_each_opening_formation();
+    chapter_reuse_preserves_reinforcement_triggers();
     adds_and_renames_campaign_members_without_retyping_the_project();
     creates_a_role_from_a_known_good_template();
     authors_campaign_supplies_without_editing_grant_arrays();
@@ -3650,6 +4019,10 @@ int main() {
     maps_the_battle_closeup_default();
     maps_authored_character_style();
     maps_a_characters_own_style();
+    maps_explicit_character_archetypes_and_preserves_cloned_appearance();
+    personal_rules_parse_edit_and_reopen();
+    authors_physical_inventory_without_rewriting_legacy_source();
+    shops_parse_edit_and_reopen_without_legacy_defaults();
     maps_a_scene_backdrop();
     maps_a_scene_cast();
     maps_the_game_wide_turn_order();

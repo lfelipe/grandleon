@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.grandleon.review.cloud">
+    <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="Grandleon Cloud">
+        <provider android:name=".CloudArchiveProvider"
+                  android:authorities="org.grandleon.review.cloud"
+                  android:exported="true"
+                  android:grantUriPermissions="true"
+                  android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+    </application>
+</manifest>

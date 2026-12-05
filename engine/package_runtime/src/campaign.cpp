@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/package_runtime/campaign.hpp>
+#include <grandleon/package_runtime/inventory.hpp>
+#include <grandleon/package_runtime/encounter_loader.hpp>
+#include <grandleon/package_runtime/starting_kit.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -172,7 +175,46 @@ CampaignLoadResult load_campaign(
         package.find(package_format::SectionType::campaigns, campaign_id);
     if (record == nullptr) return fail(CampaignError::missing_record);
 
+    if (!validate_inventory_sections(package)) return fail(CampaignError::malformed_payload);
+#ifdef GRANDLEON_WEAPON_CONDITION
+    const auto* condition = package.find(package_format::SectionType::weapon_condition);
+    if ((condition != nullptr) != ((package.required_features & package_format::feature_weapon_condition) != 0))
+        return fail(CampaignError::malformed_payload);
+    if (condition != nullptr) {
+        if (condition->flags != package_format::section_flag_required || condition->records.empty())
+            return fail(CampaignError::malformed_payload);
+        for (const auto& entry : condition->records) {
+            if (!package.find(package_format::SectionType::campaigns, entry.stable_id) ||
+                inventory_mode(package, package_format::SectionType::campaign_inventory, entry.stable_id)
+                    != simulation::InventoryMode::carried)
+                return fail(CampaignError::malformed_payload);
+        }
+    }
+#endif
+    if (const auto* shops = package.find(package_format::SectionType::campaign_shops)) {
+        if (shops->flags != package_format::section_flag_required || shops->records.empty())
+            return fail(CampaignError::malformed_payload);
+        if (!package.find(package_format::SectionType::currencies, core::gold_currency_id))
+            return fail(CampaignError::missing_reference);
+        for (const auto& entry : shops->records) {
+            if (!package.find(package_format::SectionType::campaigns, entry.stable_id) ||
+                inventory_mode(package, package_format::SectionType::campaign_inventory, entry.stable_id) != simulation::InventoryMode::carried)
+                return fail(CampaignError::malformed_payload);
+        }
+    }
+    // Every rule record must belong to an existing campaign, even if this
+    // caller selected a different one. Optional flags would let older engines
+    // silently ignore gameplay rules, so only the required encoding is valid.
+    if (const auto* rules = package.find(package_format::SectionType::member_rules)) {
+        if (rules->flags != package_format::section_flag_required || rules->records.empty())
+            return fail(CampaignError::malformed_payload);
+        for (const auto& entry : rules->records) {
+            if (package.find(package_format::SectionType::campaigns, entry.stable_id) == nullptr)
+                return fail(CampaignError::missing_reference);
+        }
+    }
     CampaignLoadResult result;
+    result.definition.inventory_mode = inventory_mode(package,package_format::SectionType::campaign_inventory,campaign_id);
     const package_format::SectionView* player_modes =
         package.find(package_format::SectionType::campaign_players);
     if (player_modes != nullptr) {
@@ -575,6 +617,113 @@ CampaignLoadResult load_campaign(
         }
     }
 
+    if (const auto* record = package.find(package_format::SectionType::character_starts, campaign_id)) {
+        Reader starts(package, *record);
+        std::uint16_t count = 0;
+        if (!starts.u16(count) || count == 0 || starts.remaining() != static_cast<std::size_t>(count) * 10U) {
+            return fail(CampaignError::malformed_payload);
+        }
+        for (std::uint16_t index = 0; index < count; ++index) {
+            std::uint64_t id = 0;
+            std::uint8_t level = 0, fixed = 0;
+            if (!starts.u64(id) || !starts.u8(level) || level == 0 || level > core::maximum_starting_level ||
+                !starts.u8(fixed) || fixed > 1U || (level == 1U && fixed == 0)) return fail(CampaignError::malformed_payload);
+            const auto member = std::find_if(result.definition.members.begin(), result.definition.members.end(),
+                [id](const CampaignMember& entry) { return entry.id == id; });
+            if (member == result.definition.members.end() || member->start.authored()) return fail(CampaignError::malformed_payload);
+            member->start = {level, fixed != 0};
+        }
+    }
+    if (const auto* record = package.find(package_format::SectionType::member_rules, campaign_id)) {
+        Reader rules_reader(package, *record);
+        std::uint16_t count = 0;
+        if (!rules_reader.u16(count) || count == 0U ||
+            static_cast<std::size_t>(count) > rules_reader.remaining() / 9U) {
+            return fail(CampaignError::malformed_payload);
+        }
+        for (std::uint16_t index = 0; index < count; ++index) {
+            std::uint64_t id = 0;
+            std::uint8_t flags = 0;
+            if (!rules_reader.u64(id) || !rules_reader.u8(flags) || flags == 0U || (flags & ~15U) != 0U)
+                return fail(CampaignError::malformed_payload);
+            const auto found = std::find_if(result.definition.members.begin(), result.definition.members.end(),
+                [id](const CampaignMember& member) { return member.id == id; });
+            if (found == result.definition.members.end() || found->rules.member_id != 0U)
+                return fail(CampaignError::malformed_payload);
+            MemberRules& rules = found->rules;
+            rules.member_id = id;
+            const auto read_ids = [&](std::vector<std::uint64_t>& ids, package_format::SectionType category) {
+                std::uint16_t size = 0;
+                if (!rules_reader.u16(size) || static_cast<std::size_t>(size) > rules_reader.remaining() / 8U) return false;
+                ids.reserve(size);
+                for (std::uint16_t entry = 0; entry < size; ++entry) {
+                    std::uint64_t value = 0;
+                    if (!rules_reader.u64(value) || value == 0U ||
+                        package.find(category, value) == nullptr ||
+                        std::find(ids.begin(), ids.end(), value) != ids.end()) return false;
+                    ids.push_back(value);
+                }
+                return true;
+            };
+            rules.states_weapon_affinities = (flags & 1U) != 0U;
+            rules.states_starting_weapons = (flags & 2U) != 0U;
+            if (rules.states_weapon_affinities && !read_ids(rules.weapon_affinities, package_format::SectionType::weapon_types))
+                return fail(CampaignError::malformed_payload);
+            if (rules.states_starting_weapons && !read_ids(rules.starting_weapons, package_format::SectionType::weapons))
+                return fail(CampaignError::malformed_payload);
+            if ((flags & 4U) != 0U) {
+                std::uint8_t policy = 0;
+                if (!rules_reader.u8(policy) || policy < 1U || policy > 3U)
+                    return fail(CampaignError::malformed_payload);
+                rules.defeat_policy = static_cast<DefeatPolicy>(policy);
+            }
+            rules.states_carry_capacity = (flags & 8U) != 0;
+            if(rules.states_carry_capacity &&
+               (!rules_reader.u16(rules.carry_capacity) || rules.carry_capacity>64U ||
+                result.definition.inventory_mode!=simulation::InventoryMode::carried))
+                return fail(CampaignError::malformed_payload);
+        }
+        if (!rules_reader.finished()) return fail(CampaignError::malformed_payload);
+        for (const auto& member : result.definition.members) {
+            const auto& rules = member.rules;
+            if (rules.member_id == 0U) continue;
+            const auto inherited = load_unit_starting_weapons(package, member.unit_type_id);
+            if (!inherited) return fail(CampaignError::missing_reference);
+            const auto& kit = rules.states_starting_weapons ? rules.starting_weapons : inherited.weapons;
+            for (const auto id : kit) {
+                simulation::WeaponDefinition weapon;
+                if (!load_weapon_definition(package, id, weapon) ||
+                    (weapon.weapon_type != 0U && package.find(package_format::SectionType::weapon_types, weapon.weapon_type) == nullptr))
+                    return fail(CampaignError::missing_reference);
+                if (rules.states_weapon_affinities && std::find(rules.weapon_affinities.begin(), rules.weapon_affinities.end(), weapon.weapon_type) == rules.weapon_affinities.end())
+                    return fail(CampaignError::malformed_payload);
+            }
+        }
+    }
+
+#ifdef GRANDLEON_WEAPON_CONDITION
+    if (const auto* encoded = package.find(package_format::SectionType::weapon_condition, campaign_id)) {
+        Reader copies(package, *encoded);
+        std::uint16_t count{};
+        if (!copies.u16(count) || count == 0 || count > core::maximum_weapon_copies ||
+            copies.remaining() != 26U * count) return fail(CampaignError::malformed_payload);
+        std::set<std::uint64_t> ids;
+        for (std::uint16_t i = 0; i < count; ++i) {
+            std::uint64_t owner{};
+            core::WeaponCondition copy;
+            if (!copies.u64(owner) || !copies.u64(copy.copy_id) || copy.copy_id == 0 ||
+                copy.copy_id == UINT64_MAX || !ids.insert(copy.copy_id).second ||
+                !copies.u64(copy.weapon_id) || !copies.u16(copy.uses) ||
+                !package.find(package_format::SectionType::weapons, copy.weapon_id))
+                return fail(CampaignError::malformed_payload);
+            const auto member = std::find_if(result.definition.members.begin(), result.definition.members.end(),
+                [owner](const auto& value) { return value.id == owner; });
+            if (member == result.definition.members.end()) return fail(CampaignError::missing_reference);
+            member->rules.member_id = owner;
+            member->rules.starting_weapon_copies.push_back(copy);
+        }
+    }
+#endif
     const auto find_node = [&result](std::uint64_t id) {
         return std::find_if(
             result.definition.nodes.begin(),
@@ -604,11 +753,66 @@ CampaignLoadResult load_campaign(
             return fail(CampaignError::missing_reference);
         }
     }
+    if (result.definition.inventory_mode == simulation::InventoryMode::carried &&
+        !result.definition.grants.empty()) return fail(CampaignError::malformed_payload);
+    for (const auto& node : result.definition.nodes) {
+        if (node.kind == CampaignNodeKind::encounter &&
+            inventory_mode(package, package_format::SectionType::encounter_inventory, node.encounter_id) !=
+                result.definition.inventory_mode) return fail(CampaignError::malformed_payload);
+    }
+    if (result.definition.inventory_mode == simulation::InventoryMode::legacy) {
+        for (const auto& member : result.definition.members) {
+            const auto role = unit_inventory_rules(package, member.unit_type_id);
+            if (role.states_carry_capacity || role.drop_weapon_id) return fail(CampaignError::malformed_payload);
+        }
+    }
     for (const CampaignItemGrant& grant : result.definition.grants) {
         if (grant.join_node_id != 0U &&
             find_node(grant.join_node_id) == result.definition.nodes.end()) {
             return fail(CampaignError::missing_reference);
         }
+    }
+    if (const auto* shops = package.find(package_format::SectionType::campaign_shops, campaign_id)) {
+        Reader shop_reader(package, *shops);
+        std::uint16_t count{};
+        if (!shop_reader.u16(count) || !count || count > result.definition.nodes.size())
+            return fail(CampaignError::malformed_payload);
+        std::set<std::uint64_t> nodes;
+        for (std::uint16_t index = 0; index < count; ++index) {
+            std::uint64_t node_id{};
+            std::uint16_t offer_count{};
+            if (!shop_reader.u64(node_id) || !nodes.insert(node_id).second ||
+                !shop_reader.u16(offer_count) || !offer_count || offer_count > 32U)
+                return fail(CampaignError::malformed_payload);
+            auto node = std::find_if(result.definition.nodes.begin(), result.definition.nodes.end(),
+                [node_id](const auto& value) { return value.id == node_id; });
+            if (node == result.definition.nodes.end() || node->kind != CampaignNodeKind::encounter)
+                return fail(CampaignError::malformed_payload);
+            std::set<std::uint64_t> ids;
+            if (const auto* merchant = package.find(package_format::SectionType::battle_merchants, node->encounter_id)) {
+                Reader merchant_reader(package, *merchant);
+                std::uint64_t merchant_offer_id{};
+                if (!merchant_reader.u64(merchant_offer_id) || merchant_offer_id == 0) {
+                    return fail(CampaignError::malformed_payload);
+                }
+                ids.insert(merchant_offer_id);
+            }
+            for (std::uint16_t row = 0; row < offer_count; ++row) {
+                ShopOffer offer;
+                std::uint32_t category{};
+                if (!shop_reader.u64(offer.id) || !offer.id || !ids.insert(offer.id).second ||
+                    !shop_reader.u32(category) || !shop_reader.u64(offer.content_id) ||
+                    !shop_reader.u16(offer.price) || !offer.price || offer.price > 32767U ||
+                    !shop_reader.u16(offer.stock)) return fail(CampaignError::malformed_payload);
+                offer.category = static_cast<core::ContentCategory>(category);
+                const auto section = offer.category == core::ContentCategory::weapon ? package_format::SectionType::weapons :
+                    package_format::SectionType::items;
+                if ((offer.category != core::ContentCategory::weapon && offer.category != core::ContentCategory::item) ||
+                    !package.find(section, offer.content_id)) return fail(CampaignError::missing_reference);
+                node->shop_offers.push_back(offer);
+            }
+        }
+        if (shop_reader.remaining()) return fail(CampaignError::malformed_payload);
     }
     if (player_modes == nullptr) {
         // Before campaigns stated launch policy, the console launchers used
@@ -655,7 +859,7 @@ CampaignCursor::CampaignCursor(CampaignDefinition definition)
         found->id != definition_.entry_node_id) {
         definition_.nodes.push_back(
             {definition_.entry_node_id, CampaignNodeKind::terminal,
-             0, {}, 0, false, {}}
+             0, {}, 0, false, {}, {}}
         );
         current_index_ = definition_.nodes.size() - 1;
         return;
@@ -676,8 +880,18 @@ namespace {
 
 bool holds(
     const CampaignPredicate& predicate,
-    const std::vector<simulation::ObjectiveResult>& objectives
+    const std::vector<simulation::ObjectiveResult>& objectives,
+    const std::vector<simulation::BattleRouteFlag>& flags
 ) noexcept {
+    if (predicate.kind == CampaignPredicateKind::world_flag_equals) {
+        const auto flag = std::find_if(flags.begin(), flags.end(),
+            [&predicate](const auto& value) { return value.id == predicate.subject; });
+        const auto kind = static_cast<simulation::BattleRouteFlagKind>(predicate.value_type);
+        if (flag == flags.end()) {
+            return kind == simulation::BattleRouteFlagKind::boolean && predicate.value == 0;
+        }
+        return flag->kind == kind && flag->value == predicate.value;
+    }
     if (predicate.kind != CampaignPredicateKind::objective_result) {
         return false;
     }
@@ -693,22 +907,23 @@ bool holds(
 
 bool matches(
     const CampaignBranch& branch,
-    const std::vector<simulation::ObjectiveResult>& objectives
+    const std::vector<simulation::ObjectiveResult>& objectives,
+    const std::vector<simulation::BattleRouteFlag>& flags
 ) noexcept {
     if (branch.predicates.empty()) return false;
     switch (branch.combinator) {
         case ConditionCombinator::all:
             for (const CampaignPredicate& predicate : branch.predicates) {
-                if (!holds(predicate, objectives)) return false;
+                if (!holds(predicate, objectives, flags)) return false;
             }
             return true;
         case ConditionCombinator::any:
             for (const CampaignPredicate& predicate : branch.predicates) {
-                if (holds(predicate, objectives)) return true;
+                if (holds(predicate, objectives, flags)) return true;
             }
             return false;
         case ConditionCombinator::none:
-            return !holds(branch.predicates.front(), objectives);
+            return !holds(branch.predicates.front(), objectives, flags);
     }
     return false;
 }
@@ -734,6 +949,24 @@ CampaignError CampaignCursor::advance_after(
 
 CampaignError CampaignCursor::advance_after(
     simulation::Outcome outcome,
+    const std::vector<simulation::ObjectiveResult>& objectives,
+    const std::vector<simulation::Event>& events
+) {
+    if (complete()) return CampaignError::already_complete;
+    if (outcome == simulation::Outcome::ongoing) return CampaignError::outcome_incomplete;
+    for (const auto& event : events) {
+        simulation::visit_battle_route_flags(event, [&](const auto& flag) {
+            const auto previous = std::find_if(route_flags_.begin(), route_flags_.end(),
+                [&flag](const auto& value) { return value.id == flag.id; });
+            if (previous == route_flags_.end()) route_flags_.push_back(flag);
+            else *previous = flag;
+        });
+    }
+    return advance_after(outcome, objectives);
+}
+
+CampaignError CampaignCursor::advance_after(
+    simulation::Outcome outcome,
     const std::vector<simulation::ObjectiveResult>& objectives
 ) noexcept {
     if (complete()) return CampaignError::already_complete;
@@ -745,7 +978,7 @@ CampaignError CampaignCursor::advance_after(
     bool decided = false;
     // Branches are already ordered by ascending priority value.
     for (const CampaignBranch& branch : node.branches) {
-        if (matches(branch, objectives)) {
+        if (matches(branch, objectives, route_flags_)) {
             target = branch.target_id;
             decided = true;
             break;

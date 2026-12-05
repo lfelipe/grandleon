@@ -403,6 +403,7 @@ add_executable(grandleon_steel_and_cedar_campaign_tests
 target_link_libraries(
     grandleon_steel_and_cedar_campaign_tests
     PRIVATE
+        grandleon::campaign_runtime
         grandleon::game_content
         grandleon::package_runtime
         grandleon::simulation
@@ -825,6 +826,7 @@ add_test(
 # adapter keeps is not a contract. The third is the one a console supplies bytes
 # to, so the Nintendo 64's save path is proved here at a cartridge's own budget
 # and an emulator is left only what a host cannot check.
+find_package(Threads REQUIRED)
 add_executable(grandleon_storage_tests
     storage/storage_contract_test.cpp
 )
@@ -834,6 +836,7 @@ target_link_libraries(
         grandleon::storage
         grandleon::storage_filesystem
         grandleon::campaign
+        Threads::Threads
 )
 target_compile_definitions(
     grandleon_storage_tests
@@ -948,7 +951,7 @@ add_test(
 add_executable(grandleon_view_console_ui_tests
     view/console_ui_test.cpp
 )
-target_link_libraries(grandleon_view_console_ui_tests PRIVATE grandleon::view)
+target_link_libraries(grandleon_view_console_ui_tests PRIVATE grandleon::view grandleon::client)
 add_test(NAME grandleon.view_console_ui COMMAND grandleon_view_console_ui_tests)
 
 # The same model in time: frames per tile, the route a slide is drawn along,
@@ -960,6 +963,29 @@ add_executable(grandleon_view_motion_tests
 )
 target_link_libraries(grandleon_view_motion_tests PRIVATE grandleon::view)
 add_test(NAME grandleon.view_motion COMMAND grandleon_view_motion_tests)
+
+add_executable(grandleon_view_stage_overview_tests view/stage_overview_test.cpp)
+target_link_libraries(grandleon_view_stage_overview_tests PRIVATE grandleon::view)
+add_test(NAME grandleon.view_stage_overview COMMAND grandleon_view_stage_overview_tests)
+
+add_executable(grandleon_ps1_packet_relocation_tests
+    ../platform/playstation/mipsync/tests/packet_relocation_test.cpp)
+target_include_directories(grandleon_ps1_packet_relocation_tests PRIVATE
+    ../platform/playstation/mipsync/runtime)
+add_test(NAME grandleon.ps1_packet_relocation COMMAND grandleon_ps1_packet_relocation_tests)
+
+add_executable(grandleon_ps1_exact_snapshot_tests
+    ../platform/playstation/mipsync/tests/exact_snapshot_test.cpp)
+target_include_directories(grandleon_ps1_exact_snapshot_tests PRIVATE
+    ../platform/playstation/mipsync/runtime)
+add_test(NAME grandleon.ps1_exact_snapshot COMMAND grandleon_ps1_exact_snapshot_tests)
+
+add_executable(grandleon_ps1_terrain_motion_tests
+    ../platform/playstation/mipsync/tests/terrain_motion_test.cpp)
+target_include_directories(grandleon_ps1_terrain_motion_tests PRIVATE
+    ../platform/playstation/mipsync/runtime)
+add_test(NAME grandleon.ps1_terrain_motion COMMAND grandleon_ps1_terrain_motion_tests)
+
 
 # The console font. Two machines have no font of their own and read one table,
 # and the *shape* of a letter is the part they share, so the shape is pinned
@@ -1190,6 +1216,12 @@ add_test(
 )
 
 configure_file(
+    cmake/native_test_context.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/native_test_context.cmake"
+    @ONLY
+)
+
+configure_file(
     cmake/package_sdk_test.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/package_sdk_test.cmake"
     @ONLY
@@ -1198,6 +1230,7 @@ add_test(
     NAME grandleon.package_sdk
     COMMAND
         "${CMAKE_COMMAND}"
+        "-DGRANDLEON_TEST_CONFIG=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/package_sdk_test.cmake"
 )
 
@@ -1210,6 +1243,7 @@ add_test(
     NAME grandleon.game_template
     COMMAND
         "${CMAKE_COMMAND}"
+        "-DGRANDLEON_TEST_CONFIG=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/game_template_test.cmake"
 )
 
@@ -1222,6 +1256,7 @@ add_test(
     NAME grandleon.desktop_client
     COMMAND
         "${CMAKE_COMMAND}"
+        "-DGRANDLEON_TEST_CONFIG=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/desktop_client_test.cmake"
 )
 
@@ -1248,6 +1283,7 @@ add_test(
     NAME grandleon.game_tarnholt
     COMMAND
         "${CMAKE_COMMAND}"
+        "-DGRANDLEON_TEST_CONFIG=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/tarnholt_test.cmake"
 )
 
@@ -1260,6 +1296,7 @@ add_test(
     NAME grandleon.game_demo
     COMMAND
         "${CMAKE_COMMAND}"
+        "-DGRANDLEON_TEST_CONFIG=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/game_demo_test.cmake"
 )
 
@@ -1316,7 +1353,13 @@ add_test(
 # before either renderer is involved.  Its focused host check proves the
 # byte-level contract, including corruption refusal and exact missing-record
 # fallback, without requiring either cross compiler.
-find_program(GRANDLEON_PYTHON_EXECUTABLE python3 REQUIRED)
+find_program(GRANDLEON_PYTHON_EXECUTABLE NAMES python3 python REQUIRED)
+
+add_test(NAME grandleon.content_compiler_paths
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/content_compiler_path_test.py"
+        "$<TARGET_FILE:grandleon_content_compile>"
+        "${PROJECT_SOURCE_DIR}/games/demo/source/project.json")
 add_executable(grandleon_ps1_text_paging_tests
     "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/text_paging_test.cpp"
 )
@@ -1324,10 +1367,44 @@ target_link_libraries(grandleon_ps1_text_paging_tests PRIVATE grandleon::view)
 target_include_directories(grandleon_ps1_text_paging_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/runtime"
 )
+set(grandleon_test_emulator_args)
+foreach(argument IN LISTS CMAKE_CROSSCOMPILING_EMULATOR)
+    list(APPEND grandleon_test_emulator_args "--emulator=${argument}")
+endforeach()
+set(grandleon_test_compiler_args)
+separate_arguments(grandleon_test_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}")
+foreach(argument IN LISTS grandleon_test_flags)
+    list(APPEND grandleon_test_compiler_args "--compiler-arg=${argument}")
+endforeach()
+add_test(NAME grandleon.ps1_disc_identity
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/disc_identity_test.py"
+)
+add_test(NAME grandleon.release_evidence
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/release_evidence_test.py"
+)
+add_test(NAME grandleon.console_save_comparison
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/console_save_comparison_test.py"
+)
+add_test(NAME grandleon.ps1_memory_budget
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/memory_budget_test.py"
+)
+add_test(NAME grandleon.ps1_castle_metrics
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/castle_metrics_test.py"
+)
+add_test(NAME grandleon.ps1_capture_seams
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tools/renderer_comparison/test_playstation_project_combat.py"
+)
 add_test(NAME grandleon.ps1_text_paging
     COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/text_paging_test.py"
         --binary "$<TARGET_FILE:grandleon_ps1_text_paging_tests>"
+        ${grandleon_test_emulator_args}
 )
 add_executable(grandleon_ps1_font_tests
     "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/ps1_font_test.cpp"
@@ -1341,6 +1418,8 @@ add_test(NAME grandleon.ps1_structured_dialogue
     COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/structured_dialogue_test.py"
         --compiler "${CMAKE_CXX_COMPILER}"
+        "--executable-suffix=${CMAKE_EXECUTABLE_SUFFIX}"
+        ${grandleon_test_compiler_args} ${grandleon_test_emulator_args}
 )
 add_test(
     NAME grandleon.console_audio
@@ -1353,6 +1432,89 @@ add_test(
         "${GRANDLEON_PYTHON_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/platform/console_art/check-directional-bank.py"
 )
+add_test(
+    NAME grandleon.console_character_drawings
+    COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/platform/console_art/test_character_drawings.py"
+)
+
+
+add_executable(grandleon_carried_inventory_tests simulation/carried_inventory_test.cpp)
+target_link_libraries(grandleon_carried_inventory_tests PRIVATE grandleon::simulation)
+add_test(NAME grandleon.carried_inventory COMMAND grandleon_carried_inventory_tests)
+
+add_executable(grandleon_currency_tests campaign/currency_test.cpp)
+target_link_libraries(grandleon_currency_tests PRIVATE grandleon::campaign)
+add_test(NAME grandleon.currency COMMAND grandleon_currency_tests)
+
+add_executable(grandleon_personal_characters_tests client/personal_characters_test.cpp)
+target_link_libraries(grandleon_personal_characters_tests PRIVATE grandleon::client_campaign grandleon::game_content grandleon::storage)
+target_compile_definitions(grandleon_personal_characters_tests PRIVATE GRANDLEON_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME grandleon.personal_characters COMMAND grandleon_personal_characters_tests)
+
+if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME grandleon.market_ford_recovery
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/desktop/market_ford_recovery_test.py"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --compiler "$<TARGET_FILE:grandleon_content_compile>")
+    add_test(NAME grandleon.night_watch_recovery
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/desktop/night_watch_campaign_test.py"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --compiler "$<TARGET_FILE:grandleon_content_compile>")
+    add_test(NAME grandleon.worn_blade_recovery
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/desktop/worn_blade_recovery_test.py"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --compiler "$<TARGET_FILE:grandleon_content_compile>")
+    add_test(NAME grandleon.n64_runner_status
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/platform/nintendo64/ares/runner_status_test.py")
+    add_test(NAME grandleon.n64_twin_gate_metrics
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/platform/nintendo64/pyrite/tests/twin_gate_metrics_test.py")
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(grandleon_n64_personal_save_inspect
+        "${PROJECT_SOURCE_DIR}/platform/nintendo64/pyrite/tests/personal_character_save_inspect.cpp")
+    target_link_libraries(grandleon_n64_personal_save_inspect
+        PRIVATE grandleon::client_campaign grandleon::storage)
+    add_test(NAME grandleon.console_supplies_export
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/console_supplies_export_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+    )
+    add_test(NAME grandleon.console_backdrop_export
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/console_backdrop_export_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+    )
+    add_test(NAME grandleon.target_selection
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/target_selection_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --package-check "$<TARGET_FILE:grandleon_package_check>"
+            --play "$<TARGET_FILE:grandleon_play>"
+            --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+    )
+    add_test(NAME grandleon.campaign_measure
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/campaign_measure_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --measure "$<TARGET_FILE:grandleon_campaign_measure>"
+    )
+    add_test(NAME grandleon.ps1_personal_character_rules
+        COMMAND "${GRANDLEON_PYTHON_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/platform/playstation/mipsync/tests/personal_character_rules_test.py"
+            --content-compiler "$<TARGET_FILE:grandleon_content_compile>"
+            --scene-export "$<TARGET_FILE:grandleon_ps1_mipsync_scene_export>"
+            --compiler "${CMAKE_CXX_COMPILER}"
+    )
+endif()
 
 # The warning standard, applied to every test executable this file defines.
 #
@@ -1399,3 +1561,35 @@ foreach(grandleon_test_target IN LISTS grandleon_test_targets)
         )
     endif()
 endforeach()
+
+add_executable(grandleon_personal_inventory_save_tests campaign/personal_inventory_save_test.cpp)
+target_link_libraries(grandleon_personal_inventory_save_tests PRIVATE grandleon::campaign)
+add_test(NAME grandleon.personal_inventory_save COMMAND grandleon_personal_inventory_save_tests)
+
+add_executable(grandleon_client_carried_pack_tests
+    client/carried_pack_test.cpp
+    "${PROJECT_SOURCE_DIR}/platform/client/src/turn_client.cpp"
+)
+target_link_libraries(grandleon_client_carried_pack_tests PRIVATE
+    grandleon::client grandleon::package_format grandleon::package_runtime
+    grandleon::sheet grandleon::view)
+target_compile_features(grandleon_client_carried_pack_tests PRIVATE cxx_std_17)
+add_test(NAME grandleon.client_carried_pack COMMAND grandleon_client_carried_pack_tests)
+
+add_executable(grandleon_client_shop_menu_tests
+    client/shop_menu_test.cpp
+    "${PROJECT_SOURCE_DIR}/platform/client/src/turn_client.cpp"
+)
+target_link_libraries(grandleon_client_shop_menu_tests PRIVATE
+    grandleon::client grandleon::client_campaign grandleon::package_format
+    grandleon::package_runtime grandleon::sheet grandleon::view grandleon::game_content grandleon::storage)
+target_compile_definitions(grandleon_client_shop_menu_tests PRIVATE GRANDLEON_TURN_CLIENT_CAMPAIGN GRANDLEON_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_compile_features(grandleon_client_shop_menu_tests PRIVATE cxx_std_17)
+add_test(NAME grandleon.client_shop_menu COMMAND grandleon_client_shop_menu_tests)
+
+add_executable(grandleon_campaign_shop_tests client/campaign_shop_test.cpp)
+target_link_libraries(grandleon_campaign_shop_tests PRIVATE
+    grandleon::game_content grandleon::client_campaign grandleon::storage)
+target_compile_definitions(grandleon_campaign_shop_tests PRIVATE
+    GRANDLEON_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME grandleon.campaign_shop COMMAND grandleon_campaign_shop_tests)

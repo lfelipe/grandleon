@@ -9,12 +9,18 @@ test "$#" -eq 2 || {
 test -n "${PSN00BSDK_ROOT:-}" || { echo "PSN00BSDK_ROOT is required" >&2; exit 1; }
 build=$(CDPATH= cd -- "$1" && pwd)
 output=$2
-test -f "$build/grandleon-mipsync-campaign.cue" || {
-    echo "missing campaign disc: $build/grandleon-mipsync-campaign.cue" >&2
+cue=game.cue
+elf=$build/stages/01/build/grandleon_mipsync.elf
+if test ! -f "$build/$cue"; then
+    cue=grandleon-mipsync-campaign.cue
+    elf=$build/bell-build/grandleon_mipsync.elf
+fi
+test -f "$build/$cue" || {
+    echo "missing campaign disc: $build/$cue" >&2
     exit 1
 }
-test -f "$build/bell-build/grandleon_mipsync.elf" || {
-    echo "missing Bell Orchard ELF" >&2
+test -f "$elf" || {
+    echo "missing Bell Orchard ELF: $elf" >&2
     exit 1
 }
 if test -e "$output"; then
@@ -30,7 +36,7 @@ output=$(CDPATH= cd -- "$output" && pwd)
 
 update=$(
     "$PSN00BSDK_ROOT/bin/mipsel-none-elf-nm" -n \
-        "$build/bell-build/grandleon_mipsync.elf" |
+        "$elf" |
     awk '$3 == "grandleon_runtime_update" {
         print "0x" substr($1, length($1) - 7); found = 1
     } END { if (!found) exit 1 }'
@@ -61,13 +67,18 @@ run_mode() {
                 -testmode -interpreter -debugger \
                 -memcard1 /out/settings.mcd \
                 -dofile /probe/settings_probe.lua \
-                -iso /disc/grandleon-mipsync-campaign.cue \
+                -iso "/disc/$cue" \
             >"$output/$mode.log" 2>&1
 }
 
 run_mode write
 grep -Eq 'MIPSYNC_SETTING name=fps value=1 saved=1' "$output/write.log" || {
     echo "settings probe did not persist the FPS toggle" >&2
+    tail -n 80 "$output/write.log" >&2
+    exit 1
+}
+grep -Eq 'MIPSYNC_SETTING name=zoom value=2 saved=1' "$output/write.log" || {
+    echo "settings probe did not persist wide board zoom" >&2
     tail -n 80 "$output/write.log" >&2
     exit 1
 }
@@ -82,7 +93,7 @@ grep -Eq 'MIPSYNC_BATTLE_MENU screen=settings' "$output/write.log" || {
     exit 1
 }
 run_mode read
-grep -Eq 'MIPSYNC_SETTINGS_LOAD close=1 reduced=0 fps=1' "$output/read.log" || {
+grep -Eq 'MIPSYNC_SETTINGS_LOAD close=1 reduced=0 fps=1 .* zoom=2' "$output/read.log" || {
     echo "settings probe did not restore the saved display choices" >&2
     tail -n 80 "$output/read.log" >&2
     exit 1

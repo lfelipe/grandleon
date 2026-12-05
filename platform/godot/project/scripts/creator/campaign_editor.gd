@@ -2,7 +2,10 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
+const StageEvents = preload("res://scripts/creator/stage_events.gd")
+const Translations = preload("res://scripts/creator/translations_editor.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
@@ -27,6 +30,9 @@ var route_filter: LineEdit
 var target_budget_label: Label
 var status_label: Label
 var fix_button: Button
+var review_button: Button
+var review_dialog: AcceptDialog
+var review_rows: VBoxContainer
 var campaign_select: OptionButton
 var player_mode_select: OptionButton
 var player_mode_help: Label
@@ -39,6 +45,7 @@ var undo_button: Button
 var redo_button: Button
 var node_buttons: Dictionary = {}
 var outcome_buttons: Dictionary = {}
+var ending_story_buttons: Dictionary = {}
 var battle_test_one_buttons: Dictionary = {}
 var battle_test_two_buttons: Dictionary = {}
 var battle_dependency_buttons: Dictionary = {}
@@ -53,11 +60,11 @@ var outcome_flag: OptionButton
 var outcome_objective_column: VBoxContainer
 var outcome_item_column: VBoxContainer
 var outcome_flag_column: VBoxContainer
-var outcome_detail_row: HBoxContainer
-var outcome_quantity_row: HBoxContainer
+var outcome_detail_row: BoxContainer
+var outcome_quantity_row: BoxContainer
 var outcome_quantity_label: Label
 var outcome_quantity_buttons: Array[Button] = []
-var outcome_compound_row: HBoxContainer
+var outcome_compound_row: BoxContainer
 var outcome_compound_summary: Label
 var outcome_compound_button: Button
 var outcome_target: OptionButton
@@ -75,11 +82,11 @@ var compound_kind: OptionButton
 var compound_objective: OptionButton
 var compound_item: OptionButton
 var compound_flag: OptionButton
-var compound_detail_row: HBoxContainer
+var compound_detail_row: BoxContainer
 var compound_objective_column: VBoxContainer
 var compound_item_column: VBoxContainer
 var compound_flag_column: VBoxContainer
-var compound_quantity_row: HBoxContainer
+var compound_quantity_row: BoxContainer
 var compound_quantity_label: Label
 var compound_remove_button: Button
 var compound_status: Label
@@ -89,8 +96,16 @@ var add_route_layer: Control
 var add_route_button: Button
 var add_existing_button: Button
 var add_branch_button: Button
+var add_event_detour_button: Button
 var branch_layer: Control
 var branch_name: LineEdit
+var branch_event_select: OptionButton
+var branch_destination: OptionButton
+var branch_ending_name: LineEdit
+var branch_ending_text: TextEdit
+var branch_event_label: Label
+var branch_destination_label: Label
+var branch_feedback: Label
 var ending_layer: Control
 var ending_kicker: Label
 var ending_question: Label
@@ -120,6 +135,8 @@ var dependency_return_button: Button
 
 
 func _ready() -> void:
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
@@ -129,7 +146,10 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if dependency_layer != null and dependency_layer.visible:
+		var viewport := get_viewport()
+		if review_dialog != null and review_dialog.visible:
+			_review_close()
+		elif dependency_layer != null and dependency_layer.visible:
 			_close_dependency_review()
 		elif compound_layer != null and compound_layer.visible:
 			_close_compound()
@@ -147,7 +167,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_outcomes()
 		else:
 			_open_projects()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _load_project() -> void:
@@ -179,8 +199,13 @@ func _load_project() -> void:
 	_refresh_target_budget()
 	_update_actions()
 	_set_status(_t("campaign.status.ready"), false)
-	if first_button != null:
-		first_button.call_deferred("grab_focus")
+	var focus := first_button
+	if CreatorContext.story_return_scene == scene_file_path:
+		var identity := str(CreatorContext.story_target.get("node_id", ""))
+		focus = ending_story_buttons.get(identity, focus)
+		CreatorContext.story_return_scene = ""
+	if focus != null:
+		focus.call_deferred("grab_focus")
 
 
 func _refresh_campaign_choices(preferred_id := "") -> void:
@@ -604,6 +629,7 @@ func _collect_route() -> void:
 
 func _primary_route(nodes: Array, entry_id: String) -> Array[Dictionary]:
 	var by_id: Dictionary = {}
+	var event_flags := StageEvents.flags(nodes)
 	for node_value: Variant in nodes:
 		if node_value is Dictionary:
 			var node: Dictionary = node_value
@@ -619,15 +645,18 @@ func _primary_route(nodes: Array, entry_id: String) -> Array[Dictionary]:
 		result.append(current)
 		var next_id := ""
 		var best_priority := 2147483647
+		var chosen_event := true
 		for transition_value: Variant in current.get("transitions", []):
 			if not transition_value is Dictionary:
 				continue
 			var transition: Dictionary = transition_value
 			var target := str(transition.get("targetNodeId", ""))
 			var priority := int(transition.get("priority", 0))
-			if target.is_empty() or priority >= best_priority:
+			var triggered := StageEvents.reads(transition.get("when", {}), event_flags)
+			if target.is_empty() or (triggered and not chosen_event) or (triggered == chosen_event and priority >= best_priority):
 				continue
 			best_priority = priority
+			chosen_event = triggered
 			next_id = target
 		current_id = next_id
 	return result
@@ -741,6 +770,7 @@ func _refresh_route() -> void:
 	chapter_order_button = null
 	node_buttons.clear()
 	outcome_buttons.clear()
+	ending_story_buttons.clear()
 	battle_test_one_buttons.clear()
 	battle_test_two_buttons.clear()
 	battle_dependency_buttons.clear()
@@ -837,10 +867,14 @@ func _filter_route(_value: String) -> void:
 
 func _add_node_button(node: Dictionary, battle_number: int, alternate: bool) -> void:
 	var kind := str(node.get("kind", ""))
-	var row := HBoxContainer.new()
+	var row := BoxContainer.new()
+	row.vertical = OS.has_feature("android")
 	row.add_theme_constant_override("separation", 12)
 	route_list.add_child(row)
 	var button := _button(_node_text(node, battle_number, alternate), 160)
+	if OS.has_feature("android"):
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.tooltip_text = _node_tooltip(node)
 	match kind:
 		"story":
@@ -853,17 +887,26 @@ func _add_node_button(node: Dictionary, battle_number: int, alternate: bool) -> 
 			button.disabled = true
 	row.add_child(button)
 	node_buttons[str(node.get("id", ""))] = button
+	var detail_actions: Container = row
+	if OS.has_feature("android"):
+		var compact_actions := GridContainer.new()
+		compact_actions.columns = 2
+		compact_actions.set_meta("mobile_fit_columns", true)
+		compact_actions.add_theme_constant_override("h_separation", 12)
+		compact_actions.add_theme_constant_override("v_separation", 12)
+		row.add_child(compact_actions)
+		detail_actions = compact_actions
 	if kind == "encounter":
 		var node_id := str(node.get("id", ""))
 		var test_one := _button(_t("campaign.test.battle_one"), 150)
 		test_one.tooltip_text = _t("campaign.test.battle_one_tooltip")
 		test_one.pressed.connect(_play_battle.bind(node_id, 1))
-		row.add_child(test_one)
+		detail_actions.add_child(test_one)
 		battle_test_one_buttons[node_id] = test_one
 		var test_two := _button(_t("campaign.test.battle_two"), 160)
 		test_two.tooltip_text = _t("campaign.test.battle_two_tooltip")
 		test_two.pressed.connect(_play_battle.bind(node_id, 2))
-		row.add_child(test_two)
+		detail_actions.add_child(test_two)
 		battle_test_two_buttons[node_id] = test_two
 		_refresh_battle_test_button(node, 1, test_one)
 		_refresh_battle_test_button(node, 2, test_two)
@@ -872,12 +915,15 @@ func _add_node_button(node: Dictionary, battle_number: int, alternate: bool) -> 
 		dependencies.pressed.connect(
 			_open_dependency_review.bind("battle", node_id, dependencies)
 		)
-		row.add_child(dependencies)
+		detail_actions.add_child(dependencies)
 		battle_dependency_buttons[node_id] = dependencies
 	if kind == "terminal":
-		var spacer := Control.new()
-		spacer.custom_minimum_size.x = 300
-		row.add_child(spacer)
+		var has_scenes: bool = not node.get("dialogueIds", []).is_empty()
+		var closing := _button(_t("campaign.ending.edit_scene" if has_scenes else "campaign.ending.write_scene"), 300)
+		closing.tooltip_text = _t("campaign.ending.scene_tooltip")
+		closing.pressed.connect(_open_story_node.bind(node))
+		detail_actions.add_child(closing)
+		ending_story_buttons[str(node.id)] = closing
 	else:
 		var route_count: int = node.get("transitions", []).size()
 		var outcomes := _button(
@@ -891,10 +937,82 @@ func _add_node_button(node: Dictionary, battle_number: int, alternate: bool) -> 
 		outcomes.size_flags_horizontal = Control.SIZE_SHRINK_END
 		outcomes.tooltip_text = _t("campaign.outcome.button_tooltip")
 		outcomes.pressed.connect(_open_outcomes.bind(str(node.get("id", ""))))
-		row.add_child(outcomes)
+		detail_actions.add_child(outcomes)
 		outcome_buttons[str(node.get("id", ""))] = outcomes
 	if first_button == null and not button.disabled:
 		first_button = button
+
+	if OS.has_feature("android"):
+		for action: Control in detail_actions.get_children():
+			if action is Button:
+				action.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_add_event_planning_button(node)
+	_add_event_routes(node)
+
+
+func _add_event_planning_button(node: Dictionary) -> void:
+	if node.kind != "encounter" or _event_choices(str(node.id)).is_empty(): return
+	var fallback: Dictionary = {}
+	for edge: Dictionary in node.get("transitions", []):
+		if _outcome_condition_kind(edge) not in ["victory", "always"]: continue
+		if fallback.is_empty() or int(edge.priority) < int(fallback.priority):
+			fallback = edge
+	if fallback.is_empty(): return
+	var button := _button(_t("campaign.event.detour"), 160, 54)
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.set_meta("event_stage", str(node.id))
+	button.pressed.connect(_plan_event_detour.bind(str(node.id), str(fallback.id)))
+	route_list.add_child(button)
+
+
+func _plan_event_detour(node_id: String, route_id: String) -> void:
+	_open_outcomes(node_id, route_id)
+	_open_event_detour()
+
+
+func _add_event_routes(node: Dictionary) -> void:
+	var flags := StageEvents.flags(campaign.get("flow", {}).get("nodes", []))
+	if flags.is_empty(): return
+	var main_ids := {}
+	for stage: Dictionary in route: main_ids[str(stage.id)] = true
+	for transition: Dictionary in node.get("transitions", []):
+		var condition: Dictionary = transition.get("when", {})
+		if not StageEvents.reads(condition, flags): continue
+		var caption := _compound_summary(condition) if _editable_compound(condition) else _predicate_text(condition)
+		var path := _event_route_path(str(transition.targetNodeId), main_ids)
+		var summary := _button(caption + " → " + path, 160, 54)
+		summary.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		summary.set_meta("event_route", str(transition.id))
+		summary.pressed.connect(_open_outcomes.bind(str(node.id), str(transition.id)))
+		route_list.add_child(summary)
+
+func _event_route_path(destination: String, main_ids: Dictionary) -> String:
+	var path := PackedStringArray()
+	var visited := {}
+	while not destination.is_empty() and not visited.has(destination):
+		visited[destination] = true
+		var stage := _campaign_node(destination)
+		if stage.is_empty(): break
+		var label := str(stage.name)
+		var outgoing: Array = stage.get("transitions", [])
+		var continues: bool = outgoing.size() == 1 and not outgoing[0].has("when")
+		# A new chapter has an empty opening scene until the author writes one.
+		if stage.kind == "story" and stage.get("dialogueIds", []).is_empty() and continues:
+			destination = str(outgoing[0].targetNodeId)
+			continue
+		if stage.kind == "terminal":
+			path.append(_t("campaign.event.ending", {"stage": label}))
+			break
+		if main_ids.has(destination):
+			path.append(_t("campaign.event.rejoin", {"stage": label}))
+			break
+		path.append(label)
+		if not continues: break
+		destination = str(outgoing[0].targetNodeId)
+	return " → ".join(path)
 
 
 func _node_text(node: Dictionary, battle_number: int, alternate: bool) -> String:
@@ -997,7 +1115,11 @@ func _open_story_node(node: Dictionary) -> void:
 	if dirty and not _save():
 		return
 	var dialogue_ids: Array = node.get("dialogueIds", [])
-	CreatorContext.choose_dialogue(str(dialogue_ids[0]) if not dialogue_ids.is_empty() else "")
+	CreatorContext.request_story(
+		str(campaign.get("id", "")), str(node.get("id", "")),
+		str(dialogue_ids[0]) if not dialogue_ids.is_empty() else "", dialogue_ids.is_empty(),
+		"res://campaign_editor.tscn" if node.kind == "terminal" else ""
+	)
 	get_tree().change_scene_to_file("res://story_editor.tscn")
 
 
@@ -1055,31 +1177,18 @@ func _campaign_node(node_id: String) -> Dictionary:
 	return {}
 
 
-func _encounter_has_player_two(node: Dictionary) -> bool:
-	for placement_value: Variant in node.get("placements", []):
-		if not placement_value is Dictionary:
-			continue
-		var placement: Dictionary = placement_value
-		if (
-			str(placement.get("side", "first")) == "first"
-			and int(placement.get("player", 1)) == 2
-			and int(placement.get("minimumPlayers", 1)) <= 2
-		):
-			return true
-	return false
-
-
 func _battle_player_count_allowed(node: Dictionary, players: int) -> bool:
 	var mode := str(campaign.get("playerMode", "one"))
-	if players == 1:
-		return mode != "two"
-	return mode != "one" and _encounter_has_player_two(node)
+	return CampaignReadiness.allows_mode(mode, players) and CampaignReadiness.can_test_battle(node, players)
 
 
 func _refresh_battle_test_button(
 	node: Dictionary, players: int, button: Button
 ) -> void:
 	button.disabled = not _battle_player_count_allowed(node, players)
+	if CampaignReadiness.allows_mode(str(campaign.get("playerMode", "one")), players) and CampaignReadiness.opening_sides(node, players).opponents == 0:
+		button.tooltip_text = _t("first_battle.needs_opponent")
+		return
 	if players == 1:
 		button.tooltip_text = _t(
 			"campaign.test.solo_unavailable_tooltip"
@@ -1134,11 +1243,16 @@ func _battle_preview_source(node_id: String) -> Dictionary:
 		# available so a later battle can field its real roster without replaying
 		# prior chapters; none of this disposable source is written to the project.
 		var roster: Array = preview_campaign.get("roster", [])
-		for member_index in roster.size():
-			if roster[member_index] is Dictionary:
-				var member: Dictionary = roster[member_index]
-				member.erase("joinNodeId")
-				roster[member_index] = member
+		for member_value: Variant in roster:
+			if member_value is Dictionary:
+				member_value.erase("joinNodeId")
+		for node_value: Variant in nodes:
+			if not node_value is Dictionary:
+				continue
+			for member_value: Variant in node_value.get("recruits", []):
+				if member_value is Dictionary:
+					roster.append(member_value.duplicate(true))
+			node_value.erase("recruits")
 		preview_campaign["roster"] = roster
 
 		var terminal_id := "editor_battle_test_complete"
@@ -1224,13 +1338,10 @@ func _play_campaign(players: int) -> void:
 	if (mode == "one" and players != 1) or (mode == "two" and players != 2):
 		_set_status(_t("campaign.error.campaign_player_count"), true)
 		return
-	if players == 2:
-		var gaps := _two_player_ownership_gaps()
-		if not gaps.is_empty():
-			_set_status(_t("campaign.error.assign_player_two", {
-				"battles": ", ".join(gaps).to_upper()
-			}), true)
-			return
+	var guidance := CampaignReadiness.guidance(campaign, players, _t)
+	if not guidance.is_empty():
+		_set_status(guidance, true)
+		return
 	if dirty and not _save():
 		return
 	var loaded: Dictionary = library.load_source(project_id)
@@ -1306,33 +1417,36 @@ func _refresh_player_mode() -> void:
 		return
 	var mode := str(campaign.get("playerMode", "one"))
 	_select_metadata(player_mode_select, mode)
-	var gaps := _two_player_ownership_gaps()
+	var solo_guidance := CampaignReadiness.guidance(campaign, 1, _t)
+	var coop_guidance := CampaignReadiness.guidance(campaign, 2, _t)
 	match mode:
 		"two":
 			player_mode_help.text = _t("campaign.players.two_help", {
-				"guidance": _two_player_guidance(gaps)
+				"guidance": _two_player_guidance(coop_guidance)
 			})
 		"choice":
 			player_mode_help.text = _t("campaign.players.choice_help", {
-				"guidance": _two_player_guidance(gaps)
+				"guidance": _two_player_guidance(coop_guidance)
 			})
 		_:
 			player_mode_help.text = _t("campaign.players.one_help")
+	if mode != "two" and not solo_guidance.is_empty():
+		player_mode_help.text += "\n" + solo_guidance
 	if test_one_button != null:
-		test_one_button.disabled = mode == "two"
+		test_one_button.disabled = mode == "two" or not solo_guidance.is_empty()
 	if test_two_button != null:
-		test_two_button.disabled = mode == "one" or not gaps.is_empty()
+		test_two_button.disabled = mode == "one" or not coop_guidance.is_empty()
 	_refresh_battle_test_buttons()
 
 
-func _two_player_guidance(gaps: Array[String]) -> String:
-	if gaps.is_empty():
+func _two_player_guidance(ownership_guidance: String) -> String:
+	if ownership_guidance.is_empty():
 		var guidance := _t("campaign.players.coop_ready")
 		var sameness := _two_player_variant_gaps()
 		if not sameness.is_empty():
 			guidance += _t("campaign.players.coop_distinct", {"battles": ", ".join(sameness)})
 		return guidance
-	return _t("campaign.players.assign_two", {"battles": ", ".join(gaps)})
+	return ownership_guidance
 
 
 func _two_player_variant_gaps() -> Array[String]:
@@ -1358,10 +1472,6 @@ func _two_player_variant_gaps() -> Array[String]:
 		if not distinct:
 			gaps.append(str(node_value.get("name", node_value.get("id", _t("campaign.fallback.unnamed_battle")))))
 	return gaps
-
-
-func _two_player_ownership_gaps() -> Array[String]:
-	return CampaignReadiness.two_player_ownership_gaps(campaign)
 
 
 func _player_mode_label(mode: String) -> String:
@@ -1442,12 +1552,13 @@ func _stable_source_matches(source_key: String, stable_id: String) -> bool:
 func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 	var owner_id := str(diagnostic.get("owner_id", ""))
 	var category := str(diagnostic.get("category", ""))
+	var selected_id := str(campaign.get("id", ""))
 	if category == "maps":
 		for map_value: Variant in project.get("maps", []):
 			if map_value is Dictionary and _stable_source_matches(
 				str(map_value.get("id", "")), owner_id
 			):
-				return {"map_id": str(map_value.id), "node_id": ""}
+				return {"map_id": str(map_value.id), "node_id": "", "campaign_id": selected_id}
 	if category == "objectives":
 		var objective_id := ""
 		for objective_value: Variant in project.get("objectives", []):
@@ -1457,6 +1568,7 @@ func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 				objective_id = str(objective_value.id)
 				break
 		if not objective_id.is_empty():
+			var candidate := {}
 			for campaign_value: Variant in project.get("campaigns", []):
 				if not campaign_value is Dictionary:
 					continue
@@ -1465,7 +1577,13 @@ func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 					continue
 				for node_value: Variant in flow.get("nodes", []):
 					if node_value is Dictionary and node_value.get("objectiveIds", []).has(objective_id):
-						return {"map_id": str(node_value.get("mapId", "")), "node_id": str(node_value.get("id", ""))}
+						var target := _diagnostic_encounter_target(campaign_value, node_value)
+						if target.campaign_id == selected_id:
+							return target
+						if candidate.is_empty():
+							candidate = target
+			if not candidate.is_empty():
+				return candidate
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
 			continue
@@ -1477,11 +1595,15 @@ func _map_target_for_diagnostic(diagnostic: Dictionary) -> Dictionary:
 				continue
 			var composite := "%s/%s" % [campaign_value.get("id", ""), node_value.get("id", "")]
 			if _stable_source_matches(composite, owner_id):
-				return {"map_id": str(node_value.get("mapId", "")), "node_id": str(node_value.get("id", ""))}
-	var fallback := _last_route_encounter()
+				return _diagnostic_encounter_target(campaign_value, node_value)
+	return _diagnostic_encounter_target(campaign, _last_route_encounter())
+
+
+func _diagnostic_encounter_target(owner: Dictionary, node: Dictionary) -> Dictionary:
 	return {
-		"map_id": str(fallback.get("mapId", "")),
-		"node_id": str(fallback.get("id", "")),
+		"map_id": str(node.get("mapId", "")),
+		"node_id": str(node.get("id", "")),
+		"campaign_id": str(owner.get("id", "")),
 	}
 
 
@@ -1497,9 +1619,13 @@ func _fix_diagnostic() -> void:
 	if pending_diagnostic.is_empty():
 		return
 	var diagnostic := pending_diagnostic.duplicate(true)
-	match str(diagnostic.get("screen", "project")):
+	var screen := str(diagnostic.get("screen", "project"))
+	if screen != "campaign" and dirty and not _save():
+		return
+	match screen:
 		"map":
 			var target := _map_target_for_diagnostic(diagnostic)
+			CreatorContext.choose_campaign(str(target.campaign_id))
 			CreatorContext.choose_map(str(target.map_id), str(target.node_id))
 			CreatorContext.set_diagnostic_focus(diagnostic)
 			get_tree().change_scene_to_file("res://map_editor.tscn")
@@ -1520,6 +1646,144 @@ func _fix_diagnostic() -> void:
 				first_button.grab_focus()
 		"project", _:
 			_open_projects()
+
+
+func _review_campaign() -> void:
+	if campaign.is_empty() or compiler == null:
+		return
+	for row: Node in review_rows.get_children():
+		review_rows.remove_child(row)
+		row.queue_free()
+	var checked: Dictionary = compiler.compile_source_json(source)
+	_review_row(_t("campaign.review.source_ok" if checked.ok else "campaign.review.source_issues"))
+	for diagnostic: Variant in checked.get("diagnostics", []):
+		if diagnostic is Dictionary:
+			var detail := _diagnostic_summary({"diagnostics": [diagnostic]})
+			if diagnostic.get("screen") == "campaign":
+				_review_row(detail)
+			else:
+				_review_row(detail, _diagnostic_fix_label(diagnostic), _review_diagnostic.bind(diagnostic))
+	_review_opening_lineups()
+	var graph := CampaignReadiness.route_graph(campaign)
+	_review_row(_t("campaign.review.route", {"reached": graph.reached.size(), "total": graph.nodes.size()}))
+	for id: String in graph.nodes:
+		if graph.reached.has(id):
+			continue
+		var node: Dictionary = graph.nodes[id]
+		var message := _t("campaign.review.unattached", {"name": str(node.get("name", id))})
+		if not route.is_empty() and node.get("kind") in ["story", "encounter", "terminal"]:
+			_review_row(message, _t("campaign.review.show_node"), _review_show_node.bind(id))
+		else:
+			_review_row(message)
+	var budget_issues := CampaignReadiness.nintendo64_diagnostics(project, str(campaign.get("id", "")))
+	if budget_issues.is_empty():
+		_review_row(_t("campaign.review.nintendo64_ok"))
+	for budget: Dictionary in budget_issues:
+		if str(budget.get("map_id", "")).is_empty():
+			_review_row(str(budget.message))
+		else:
+			_review_row(str(budget.message), _t("campaign.review.open_map"), _review_open_map.bind(budget))
+	var catalogs := Translations.catalog_coverage(project)
+	if catalogs.is_empty():
+		_review_row(_t("campaign.review.no_catalogs"))
+	for catalog: Dictionary in catalogs:
+		var filter := "outdated" if catalog.outdated > 0 else "all"
+		if catalog.missing > 0:
+			filter = "missing"
+		_review_row(_t("campaign.review.catalog", catalog), _t("campaign.review.open_catalog"),
+			_review_open_catalog.bind(catalog.language, filter))
+	var scroll := review_rows.get_parent() as ScrollContainer
+	scroll.scroll_vertical = 0
+	review_dialog.popup_centered_ratio(0.82)
+	_size_review_actions()
+	review_dialog.get_ok_button().grab_focus()
+
+
+func _review_opening_lineups() -> void:
+	var maps: Array = project.get("maps", [])
+	for issue: Dictionary in CampaignReadiness.opening_issues(campaign):
+		for battle: Dictionary in issue.battles:
+			var message := _t(str(issue.label), {
+				"battles": str(battle.get("name", battle.get("id", _t("campaign.fallback.battle")))),
+				"players": issue.players,
+			})
+			var target := _diagnostic_encounter_target(campaign, battle)
+			if target.node_id.is_empty() or not maps.any(func(map: Variant) -> bool:
+				return map is Dictionary and map.get("id") == target.map_id
+			):
+				_review_row(message)
+				continue
+			var map_action := "place_opening_ally"
+			var action_label := _t("first_battle.place_sides")
+			if issue.code == "missing_opening_opponent":
+				map_action = "place_sides"
+			elif issue.code in ["player_one_ownership_missing", "player_two_ownership_missing"]:
+				var missing_player_one: bool = issue.code == "player_one_ownership_missing"
+				var other_seat := "player_two" if missing_player_one else "player_one"
+				if CampaignReadiness.opening_sides(battle, 2)[other_seat] > 1:
+					map_action = "assign_player_one" if missing_player_one else "assign_player_two"
+					action_label = _t("first_battle." + map_action)
+			_review_row(message, action_label, _review_open_map.bind(target, map_action, int(issue.players)))
+
+
+func _review_row(message: String, action_label := "", action := Callable()) -> void:
+	var row := VBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	review_rows.add_child(row)
+	var detail := _label(message, 20, Color("dcebf0"))
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.add_child(detail)
+	if action.is_valid():
+		var button := _button(action_label, 320, 48)
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		# Keep the embedded dialog in the tree while it dispatches the input event.
+		button.pressed.connect(action, CONNECT_DEFERRED)
+		row.add_child(button)
+
+
+func _review_return_focus() -> void:
+	review_button.grab_focus()
+
+
+func _review_close() -> void:
+	review_dialog.hide()
+	_review_return_focus()
+
+
+func _review_diagnostic(diagnostic: Dictionary) -> void:
+	_review_close()
+	pending_diagnostic = diagnostic
+	_fix_diagnostic()
+
+
+func _review_show_node(node_id: String) -> void:
+	_review_close()
+	route_filter.clear()
+	_refresh_route()
+	var node_button: Button = node_buttons.get(node_id)
+	if node_button != null and not node_button.disabled:
+		node_button.call_deferred("grab_focus")
+
+
+func _review_open_map(target: Dictionary, map_action := "", players := 0) -> void:
+	_review_close()
+	if dirty and not _save():
+		return
+	CreatorContext.choose_campaign(str(target.campaign_id))
+	CreatorContext.choose_map(str(target.map_id), str(target.node_id))
+	if players > 0:
+		CreatorContext.map_preview_players = players
+	CreatorContext.request_map_action(map_action)
+	get_tree().change_scene_to_file("res://map_editor.tscn")
+
+
+func _review_open_catalog(language: String, filter: String) -> void:
+	_review_close()
+	if dirty and not _save():
+		return
+	CreatorContext.set_diagnostic_focus({"screen": "translations", "language": language, "filter": filter})
+	get_tree().change_scene_to_file("res://translations_editor.tscn")
 
 
 func _open_projects() -> void:
@@ -1623,11 +1887,12 @@ func _update_actions() -> void:
 	save_button.disabled = not dirty
 	undo_button.disabled = undo_stack.is_empty()
 	redo_button.disabled = redo_stack.is_empty()
+	review_button.disabled = campaign.is_empty() or compiler == null
 
 
-func _open_outcomes(node_id: String) -> void:
+func _open_outcomes(node_id: String, preferred_route := "") -> void:
 	outcome_node_id = node_id
-	_refresh_outcome_layer()
+	_refresh_outcome_layer(preferred_route)
 	outcome_layer.visible = true
 	outcome_select.grab_focus()
 
@@ -1661,7 +1926,7 @@ func _talk_placement_name(placement: Dictionary) -> String:
 	if not authored_name.is_empty():
 		return authored_name
 	var member_id := str(placement.get("memberId", ""))
-	for value: Variant in campaign.get("roster", []):
+	for value: Variant in CampaignRoster.members(campaign):
 		if value is Dictionary and str(value.get("id", "")) == member_id:
 			return str(value.get("name", _t("campaign.fallback.character")))
 	return _unit_type_name(str(placement.get("unitTypeId", "")))
@@ -1702,6 +1967,43 @@ func _is_talk_flag(flag_id: String) -> bool:
 			return true
 	return false
 
+func _event_choices(node_id := "") -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	for node: Dictionary in campaign.get("flow", {}).get("nodes", []):
+		if not node_id.is_empty() and str(node.id) != node_id: continue
+		for discovery: Dictionary in node.get("hiddenItems", []):
+			var flag := str(discovery.flagId)
+			events.append({
+				"id": "find/" + flag,
+				"label": _t("campaign.event.found", {
+					"item": StageEvents.equipment_name(project, discovery),
+					"stage": str(node.name), "x": int(discovery.x), "y": int(discovery.y),
+				}),
+				"when": {"kind": "worldFlagEquals", "flagId": flag, "value": true},
+			})
+		for placement: Dictionary in node.get("placements", []):
+			var talk: Dictionary = placement.get("talk", {})
+			var flag := str(talk.get("replyFlagId", ""))
+			if flag.is_empty(): continue
+			for question: Dictionary in talk.get("questions", []):
+				for answer: Dictionary in question.get("answers", []):
+					if answer.has("nextQuestionId"): continue
+					var value := int(answer.id)
+					events.append({
+						"id": "reply/%s/%d" % [flag, value],
+						"label": _t("conversation.route.answered", {
+							"character": _talk_placement_name(placement), "answer": str(answer.text),
+						}),
+						"when": {"kind": "worldFlagEquals", "flagId": flag, "value": value},
+					})
+	return events
+
+func _event_condition(identity: String) -> Dictionary:
+	if not identity.begins_with("reply/") and not identity.begins_with("find/"): return {}
+	for event: Dictionary in _event_choices():
+		if event.id == identity: return event
+	return {}
+
 
 func _editable_predicate_kind(predicate: Dictionary) -> String:
 	match str(predicate.get("kind", "")):
@@ -1713,6 +2015,12 @@ func _editable_predicate_kind(predicate: Dictionary) -> String:
 			var value: Variant = predicate.get("value", true)
 			if value is bool and _is_talk_flag(str(predicate.get("flagId", ""))):
 				return "talked" if value else "not_talked"
+			if value is bool and value:
+				var identity := "find/" + str(predicate.get("flagId", ""))
+				if not _event_condition(identity).is_empty(): return identity
+			if value is int or value is float:
+				var identity := "reply/%s/%d" % [str(predicate.get("flagId", "")), int(value)]
+				if not _event_condition(identity).is_empty(): return identity
 	return "advanced"
 
 
@@ -1734,7 +2042,10 @@ func _editable_compound(when: Dictionary) -> bool:
 
 
 func _predicate_text(predicate: Dictionary) -> String:
-	match _editable_predicate_kind(predicate):
+	var kind := _editable_predicate_kind(predicate)
+	var event := _event_condition(kind)
+	if not event.is_empty(): return str(event.label)
+	match kind:
 		"victory":
 			return _t("campaign.condition.goal_won_named", {"name": _objective_name(str(predicate.get("objectiveId", "")))})
 		"defeat":
@@ -1782,10 +2093,8 @@ func _refresh_outcome_layer(preferred_id := "") -> void:
 	if previous_id.is_empty() and outcome_select.selected >= 0:
 		previous_id = str(outcome_select.get_item_metadata(outcome_select.selected))
 	outcome_select.clear()
-	var transitions: Array = node.get("transitions", [])
+	var transitions := _ordered_outcomes(node.get("transitions", []))
 	for index in transitions.size():
-		if not transitions[index] is Dictionary:
-			continue
 		var transition: Dictionary = transitions[index]
 		outcome_select.add_item(_outcome_text(transition, index))
 		outcome_select.set_item_metadata(
@@ -1865,7 +2174,9 @@ func _refresh_selected_outcome(_index: int = 0) -> void:
 	if outcome_flag.item_count > 0:
 		choices.append({"id": "talked", "label": _t("campaign.condition.talked")})
 		choices.append({"id": "not_talked", "label": _t("campaign.condition.not_talked")})
-	if outcome_objective.item_count > 0 or outcome_item.item_count > 0 or outcome_flag.item_count > 0:
+	var events := _event_choices()
+	choices.append_array(events)
+	if outcome_objective.item_count > 0 or outcome_item.item_count > 0 or outcome_flag.item_count > 0 or not events.is_empty():
 		choices.append({"id": "compound", "label": _t("campaign.condition.multiple")})
 	for choice: Dictionary in choices:
 		outcome_condition.add_item(str(choice.label))
@@ -1882,9 +2193,13 @@ func _refresh_selected_outcome(_index: int = 0) -> void:
 	var has_transition := not transition.is_empty()
 	outcome_apply_button.disabled = not has_transition
 	outcome_remove_button.disabled = not has_transition or _outcome_transitions().size() <= 1
-	var transition_index := _selected_outcome_index()
-	outcome_earlier_button.disabled = transition_index <= 0
-	outcome_later_button.disabled = transition_index < 0 or transition_index >= _outcome_transitions().size() - 1
+	var ordered := _ordered_outcomes(_outcome_transitions())
+	var row := outcome_select.selected
+	outcome_earlier_button.disabled = not transition.has("when") or row <= 0
+	outcome_later_button.disabled = (
+		not transition.has("when") or row < 0 or row + 1 >= ordered.size()
+		or not ordered[row + 1].has("when")
+	)
 	outcome_refreshing = false
 	_refresh_outcome_fields()
 	_set_outcome_status(_t(
@@ -1938,6 +2253,19 @@ func _outcome_transitions() -> Array:
 	return _current_outcome_node().get("transitions", [])
 
 
+func _ordered_outcomes(transitions: Array) -> Array[Dictionary]:
+	var ordered: Array[Dictionary] = []
+	for route: Variant in transitions:
+		if route is Dictionary:
+			ordered.append(route)
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.has("when") != b.has("when"):
+			return a.has("when")
+		return int(a.get("priority", 0)) < int(b.get("priority", 0))
+	)
+	return ordered
+
+
 func _outcome_condition_kind(transition: Dictionary) -> String:
 	var when: Variant = transition.get("when", null)
 	if not when is Dictionary:
@@ -1958,6 +2286,8 @@ func _outcome_condition_kind(transition: Dictionary) -> String:
 func _outcome_text(transition: Dictionary, index: int) -> String:
 	var kind := _outcome_condition_kind(transition)
 	var condition := _t("campaign.condition.always")
+	var event := _event_condition(kind)
+	if not event.is_empty(): condition = str(event.label)
 	match kind:
 		"victory":
 			condition = _t("campaign.condition.goal_won")
@@ -2037,6 +2367,7 @@ func _open_add_route() -> void:
 		if not choice.is_empty()
 		else _t("campaign.add_route.branch_unavailable")
 	)
+	add_event_detour_button.visible = _can_add_event_detour()
 	add_route_layer.visible = true
 	add_existing_button.grab_focus()
 
@@ -2061,6 +2392,83 @@ func _choose_new_branch() -> void:
 		return
 	add_route_layer.visible = false
 	_open_new_branch()
+
+func _can_add_event_detour() -> bool:
+	if str(_current_outcome_node().get("kind", "")) != "encounter": return false
+	if _event_choices(outcome_node_id).is_empty() or _selected_outcome().is_empty(): return false
+	return _outcome_condition_kind(_selected_outcome()) in ["victory", "always"]
+
+func _open_event_detour() -> void:
+	if not _can_add_event_detour(): return
+	add_route_layer.hide()
+	_open_new_branch()
+	branch_event_select.clear()
+	for event: Dictionary in _event_choices(outcome_node_id):
+		branch_event_select.add_item(str(event.label))
+		branch_event_select.set_item_metadata(branch_event_select.item_count - 1, event.id)
+	branch_destination.clear()
+	for node: Dictionary in campaign.flow.nodes:
+		branch_destination.add_item(str(node.name))
+		branch_destination.set_item_metadata(branch_destination.item_count - 1, node.id)
+	branch_destination.add_item(_t("conversation.route.new_ending"))
+	branch_destination.set_item_metadata(branch_destination.item_count - 1, "")
+	_select_metadata(branch_destination, str(_selected_outcome().targetNodeId))
+	branch_event_select.show()
+	branch_destination.show()
+	branch_event_label.show()
+	branch_destination_label.show()
+
+func _create_event_detour(name: String) -> void:
+	var candidate := _candidate_outcome_node()
+	if candidate.is_empty() or not _can_add_event_detour(): return
+	var fallback := _selected_outcome()
+	var event := _event_condition(_selected_metadata(branch_event_select))
+	if event.is_empty(): return
+	var destination := _selected_metadata(branch_destination)
+	if destination.is_empty():
+		var ending := branch_ending_name.text.strip_edges()
+		if ending.is_empty():
+			branch_feedback.text = _t("campaign.error.ending_name")
+			branch_ending_name.grab_focus()
+			return
+		destination = _next_ending_id(candidate.nodes)
+		var terminal := {"id": destination, "name": ending, "kind": "terminal", "transitions": []}
+		var closing := branch_ending_text.text.strip_edges()
+		if not closing.is_empty():
+			var dialogue_id := "ending_scene_" + str(compiler.stable_source_id(str(campaign.id) + "/" + destination))
+			var dialogues: Array = candidate.project.get("dialogues", [])
+			while dialogues.any(func(scene: Dictionary) -> bool: return scene.id == dialogue_id):
+				dialogue_id += "_2"
+			dialogues.append({"id": dialogue_id, "name": ending, "lines": [
+				{"speaker": _t("conversation.route.narrator"), "text": closing},
+			]})
+			candidate.project.dialogues = dialogues
+			terminal.dialogueIds = [dialogue_id]
+		candidate.nodes.append(terminal)
+	var routes := _ordered_outcomes(candidate.node.transitions)
+	var route_id := _next_outcome_id(routes)
+	var index := 0
+	while index < routes.size() and routes[index].id != fallback.id:
+		index += 1
+	var condition: Dictionary = event.when
+	if fallback.has("when"):
+		condition = {"kind": "all", "conditions": [fallback.when, condition]}
+	routes.insert(index, {"id": route_id, "targetNodeId": destination, "when": condition})
+	for order in routes.size():
+		routes[order].priority = order
+	candidate.node.transitions = routes
+	candidate.nodes[candidate.node_index] = candidate.node
+	candidate.flow.nodes = candidate.nodes
+	candidate.campaigns[candidate.campaign_index].flow = candidate.flow
+	candidate.project.campaigns = candidate.campaigns
+	var draft := JSON.stringify(_integer_numbers(candidate.project))
+	var base := "chapter_%d" % _next_chapter_sequence()
+	var added: Dictionary = compiler.add_campaign_chapter(
+		draft, str(campaign.id), outcome_node_id, base + "_map", name,
+		base + "_story", "Before %s" % name, base + "_battle", "%s Battle" % name,
+		_branch_fill_terrain(), route_id
+	)
+	_accept_created_branch(added, name, route_id)
 
 
 func _branch_choice() -> Dictionary:
@@ -2148,6 +2556,15 @@ func _branch_fill_terrain() -> String:
 func _open_new_branch() -> void:
 	var sequence := _next_chapter_sequence()
 	branch_name.text = "Alternate Chapter %d" % sequence
+	branch_event_select.hide()
+	branch_destination.hide()
+	branch_event_label.hide()
+	branch_destination_label.hide()
+	branch_ending_name.hide()
+	branch_ending_text.hide()
+	branch_ending_name.text = ""
+	branch_ending_text.text = ""
+	branch_feedback.text = ""
 	branch_layer.visible = true
 	branch_name.grab_focus()
 	branch_name.select_all()
@@ -2167,6 +2584,9 @@ func _create_branch() -> void:
 	if name.is_empty():
 		_set_outcome_status(_t("campaign.error.branch_name"), true)
 		branch_name.grab_focus()
+		return
+	if branch_event_select.visible:
+		_create_event_detour(name)
 		return
 	var choice := _branch_choice()
 	if choice.is_empty():
@@ -2190,13 +2610,16 @@ func _create_branch() -> void:
 		"%s Battle" % name,
 		_branch_fill_terrain()
 	)
+	_accept_created_branch(added, name, base + "_story_begins")
+
+func _accept_created_branch(added: Dictionary, name: String, route_id: String) -> void:
 	if not added.ok:
 		var detail := _t("campaign.error.project_incomplete")
 		if not added.diagnostics.is_empty():
 			detail = str(added.diagnostics[0].get(
 				"detail", added.diagnostics[0].get("code", detail)
 			))
-		_set_outcome_status(_t("campaign.error.chapter_not_created", {"detail": detail.to_upper()}), true)
+		branch_feedback.text = _t("campaign.error.chapter_not_created", {"detail": detail})
 		return
 	undo_stack.append(source)
 	if undo_stack.size() > HISTORY_LIMIT:
@@ -2209,7 +2632,7 @@ func _create_branch() -> void:
 	_refresh_route()
 	_update_actions()
 	branch_layer.visible = false
-	_refresh_outcome_layer(base + "_story_begins")
+	_refresh_outcome_layer(route_id)
 	_set_outcome_status(_t("campaign.status.branch_created", {"name": name.to_upper()}), false)
 
 
@@ -2383,7 +2806,10 @@ func _candidate_outcome_node() -> Dictionary:
 
 
 func _when_from_controls(existing: Dictionary = {}) -> Variant:
-	match _selected_metadata(outcome_condition):
+	var kind := _selected_metadata(outcome_condition)
+	var event := _event_condition(kind)
+	if not event.is_empty(): return event.when.duplicate(true)
+	match kind:
 		"always":
 			return null
 		"victory", "defeat":
@@ -2501,6 +2927,9 @@ func _open_compound() -> void:
 		compound_kind.set_item_metadata(compound_kind.item_count - 1, "talked")
 		compound_kind.add_item(_t("campaign.condition.not_talked"))
 		compound_kind.set_item_metadata(compound_kind.item_count - 1, "not_talked")
+	for event: Dictionary in _event_choices():
+		compound_kind.add_item(str(event.label))
+		compound_kind.set_item_metadata(compound_kind.item_count - 1, event.id)
 	_copy_option_items(outcome_objective, compound_objective)
 	_copy_option_items(outcome_item, compound_item)
 	_copy_option_items(outcome_flag, compound_flag)
@@ -2577,7 +3006,10 @@ func _refresh_compound_fields(_index: int = 0) -> void:
 
 
 func _compound_predicate_from_controls() -> Dictionary:
-	match _selected_metadata(compound_kind):
+	var kind := _selected_metadata(compound_kind)
+	var event := _event_condition(kind)
+	if not event.is_empty(): return event.when.duplicate(true)
+	match kind:
 		"victory", "defeat":
 			return {
 				"kind": "objectiveResult",
@@ -2734,8 +3166,6 @@ func _remove_outcome() -> void:
 		_set_outcome_status(_t("campaign.error.keep_route"), true)
 		return
 	transitions.remove_at(transition_index)
-	for index in transitions.size():
-		transitions[index].priority = index * 10
 	node.transitions = transitions
 	candidate.node = node
 	_accept_outcome_candidate(candidate, _t("campaign.status.outcome_removed"))
@@ -2743,23 +3173,27 @@ func _remove_outcome() -> void:
 
 func _move_outcome(offset: int) -> void:
 	var candidate := _candidate_outcome_node()
-	var transition_index := _selected_outcome_index()
-	if candidate.is_empty() or transition_index < 0:
+	var row := outcome_select.selected
+	if candidate.is_empty() or row < 0:
 		return
 	var node: Dictionary = candidate.node
-	var transitions: Array = node.get("transitions", []).duplicate(true)
-	var target_index := transition_index + offset
-	if target_index < 0 or target_index >= transitions.size():
+	var source_order: Array = node.get("transitions", [])
+	var transitions := _ordered_outcomes(source_order)
+	var target_row := row + offset
+	if transitions.size() != source_order.size() or row >= transitions.size() or target_row < 0 or target_row >= transitions.size():
 		return
-	var transition_id := str(transitions[transition_index].get("id", ""))
-	var moved: Variant = transitions[transition_index]
-	transitions[transition_index] = transitions[target_index]
-	transitions[target_index] = moved
-	for index in transitions.size():
-		transitions[index].priority = index * 10
+	var moved := transitions[row]
+	var adjacent := transitions[target_row]
+	if not moved.has("when") or not adjacent.has("when"):
+		return
+	var priority: int = int(moved.get("priority", 0))
+	moved.priority = int(adjacent.get("priority", 0))
+	adjacent.priority = priority
+	transitions[row] = adjacent
+	transitions[target_row] = moved
 	node.transitions = transitions
 	candidate.node = node
-	_accept_outcome_candidate(candidate, _t("campaign.status.outcome_reordered"), transition_id)
+	_accept_outcome_candidate(candidate, _t("campaign.status.outcome_reordered"), str(moved.get("id", "")))
 
 
 func _accept_outcome_candidate(
@@ -2819,6 +3253,7 @@ func _set_outcome_status(message: String, failure: bool) -> void:
 
 
 func _build_interface() -> void:
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -2873,10 +3308,25 @@ func _build_interface() -> void:
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	toolbar.add_child(hint)
+	if OS.has_feature("android"):
+		subtitle.hide()
+		hint.hide()
+		var toolbar_scroll := ScrollContainer.new()
+		toolbar_scroll.position = Vector2(80, 106)
+		toolbar_scroll.size = Vector2(1760, 136)
+		toolbar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		toolbar_scroll.follow_focus = true
+		remove_child(toolbar)
+		add_child(toolbar_scroll)
+		toolbar_scroll.add_child(toolbar)
+		toolbar.position = Vector2.ZERO
 
 	var panel := PanelContainer.new()
 	panel.position = Vector2(80, 232)
 	panel.size = Vector2(1760, 760)
+	if OS.has_feature("android"):
+		panel.position.y = 260
+		panel.size.y = 748
 	panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
@@ -2892,7 +3342,8 @@ func _build_interface() -> void:
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 38
 	column.add_child(explanation)
-	var campaign_row := HBoxContainer.new()
+	var campaign_row := BoxContainer.new()
+	campaign_row.vertical = OS.has_feature("android")
 	campaign_row.add_theme_constant_override("separation", 16)
 	column.add_child(campaign_row)
 	var campaign_title := _label(_t("campaign.campaign_label"), 15, Color("69d9ff"))
@@ -2928,7 +3379,8 @@ func _build_interface() -> void:
 	campaign_help.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	campaign_help.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	campaign_row.add_child(campaign_help)
-	var player_row := HBoxContainer.new()
+	var player_row := BoxContainer.new()
+	player_row.vertical = OS.has_feature("android")
 	player_row.add_theme_constant_override("separation", 16)
 	column.add_child(player_row)
 	var player_title := _label(_t("campaign.players.label"), 15, Color("69d9ff"))
@@ -2957,22 +3409,53 @@ func _build_interface() -> void:
 	target_budget_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	target_budget_label.custom_minimum_size.y = 28
 	column.add_child(target_budget_label)
+	if OS.has_feature("android"):
+		var settings := FoldableContainer.new()
+		settings.title = _t("campaign.mobile.settings")
+		settings.folded = true
+		settings.add_theme_font_size_override("font_size", 42)
+		settings.add_theme_constant_override("outline_size", 0)
+		column.add_child(settings)
+		column.move_child(settings, 0)
+		var form := VBoxContainer.new()
+		form.add_theme_constant_override("separation", 16)
+		settings.add_child(form)
+		for item: Control in [explanation, campaign_row, player_row, target_budget_label]:
+			column.remove_child(item)
+			form.add_child(item)
+			item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		campaign_select.custom_minimum_size.x = 0
+		player_mode_select.custom_minimum_size.x = 0
+		form.custom_minimum_size.x = 1640
+		player_mode_help.custom_minimum_size.x = 1640
+		campaign_help.custom_minimum_size.x = 1640
 	route_filter = LineEdit.new()
 	route_filter.placeholder_text = _t("campaign.route.search")
 	route_filter.custom_minimum_size = Vector2(0, 46)
 	route_filter.add_theme_font_size_override("font_size", 17)
 	route_filter.tooltip_text = _t("campaign.route.search_tooltip")
 	route_filter.text_changed.connect(_filter_route)
-	column.add_child(route_filter)
+	var route_actions := HBoxContainer.new()
+	route_actions.add_theme_constant_override("separation", 14)
+	column.add_child(route_actions)
+	route_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	route_actions.add_child(route_filter)
+	review_button = _button(_t("campaign.review.open"), 260, 54)
+	review_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	review_button.disabled = true
+	review_button.pressed.connect(_review_campaign)
+	route_actions.add_child(review_button)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(scroll)
+	scroll.follow_focus = true
 	route_list = VBoxContainer.new()
 	route_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	route_list.add_theme_constant_override("separation", 10)
 	scroll.add_child(route_list)
-	var status_row := HBoxContainer.new()
+	var status_row := BoxContainer.new()
+	status_row.set_meta("mobile_wrap_actions", true)
 	status_row.add_theme_constant_override("separation", 12)
 	column.add_child(status_row)
 	status_label = _label(_t("campaign.opening"), 17, Color("a9bdc9"))
@@ -2989,6 +3472,49 @@ func _build_interface() -> void:
 	_build_chapter_order_layer()
 	_build_new_campaign_layer()
 	_build_dependency_layer()
+	_build_review_dialog()
+
+
+func _build_review_dialog() -> void:
+	review_dialog = AcceptDialog.new()
+	review_dialog.title = _t("campaign.review.title")
+	review_dialog.exclusive = true
+	review_dialog.ok_button_text = _t("campaign.review.close")
+	review_dialog.confirmed.connect(_review_return_focus)
+	review_dialog.canceled.connect(_review_return_focus)
+	add_child(review_dialog)
+	var review_theme := Theme.new()
+	review_theme.set_stylebox("panel", "AcceptDialog", _panel(Color("0a1823"), 12, Color("315c6c")))
+	review_theme.set_constant("buttons_min_width", "AcceptDialog", 160)
+	review_theme.set_constant("buttons_min_height", "AcceptDialog", 54)
+	review_theme.set_stylebox("normal", "Button", _panel(Color("102633"), 12, Color("315c6c")))
+	review_theme.set_font_size("font_size", "Button", 20)
+	for key: String in ["embedded_border", "embedded_unfocused_border"]:
+		var border := review_dialog.get_theme_stylebox(key, "Window").duplicate() as StyleBoxFlat
+		border.bg_color = Color("0d2330")
+		review_theme.set_stylebox(key, "Window", border)
+	review_theme.set_color("title_color", "Window", Color("e4f2fb"))
+	review_theme.set_font_size("title_font_size", "Window", 22)
+	review_dialog.theme = review_theme
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	review_dialog.add_child(scroll)
+	review_rows = VBoxContainer.new()
+	review_rows.add_theme_constant_override("separation", 16)
+	review_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(review_rows)
+
+
+func _size_review_actions() -> void:
+	if not OS.has_feature("android") or review_dialog == null or not review_dialog.visible:
+		return
+	# The embedded window has its own transform, and AcceptDialog sizes the
+	# internal Close button from its theme when the dialog is laid out.
+	var pixels_per_unit := review_dialog.get_screen_transform().y.length()
+	var touch_pixels := 48.0 * DisplayServer.screen_get_dpi() / 160.0
+	var height := maxi(54, ceili(touch_pixels / maxf(0.1, pixels_per_unit)))
+	review_dialog.theme.set_constant("buttons_min_height", "AcceptDialog", height)
 
 
 func _build_new_campaign_layer() -> void:
@@ -3027,7 +3553,8 @@ func _build_new_campaign_layer() -> void:
 	new_campaign_name.add_theme_font_size_override("font_size", 22)
 	new_campaign_name.text_submitted.connect(_create_new_campaign_from_text)
 	column.add_child(new_campaign_name)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	new_campaign_create_button = _button(_t("campaign.new.create"), 400, 66)
@@ -3088,7 +3615,8 @@ func _build_dependency_layer() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.y = 44
 	column.add_child(note)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	dependency_confirm_button = _button(_t("campaign.delete.cannot"), 380, 64)
@@ -3135,7 +3663,8 @@ func _build_chapter_order_layer() -> void:
 	chapter_order_select.add_theme_font_size_override("font_size", 19)
 	chapter_order_select.item_selected.connect(_refresh_chapter_order_actions)
 	column.add_child(chapter_order_select)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	chapter_earlier_button = _button(_t("campaign.order.earlier"), 280, 66)
@@ -3191,7 +3720,8 @@ func _build_outcome_layer() -> void:
 	outcome_select.item_selected.connect(_refresh_selected_outcome)
 	column.add_child(outcome_select)
 
-	var route_row := HBoxContainer.new()
+	var route_row := BoxContainer.new()
+	route_row.set_meta("mobile_wrap_actions", true)
 	route_row.add_theme_constant_override("separation", 18)
 	column.add_child(route_row)
 	var condition_column := VBoxContainer.new()
@@ -3214,7 +3744,8 @@ func _build_outcome_layer() -> void:
 	outcome_target.add_theme_font_size_override("font_size", 18)
 	target_column.add_child(outcome_target)
 
-	outcome_detail_row = HBoxContainer.new()
+	outcome_detail_row = BoxContainer.new()
+	outcome_detail_row.set_meta("mobile_wrap_actions", true)
 	outcome_detail_row.add_theme_constant_override("separation", 18)
 	column.add_child(outcome_detail_row)
 	outcome_objective_column = VBoxContainer.new()
@@ -3245,7 +3776,8 @@ func _build_outcome_layer() -> void:
 	outcome_flag.add_theme_font_size_override("font_size", 18)
 	outcome_flag_column.add_child(outcome_flag)
 
-	outcome_quantity_row = HBoxContainer.new()
+	outcome_quantity_row = BoxContainer.new()
+	outcome_quantity_row.set_meta("mobile_wrap_actions", true)
 	outcome_quantity_row.add_theme_constant_override("separation", 10)
 	column.add_child(outcome_quantity_row)
 	var quantity_title := _label(_t("campaign.outcome.item_amount"), 15, Color("69d9ff"))
@@ -3264,7 +3796,8 @@ func _build_outcome_layer() -> void:
 	plus.pressed.connect(_adjust_outcome_quantity.bind(1))
 	outcome_quantity_row.add_child(plus)
 	outcome_quantity_buttons = [minus, plus]
-	outcome_compound_row = HBoxContainer.new()
+	outcome_compound_row = BoxContainer.new()
+	outcome_compound_row.set_meta("mobile_wrap_actions", true)
 	outcome_compound_row.add_theme_constant_override("separation", 16)
 	column.add_child(outcome_compound_row)
 	outcome_compound_summary = _label(_t("campaign.compound.add_requirements"), 17, Color("a9bdc9"))
@@ -3275,7 +3808,8 @@ func _build_outcome_layer() -> void:
 	outcome_compound_button.pressed.connect(_open_compound)
 	outcome_compound_row.add_child(outcome_compound_button)
 
-	var edit_actions := HBoxContainer.new()
+	var edit_actions := BoxContainer.new()
+	edit_actions.set_meta("mobile_wrap_actions", true)
 	edit_actions.add_theme_constant_override("separation", 12)
 	column.add_child(edit_actions)
 	outcome_apply_button = _button(_t("campaign.outcome.apply"), 300, 60)
@@ -3288,7 +3822,8 @@ func _build_outcome_layer() -> void:
 	outcome_remove_button.pressed.connect(_remove_outcome)
 	edit_actions.add_child(outcome_remove_button)
 
-	var order_actions := HBoxContainer.new()
+	var order_actions := BoxContainer.new()
+	order_actions.set_meta("mobile_wrap_actions", true)
 	order_actions.add_theme_constant_override("separation", 12)
 	column.add_child(order_actions)
 	outcome_earlier_button = _button(_t("campaign.outcome.earlier"), 260, 56)
@@ -3340,7 +3875,8 @@ func _build_compound_layer() -> void:
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 52
 	column.add_child(explanation)
-	var top_row := HBoxContainer.new()
+	var top_row := BoxContainer.new()
+	top_row.set_meta("mobile_wrap_actions", true)
 	top_row.add_theme_constant_override("separation", 16)
 	column.add_child(top_row)
 	var mode_column := VBoxContainer.new()
@@ -3372,7 +3908,8 @@ func _build_compound_layer() -> void:
 	compound_kind.custom_minimum_size = Vector2(1130, 58)
 	compound_kind.item_selected.connect(_update_compound_condition)
 	column.add_child(compound_kind)
-	compound_detail_row = HBoxContainer.new()
+	compound_detail_row = BoxContainer.new()
+	compound_detail_row.set_meta("mobile_wrap_actions", true)
 	compound_detail_row.add_theme_constant_override("separation", 16)
 	column.add_child(compound_detail_row)
 	compound_objective_column = VBoxContainer.new()
@@ -3400,7 +3937,8 @@ func _build_compound_layer() -> void:
 	compound_flag_column.add_child(compound_flag)
 	compound_detail_row.add_child(compound_flag_column)
 
-	compound_quantity_row = HBoxContainer.new()
+	compound_quantity_row = BoxContainer.new()
+	compound_quantity_row.set_meta("mobile_wrap_actions", true)
 	compound_quantity_row.add_theme_constant_override("separation", 12)
 	column.add_child(compound_quantity_row)
 	var amount_title := _label(_t("campaign.outcome.item_amount"), 15, Color("69d9ff"))
@@ -3419,7 +3957,8 @@ func _build_compound_layer() -> void:
 	amount_plus.pressed.connect(_adjust_compound_quantity.bind(1))
 	compound_quantity_row.add_child(amount_plus)
 
-	var list_actions := HBoxContainer.new()
+	var list_actions := BoxContainer.new()
+	list_actions.set_meta("mobile_wrap_actions", true)
 	list_actions.add_theme_constant_override("separation", 14)
 	column.add_child(list_actions)
 	var add := _button(_t("campaign.compound.add"), 350, 60)
@@ -3428,7 +3967,8 @@ func _build_compound_layer() -> void:
 	compound_remove_button = _button(_t("campaign.compound.remove"), 350, 60)
 	compound_remove_button.pressed.connect(_remove_compound_condition)
 	list_actions.add_child(compound_remove_button)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	var apply := _button(_t("campaign.compound.apply"), 430, 64)
@@ -3487,6 +4027,9 @@ func _build_add_route_layer() -> void:
 	)
 	add_branch_button.pressed.connect(_choose_new_branch)
 	column.add_child(add_branch_button)
+	add_event_detour_button = _button(_t("campaign.event.detour"), 960, 82)
+	add_event_detour_button.pressed.connect(_open_event_detour)
+	column.add_child(add_event_detour_button)
 	var ending := _button(
 		_t("campaign.add_route.ending"), 960, 96
 	)
@@ -3509,15 +4052,20 @@ func _build_branch_layer() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	branch_layer.add_child(shade)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(430, 240)
-	panel.size = Vector2(1060, 600)
+	panel.position = Vector2(430, 135)
+	panel.size = Vector2(1060, 810)
 	panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0a1823"), 24, Color("69d9ff"))
 	)
 	branch_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 18)
-	panel.add_child(column)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
 	column.add_child(_label(_t("campaign.branch.heading"), 18, Color("69d9ff")))
 	column.add_child(_label(_t("campaign.branch.title"), 32, Color("f2f7f9")))
 	var explanation := _label(
@@ -3530,11 +4078,42 @@ func _build_branch_layer() -> void:
 	column.add_child(_label(_t("campaign.branch.name"), 15, Color("69d9ff")))
 	branch_name = LineEdit.new()
 	branch_name.max_length = 140
-	branch_name.custom_minimum_size = Vector2(960, 64)
+	branch_name.custom_minimum_size.y = 64
 	branch_name.add_theme_font_size_override("font_size", 22)
 	branch_name.text_submitted.connect(_create_branch_from_text)
 	column.add_child(branch_name)
-	var actions := HBoxContainer.new()
+	branch_event_label = _label(_t("campaign.event.trigger"), 16, Color("69d9ff"))
+	branch_destination_label = _label(_t("conversation.route.destination"), 16, Color("69d9ff"))
+	branch_event_select = OptionButton.new()
+	branch_destination = OptionButton.new()
+	column.add_child(branch_event_label)
+	for selector: OptionButton in [branch_event_select, branch_destination]:
+		if selector == branch_destination:
+			column.add_child(branch_destination_label)
+		selector.fit_to_longest_item = false
+		selector.clip_text = true
+		selector.custom_minimum_size.y = 60
+		column.add_child(selector)
+	branch_event_select.tooltip_text = _t("campaign.event.trigger")
+	branch_destination.tooltip_text = _t("conversation.route.destination")
+	branch_ending_name = LineEdit.new()
+	branch_ending_name.placeholder_text = _t("conversation.route.ending_name")
+	branch_ending_name.max_length = 160
+	branch_ending_name.custom_minimum_size.y = 60
+	column.add_child(branch_ending_name)
+	branch_ending_text = TextEdit.new()
+	branch_ending_text.placeholder_text = _t("conversation.route.closing")
+	branch_ending_text.custom_minimum_size.y = 106
+	column.add_child(branch_ending_text)
+	branch_destination.item_selected.connect(func(index: int):
+		branch_ending_name.visible = str(branch_destination.get_item_metadata(index)).is_empty()
+		branch_ending_text.visible = branch_ending_name.visible
+	)
+	branch_feedback = _label("", 18, Color("ffca63"))
+	branch_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(branch_feedback)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	var create := _button(_t("campaign.branch.create"), 360, 66)
@@ -3584,7 +4163,8 @@ func _build_ending_layer() -> void:
 	ending_name.add_theme_font_size_override("font_size", 22)
 	ending_name.text_submitted.connect(_create_ending_from_text)
 	column.add_child(ending_name)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	ending_create_button = _button(_t("campaign.ending.create_use"), 320, 66)
@@ -3654,3 +4234,18 @@ func _panel(fill: Color, radius: int, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 18
 	style.content_margin_bottom = 18
 	return style
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+		_size_review_actions.call_deferred()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)

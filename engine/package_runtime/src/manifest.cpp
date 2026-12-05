@@ -20,4 +20,25 @@ std::string_view project_title(
     );
 }
 
+namespace {
+bool enabled(const package_format::LoadedPackage& package, std::uint64_t id) noexcept {
+    const auto* record = package.find(
+        package_format::SectionType::manifest,
+        id
+    );
+    const auto* bytes = package.byte_data();
+    return record != nullptr && bytes != nullptr &&
+        record->payload_size == 1U && bytes[record->payload_offset] == 1U;
+}
+
+} // namespace
+
+bool show_end_statistics(const package_format::LoadedPackage& package) noexcept {
+    return enabled(package, package_format::manifest_end_statistics_record_id);
+}
+
+bool allow_battle_retry(const package_format::LoadedPackage& package) noexcept {
+    return enabled(package, package_format::manifest_battle_retry_record_id);
+}
+
 }  // namespace grandleon::package_runtime

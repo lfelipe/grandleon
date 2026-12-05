@@ -15,6 +15,9 @@ func _run() -> void:
 	var template := FileAccess.get_file_as_string(
 		"res://content/templates/starter_campaign.json"
 	)
+	# This fixture exercises shared starting supplies and chapter grants.
+	template = template.replace('      "inventoryMode": "carried",\n', '')
+	template = template.replace('      "carryCapacity": 5,\n', '')
 	var created: Dictionary = library.create_project("Growing Company", template)
 	_expect("starter project created", created.ok, true)
 	if not created.ok:
@@ -243,8 +246,8 @@ func _run() -> void:
 	editor._open_growth()
 	_expect("growth and rewards open from role tuning", editor.growth_layer.visible, true)
 	_expect("growth and rewards begin with the look choice", editor.growth_style.has_focus(), true)
-	_expect("unchanged role starts with no defeat reward", editor.growth_value_labels.experienceAward.text, "0")
-	_expect("unchanged role uses the standard level threshold", editor.growth_value_labels.experiencePerLevel.text, "100")
+	_expect("unchanged role starts with no defeat reward", editor.growth_values.experienceAward.value, 0.0)
+	_expect("unchanged role uses the standard level threshold", editor.growth_values.experiencePerLevel.value, 100.0)
 	_expect("starter figure is visible in advanced options", str(editor.growth_figure.get_item_metadata(editor.growth_figure.selected)), "first")
 	editor._select_metadata(editor.growth_style, "undead")
 	editor._change_growth_choice(editor.growth_style.selected, "characterStyleId")
@@ -252,11 +255,15 @@ func _run() -> void:
 	editor._change_growth_choice(editor.growth_figure.selected, "characterFigureId")
 	_expect("role look reaches portable unit data", str(_parse(editor.source).unitTypes[0].characterStyleId), "undead")
 	_expect("role figure reaches portable unit data", str(_parse(editor.source).unitTypes[0].characterFigureId), "second")
-	editor._adjust_role_detail("experienceAward", 1)
-	editor._adjust_role_detail("experiencePerLevel", -1)
-	editor._adjust_role_detail("health", 1)
+	var xp_input: SpinBox = editor.growth_values.experienceAward
+	_expect("experience uses a numeric keyboard", xp_input.get_line_edit().virtual_keyboard_type, LineEdit.KEYBOARD_TYPE_NUMBER)
+	xp_input.get_line_edit().text = "40"
+	xp_input.get_line_edit().text_submitted.emit("40")
+	await process_frame
+	editor.growth_values.experiencePerLevel.value -= 1
+	editor.growth_values.health.value += 1
 	var with_growth := _parse(editor.source)
-	_expect("defeat reward reaches portable unit data", int(with_growth.unitTypes[0].experienceAward), 1)
+	_expect("typed defeat reward reaches portable unit data", int(with_growth.unitTypes[0].experienceAward), 40)
 	_expect("level threshold reaches portable unit data", int(with_growth.unitTypes[0].experiencePerLevel), 99)
 	_expect("growth chance reaches portable unit data", int(with_growth.unitTypes[0].growthRates.health), 1)
 	editor._select_metadata(editor.growth_drop, "field_tonic")
@@ -264,7 +271,7 @@ func _run() -> void:
 	_expect("named item drop reaches portable unit data", str(_parse(editor.source).unitTypes[0].dropItemId), "field_tonic")
 	_expect("new item drop begins as certain", int(_parse(editor.source).unitTypes[0].dropChance), 100)
 	_expect("drop chance controls activate with a drop", editor.growth_drop_buttons[0].disabled, false)
-	editor._adjust_role_detail("dropChance", -1)
+	editor.growth_values.dropChance.value -= 1
 	_expect("drop chance reaches portable unit data", int(_parse(editor.source).unitTypes[0].dropChance), 99)
 	editor._close_growth()
 	_expect("closing growth returns to its role action", editor.role_growth_button.has_focus(), true)
@@ -317,13 +324,15 @@ func _run() -> void:
 	editor._randomize_guided_character()
 	_expect("random start always suggests a visible name", editor.guide_name.text.is_empty(), false)
 	_expect("random start always selects a valid style", editor.guide_style.selected >= 0, true)
+	editor._select_metadata(editor.guide_template, "first_hero")
+	editor.guide_template.item_selected.emit(editor.guide_template.selected)
 	editor.guide_name.text = "Niko"
 	editor.guide_role_name.text = "Duelist"
-	editor._select_metadata(editor.guide_template, "first_hero")
 	editor._select_metadata(editor.guide_style, "sengoku")
 	editor._select_metadata(editor.guide_figure, "second")
 	editor._select_metadata(editor.guide_side, "raiders")
 	editor._select_metadata(editor.guide_weapon, "apprentice_focus")
+	editor.guide_weapon.item_selected.emit(editor.guide_weapon.selected)
 	editor.guide_join.select(0)
 	editor._create_guided_character()
 	var guided := _parse(editor.source)
@@ -333,8 +342,9 @@ func _run() -> void:
 	_expect("guided role keeps its chosen style", str(guided.unitTypes[-1].characterStyleId), "sengoku")
 	_expect("guided role keeps its chosen body", str(guided.unitTypes[-1].characterFigureId), "second")
 	_expect("guided role keeps its chosen side", str(guided.unitTypes[-1].factionId), "raiders")
-	_expect("guided role begins with the chosen weapon", str(guided.unitTypes[-1].startingWeaponIds[0]), "apprentice_focus")
-	_expect("guided baseline allows the chosen weapon family", guided.classes[-1].allowedWeaponTypeIds.has("focus"), true)
+	_expect("guided personal kit begins with the chosen weapon", str(editor._current_member().startingWeaponIds[0]), "apprentice_focus")
+	_expect("guided hero personally allows the chosen weapon family", editor._current_member().weaponAffinityTypeIds.has("focus"), true)
+	_expect("guided weapon choice keeps the role default intact", str(guided.unitTypes[-1].startingWeaponIds[0]), "traveller_blade")
 	_expect("guided creation leaves the new character selected", str(editor._current_member().name), "Niko")
 	editor._undo()
 	_expect("guided character and role undo as one change", editor.members.size(), 2)
@@ -410,6 +420,7 @@ func _run() -> void:
 		_expect("shared baseline can be copied safely", str(detached.unitTypes[0].classId) != str(detached.unitTypes[-1].classId), true)
 		_expect("detached baseline enables stat tuning", editor.role_stat_buttons[0].disabled, false)
 
+	await _exercise_guided_character_archetype()
 	var screenshot_path := _argument_path("--screenshot=")
 	if not screenshot_path.is_empty():
 		if _has_argument("--role-preview"):
@@ -441,7 +452,7 @@ func _run() -> void:
 	await process_frame
 	if failures == 0:
 		print("army editor smoke passed")
-	quit(1 if failures > 0 else 0)
+	root.get_node("PCAudio").request_quit(1 if failures > 0 else 0)
 
 
 func _exercise_unused_definition_deletes(editor: Control) -> void:
@@ -563,3 +574,107 @@ func _expect(label: String, actual: Variant, expected: Variant) -> void:
 	if actual != expected:
 		failures += 1
 		push_error("%s: expected %s, got %s" % [label, expected, actual])
+
+
+func _exercise_guided_character_archetype() -> void:
+	var context = root.get_node("CreatorContext")
+	var original_project: String = context.project_id
+	var original_campaign: String = context.campaign_id
+	var original_member: String = context.member_id
+	var original_guided: bool = context.guided_workflow
+	var library = ProjectLibrary.new()
+	var fixture := FileAccess.get_file_as_string("res://content/templates/starter_campaign.json").replace(
+		'"name": "Young Adept"', '"name": "Young Mage"'
+	).replace('"name": "Second Hero"', '"name": "Apprentice Mage"')
+	var made: Dictionary = library.create_project("Preserved hero appearance", fixture)
+	_expect("mage-template project is valid", made.get("ok", false), true)
+	if not made.get("ok", false): return
+	context.open_project(str(made.id))
+	var hero = load("res://army_editor.tscn").instantiate()
+	root.add_child(hero)
+	await process_frame
+	await process_frame
+	var before: Dictionary = hero.compiler.source_character_preview(hero.source, "second_hero")
+	_expect("real guided template initially draws as a mage", int(before.get("archetype", -1)), 2)
+	hero._open_add()
+	hero._open_guided_character()
+	hero._select_metadata(hero.guide_template, "second_hero")
+	hero._apply_guide_template_defaults()
+	hero.guide_name.text = "Elin"
+	hero.guide_role_name.text = "Scholar"
+	hero._select_metadata(hero.guide_weapon, "traveller_blade")
+	hero.guide_weapon.item_selected.emit(hero.guide_weapon.selected)
+	hero._select_metadata(hero.guide_defeat, "loseBattle")
+	hero._create_guided_character()
+	var member: Dictionary = hero._current_member()
+	var unit_id := str(member.get("unitTypeId", ""))
+	var unit: Dictionary = hero._unit_type(unit_id)
+	var role: Dictionary = hero._member_class(member)
+	_expect("guided creation retains the exact hero name", str(member.get("name", "")), "Elin")
+	_expect("guided creation retains the exact role name", str(unit.get("name", "")), "Scholar")
+	_expect("guided creation retains the exact class name", str(role.get("name", "")), "Scholar")
+	_expect("guided role records the template's visual identity", str(unit.get("characterArchetypeId", "")), "mage")
+	_expect("Mage hero retains multiple personal weapon families", member.get("weaponAffinityTypeIds", []).has("blade") and member.get("weaponAffinityTypeIds", []).has("focus"), true)
+	_expect("Mage hero starts with personal sword", member.get("startingWeaponIds", []), ["traveller_blade"])
+	_expect("required hero choice is native authored policy", str(member.get("defeatPolicy", "")), "loseBattle")
+	_expect("Mage class does not gain sword permission", role.get("allowedWeaponTypeIds", []).has("blade"), false)
+	hero._open_personal_rules()
+	_expect("normal hero rules editor opens", hero.rules_layer.visible, true)
+	hero._select_metadata(hero.rules_defeat, "withdraw")
+	hero._apply_personal_rules()
+	_expect("rules apply updates only named hero", str(hero._current_member().get("defeatPolicy", "")), "withdraw")
+	_expect("rules apply retains personal sword", hero._current_member().get("startingWeaponIds", []), ["traveller_blade"])
+	hero._open_personal_rules()
+	var popup: PopupMenu = hero.rules_affinities.get_popup()
+	for index in popup.item_count:
+		if str(popup.get_item_metadata(index)) == "blade":
+			popup.id_pressed.emit(index)
+			break
+	var unchanged: String = hero.source
+	hero._apply_personal_rules()
+	_expect("incompatible personal weapon choice stays reviewable", hero.rules_layer.visible, true)
+	_expect("rejected choices preserve authored source", hero.source, unchanged)
+	hero.rules_layer.visible = false
+
+	var after: Dictionary = hero.compiler.source_character_preview(hero.source, unit_id)
+	_expect("custom role name cannot turn a Mage into a Knight", int(after.get("archetype", -1)), 2)
+	_expect("visual identity keeps the selected style", after.get("style"), before.get("style"))
+	_expect("visual identity keeps the selected figure", after.get("figure"), before.get("figure"))
+	_expect("hero appearance saves through the real library", hero._save(), true)
+	var loaded: Dictionary = library.load_source(str(made.id))
+	var reopened: Dictionary = hero.compiler.source_character_preview(str(loaded.source), unit_id)
+	_expect("the saved hero reopens with the original visual archetype", int(reopened.get("archetype", -1)), 2)
+	var saved_project: Dictionary = JSON.parse_string(str(loaded.source))
+	var saved_member: Dictionary = saved_project.campaigns[0].roster[-1]
+	_expect("saved personal kit survives reopen", saved_member.get("startingWeaponIds", []), ["traveller_blade"])
+	_expect("saved personal defeat policy survives reopen", saved_member.get("defeatPolicy", ""), "withdraw")
+	_expect("the saved hero compiles portably", hero.compiler.compile_source_json(str(loaded.source)).get("ok", false), true)
+	hero.queue_free()
+	await process_frame
+	var legacy: Dictionary = JSON.parse_string(fixture)
+	legacy.erase("weaponTypes")
+	for value: Dictionary in legacy.get("classes", []):
+		value.erase("allowedWeaponTypeIds")
+	for value: Dictionary in legacy.get("weapons", []):
+		value.erase("weaponTypeId")
+	var legacy_made: Dictionary = library.create_project("Legacy weapon choices", JSON.stringify(library._integer_numbers(legacy)))
+	_expect("legacy untyped project remains valid", legacy_made.get("ok", false), true)
+	if legacy_made.get("ok", false):
+		context.open_project(str(legacy_made.id))
+		var legacy_hero = load("res://army_editor.tscn").instantiate()
+		root.add_child(legacy_hero)
+		await process_frame
+		legacy_hero._open_add()
+		legacy_hero._open_guided_character()
+		legacy_hero.guide_name.text = "Legacy Hero"
+		legacy_hero.guide_role_name.text = "Legacy Role"
+		legacy_hero._create_guided_character()
+		_expect("legacy guided character still creates", legacy_hero._current_member().get("name", ""), "Legacy Hero")
+		_expect("legacy untyped creation does not invent restrictive affinities", legacy_hero._current_member().has("weaponAffinityTypeIds"), false)
+		_expect("legacy personal kit still compiles", legacy_hero.compiler.compile_source_json(legacy_hero.source).get("ok", false), true)
+		legacy_hero.queue_free()
+		await process_frame
+	context.open_project(original_project)
+	context.choose_campaign(original_campaign)
+	context.member_id = original_member
+	context.guided_workflow = original_guided

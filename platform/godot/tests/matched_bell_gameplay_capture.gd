@@ -13,6 +13,8 @@ func _init() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	var recording_movie := OS.has_feature("movie") or "--write-movie" in OS.get_cmdline_args()
+	var skip_closeup := "--skip-close-up" in OS.get_cmdline_user_args()
 	for argument: String in OS.get_cmdline_user_args():
 		if argument.begins_with("--capture-dir="):
 			output_dir = argument.trim_prefix("--capture-dir=")
@@ -22,9 +24,9 @@ func _run() -> void:
 	player = load("res://main.tscn").instantiate()
 	root.add_child(player)
 	current_scene = player
-	var deadline := Time.get_ticks_msec() + 180000
+	var deadline := create_timer(180.0)
 	while player.snapshot.is_empty() or player._dialogue_visible():
-		if Time.get_ticks_msec() > deadline:
+		if deadline.time_left <= 0.0:
 			_fail("normal campaign opening timed out")
 			return
 		if player._dialogue_visible():
@@ -53,24 +55,33 @@ func _run() -> void:
 	evidence["before"] = player.snapshot.duplicate(true)
 	player.seats[0].cursor = Vector2i(1, 2)
 	player.board.set_seats(player.seats)
+	while player._stage_overview_active() or player.stage_overview_pending:
+		if deadline.time_left <= 0.0:
+			_fail("stage overview did not settle")
+			return
+		await process_frame
 	player._accept_at(0)
 	await create_timer(1.0).timeout
 	FileAccess.open(output_dir.path_join("ready"), FileAccess.WRITE).store_string("ready")
-	while not FileAccess.file_exists(output_dir.path_join("recording")):
+	while not recording_movie and not FileAccess.file_exists(output_dir.path_join("recording")):
 		await process_frame
+	evidence["first_movie_frame"] = Engine.get_process_frames()
 	var began := Time.get_ticks_msec()
 	await create_timer(1.0).timeout
-	evidence["move_at_seconds"] = float(Time.get_ticks_msec() - began) / 1000.0
+	if recording_movie:
+		evidence["move_movie_frame"] = Engine.get_process_frames()
+	else:
+		evidence["move_at_seconds"] = float(Time.get_ticks_msec() - began) / 1000.0
 	player.seats[0].cursor = Vector2i(4, 1)
 	player.board.set_seats(player.seats)
 	player._accept_at(0)
-	deadline = Time.get_ticks_msec() + 15000
+	deadline = create_timer(15.0)
 	while true:
 		await process_frame
 		rowan = player._unit_by_id(ROWAN)
 		if int(rowan.x) == 4 and int(rowan.y) == 1 and not player.board._unit_motion_states.has(ROWAN):
 			break
-		if Time.get_ticks_msec() > deadline:
+		if deadline.time_left <= 0.0:
 			_fail("authoritative move or full walk animation did not settle")
 			return
 	var forecast: Dictionary = player.session.forecast_attack(ROWAN, TARGET)
@@ -85,19 +96,40 @@ func _run() -> void:
 		_fail("production Attack did not focus the matched enemy")
 		return
 	await create_timer(0.75).timeout
-	evidence["attack_at_seconds"] = float(Time.get_ticks_msec() - began) / 1000.0
+	if recording_movie:
+		evidence["attack_movie_frame"] = Engine.get_process_frames()
+	else:
+		evidence["attack_at_seconds"] = float(Time.get_ticks_msec() - began) / 1000.0
+	var before_health := _board_health()
+	var final_health: Array[int] = [int(forecast.attacker_health_after), int(forecast.target_health_after)]
 	player._accept_at(0)
-	deadline = Time.get_ticks_msec() + 30000
-	while not player.combat_cinematic.is_active():
-		await process_frame
-		if Time.get_ticks_msec() > deadline:
-			_fail("real accepted attack did not enter its production close-up")
-			return
-	while player.combat_cinematic.is_active():
-		await process_frame
-		if Time.get_ticks_msec() > deadline:
-			_fail("normal-speed combat close-up did not finish")
-			return
+	deadline = create_timer(30.0)
+	if player.battle_closeups_enabled:
+		while not player.combat_cinematic.is_active():
+			await process_frame
+			if deadline.time_left <= 0.0:
+				_fail("real accepted attack did not enter its production close-up")
+				return
+		while player.combat_cinematic.is_active():
+			if _board_health() != before_health:
+				_fail("board HP changed before the close-up finished")
+				return
+			if skip_closeup:
+				player.combat_cinematic.skip_exchange()
+				break
+			await process_frame
+			if deadline.time_left <= 0.0:
+				_fail("normal-speed combat close-up did not finish")
+				return
+	else:
+		while _board_health() != final_health:
+			await process_frame
+			if player.combat_cinematic.is_active() or deadline.time_left <= 28.0:
+				_fail("combat must settle on the board without a close-up")
+				return
+	if _board_health() != final_health:
+		_fail("board HP did not catch up when the combat presentation ended")
+		return
 	evidence["after"] = player.snapshot.duplicate(true)
 	rowan = player._unit_by_id(ROWAN)
 	target = player._unit_by_id(TARGET)
@@ -105,10 +137,22 @@ func _run() -> void:
 		_fail("settled HP disagrees with authoritative forecast")
 		return
 	await create_timer(1.0).timeout
-	evidence["duration_seconds"] = float(Time.get_ticks_msec() - began) / 1000.0
+	if not recording_movie:
+		evidence["duration_seconds"] = float(Time.get_ticks_msec() - began) / 1000.0
+	evidence["last_movie_frame"] = Engine.get_process_frames()
 	FileAccess.open(output_dir.path_join("evidence.json"), FileAccess.WRITE).store_string(JSON.stringify(evidence, "\t"))
-	print("matched actual Bell Orchard gameplay capture passed: move (1,2)->(4,1), attack (5,1), damage6 counter1")
-	quit()
+	print("Bell Orchard combat and board HP passed: closeups=%s skip=%s damage=6 counter=1" % [player.battle_closeups_enabled, skip_closeup])
+	root.get_node("PCAudio").request_quit()
+
+
+func _board_health() -> Array[int]:
+	var health: Array[int] = [-1, -1]
+	for unit: Dictionary in player.board.snapshot.get("units", []):
+		match int(unit.id):
+			ROWAN: health[0] = int(unit.health)
+			TARGET: health[1] = int(unit.health)
+	return health
+
 
 func _fail(message: String) -> void:
 	push_error(message)

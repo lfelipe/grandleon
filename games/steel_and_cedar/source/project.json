@@ -1,15 +1,29 @@
 {
-  "schemaVersion": "1.4.0",
+  "schemaVersion": "1.5.0",
   "sourceLanguage": "en",
   "packageId": "751d322d-dc60-4c6d-a1e1-821e4dd7c617",
   "gameId": "grandleon.steel_and_cedar",
   "title": "Steel and Cedar",
-  "contentRevision": "0.1.0",
+  "contentRevision": "0.6.0",
+  "showEndStatistics": true,
   "themeId": "temperate",
   "characterStyleId": "medieval",
   "characterFigureId": "first",
   "defaultTurnOrder": "sideBlocks",
   "characterLoss": "recoverable",
+  "roleMatchups": {
+    "damage": 2,
+    "pairs": [
+      {
+        "strongRoleId": "rowan_vale",
+        "weakRoleId": "gate_shield"
+      },
+      {
+        "strongRoleId": "ren_sato",
+        "weakRoleId": "gate_shield"
+      }
+    ]
+  },
   "weaponTypes": [
     {
       "id": "blade",
@@ -24,7 +38,12 @@
       "name": "Focus"
     }
   ],
-  "itemTypes": [],
+  "itemTypes": [
+    {
+      "id": "field_supplies",
+      "name": "Field Supplies"
+    }
+  ],
   "classes": [
     {
       "id": "knight",
@@ -184,7 +203,7 @@
       "id": "castellan",
       "name": "Commander",
       "baseStats": {
-        "health": 19,
+        "health": 22,
         "movement": 4,
         "strength": 6,
         "defense": 5,
@@ -321,7 +340,16 @@
       "accuracy": 95
     }
   ],
-  "items": [],
+  "items": [
+    {
+      "id": "field_tonic",
+      "name": "Field Tonic",
+      "itemTypeId": "field_supplies",
+      "stackLimit": 5,
+      "kind": "restore",
+      "power": 8
+    }
+  ],
   "factions": [
     {
       "id": "concord",
@@ -380,8 +408,17 @@
       ],
       "characterStyleId": "medieval",
       "characterFigureId": "first",
+      "carryCapacity": 5,
       "notes": "ALLIED COMMANDER: persistent protect target and visual anchor for the shared commander treatment.",
-      "experiencePerLevel": 80
+      "experiencePerLevel": 80,
+      "startingItemIds": [
+        "field_tonic"
+      ],
+      "growthRates": {
+        "health": 75,
+        "strength": 35,
+        "defense": 30
+      }
     },
     {
       "id": "akari_mori",
@@ -393,7 +430,16 @@
       ],
       "characterStyleId": "sengoku",
       "characterFigureId": "second",
-      "experiencePerLevel": 80
+      "carryCapacity": 5,
+      "experiencePerLevel": 80,
+      "startingItemIds": [
+        "field_tonic"
+      ],
+      "growthRates": {
+        "health": 65,
+        "strength": 30,
+        "skill": 45
+      }
     },
     {
       "id": "tomas_reed",
@@ -405,10 +451,20 @@
       ],
       "characterStyleId": "medieval",
       "characterFigureId": "second",
+      "carryCapacity": 5,
       "abilityIds": [
         "field_mend"
       ],
-      "experiencePerLevel": 80
+      "experiencePerLevel": 80,
+      "startingItemIds": [
+        "field_tonic"
+      ],
+      "healingExperience": 18,
+      "growthRates": {
+        "health": 70,
+        "resistance": 45,
+        "magic": 40
+      }
     },
     {
       "id": "ren_sato",
@@ -420,7 +476,16 @@
       ],
       "characterStyleId": "sengoku",
       "characterFigureId": "first",
-      "experiencePerLevel": 80
+      "carryCapacity": 5,
+      "experiencePerLevel": 80,
+      "startingItemIds": [
+        "field_tonic"
+      ],
+      "growthRates": {
+        "health": 65,
+        "strength": 35,
+        "evasion": 40
+      }
     },
     {
       "id": "red_retainer",
@@ -432,7 +497,9 @@
       ],
       "characterStyleId": "sengoku",
       "characterFigureId": "first",
-      "experienceAward": 45
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2
     },
     {
       "id": "march_sword",
@@ -444,7 +511,11 @@
       ],
       "characterStyleId": "medieval",
       "characterFigureId": "second",
-      "experienceAward": 45
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2,
+      "dropWeaponId": "march_blade",
+      "dropWeaponChance": 15
     },
     {
       "id": "cedar_archer",
@@ -456,7 +527,9 @@
       ],
       "characterStyleId": "sengoku",
       "characterFigureId": "second",
-      "experienceAward": 40
+      "carryCapacity": 5,
+      "experienceAward": 40,
+      "dropGold": 2
     },
     {
       "id": "march_archer",
@@ -468,7 +541,9 @@
       ],
       "characterStyleId": "medieval",
       "characterFigureId": "first",
-      "experienceAward": 40
+      "carryCapacity": 5,
+      "experienceAward": 40,
+      "dropGold": 2
     },
     {
       "id": "gate_mystic",
@@ -480,10 +555,14 @@
       ],
       "characterStyleId": "sengoku",
       "characterFigureId": "second",
+      "carryCapacity": 5,
       "abilityIds": [
         "wind_lance"
       ],
-      "experienceAward": 60
+      "experienceAward": 60,
+      "dropGold": 2,
+      "dropWeaponId": "war_focus",
+      "dropWeaponChance": 15
     },
     {
       "id": "court_knife",
@@ -495,7 +574,9 @@
       ],
       "characterStyleId": "medieval",
       "characterFigureId": "first",
-      "experienceAward": 50
+      "carryCapacity": 5,
+      "experienceAward": 50,
+      "dropGold": 2
     },
     {
       "id": "castellan_vere_unit",
@@ -507,7 +588,9 @@
       ],
       "characterStyleId": "medieval",
       "characterFigureId": "second",
-      "experienceAward": 120
+      "carryCapacity": 5,
+      "experienceAward": 120,
+      "dropGold": 10
     },
     {
       "id": "lord_masatora_unit",
@@ -519,11 +602,61 @@
       ],
       "characterStyleId": "sengoku",
       "characterFigureId": "first",
+      "carryCapacity": 5,
       "abilityIds": [
         "gatefall"
       ],
       "notes": "FINAL BOSS COMMANDER: named visual anchor for the shared boss treatment.",
-      "experienceAward": 300
+      "experienceAward": 300,
+      "dropGold": 25,
+      "dropWeaponId": "gate_glaive",
+      "dropWeaponChance": 100
+    },
+    {
+      "id": "march_sergeant",
+      "name": "March Sergeant",
+      "classId": "knight",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "march_blade"
+      ],
+      "characterStyleId": "medieval",
+      "characterFigureId": "second",
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2,
+      "dropWeaponId": "march_blade",
+      "dropWeaponChance": 100
+    },
+    {
+      "id": "gate_shield",
+      "name": "Gate Shield",
+      "classId": "knight",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "war_spear"
+      ],
+      "characterStyleId": "sengoku",
+      "characterFigureId": "first",
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2
+    },
+    {
+      "id": "ford_witness",
+      "name": "Cedar Witness",
+      "classId": "rogue",
+      "factionId": "concord",
+      "startingWeaponIds": [
+        "scout_blade"
+      ],
+      "characterStyleId": "sengoku",
+      "characterFigureId": "second",
+      "carryCapacity": 5,
+      "experiencePerLevel": 80,
+      "startingItemIds": [
+        "field_tonic"
+      ]
     }
   ],
   "maps": [
@@ -600,125 +733,125 @@
         "forest",
         "forest",
         "forest",
-        "hills",
-        "bridge",
-        "bridge",
-        "bridge",
-        "bridge",
-        "bridge",
-        "bridge",
-        "forest",
-        "road",
-        "road",
-        "road",
-        "road",
-        "grass",
         "forest",
         "forest",
-        "grass",
-        "road",
-        "road",
-        "road",
-        "bamboo",
-        "bridge",
         "forest",
+        "forest",
+        "forest",
+        "water",
+        "forest",
+        "forest",
+        "road",
+        "road",
+        "road",
+        "road",
         "road",
         "forest",
         "forest",
         "grass",
         "grass",
+        "grass",
+        "grass",
+        "water",
+        "forest",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "road",
         "mountain_ancient_grove",
         "mountain_ancient_grove",
         "grass",
-        "forest",
-        "forest",
+        "grass",
+        "grass",
         "road",
-        "bamboo",
         "bridge",
+        "road",
         "forest",
-        "road",
-        "road",
-        "road",
         "grass",
         "grass",
+        "grass",
+        "grass",
+        "road",
         "mountain_ancient_grove",
         "mountain_ancient_grove",
         "grass",
+        "grass",
+        "road",
+        "road",
+        "water",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
         "forest",
         "road",
         "road",
-        "bamboo",
+        "road",
+        "road",
+        "road",
+        "road",
+        "grass",
         "bridge",
-        "forest",
-        "forest",
-        "forest",
-        "road",
-        "road",
-        "grass",
-        "grass",
-        "grass",
-        "forest",
-        "forest",
-        "road",
-        "forest",
-        "bridge",
-        "bridge",
-        "forest",
-        "forest",
         "road",
         "forest",
         "forest",
         "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "road",
+        "mountain_ancient_grove",
+        "mountain_ancient_grove",
+        "forest",
+        "water",
+        "forest",
         "forest",
         "forest",
         "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "road",
         "mountain_ancient_grove",
         "mountain_ancient_grove",
         "road",
-        "bamboo",
         "bridge",
-        "forest",
         "road",
-        "road",
-        "road",
-        "grass",
-        "grass",
-        "forest",
-        "forest",
-        "grass",
-        "mountain_ancient_grove",
-        "mountain_ancient_grove",
-        "road",
-        "bamboo",
-        "bridge",
         "forest",
         "road",
         "road",
         "road",
         "road",
-        "grass",
-        "grass",
-        "grass",
         "road",
         "road",
         "road",
         "road",
-        "bamboo",
-        "bridge",
+        "road",
+        "road",
+        "road",
+        "water",
         "forest",
         "forest",
         "forest",
         "forest",
         "forest",
-        "hills",
-        "hills",
-        "hills",
-        "bridge",
-        "bridge",
-        "bridge",
-        "bridge",
-        "bridge",
-        "bridge"
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "water",
+        "forest"
       ],
       "surroundings": {
         "mode": "automatic",
@@ -731,197 +864,197 @@
       "width": 16,
       "height": 12,
       "terrain": [
-        "bamboo",
-        "bamboo",
-        "bamboo",
+        "forest",
+        "forest",
+        "forest",
         "hills",
         "hills",
-        "road",
-        "road",
+        "hills",
+        "hills",
         "road",
         "road_signal_beacon",
-        "road",
         "hills",
         "hills",
-        "bamboo",
-        "bamboo",
-        "bamboo",
+        "hills",
+        "hills",
         "forest",
-        "bamboo",
-        "bamboo",
-        "grass",
-        "road",
-        "road",
-        "road",
-        "grass",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
         "paved_signal_beacon",
-        "paved",
-        "grass",
         "road",
-        "road",
-        "grass",
-        "bamboo",
-        "forest",
-        "forest",
         "hills",
-        "grass",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "grass",
-        "road",
-        "road",
+        "hills",
+        "hills",
         "hills",
         "forest",
         "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
         "road",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "forest",
+        "forest",
+        "forest",
+        "grass",
+        "grass",
+        "road_signal_beacon",
+        "road",
+        "grass",
+        "paved",
+        "ruins_watch_ruin",
+        "ruins_watch_ruin",
+        "ruins_watch_ruin",
+        "paved",
+        "paved",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "ruins_watch_ruin",
+        "paved",
+        "paved",
+        "paved",
+        "ruins_watch_ruin",
+        "paved",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "ruins_watch_ruin",
+        "paved",
+        "paved",
+        "paved",
+        "ruins_watch_ruin",
+        "paved",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "paved",
+        "ruins_watch_ruin",
+        "ruins_watch_ruin",
+        "ruins_watch_ruin",
+        "paved",
+        "paved",
+        "grass",
         "road",
         "road_signal_beacon",
         "grass",
-        "paved",
-        "paved",
-        "ruins_watch_ruin",
-        "ruins_watch_ruin",
-        "ruins_watch_ruin",
-        "paved",
-        "paved",
         "grass",
-        "road",
-        "road",
-        "road",
-        "hills",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "ruins_watch_ruin",
-        "paved",
-        "paved",
-        "paved",
-        "ruins_watch_ruin",
-        "paved",
-        "paved",
-        "grass",
-        "road",
-        "road",
-        "hills",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "grass",
-        "road",
-        "road",
-        "hills",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "grass",
-        "road",
-        "road",
-        "hills",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "ruins_watch_ruin",
-        "paved",
-        "paved",
-        "paved",
-        "ruins_watch_ruin",
-        "paved",
-        "paved",
-        "grass",
-        "road",
-        "road",
-        "hills",
-        "road",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "ruins_watch_ruin",
-        "ruins_watch_ruin",
-        "ruins_watch_ruin",
-        "paved",
-        "paved",
-        "grass",
-        "road",
-        "road_signal_beacon",
-        "road",
-        "hills",
-        "hills",
-        "grass",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "grass",
-        "road",
-        "road",
-        "hills",
         "forest",
         "forest",
-        "bamboo",
-        "bamboo",
+        "forest",
+        "grass",
+        "grass",
+        "grass",
         "grass",
         "road",
         "road",
-        "road",
         "grass",
-        "paved",
+        "grass",
+        "grass",
+        "grass",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "road",
         "paved_signal_beacon",
-        "grass",
-        "road",
-        "road",
-        "grass",
-        "bamboo",
-        "forest",
-        "forest",
-        "bamboo",
-        "bamboo",
-        "bamboo",
         "hills",
         "hills",
-        "road",
-        "road",
+        "hills",
+        "hills",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "forest",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
         "road_signal_beacon",
         "road",
-        "road",
         "hills",
         "hills",
-        "bamboo",
-        "bamboo",
-        "bamboo",
+        "hills",
+        "hills",
+        "forest",
+        "forest",
         "forest"
       ],
       "surroundings": {
@@ -935,60 +1068,186 @@
       "width": 18,
       "height": 12,
       "terrain": [
-        "hills",
-        "hills",
+        "forest",
+        "forest",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "farmland",
+        "grass",
+        "grass",
+        "mountain_town_wall",
+        "paved",
+        "forest",
+        "forest",
+        "grass",
+        "mountain_village_house",
+        "mountain_village_house",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "mountain_village_house",
+        "mountain_village_house",
+        "grass",
+        "mountain_watchtower",
+        "mountain_watchtower",
+        "mountain_town_wall",
+        "paved",
+        "forest",
+        "forest",
+        "grass",
+        "mountain_village_house",
+        "mountain_village_house",
+        "grass",
+        "grass",
+        "mountain_village_house",
+        "mountain_village_house",
+        "grass",
+        "grass",
+        "mountain_village_house",
+        "mountain_village_house",
+        "grass",
+        "mountain_watchtower",
+        "mountain_watchtower",
+        "mountain_town_wall",
+        "paved",
         "road",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
         "road",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "ruins",
-        "hills",
-        "hills",
-        "hills",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "mountain_village_house",
+        "mountain_village_house",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "mountain_town_wall",
+        "paved",
+        "grass",
+        "grass",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "mountain_town_wall",
+        "paved",
         "farmland",
         "farmland",
         "road",
         "grass",
-        "mountain_village_house",
-        "mountain_village_house",
         "grass",
         "grass",
-        "road",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "grass",
-        "grass",
-        "ruins",
-        "grass",
-        "bamboo",
-        "bamboo",
+        "paved",
+        "paved",
+        "mountain_village_well",
+        "mountain_village_well",
+        "paved",
+        "paved",
+        "paved",
+        "mountain_abandoned_cart",
+        "mountain_abandoned_cart",
+        "paved",
+        "paved",
+        "paved",
         "farmland",
         "farmland",
         "road",
         "grass",
+        "grass",
+        "grass",
+        "paved",
+        "paved",
+        "mountain_village_well",
+        "mountain_village_well",
+        "paved",
+        "paved",
+        "paved",
+        "mountain_abandoned_cart",
+        "mountain_abandoned_cart",
+        "paved",
+        "paved",
+        "paved",
+        "farmland",
+        "farmland",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "grass",
+        "grass",
+        "road",
+        "mountain_village_house",
+        "mountain_village_house",
+        "mountain_walled_garden",
+        "mountain_walled_garden",
+        "grass",
+        "grass",
+        "road",
+        "grass",
         "mountain_village_house",
         "mountain_village_house",
         "grass",
         "grass",
+        "grass",
+        "mountain_town_wall",
+        "paved",
+        "grass",
+        "grass",
         "road",
+        "mountain_village_house",
+        "mountain_village_house",
+        "mountain_walled_garden",
+        "mountain_walled_garden",
+        "mountain_village_house",
+        "mountain_village_house",
+        "road",
+        "grass",
         "mountain_village_house",
         "mountain_village_house",
         "grass",
         "grass",
         "grass",
-        "ruins",
-        "grass",
-        "bamboo",
-        "bamboo",
+        "mountain_town_wall",
+        "paved",
         "road",
         "road",
         "road",
@@ -996,161 +1255,35 @@
         "road",
         "road",
         "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "grass",
-        "grass",
-        "road",
-        "grass",
-        "grass",
         "mountain_village_house",
         "mountain_village_house",
-        "grass",
-        "paved",
-        "paved",
-        "paved",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "ruins",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "grass",
-        "road",
-        "grass",
-        "grass",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "paved",
-        "paved",
-        "paved",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "ruins",
-        "paved",
-        "paved",
-        "paved",
         "road",
         "road",
         "road",
         "road",
         "road",
         "road",
-        "grass",
-        "grass",
         "road",
-        "road",
-        "road",
-        "grass",
-        "grass",
-        "road",
-        "road",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "grass",
-        "road",
-        "grass",
-        "grass",
-        "grass",
-        "grass",
-        "grass",
-        "paved",
-        "paved",
+        "mountain_town_wall",
         "paved",
         "grass",
         "grass",
         "grass",
-        "ruins",
-        "paved",
-        "paved",
-        "paved",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
-        "road",
+        "farmland",
+        "farmland",
+        "farmland",
         "road",
         "road",
         "road",
         "road",
         "farmland",
         "farmland",
-        "road",
-        "grass",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "grass",
-        "road",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "grass",
-        "grass",
-        "ruins",
-        "grass",
-        "bamboo",
-        "bamboo",
         "farmland",
         "farmland",
-        "road",
-        "grass",
-        "mountain_village_house",
-        "mountain_village_house",
         "grass",
         "grass",
-        "road",
-        "mountain_village_house",
-        "mountain_village_house",
-        "grass",
-        "grass",
-        "grass",
-        "ruins",
-        "grass",
-        "bamboo",
-        "bamboo",
-        "hills",
-        "hills",
-        "road",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "road",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "hills",
-        "ruins",
-        "hills",
-        "hills",
-        "hills"
+        "mountain_town_wall",
+        "paved"
       ],
       "surroundings": {
         "mode": "automatic",
@@ -1163,255 +1296,215 @@
       "width": 20,
       "height": 14,
       "terrain": [
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "road",
+        "road",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
         "mountain",
         "mountain",
         "mountain",
-        "ruins",
-        "ruins",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "mountain_abandoned_cart",
+        "mountain_abandoned_cart",
+        "hills",
         "road",
         "road",
-        "road",
-        "road",
-        "paved",
-        "paved",
-        "paved",
-        "road",
-        "road",
-        "road",
-        "road",
-        "ruins",
-        "ruins",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
         "mountain",
         "mountain",
         "mountain",
+        "forest",
+        "forest",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "mountain_abandoned_cart",
+        "mountain_abandoned_cart",
+        "road",
+        "road",
+        "road",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
         "mountain",
-        "ruins",
-        "road",
-        "road",
-        "grass",
-        "grass",
-        "grass",
-        "road",
-        "paved",
-        "paved",
-        "paved",
-        "road",
-        "grass",
-        "grass",
-        "grass",
-        "road",
-        "road",
-        "ruins",
         "mountain",
         "mountain",
-        "ruins",
-        "road",
-        "road",
+        "forest",
+        "forest",
+        "grass",
         "grass",
         "paved",
         "paved",
         "paved",
         "paved",
-        "ruins",
-        "ruins",
-        "ruins",
         "paved",
         "paved",
         "paved",
         "paved",
-        "grass",
-        "road",
-        "road",
-        "ruins",
-        "ruins",
-        "road",
         "road",
         "grass",
-        "paved",
-        "paved",
-        "ruins",
-        "ruins",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "ruins",
-        "ruins",
-        "paved",
-        "paved",
         "grass",
-        "road",
-        "road",
-        "road",
-        "road",
         "grass",
+        "grass",
+        "grass",
+        "hills",
+        "hills",
+        "forest",
+        "forest",
+        "road",
+        "road",
         "paved",
         "paved",
-        "ruins",
         "paved",
         "paved",
         "paved",
-        "ruins",
-        "ruins",
-        "ruins",
-        "paved",
+        "mountain_watchtower",
+        "mountain_watchtower",
+        "mountain_town_wall",
+        "mountain_town_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
+        "hills",
+        "forest",
+        "forest",
         "road",
         "road",
-        "grass",
-        "paved",
-        "paved",
-        "ruins",
         "paved",
         "paved",
         "paved",
         "paved",
         "paved",
-        "paved",
-        "paved",
-        "paved",
+        "mountain_watchtower",
+        "mountain_watchtower",
+        "mountain_town_wall",
+        "road",
         "mountain_castle_wall",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_floor",
         "mountain_castle_wall",
-        "road",
-        "road",
+        "hills",
+        "forest",
+        "forest",
+        "grass",
         "grass",
         "paved",
         "paved",
-        "paved",
-        "paved",
         "ruins",
         "ruins",
         "ruins",
         "paved",
         "paved",
         "paved",
-        "ruins",
+        "road",
         "paved_castle_door",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_dais",
         "mountain_castle_wall",
-        "road",
-        "road",
+        "hills",
+        "forest",
+        "forest",
+        "grass",
         "grass",
         "paved",
         "paved",
-        "paved",
-        "paved",
         "ruins",
         "ruins",
         "ruins",
         "paved",
         "paved",
         "paved",
-        "ruins",
+        "road",
         "paved_castle_door",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_dais",
         "mountain_castle_wall",
-        "road",
-        "road",
+        "hills",
+        "forest",
+        "forest",
+        "grass",
         "grass",
         "paved",
         "paved",
-        "ruins",
         "paved",
         "paved",
         "paved",
         "paved",
         "paved",
         "paved",
-        "paved",
-        "paved",
+        "road",
         "mountain_castle_wall",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_floor",
         "paved_castle_floor",
         "mountain_castle_wall",
+        "hills",
+        "forest",
+        "forest",
         "road",
         "road",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
+        "paved",
         "road",
-        "grass",
-        "paved",
-        "paved",
-        "ruins",
-        "paved",
-        "paved",
-        "paved",
-        "ruins",
-        "ruins",
-        "ruins",
-        "paved",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
         "mountain_castle_wall",
-        "road",
-        "ruins",
-        "road",
-        "road",
-        "grass",
-        "paved",
-        "paved",
-        "ruins",
-        "ruins",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "paved",
-        "ruins",
-        "ruins",
-        "paved",
-        "paved",
-        "grass",
+        "hills",
+        "forest",
+        "forest",
         "road",
         "road",
-        "mountain",
-        "ruins",
-        "road",
-        "road",
-        "grass",
         "paved",
         "paved",
         "paved",
         "paved",
-        "ruins",
-        "ruins",
-        "ruins",
         "paved",
-        "paved",
-        "paved",
-        "paved",
-        "grass",
-        "road",
-        "road",
-        "ruins",
-        "mountain",
-        "mountain",
-        "ruins",
-        "road",
-        "road",
-        "grass",
-        "grass",
-        "grass",
-        "road",
         "paved",
         "paved",
         "paved",
@@ -1419,30 +1512,70 @@
         "grass",
         "grass",
         "grass",
+        "grass",
+        "grass",
+        "hills",
+        "hills",
+        "forest",
+        "forest",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
         "road",
         "road",
-        "ruins",
-        "mountain",
-        "mountain",
-        "mountain",
-        "mountain",
-        "ruins",
-        "ruins",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "grass",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
         "road",
         "road",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
         "road",
         "road",
-        "paved",
-        "paved",
-        "paved",
-        "road",
-        "road",
-        "road",
-        "road",
-        "ruins",
-        "ruins",
-        "mountain",
-        "mountain"
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills",
+        "hills"
       ],
       "surroundings": {
         "mode": "automatic",
@@ -1525,6 +1658,154 @@
           }
         ]
       }
+    },
+    {
+      "id": "orchard_storehouse",
+      "name": "Orchard Storehouse",
+      "width": 9,
+      "height": 6,
+      "terrain": [
+        "forest",
+        "forest_orchard_tree",
+        "farmland_orchard_tree",
+        "road",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "ruins",
+        "grass",
+        "farmland",
+        "road",
+        "road",
+        "road",
+        "paved",
+        "paved",
+        "grass",
+        "ruins",
+        "road",
+        "farmland_orchard_tree",
+        "mountain_town_wall",
+        "paved",
+        "paved",
+        "paved",
+        "mountain_town_wall",
+        "grass",
+        "road",
+        "road",
+        "road",
+        "road",
+        "paved",
+        "paved",
+        "paved",
+        "mountain_town_wall",
+        "grass",
+        "grass",
+        "forest_orchard_tree",
+        "grass",
+        "mountain_town_wall",
+        "road",
+        "road",
+        "road",
+        "grass",
+        "farmland",
+        "forest",
+        "forest_orchard_tree",
+        "farmland_orchard_tree",
+        "farmland_orchard_tree",
+        "road",
+        "grass",
+        "grass",
+        "farmland",
+        "forest",
+        "forest"
+      ],
+      "surroundings": {
+        "mode": "automatic",
+        "depth": 5
+      }
+    },
+    {
+      "id": "courier_ford",
+      "name": "Courier Ford",
+      "width": 10,
+      "height": 7,
+      "terrain": [
+        "forest",
+        "forest",
+        "forest",
+        "grass",
+        "road",
+        "water",
+        "forest",
+        "forest",
+        "forest",
+        "hills",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "road",
+        "bridge",
+        "road_signal_beacon",
+        "road",
+        "road",
+        "grass",
+        "forest",
+        "forest",
+        "grass",
+        "forest",
+        "road",
+        "water",
+        "grass",
+        "road",
+        "grass",
+        "forest",
+        "hills",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "water",
+        "hills",
+        "hills",
+        "grass",
+        "road",
+        "grass",
+        "grass",
+        "road",
+        "grass",
+        "forest",
+        "water",
+        "grass",
+        "road",
+        "road",
+        "grass",
+        "grass",
+        "road",
+        "road",
+        "road",
+        "road",
+        "bridge",
+        "road_signal_beacon",
+        "road",
+        "forest",
+        "grass",
+        "forest",
+        "forest",
+        "hills",
+        "grass",
+        "road",
+        "water",
+        "forest",
+        "forest",
+        "forest",
+        "hills"
+      ],
+      "surroundings": {
+        "mode": "automatic",
+        "depth": 5
+      }
     }
   ],
   "objectives": [
@@ -1536,10 +1817,10 @@
     },
     {
       "id": "hold_watch",
-      "name": "Hold Cedar Watch for twenty rounds",
+      "name": "Hold Cedar Watch for twelve rounds",
       "kind": "surviveRounds",
       "side": "first",
-      "rounds": 20
+      "rounds": 12
     },
     {
       "id": "protect_rowan",
@@ -1561,6 +1842,30 @@
       "kind": "defeatTarget",
       "side": "first",
       "targetPlacementId": "lord_masatora"
+    },
+    {
+      "id": "fell_seal_keeper",
+      "name": "Defeat the seal keeper",
+      "kind": "defeatTarget",
+      "side": "first",
+      "targetPlacementId": "storehouse_guard"
+    },
+    {
+      "id": "escort_witness",
+      "name": "Escort the witness across either bridge",
+      "kind": "reachTiles",
+      "side": "first",
+      "targetPlacementId": "ford_witness",
+      "exitTiles": [
+        {
+          "x": 6,
+          "y": 1
+        },
+        {
+          "x": 6,
+          "y": 5
+        }
+      ]
     }
   ],
   "dialogues": [
@@ -1614,6 +1919,10 @@
         {
           "speaker": "Rowan",
           "text": "We focus one threat at a time, then end the turn together."
+        },
+        {
+          "speaker": "Tomas",
+          "text": "Something caught the light beside the bell. Stop there and look before we leave."
         }
       ]
     },
@@ -1662,6 +1971,10 @@
         {
           "speaker": "Rowan",
           "text": "Then this is not a border mistake. The courier trail enters Cedar Deepwood."
+        },
+        {
+          "speaker": "Tomas",
+          "text": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand."
         }
       ],
       "backgroundId": "night_camp"
@@ -1687,6 +2000,10 @@
         {
           "speaker": "Rowan",
           "text": "We clear the near ambush, use the rock line as cover, and reach the eastern courier."
+        },
+        {
+          "speaker": "Tomas",
+          "text": "If you get close enough, try talking to the courier. He may know more than he lets on."
         }
       ]
     },
@@ -1734,7 +2051,7 @@
         },
         {
           "speaker": "Tomas",
-          "text": "And the captured courier carried Masatora's matching order. Each court is feeding the other's fear."
+          "text": "The courier's orders bear Masatora's seal. Each court is feeding the other's fear."
         },
         {
           "speaker": "Rowan",
@@ -1745,7 +2062,7 @@
     },
     {
       "id": "watch_orders",
-      "name": "Twenty Rounds",
+      "name": "Twelve Rounds",
       "cast": [
         {
           "speaker": "Rowan",
@@ -1759,11 +2076,11 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The relay needs twenty rounds to reach both capitals."
+          "text": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long."
         },
         {
           "speaker": "Rowan",
-          "text": "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path."
+          "text": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat."
         }
       ]
     },
@@ -1837,6 +2154,10 @@
         {
           "speaker": "Tomas",
           "text": "The south lane is longer and safer. Keep the houses between us and their archers."
+        },
+        {
+          "speaker": "Rowan",
+          "text": "I can break a Gate Shield's guard. Check the attack forecast before you commit."
         }
       ]
     },
@@ -1860,7 +2181,7 @@
         },
         {
           "speaker": "Ren",
-          "text": "The square is our rendezvous. Until then, each army owns its own street fight."
+          "text": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there."
         }
       ]
     },
@@ -1898,6 +2219,10 @@
           "unitTypeId": "rowan_vale"
         },
         {
+          "speaker": "Tomas",
+          "unitTypeId": "tomas_reed"
+        },
+        {
           "speaker": "Masatora",
           "unitTypeId": "lord_masatora_unit"
         }
@@ -1910,6 +2235,10 @@
         {
           "speaker": "Rowan",
           "text": "That is fear made permanent. The gate opens for both realms, or for neither."
+        },
+        {
+          "speaker": "Tomas",
+          "text": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors."
         }
       ],
       "backgroundId": "throne_hall"
@@ -2012,6 +2341,112 @@
       "backgroundId": "star_field"
     },
     {
+      "id": "ending_ledger",
+      "name": "The Names in the Ledger",
+      "cast": [
+        {
+          "speaker": "Tomas",
+          "unitTypeId": "tomas_reed"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Tomas",
+          "text": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy."
+        }
+      ],
+      "backgroundId": "star_field"
+    },
+    {
+      "id": "ending_witness",
+      "name": "The Witness Speaks",
+      "cast": [
+        {
+          "speaker": "Rowan",
+          "unitTypeId": "rowan_vale"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Rowan",
+          "text": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone."
+        }
+      ],
+      "backgroundId": "star_field"
+    },
+    {
+      "id": "storehouse_orders",
+      "name": "The Hidden Dispatch",
+      "cast": [
+        {
+          "speaker": "Tomas",
+          "unitTypeId": "tomas_reed"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Tomas",
+          "text": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache."
+        }
+      ]
+    },
+    {
+      "id": "storehouse_coop",
+      "name": "Around the Garden",
+      "cast": [
+        {
+          "speaker": "Akari",
+          "unitTypeId": "akari_mori"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Akari",
+          "text": "Cedar takes the lower path around the garden wall. Keep them busy at the front."
+        }
+      ]
+    },
+    {
+      "id": "ford_orders",
+      "name": "Across the Ford",
+      "cast": [
+        {
+          "speaker": "Rowan",
+          "unitTypeId": "rowan_vale"
+        },
+        {
+          "speaker": "Witness",
+          "unitTypeId": "ford_witness"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Witness",
+          "text": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts."
+        },
+        {
+          "speaker": "Rowan",
+          "text": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear."
+        }
+      ]
+    },
+    {
+      "id": "ford_coop",
+      "name": "Split Crossing",
+      "cast": [
+        {
+          "speaker": "Ren",
+          "unitTypeId": "ren_sato"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Ren",
+          "text": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first."
+        }
+      ]
+    },
+    {
       "id": "defeat",
       "name": "The Signal Fades",
       "cast": [
@@ -2042,6 +2477,7 @@
       "id": "steel_and_cedar",
       "name": "Steel and Cedar",
       "playerMode": "choice",
+      "inventoryMode": "carried",
       "roster": [
         {
           "id": "rowan",
@@ -2051,7 +2487,11 @@
         {
           "id": "tomas",
           "name": "Tomas Reed",
-          "unitTypeId": "tomas_reed"
+          "unitTypeId": "tomas_reed",
+          "weaponAffinityTypeIds": [
+            "focus",
+            "blade"
+          ]
         },
         {
           "id": "akari",
@@ -2069,7 +2509,9 @@
         "hold_watch",
         "protect_rowan",
         "fell_castellan",
-        "fell_masatora"
+        "fell_masatora",
+        "fell_seal_keeper",
+        "escort_witness"
       ],
       "dialogueIds": [
         "opening",
@@ -2090,6 +2532,12 @@
         "gate_coop",
         "gate_coop_victory",
         "ending",
+        "ending_ledger",
+        "ending_witness",
+        "storehouse_orders",
+        "storehouse_coop",
+        "ford_orders",
+        "ford_coop",
         "defeat"
       ],
       "flow": {
@@ -2113,7 +2561,7 @@
           },
           {
             "id": "bell_orchard",
-            "name": "I \u2014 The Bell Orchard",
+            "name": "I — The Bell Orchard",
             "kind": "encounter",
             "mapId": "bell_orchard",
             "turnOrder": "sideBlocks",
@@ -2164,7 +2612,7 @@
               },
               {
                 "id": "orchard_sword",
-                "unitTypeId": "march_sword",
+                "unitTypeId": "march_sergeant",
                 "side": "second",
                 "x": 5,
                 "y": 1,
@@ -2196,6 +2644,15 @@
                 "minimumPlayers": 2
               }
             ],
+            "hiddenItems": [
+              {
+                "flagId": "found_orchard_dispatch",
+                "itemId": "field_tonic",
+                "x": 2,
+                "y": 3,
+                "glint": true
+              }
+            ],
             "objectiveIds": [
               "defeat_all"
             ],
@@ -2218,9 +2675,29 @@
             ],
             "transitions": [
               {
+                "id": "orchard_detour",
+                "targetNodeId": "orchard_storehouse",
+                "priority": 0,
+                "when": {
+                  "kind": "all",
+                  "conditions": [
+                    {
+                      "kind": "objectiveResult",
+                      "objectiveId": "defeat_all",
+                      "result": "victory"
+                    },
+                    {
+                      "kind": "worldFlagEquals",
+                      "flagId": "found_orchard_dispatch",
+                      "value": true
+                    }
+                  ]
+                }
+              },
+              {
                 "id": "orchard_won",
                 "targetNodeId": "orchard_camp",
-                "priority": 0,
+                "priority": 1,
                 "when": {
                   "kind": "objectiveResult",
                   "objectiveId": "defeat_all",
@@ -2230,7 +2707,7 @@
               {
                 "id": "orchard_lost",
                 "targetNodeId": "campaign_defeat",
-                "priority": 1,
+                "priority": 2,
                 "when": {
                   "kind": "objectiveResult",
                   "objectiveId": "defeat_all",
@@ -2256,8 +2733,24 @@
           },
           {
             "id": "cedar_deepwood",
-            "name": "II \u2014 Cedar Deepwood",
+            "name": "II — Cedar Deepwood",
             "kind": "encounter",
+            "shop": {
+              "offers": [
+                {
+                  "id": "field_tonics",
+                  "itemId": "field_tonic",
+                  "price": 2,
+                  "stock": 4
+                },
+                {
+                  "id": "march_sword",
+                  "weaponId": "march_blade",
+                  "price": 4,
+                  "stock": 1
+                }
+              ]
+            },
             "mapId": "cedar_deepwood",
             "turnOrder": "sideBlocks",
             "placements": [
@@ -2327,7 +2820,29 @@
                 "side": "second",
                 "x": 9,
                 "y": 4,
-                "behavior": "pursue"
+                "behavior": "pursue",
+                "name": "Cedar courier",
+                "talk": {
+                  "flagId": "spoke_to_courier",
+                  "replyFlagId": "courier_reply",
+                  "nextReplyId": 3,
+                  "questions": [
+                    {
+                      "id": 1,
+                      "text": "My escort has a second copy of the orders. Will you meet them at the ford?",
+                      "answers": [
+                        {
+                          "id": 1,
+                          "text": "Show us the way."
+                        },
+                        {
+                          "id": 2,
+                          "text": "We have to press on."
+                        }
+                      ]
+                    }
+                  ]
+                }
               },
               {
                 "id": "deepwood_south_knife",
@@ -2386,9 +2901,29 @@
             ],
             "transitions": [
               {
+                "id": "deepwood_detour",
+                "targetNodeId": "ford_rendezvous",
+                "priority": 0,
+                "when": {
+                  "kind": "all",
+                  "conditions": [
+                    {
+                      "kind": "objectiveResult",
+                      "objectiveId": "defeat_all",
+                      "result": "victory"
+                    },
+                    {
+                      "kind": "worldFlagEquals",
+                      "flagId": "courier_reply",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
                 "id": "deepwood_won",
                 "targetNodeId": "deepwood_camp",
-                "priority": 0,
+                "priority": 1,
                 "when": {
                   "kind": "objectiveResult",
                   "objectiveId": "defeat_all",
@@ -2398,7 +2933,7 @@
               {
                 "id": "deepwood_lost",
                 "targetNodeId": "campaign_defeat",
-                "priority": 1,
+                "priority": 2,
                 "when": {
                   "kind": "objectiveResult",
                   "objectiveId": "defeat_all",
@@ -2424,7 +2959,7 @@
           },
           {
             "id": "cedar_watch",
-            "name": "III \u2014 Cedar Watch",
+            "name": "III — Cedar Watch",
             "kind": "encounter",
             "mapId": "cedar_watch",
             "turnOrder": "sideBlocks",
@@ -2490,14 +3025,25 @@
                 "behavior": "pursue"
               },
               {
-                "id": "watch_wave_west_3",
+                "id": "watch_wave_west_2",
                 "unitTypeId": "march_sword",
                 "side": "second",
                 "x": 0,
                 "y": 5,
                 "behavior": "pursue",
                 "arrival": {
-                  "round": 3
+                  "round": 2
+                }
+              },
+              {
+                "id": "watch_wave_west_8",
+                "unitTypeId": "march_sword",
+                "side": "second",
+                "x": 3,
+                "y": 5,
+                "behavior": "pursue",
+                "arrival": {
+                  "round": 8
                 }
               },
               {
@@ -2506,119 +3052,65 @@
                 "side": "second",
                 "x": 0,
                 "y": 5,
-                "behavior": "pursue",
+                "behavior": "hold",
                 "arrival": {
                   "round": 11
                 }
               },
               {
-                "id": "watch_wave_west_7",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 0,
-                "y": 5,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 7
-                }
-              },
-              {
-                "id": "watch_wave_west_15",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 0,
-                "y": 5,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 15
-                }
-              },
-              {
-                "id": "watch_wave_west_19",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 0,
-                "y": 5,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 19
-                }
-              },
-              {
-                "id": "watch_wave_east_5",
+                "id": "watch_wave_east_4",
                 "unitTypeId": "red_retainer",
                 "side": "second",
                 "x": 15,
                 "y": 6,
                 "behavior": "pursue",
                 "arrival": {
-                  "round": 5
+                  "round": 4
                 }
               },
               {
                 "id": "watch_wave_east_9",
                 "unitTypeId": "red_retainer",
                 "side": "second",
-                "x": 15,
+                "x": 10,
                 "y": 6,
-                "behavior": "hold",
+                "behavior": "pursue",
                 "arrival": {
                   "round": 9
                 }
               },
               {
-                "id": "watch_wave_east_13",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 15,
-                "y": 6,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 13
-                }
-              },
-              {
-                "id": "watch_wave_east_17",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 15,
-                "y": 6,
-                "behavior": "hold",
-                "arrival": {
-                  "round": 17
-                }
-              },
-              {
                 "id": "watch_wave_north_6",
-                "unitTypeId": "cedar_archer",
+                "unitTypeId": "gate_mystic",
                 "side": "second",
                 "x": 8,
-                "y": 0,
+                "y": 2,
                 "behavior": "pursue",
                 "arrival": {
                   "round": 6
                 }
               },
               {
-                "id": "watch_wave_north_12",
+                "id": "watch_wave_north_10",
                 "unitTypeId": "cedar_archer",
                 "side": "second",
                 "x": 8,
-                "y": 0,
-                "behavior": "hold",
+                "y": 1,
+                "behavior": "pursue",
                 "arrival": {
-                  "round": 12
+                  "round": 10
                 }
               },
               {
-                "id": "watch_wave_north_18",
-                "unitTypeId": "cedar_archer",
+                "id": "watch_wave_south_5",
+                "unitTypeId": "gate_mystic",
                 "side": "second",
-                "x": 8,
-                "y": 0,
-                "behavior": "hold",
+                "x": 7,
+                "y": 11,
+                "behavior": "pursue",
+                "minimumPlayers": 2,
                 "arrival": {
-                  "round": 18
+                  "round": 5
                 }
               },
               {
@@ -2627,26 +3119,14 @@
                 "side": "second",
                 "x": 7,
                 "y": 11,
-                "behavior": "pursue",
+                "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 10
                 }
               },
               {
-                "id": "watch_wave_south_16",
-                "unitTypeId": "gate_mystic",
-                "side": "second",
-                "x": 7,
-                "y": 11,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 16
-                }
-              },
-              {
-                "id": "watch_coop_east_4",
+                "id": "watch_coop_east_3",
                 "unitTypeId": "march_sword",
                 "side": "second",
                 "x": 15,
@@ -2654,59 +3134,47 @@
                 "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 4
+                  "round": 3
                 }
               },
               {
-                "id": "watch_coop_east_9",
+                "id": "watch_coop_east_8",
                 "unitTypeId": "march_sword",
                 "side": "second",
                 "x": 15,
                 "y": 3,
                 "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 9
-                }
-              },
-              {
-                "id": "watch_coop_east_14",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 15,
-                "y": 3,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 14
-                }
-              },
-              {
-                "id": "watch_coop_east_19",
-                "unitTypeId": "march_sword",
-                "side": "second",
-                "x": 15,
-                "y": 3,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 19
-                }
-              },
-              {
-                "id": "watch_coop_west_8",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 0,
-                "y": 8,
-                "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 8
                 }
               },
               {
-                "id": "watch_coop_west_13",
+                "id": "watch_coop_east_11",
+                "unitTypeId": "march_sword",
+                "side": "second",
+                "x": 15,
+                "y": 3,
+                "behavior": "hold",
+                "minimumPlayers": 2,
+                "arrival": {
+                  "round": 11
+                }
+              },
+              {
+                "id": "watch_coop_west_6",
+                "unitTypeId": "red_retainer",
+                "side": "second",
+                "x": 0,
+                "y": 8,
+                "behavior": "pursue",
+                "minimumPlayers": 2,
+                "arrival": {
+                  "round": 6
+                }
+              },
+              {
+                "id": "watch_coop_west_10",
                 "unitTypeId": "red_retainer",
                 "side": "second",
                 "x": 0,
@@ -2714,23 +3182,11 @@
                 "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 13
+                  "round": 10
                 }
               },
               {
-                "id": "watch_coop_west_18",
-                "unitTypeId": "red_retainer",
-                "side": "second",
-                "x": 0,
-                "y": 8,
-                "behavior": "hold",
-                "minimumPlayers": 2,
-                "arrival": {
-                  "round": 18
-                }
-              },
-              {
-                "id": "watch_coop_south_12",
+                "id": "watch_coop_south_7",
                 "unitTypeId": "march_archer",
                 "side": "second",
                 "x": 8,
@@ -2738,11 +3194,11 @@
                 "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 12
+                  "round": 7
                 }
               },
               {
-                "id": "watch_coop_south_18",
+                "id": "watch_coop_south_11",
                 "unitTypeId": "march_archer",
                 "side": "second",
                 "x": 8,
@@ -2750,7 +3206,7 @@
                 "behavior": "hold",
                 "minimumPlayers": 2,
                 "arrival": {
-                  "round": 18
+                  "round": 11
                 }
               }
             ],
@@ -2820,7 +3276,7 @@
           },
           {
             "id": "gate_village",
-            "name": "IV \u2014 Gate Village",
+            "name": "IV — Gate Village",
             "kind": "encounter",
             "mapId": "gate_village",
             "turnOrder": "sideBlocks",
@@ -2863,7 +3319,7 @@
                 "id": "ren_village",
                 "unitTypeId": "ren_sato",
                 "side": "first",
-                "x": 3,
+                "x": 2,
                 "y": 9,
                 "memberId": "ren",
                 "player": 2,
@@ -2888,15 +3344,15 @@
               },
               {
                 "id": "village_south_flank",
-                "unitTypeId": "march_sword",
+                "unitTypeId": "gate_shield",
                 "side": "second",
                 "x": 6,
-                "y": 9,
+                "y": 7,
                 "behavior": "pursue"
               },
               {
                 "id": "village_square_guard",
-                "unitTypeId": "red_retainer",
+                "unitTypeId": "gate_shield",
                 "side": "second",
                 "x": 10,
                 "y": 5,
@@ -3030,10 +3486,26 @@
           },
           {
             "id": "twin_gate",
-            "name": "V \u2014 Twin Gate Keep",
+            "name": "V — Twin Gate Keep",
             "kind": "encounter",
             "mapId": "twin_gate",
             "turnOrder": "sideBlocks",
+            "shop": {
+              "offers": [
+                {
+                  "id": "keep_tonics",
+                  "itemId": "field_tonic",
+                  "price": 3,
+                  "stock": 3
+                },
+                {
+                  "id": "keep_glaive",
+                  "weaponId": "gate_glaive",
+                  "price": 8,
+                  "stock": 1
+                }
+              ]
+            },
             "placements": [
               {
                 "id": "rowan_gate",
@@ -3205,6 +3677,290 @@
             ]
           },
           {
+            "id": "orchard_storehouse",
+            "name": "Orchard Storehouse",
+            "kind": "encounter",
+            "mapId": "orchard_storehouse",
+            "placements": [
+              {
+                "id": "rowan_storehouse",
+                "unitTypeId": "rowan_vale",
+                "side": "first",
+                "x": 2,
+                "y": 1,
+                "memberId": "rowan"
+              },
+              {
+                "id": "tomas_storehouse",
+                "unitTypeId": "tomas_reed",
+                "side": "first",
+                "x": 1,
+                "y": 1,
+                "memberId": "tomas"
+              },
+              {
+                "id": "akari_storehouse",
+                "unitTypeId": "akari_mori",
+                "side": "first",
+                "x": 1,
+                "y": 4,
+                "memberId": "akari",
+                "player": 2,
+                "minimumPlayers": 2
+              },
+              {
+                "id": "ren_storehouse",
+                "unitTypeId": "ren_sato",
+                "side": "first",
+                "x": 2,
+                "y": 5,
+                "memberId": "ren",
+                "player": 2,
+                "minimumPlayers": 2
+              },
+              {
+                "id": "storehouse_guard",
+                "unitTypeId": "march_sword",
+                "side": "second",
+                "x": 5,
+                "y": 2,
+                "behavior": "hold",
+                "name": "Seal Keeper"
+              },
+              {
+                "id": "storehouse_archer",
+                "unitTypeId": "march_archer",
+                "side": "second",
+                "x": 6,
+                "y": 1,
+                "behavior": "hold"
+              },
+              {
+                "id": "storehouse_coop",
+                "unitTypeId": "red_retainer",
+                "side": "second",
+                "x": 6,
+                "y": 4,
+                "behavior": "pursue",
+                "minimumPlayers": 2
+              }
+            ],
+            "hiddenItems": [
+              {
+                "flagId": "recovered_orchard_ledger",
+                "itemId": "field_tonic",
+                "x": 4,
+                "y": 3,
+                "glint": true
+              }
+            ],
+            "objectiveIds": [
+              "fell_seal_keeper",
+              "protect_rowan"
+            ],
+            "moments": [
+              {
+                "id": "storehouse_open",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "storehouse_orders"
+              },
+              {
+                "id": "storehouse_flank",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "storehouse_coop",
+                "minimumPlayers": 2
+              }
+            ],
+            "transitions": [
+              {
+                "id": "storehouse_won",
+                "targetNodeId": "orchard_camp",
+                "priority": 0,
+                "when": {
+                  "kind": "all",
+                  "conditions": [
+                    {
+                      "kind": "objectiveResult",
+                      "objectiveId": "fell_seal_keeper",
+                      "result": "victory"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "storehouse_lost",
+                "targetNodeId": "campaign_defeat",
+                "priority": 1,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "protect_rowan",
+                  "result": "defeat"
+                }
+              }
+            ]
+          },
+          {
+            "id": "ford_rendezvous",
+            "name": "The Witness Joins",
+            "kind": "story",
+            "recruits": [
+              {
+                "id": "ford_witness",
+                "name": "Cedar Witness",
+                "unitTypeId": "ford_witness"
+              }
+            ],
+            "transitions": [
+              {
+                "id": "rendezvous_ford",
+                "targetNodeId": "courier_ford",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "courier_ford",
+            "name": "Courier Ford",
+            "kind": "encounter",
+            "mapId": "courier_ford",
+            "placements": [
+              {
+                "id": "rowan_ford",
+                "unitTypeId": "rowan_vale",
+                "side": "first",
+                "x": 3,
+                "y": 1,
+                "memberId": "rowan"
+              },
+              {
+                "id": "tomas_ford",
+                "unitTypeId": "tomas_reed",
+                "side": "first",
+                "x": 3,
+                "y": 2,
+                "memberId": "tomas"
+              },
+              {
+                "id": "akari_ford",
+                "unitTypeId": "akari_mori",
+                "side": "first",
+                "x": 3,
+                "y": 5,
+                "memberId": "akari",
+                "player": 2,
+                "minimumPlayers": 2
+              },
+              {
+                "id": "ren_ford",
+                "unitTypeId": "ren_sato",
+                "side": "first",
+                "x": 2,
+                "y": 5,
+                "memberId": "ren",
+                "player": 2,
+                "minimumPlayers": 2
+              },
+              {
+                "id": "ford_witness",
+                "unitTypeId": "ford_witness",
+                "side": "first",
+                "x": 4,
+                "y": 3,
+                "memberId": "ford_witness"
+              },
+              {
+                "id": "ford_escort",
+                "unitTypeId": "red_retainer",
+                "side": "second",
+                "x": 7,
+                "y": 1,
+                "behavior": "hold"
+              },
+              {
+                "id": "ford_archer",
+                "unitTypeId": "cedar_archer",
+                "side": "second",
+                "x": 7,
+                "y": 3,
+                "behavior": "hold"
+              },
+              {
+                "id": "ford_sentry",
+                "unitTypeId": "court_knife",
+                "side": "second",
+                "x": 8,
+                "y": 5,
+                "behavior": "pursue"
+              },
+              {
+                "id": "ford_coop",
+                "unitTypeId": "march_sword",
+                "side": "second",
+                "x": 7,
+                "y": 5,
+                "behavior": "pursue",
+                "minimumPlayers": 2
+              }
+            ],
+            "objectiveIds": [
+              "escort_witness",
+              "protect_rowan"
+            ],
+            "moments": [
+              {
+                "id": "ford_open",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "ford_orders"
+              },
+              {
+                "id": "ford_split",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "ford_coop",
+                "minimumPlayers": 2
+              }
+            ],
+            "transitions": [
+              {
+                "id": "ford_won",
+                "targetNodeId": "deepwood_camp",
+                "priority": 0,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "escort_witness",
+                  "result": "victory"
+                }
+              },
+              {
+                "id": "ford_lost",
+                "targetNodeId": "campaign_defeat",
+                "priority": 1,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "escort_witness",
+                  "result": "defeat"
+                }
+              },
+              {
+                "id": "ford_lost_rowan",
+                "priority": 2,
+                "targetNodeId": "campaign_defeat",
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "protect_rowan",
+                  "result": "defeat"
+                }
+              }
+            ]
+          },
+          {
             "id": "epilogue",
             "name": "An Open Gate",
             "kind": "story",
@@ -3214,6 +3970,80 @@
             "transitions": [
               {
                 "id": "epilogue_next",
+                "targetNodeId": "epilogue_witness_check",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "epilogue_witness_check",
+            "name": "Testimony",
+            "kind": "story",
+            "transitions": [
+              {
+                "id": "remember_witness",
+                "priority": 0,
+                "targetNodeId": "epilogue_witness",
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "escort_witness",
+                  "result": "victory"
+                }
+              },
+              {
+                "id": "skip_witness",
+                "priority": 1,
+                "targetNodeId": "epilogue_ledger_check"
+              }
+            ]
+          },
+          {
+            "id": "epilogue_witness",
+            "name": "The Witness Speaks",
+            "kind": "story",
+            "dialogueIds": [
+              "ending_witness"
+            ],
+            "transitions": [
+              {
+                "id": "epilogue_witness_next",
+                "targetNodeId": "epilogue_ledger_check",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "epilogue_ledger_check",
+            "name": "Evidence",
+            "kind": "story",
+            "transitions": [
+              {
+                "id": "remember_ledger",
+                "priority": 0,
+                "targetNodeId": "epilogue_ledger",
+                "when": {
+                  "kind": "worldFlagEquals",
+                  "flagId": "recovered_orchard_ledger",
+                  "value": true
+                }
+              },
+              {
+                "id": "skip_ledger",
+                "priority": 1,
+                "targetNodeId": "campaign_complete"
+              }
+            ]
+          },
+          {
+            "id": "epilogue_ledger",
+            "name": "The Names in the Ledger",
+            "kind": "story",
+            "dialogueIds": [
+              "ending_ledger"
+            ],
+            "transitions": [
+              {
+                "id": "epilogue_ledger_next",
                 "targetNodeId": "campaign_complete",
                 "priority": 0
               }
@@ -3250,7 +4080,7 @@
       }
     }
   ],
-  "notes": "A five-battle Medieval-and-Sengoku campaign designed as the future common demo. One player follows Commander Rowan and Tomas through a complete story. With two local players, Akari and Ren arrive as a separate Cedar army with their own dialogue, deployment fronts, route responsibilities and additional opposition. The compact opening teaches the rules; four larger boards exercise scrolling, split routes, rendezvous decisions, a twenty-round commander defense, a village assault and a final boss while staying within console encounter budgets.",
+  "notes": "Five main battles and two optional detours. Rowan and Tomas can pursue a hidden dispatch and follow an offer from a Cedar courier. In 2P, Akari and Ren lead a separate army with its own routes, dialogue and opposition.",
   "translations": [
     {
       "language": "pt-BR",
@@ -3274,6 +4104,11 @@
           "id": "campaigns.steel_and_cedar.members.akari.name",
           "source": "Akari Mori",
           "text": "Akari Mori"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.members.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testemunha de Cedro"
         },
         {
           "id": "campaigns.steel_and_cedar.members.ren.name",
@@ -3321,9 +4156,19 @@
           "text": "II — Bosque Profundo de Cedro"
         },
         {
+          "id": "campaigns.steel_and_cedar.nodes.cedar_deepwood.placements.deepwood_courier_guard.name",
+          "source": "Cedar courier",
+          "text": "Mensageiro de Cedro"
+        },
+        {
           "id": "campaigns.steel_and_cedar.nodes.cedar_watch.name",
           "source": "III — Cedar Watch",
           "text": "III — Vigia de Cedro"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.courier_ford.name",
+          "source": "Courier Ford",
+          "text": "Travessia do Mensageiro"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.deepwood_camp.name",
@@ -3334,6 +4179,31 @@
           "id": "campaigns.steel_and_cedar.nodes.epilogue.name",
           "source": "An Open Gate",
           "text": "Um Portão Aberto"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Os nomes no livro-caixa"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger_check.name",
+          "source": "Evidence",
+          "text": "Provas"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness.name",
+          "source": "The Witness Speaks",
+          "text": "A testemunha fala"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness_check.name",
+          "source": "Testimony",
+          "text": "Depoimento"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.ford_rendezvous.name",
+          "source": "The Witness Joins",
+          "text": "A testemunha se junta ao grupo"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.gate_parley.name",
@@ -3354,6 +4224,16 @@
           "id": "campaigns.steel_and_cedar.nodes.orchard_camp.name",
           "source": "A Paid Lie",
           "text": "Uma Mentira Paga"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.name",
+          "source": "Orchard Storehouse",
+          "text": "Depósito do Pomar"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.placements.storehouse_guard.name",
+          "source": "Seal Keeper",
+          "text": "Guardião do Selo"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.prologue.name",
@@ -3476,6 +4356,16 @@
           "text": "Vamos eliminar a emboscada mais próxima, usar as rochas como cobertura e alcançar o mensageiro a leste."
         },
         {
+          "id": "dialogues.deepwood_orders.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.deepwood_orders.lines.2.text",
+          "source": "If you get close enough, try talking to the courier. He may know more than he lets on.",
+          "text": "Se chegar perto o bastante, tente falar com o mensageiro. Ele pode saber mais do que admite."
+        },
+        {
           "id": "dialogues.deepwood_orders.name",
           "source": "Under the Cedar",
           "text": "Sob os Cedros"
@@ -3497,8 +4387,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.1.text",
-          "source": "And the captured courier carried Masatora's matching order. Each court is feeding the other's fear.",
-          "text": "E o mensageiro capturado levava uma ordem equivalente de Masatora. Cada corte alimenta o medo da outra."
+          "source": "The courier's orders bear Masatora's seal. Each court is feeding the other's fear.",
+          "text": "As ordens do mensageiro trazem o selo de Masatora. Cada corte alimenta o medo da outra."
         },
         {
           "id": "dialogues.deepwood_won.lines.2.speaker",
@@ -3564,6 +4454,76 @@
           "id": "dialogues.ending.name",
           "source": "An Open Gate",
           "text": "Um Portão Aberto"
+        },
+        {
+          "id": "dialogues.ending_ledger.lines.0.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.ending_ledger.lines.0.text",
+          "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
+          "text": "O livro-caixa dá o nome dos oficiais que pagaram pelos selos falsos. Os juízes das duas cortes têm suas próprias cópias."
+        },
+        {
+          "id": "dialogues.ending_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Os nomes no livro-caixa"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.text",
+          "source": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone.",
+          "text": "Nossa testemunha depôs nas duas cortes. Ninguém pôde dizer que o outro reino tinha escrito as ordens sozinho."
+        },
+        {
+          "id": "dialogues.ending_witness.name",
+          "source": "The Witness Speaks",
+          "text": "A testemunha fala"
+        },
+        {
+          "id": "dialogues.ford_coop.lines.0.speaker",
+          "source": "Ren",
+          "text": "Ren"
+        },
+        {
+          "id": "dialogues.ford_coop.lines.0.text",
+          "source": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first.",
+          "text": "Cedro vai atrair os arqueiros rio abaixo. Rowan, atravesse com a testemunha pela primeira ponte que ficar livre."
+        },
+        {
+          "id": "dialogues.ford_coop.name",
+          "source": "Split Crossing",
+          "text": "Travessia em Duas Frentes"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.0.speaker",
+          "source": "Witness",
+          "text": "Testemunha"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.0.text",
+          "source": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts.",
+          "text": "Guardei uma cópia das ordens. Levem-me até a outra ponta de qualquer uma das pontes e eu entrego a cópia às cortes."
+        },
+        {
+          "id": "dialogues.ford_orders.lines.1.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.1.text",
+          "source": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear.",
+          "text": "Liberem uma passagem e levem-na até um poste de sinal na margem leste. Mantenham-na fora do alcance dos arcos até abrir o caminho."
+        },
+        {
+          "id": "dialogues.ford_orders.name",
+          "source": "Across the Ford",
+          "text": "Do Outro Lado da Travessia"
         },
         {
           "id": "dialogues.gate_coop.lines.0.speaker",
@@ -3661,6 +4621,16 @@
           "text": "Isso é o medo feito permanente. O portão se abre para os dois reinos, ou para nenhum."
         },
         {
+          "id": "dialogues.gate_parley.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.gate_parley.lines.2.text",
+          "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
+          "text": "Quando Masatora ergue a glaive, a Queda do Portão atinge o alvo e as quatro casas ao redor. Deixem espaço entre vocês ao passar por aquelas portas."
+        },
+        {
           "id": "dialogues.gate_parley.name",
           "source": "What Peace Costs",
           "text": "O Preço da Paz"
@@ -3746,6 +4716,16 @@
           "text": "Vamos enfrentar uma ameaça por vez e encerrar o turno juntos."
         },
         {
+          "id": "dialogues.orchard_orders.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.orchard_orders.lines.2.text",
+          "source": "Something caught the light beside the bell. Stop there and look before we leave.",
+          "text": "Algo brilhou ao lado do sino. Pare ali e dê uma olhada antes de irmos."
+        },
+        {
           "id": "dialogues.orchard_orders.name",
           "source": "The First Exchange",
           "text": "O Primeiro Confronto"
@@ -3771,9 +4751,49 @@
           "text": "Então isto não é um engano na fronteira. O rastro dos mensageiros entra no Bosque Profundo de Cedro."
         },
         {
+          "id": "dialogues.orchard_won.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.orchard_won.lines.2.text",
+          "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
+          "text": "Com a espada do sargento, bato mais forte de perto. Com o sino, alcanço inimigos a duas casas. Posso curar com qualquer um dos dois na mão."
+        },
+        {
           "id": "dialogues.orchard_won.name",
           "source": "A Paid Lie",
           "text": "Uma Mentira Paga"
+        },
+        {
+          "id": "dialogues.storehouse_coop.lines.0.speaker",
+          "source": "Akari",
+          "text": "Akari"
+        },
+        {
+          "id": "dialogues.storehouse_coop.lines.0.text",
+          "source": "Cedar takes the lower path around the garden wall. Keep them busy at the front.",
+          "text": "Cedro vai pelo caminho de baixo, contornando o muro do jardim. Mantenham os guardas ocupados na entrada."
+        },
+        {
+          "id": "dialogues.storehouse_coop.name",
+          "source": "Around the Garden",
+          "text": "Pelo Jardim"
+        },
+        {
+          "id": "dialogues.storehouse_orders.lines.0.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.storehouse_orders.lines.0.text",
+          "source": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache.",
+          "text": "O guardião do selo está juntando as coisas. Procure o brilho dentro do pátio antes de derrotá-lo. O livro-caixa está escondido entre os remédios."
+        },
+        {
+          "id": "dialogues.storehouse_orders.name",
+          "source": "The Hidden Dispatch",
+          "text": "O Despacho Escondido"
         },
         {
           "id": "dialogues.village_coop.lines.0.speaker",
@@ -3792,8 +4812,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.1.text",
-          "source": "The square is our rendezvous. Until then, each army owns its own street fight.",
-          "text": "A praça é nosso ponto de encontro. Até lá, cada exército cuida de sua própria luta nas ruas."
+          "source": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there.",
+          "text": "Eu cuido do Escudo do Portão ao sul. Rowan, pegue o da praça e a gente se encontra lá."
         },
         {
           "id": "dialogues.village_coop.name",
@@ -3819,6 +4839,16 @@
           "id": "dialogues.village_orders.lines.1.text",
           "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
           "text": "A viela sul é mais longa e segura. Mantenham as casas entre nós e os arqueiros deles."
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.text",
+          "source": "I can break a Gate Shield's guard. Check the attack forecast before you commit.",
+          "text": "Posso romper a guarda de um Escudo do Portão. Veja a previsão de ataque antes de decidir."
         },
         {
           "id": "dialogues.village_orders.name",
@@ -3882,8 +4912,8 @@
         },
         {
           "id": "dialogues.watch_orders.lines.0.text",
-          "source": "The relay needs twenty rounds to reach both capitals.",
-          "text": "O sinal precisa de vinte rodadas para chegar às duas capitais."
+          "source": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long.",
+          "text": "Doze rodadas até o último farol responder. Primeiro, a estrada a oeste. Depois, a escadaria a leste. A crista ao norte não vai ficar quieta por muito tempo."
         },
         {
           "id": "dialogues.watch_orders.lines.1.speaker",
@@ -3892,13 +4922,13 @@
         },
         {
           "id": "dialogues.watch_orders.lines.1.text",
-          "source": "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path.",
-          "text": "Eu fico com o sinal. Vigiem cada acesso marcado e nunca persigam uma leva além da próxima rota de entrada."
+          "source": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat.",
+          "text": "Mantenham o sinal aceso e fiquem perto para enfrentar a próxima onda. Não precisamos perseguir cada inimigo que recuar."
         },
         {
           "id": "dialogues.watch_orders.name",
-          "source": "Twenty Rounds",
-          "text": "Vinte Rodadas"
+          "source": "Twelve Rounds",
+          "text": "Doze rodadas"
         },
         {
           "id": "dialogues.watch_won.lines.0.speaker",
@@ -3936,6 +4966,16 @@
           "text": "A Hoste de Guerra"
         },
         {
+          "id": "item_types.field_supplies.name",
+          "source": "Field Supplies",
+          "text": "Suprimentos de Campo"
+        },
+        {
+          "id": "items.field_tonic.name",
+          "source": "Field Tonic",
+          "text": "Tônico de Campo"
+        },
+        {
           "id": "maps.bell_orchard.name",
           "source": "The Bell Orchard",
           "text": "O Pomar do Sino"
@@ -3951,9 +4991,19 @@
           "text": "Vigia de Cedro"
         },
         {
+          "id": "maps.courier_ford.name",
+          "source": "Courier Ford",
+          "text": "Travessia do Mensageiro"
+        },
+        {
           "id": "maps.gate_village.name",
           "source": "Gate Village",
           "text": "Vila do Portão"
+        },
+        {
+          "id": "maps.orchard_storehouse.name",
+          "source": "Orchard Storehouse",
+          "text": "Depósito do Pomar"
         },
         {
           "id": "maps.twin_gate.name",
@@ -3966,6 +5016,11 @@
           "text": "Derrote todos os oponentes"
         },
         {
+          "id": "objectives.escort_witness.name",
+          "source": "Escort the witness across either bridge",
+          "text": "Escolte a testemunha por uma das pontes"
+        },
+        {
           "id": "objectives.fell_castellan.name",
           "source": "Defeat Castellan Vere",
           "text": "Derrote o castelão Vere"
@@ -3976,9 +5031,14 @@
           "text": "Derrote o lorde Masatora"
         },
         {
+          "id": "objectives.fell_seal_keeper.name",
+          "source": "Defeat the seal keeper",
+          "text": "Derrote o guardião do selo"
+        },
+        {
           "id": "objectives.hold_watch.name",
-          "source": "Hold Cedar Watch for twenty rounds",
-          "text": "Defenda a Vigia de Cedro por vinte rodadas"
+          "source": "Hold Cedar Watch for twelve rounds",
+          "text": "Defenda a Vigia do Cedro por doze rodadas"
         },
         {
           "id": "objectives.protect_rowan.name",
@@ -3989,6 +5049,21 @@
           "id": "project.title",
           "source": "Steel and Cedar",
           "text": "Aço e Cedro"
+        },
+        {
+          "id": "talk.courier_reply.answers.1",
+          "source": "Show us the way.",
+          "text": "Mostre o caminho."
+        },
+        {
+          "id": "talk.courier_reply.answers.2",
+          "source": "We have to press on.",
+          "text": "Precisamos seguir em frente."
+        },
+        {
+          "id": "talk.courier_reply.questions.1",
+          "source": "My escort has a second copy of the orders. Will you meet them at the ford?",
+          "text": "Minha escolta tem uma segunda cópia das ordens. Vocês podem encontrá-la na travessia?"
         },
         {
           "id": "unit_types.akari_mori.name",
@@ -4011,9 +5086,19 @@
           "text": "Lâmina da Corte"
         },
         {
+          "id": "unit_types.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testemunha de Cedro"
+        },
+        {
           "id": "unit_types.gate_mystic.name",
           "source": "Gate Mystic",
           "text": "Místico do Portão"
+        },
+        {
+          "id": "unit_types.gate_shield.name",
+          "source": "Gate Shield",
+          "text": "Escudo do Portão"
         },
         {
           "id": "unit_types.lord_masatora_unit.name",
@@ -4024,6 +5109,11 @@
           "id": "unit_types.march_archer.name",
           "source": "March Archer",
           "text": "Arqueiro da Marca"
+        },
+        {
+          "id": "unit_types.march_sergeant.name",
+          "source": "March Sergeant",
+          "text": "Sargento da Marca"
         },
         {
           "id": "unit_types.march_sword.name",
@@ -4146,6 +5236,11 @@
           "text": "Akari Mori"
         },
         {
+          "id": "campaigns.steel_and_cedar.members.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testigo de Cedro"
+        },
+        {
           "id": "campaigns.steel_and_cedar.members.ren.name",
           "source": "Ren Sato",
           "text": "Ren Sato"
@@ -4191,9 +5286,19 @@
           "text": "II — Bosque Profundo de Cedro"
         },
         {
+          "id": "campaigns.steel_and_cedar.nodes.cedar_deepwood.placements.deepwood_courier_guard.name",
+          "source": "Cedar courier",
+          "text": "Mensajero de Cedro"
+        },
+        {
           "id": "campaigns.steel_and_cedar.nodes.cedar_watch.name",
           "source": "III — Cedar Watch",
           "text": "III — Atalaya de Cedro"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.courier_ford.name",
+          "source": "Courier Ford",
+          "text": "Vado del Mensajero"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.deepwood_camp.name",
@@ -4204,6 +5309,31 @@
           "id": "campaigns.steel_and_cedar.nodes.epilogue.name",
           "source": "An Open Gate",
           "text": "Una Puerta Abierta"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Los nombres del registro"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_ledger_check.name",
+          "source": "Evidence",
+          "text": "Pruebas"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness.name",
+          "source": "The Witness Speaks",
+          "text": "Habla la testigo"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.epilogue_witness_check.name",
+          "source": "Testimony",
+          "text": "Testimonio"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.ford_rendezvous.name",
+          "source": "The Witness Joins",
+          "text": "Se une la testigo"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.gate_parley.name",
@@ -4224,6 +5354,16 @@
           "id": "campaigns.steel_and_cedar.nodes.orchard_camp.name",
           "source": "A Paid Lie",
           "text": "Una Mentira Pagada"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.name",
+          "source": "Orchard Storehouse",
+          "text": "Almacén del Huerto"
+        },
+        {
+          "id": "campaigns.steel_and_cedar.nodes.orchard_storehouse.placements.storehouse_guard.name",
+          "source": "Seal Keeper",
+          "text": "Guardián del Sello"
         },
         {
           "id": "campaigns.steel_and_cedar.nodes.prologue.name",
@@ -4346,6 +5486,16 @@
           "text": "Eliminaremos la emboscada cercana, usaremos las rocas como cobertura y alcanzaremos al mensajero del este."
         },
         {
+          "id": "dialogues.deepwood_orders.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.deepwood_orders.lines.2.text",
+          "source": "If you get close enough, try talking to the courier. He may know more than he lets on.",
+          "text": "Si te acercas lo suficiente, intenta hablar con el mensajero. Puede que sepa más de lo que dice."
+        },
+        {
           "id": "dialogues.deepwood_orders.name",
           "source": "Under the Cedar",
           "text": "Bajo los Cedros"
@@ -4367,8 +5517,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.1.text",
-          "source": "And the captured courier carried Masatora's matching order. Each court is feeding the other's fear.",
-          "text": "Y el mensajero capturado llevaba una orden equivalente de Masatora. Cada corte alimenta el miedo de la otra."
+          "source": "The courier's orders bear Masatora's seal. Each court is feeding the other's fear.",
+          "text": "Las órdenes del mensajero llevan el sello de Masatora. Cada corte alimenta el miedo de la otra."
         },
         {
           "id": "dialogues.deepwood_won.lines.2.speaker",
@@ -4434,6 +5584,76 @@
           "id": "dialogues.ending.name",
           "source": "An Open Gate",
           "text": "Una Puerta Abierta"
+        },
+        {
+          "id": "dialogues.ending_ledger.lines.0.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.ending_ledger.lines.0.text",
+          "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
+          "text": "El registro nombra a los oficiales que pagaron por los sellos falsos. Los jueces de ambas cortes tienen su propia copia."
+        },
+        {
+          "id": "dialogues.ending_ledger.name",
+          "source": "The Names in the Ledger",
+          "text": "Los nombres del registro"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.ending_witness.lines.0.text",
+          "source": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone.",
+          "text": "Nuestra testigo declaró ante las dos cortes. Nadie pudo decir que el otro reino había escrito las órdenes por su cuenta."
+        },
+        {
+          "id": "dialogues.ending_witness.name",
+          "source": "The Witness Speaks",
+          "text": "Habla la testigo"
+        },
+        {
+          "id": "dialogues.ford_coop.lines.0.speaker",
+          "source": "Ren",
+          "text": "Ren"
+        },
+        {
+          "id": "dialogues.ford_coop.lines.0.text",
+          "source": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first.",
+          "text": "Cedro atraerá a los arqueros río abajo. Rowan, cruza con la testigo por el primer puente que quede libre."
+        },
+        {
+          "id": "dialogues.ford_coop.name",
+          "source": "Split Crossing",
+          "text": "Cruce en Dos Frentes"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.0.speaker",
+          "source": "Witness",
+          "text": "Testigo"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.0.text",
+          "source": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts.",
+          "text": "Guardé una copia de las órdenes. Llévenme al otro extremo de cualquiera de los puentes y se la llevaré a las cortes."
+        },
+        {
+          "id": "dialogues.ford_orders.lines.1.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.ford_orders.lines.1.text",
+          "source": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear.",
+          "text": "Abran un paso y llévenla a un poste de señales en la orilla este. Manténganla fuera del alcance de los arcos hasta despejar el camino."
+        },
+        {
+          "id": "dialogues.ford_orders.name",
+          "source": "Across the Ford",
+          "text": "Al Otro Lado del Vado"
         },
         {
           "id": "dialogues.gate_coop.lines.0.speaker",
@@ -4531,6 +5751,16 @@
           "text": "Eso es el miedo hecho permanente. La puerta se abre para ambos reinos, o para ninguno."
         },
         {
+          "id": "dialogues.gate_parley.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.gate_parley.lines.2.text",
+          "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
+          "text": "Cuando Masatora alza su guja, Caída de la Puerta golpea su objetivo y las cuatro casillas de al lado. Dejemos espacio entre nosotros dentro de esas puertas."
+        },
+        {
           "id": "dialogues.gate_parley.name",
           "source": "What Peace Costs",
           "text": "El Precio de la Paz"
@@ -4616,6 +5846,16 @@
           "text": "Nos centraremos en una amenaza a la vez y terminaremos el turno juntos."
         },
         {
+          "id": "dialogues.orchard_orders.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.orchard_orders.lines.2.text",
+          "source": "Something caught the light beside the bell. Stop there and look before we leave.",
+          "text": "Algo brilló junto a la campana. Detente allí y mira antes de que nos vayamos."
+        },
+        {
           "id": "dialogues.orchard_orders.name",
           "source": "The First Exchange",
           "text": "El Primer Enfrentamiento"
@@ -4641,9 +5881,49 @@
           "text": "Entonces esto no es un error fronterizo. El rastro de los mensajeros entra en el Bosque Profundo de Cedro."
         },
         {
+          "id": "dialogues.orchard_won.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.orchard_won.lines.2.text",
+          "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
+          "text": "Con la espada del sargento pego más fuerte de cerca. Con la campana alcanzo a enemigos a dos casillas. Puedo curar con cualquiera de las dos en mano."
+        },
+        {
           "id": "dialogues.orchard_won.name",
           "source": "A Paid Lie",
           "text": "Una Mentira Pagada"
+        },
+        {
+          "id": "dialogues.storehouse_coop.lines.0.speaker",
+          "source": "Akari",
+          "text": "Akari"
+        },
+        {
+          "id": "dialogues.storehouse_coop.lines.0.text",
+          "source": "Cedar takes the lower path around the garden wall. Keep them busy at the front.",
+          "text": "Cedro tomará el camino de abajo, rodeando el muro del jardín. Manténganlos ocupados en la entrada."
+        },
+        {
+          "id": "dialogues.storehouse_coop.name",
+          "source": "Around the Garden",
+          "text": "Rodear el Jardín"
+        },
+        {
+          "id": "dialogues.storehouse_orders.lines.0.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.storehouse_orders.lines.0.text",
+          "source": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache.",
+          "text": "El guardián del sello está recogiendo sus cosas. Busca el destello dentro del patio antes de derrotarlo. El registro está escondido entre sus medicinas."
+        },
+        {
+          "id": "dialogues.storehouse_orders.name",
+          "source": "The Hidden Dispatch",
+          "text": "El Despacho Oculto"
         },
         {
           "id": "dialogues.village_coop.lines.0.speaker",
@@ -4662,8 +5942,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.1.text",
-          "source": "The square is our rendezvous. Until then, each army owns its own street fight.",
-          "text": "La plaza es nuestro punto de encuentro. Hasta entonces, cada ejército se encarga de su propia lucha callejera."
+          "source": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there.",
+          "text": "Yo me encargo del Escudo de la Puerta al sur. Rowan, ve por el de la plaza y nos vemos allí."
         },
         {
           "id": "dialogues.village_coop.name",
@@ -4689,6 +5969,16 @@
           "id": "dialogues.village_orders.lines.1.text",
           "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
           "text": "La calle sur es más larga y segura. Mantened las casas entre nosotros y sus arqueros."
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.village_orders.lines.2.text",
+          "source": "I can break a Gate Shield's guard. Check the attack forecast before you commit.",
+          "text": "Puedo romper la guardia de un Escudo de la Puerta. Mira el pronóstico de ataque antes de decidir."
         },
         {
           "id": "dialogues.village_orders.name",
@@ -4752,8 +6042,8 @@
         },
         {
           "id": "dialogues.watch_orders.lines.0.text",
-          "source": "The relay needs twenty rounds to reach both capitals.",
-          "text": "La señal necesita veinte rondas para llegar a ambas capitales."
+          "source": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long.",
+          "text": "Doce rondas hasta que responda la última almenara. Primero, el camino del oeste. Luego, las escaleras del este. La cresta del norte no tardará en agitarse."
         },
         {
           "id": "dialogues.watch_orders.lines.1.speaker",
@@ -4762,13 +6052,13 @@
         },
         {
           "id": "dialogues.watch_orders.lines.1.text",
-          "source": "I stay with the signal. Watch each marked approach and never chase a wave past the next entry path.",
-          "text": "Me quedaré junto a la señal. Vigilad cada acceso marcado y nunca persigáis una oleada más allá de la siguiente ruta de entrada."
+          "source": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat.",
+          "text": "Mantengan la señal encendida y quédense cerca para recibir la próxima oleada. No hace falta perseguir a cada enemigo que se retire."
         },
         {
           "id": "dialogues.watch_orders.name",
-          "source": "Twenty Rounds",
-          "text": "Veinte Rondas"
+          "source": "Twelve Rounds",
+          "text": "Doce rondas"
         },
         {
           "id": "dialogues.watch_won.lines.0.speaker",
@@ -4806,6 +6096,16 @@
           "text": "La Hueste de Guerra"
         },
         {
+          "id": "item_types.field_supplies.name",
+          "source": "Field Supplies",
+          "text": "Provisiones de campaña"
+        },
+        {
+          "id": "items.field_tonic.name",
+          "source": "Field Tonic",
+          "text": "Tónico de campaña"
+        },
+        {
           "id": "maps.bell_orchard.name",
           "source": "The Bell Orchard",
           "text": "El Huerto de la Campana"
@@ -4821,9 +6121,19 @@
           "text": "Atalaya de Cedro"
         },
         {
+          "id": "maps.courier_ford.name",
+          "source": "Courier Ford",
+          "text": "Vado del Mensajero"
+        },
+        {
           "id": "maps.gate_village.name",
           "source": "Gate Village",
           "text": "Aldea de la Puerta"
+        },
+        {
+          "id": "maps.orchard_storehouse.name",
+          "source": "Orchard Storehouse",
+          "text": "Almacén del Huerto"
         },
         {
           "id": "maps.twin_gate.name",
@@ -4836,6 +6146,11 @@
           "text": "Derrota a todos los adversarios"
         },
         {
+          "id": "objectives.escort_witness.name",
+          "source": "Escort the witness across either bridge",
+          "text": "Escolta a la testigo por uno de los puentes"
+        },
+        {
           "id": "objectives.fell_castellan.name",
           "source": "Defeat Castellan Vere",
           "text": "Derrota al alcaide Vere"
@@ -4846,9 +6161,14 @@
           "text": "Derrota al señor Masatora"
         },
         {
+          "id": "objectives.fell_seal_keeper.name",
+          "source": "Defeat the seal keeper",
+          "text": "Derrota al guardián del sello"
+        },
+        {
           "id": "objectives.hold_watch.name",
-          "source": "Hold Cedar Watch for twenty rounds",
-          "text": "Defiende la Atalaya de Cedro durante veinte rondas"
+          "source": "Hold Cedar Watch for twelve rounds",
+          "text": "Defiende la Vigía del Cedro durante doce rondas"
         },
         {
           "id": "objectives.protect_rowan.name",
@@ -4859,6 +6179,21 @@
           "id": "project.title",
           "source": "Steel and Cedar",
           "text": "Acero y Cedro"
+        },
+        {
+          "id": "talk.courier_reply.answers.1",
+          "source": "Show us the way.",
+          "text": "Muéstranos el camino."
+        },
+        {
+          "id": "talk.courier_reply.answers.2",
+          "source": "We have to press on.",
+          "text": "Tenemos que seguir adelante."
+        },
+        {
+          "id": "talk.courier_reply.questions.1",
+          "source": "My escort has a second copy of the orders. Will you meet them at the ford?",
+          "text": "Mi escolta tiene una segunda copia de las órdenes. ¿Se reunirán con ella en el vado?"
         },
         {
           "id": "unit_types.akari_mori.name",
@@ -4881,9 +6216,19 @@
           "text": "Hoja de la corte"
         },
         {
+          "id": "unit_types.ford_witness.name",
+          "source": "Cedar Witness",
+          "text": "Testigo de Cedro"
+        },
+        {
           "id": "unit_types.gate_mystic.name",
           "source": "Gate Mystic",
           "text": "Místico de la Puerta"
+        },
+        {
+          "id": "unit_types.gate_shield.name",
+          "source": "Gate Shield",
+          "text": "Escudo de la Puerta"
         },
         {
           "id": "unit_types.lord_masatora_unit.name",
@@ -4894,6 +6239,11 @@
           "id": "unit_types.march_archer.name",
           "source": "March Archer",
           "text": "Arquero de la Marca"
+        },
+        {
+          "id": "unit_types.march_sergeant.name",
+          "source": "March Sergeant",
+          "text": "Sargento de la Marca"
         },
         {
           "id": "unit_types.march_sword.name",

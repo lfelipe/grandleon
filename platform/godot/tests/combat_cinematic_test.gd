@@ -4,7 +4,6 @@ extends SceneTree
 const CombatCinematic = preload("res://scripts/combat_cinematic.gd")
 const CombatPresentationPlan = preload("res://scripts/combat_presentation_plan.gd")
 const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
-const BoardView3D = preload("res://scripts/board_view_3d.gd")
 
 var failures := 0
 var finished := 0
@@ -53,7 +52,7 @@ func _run() -> void:
 	cinematic.exchange_finished.connect(func(): finished += 1)
 	cinematic.queue_drained.connect(func(): drained += 1)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.15, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.15, "reduced"
 	)
 	var before := _snapshot(7)
 	var after := _snapshot(3)
@@ -65,6 +64,11 @@ func _run() -> void:
 		],
 		"attack"
 	)
+	_expect("opening and counter meter carry the accepted HP loss",
+		[plan.beats[0].hp_before, plan.beats[0].hp_after, plan.beats[1].stage_right.health], [7, 3, 3])
+	_expect("miss leaves counter target meter untouched", plan.beats[1].hp_after, 9)
+	_expect("windup keeps starting HP", cinematic._display_health(plan.beats[0].stage_right, plan.beats[0], true, 0.47), 7)
+	_expect("reduced motion settles HP at the first contact", cinematic._display_health(plan.beats[0].stage_right, plan.beats[0], true, 0.48), 3)
 	var terrain := [9, 9, 2, 2, 1, 0, 2, 3, 9, 9, 8, 8]
 	var focus_points: Array[Vector2] = [Vector2(420, 510), Vector2(1460, 430)]
 	_expect_true(
@@ -137,7 +141,7 @@ func _run() -> void:
 	_expect("completed exit publishes drain", drained, 1)
 
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full", true
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	_expect("full-motion exchange also begins at entrance", cinematic.transition_phase(), "entering")
@@ -152,6 +156,7 @@ func _run() -> void:
 	_expect("skip restores the tactical camera", board_camera.end_count, 1)
 	_expect("skip from entrance completes one exchange", finished, 2)
 	_expect("skip from entrance drains the queue", drained, 2)
+	_test_grounded_exchange(cinematic, plan, terrain, focus_points)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	_expect("two exchanges queue", cinematic.queued_exchange_count(), 2)
@@ -163,7 +168,7 @@ func _run() -> void:
 	_expect("planner source snapshot remains unchanged", before.units[1].health, 7)
 
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic._process(0.35)
@@ -173,7 +178,7 @@ func _run() -> void:
 	_expect_true("skip stays responsive during exit", not cinematic.is_active())
 
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full", true
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic._process(1.11)
@@ -189,17 +194,57 @@ func _run() -> void:
 	_test_multi_target(cinematic, terrain, focus_points)
 	_test_runtime_backdrop(cinematic, plan, focus_points)
 	await _test_real_board_camera(before, terrain)
+	for argument: String in OS.get_cmdline_user_args():
+		if argument.begins_with("--impact-captures="):
+			await _capture_impacts(cinematic, plan, terrain, argument.trim_prefix("--impact-captures="))
 
 	if failures == 0:
 		print("combat cinematic controller smoke passed")
 	quit(1 if failures > 0 else 0)
 
 
+func _capture_impacts(cinematic, plan: Dictionary, terrain: Array, directory: String) -> void:
+	DirAccess.make_dir_recursive_absolute(directory)
+	cinematic.configure(GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full")
+	cinematic.set_board_camera_host(null)
+	for cue: String in ["blade", "bow", "arcane", "heavy"]:
+		var sample := plan.duplicate(true)
+		sample.beats[0].presentation_cue = cue
+		cinematic.enqueue(sample, terrain, 0, [])
+		cinematic._process(cinematic._entrance_duration() + 0.01)
+		cinematic._process(cinematic._beat_duration() * 0.58)
+		cinematic.set_playback_paused(true)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_expect("close-up %s capture" % cue, root.get_texture().get_image().save_png(directory.path_join(cue + ".png")), OK)
+		cinematic.clear()
+		cinematic.set_playback_paused(false)
+
+
+func _test_grounded_exchange(
+	cinematic, plan: Dictionary, terrain: Array, focus_points: Array[Vector2]
+) -> void:
+	cinematic.enqueue(plan, terrain, 0, focus_points)
+	cinematic._process(1.11)
+	var stance: Dictionary = cinematic.stage_render_state()
+	_expect("fighters share the ground plane", stance.left_ground.y, stance.right_ground.y)
+	cinematic._process(1.17)
+	var impact: Dictionary = cinematic.stage_render_state()
+	_expect("melee keeps both feet anchored at impact",
+		[impact.left_ground, impact.right_ground], [stance.left_ground, stance.right_ground])
+	cinematic._process(0.90)
+	var counter: Dictionary = cinematic.stage_render_state()
+	_expect("counterattack changes the actor", counter.actor_slot, "right")
+	_expect("counterattack keeps both feet anchored",
+		[counter.left_ground, counter.right_ground], [stance.left_ground, stance.right_ground])
+	cinematic.clear()
+
+
 func _test_rapid_queue(
 	cinematic, plan: Dictionary, terrain: Array, focus_points: Array[Vector2]
 ) -> void:
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full", true
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full"
 	)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
 	cinematic.enqueue(plan, terrain, 0, focus_points)
@@ -228,7 +273,7 @@ func _test_restoration(
 		"ability"
 	)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false,
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced",
 		func(message_id: String, values: Dictionary) -> String:
 			return {
 				"player.cinematic.restore": "RESTAURAR",
@@ -258,7 +303,7 @@ func _test_runtime_backdrop(
 ) -> void:
 	var forest_terrain := [2, 2, 12, 9, 2, 2, 12, 9, 2, 2, 9, 9]
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	_expect_true(
 		"production combat with a compatible neighbourhood enqueues",
@@ -269,6 +314,10 @@ func _test_runtime_backdrop(
 	_expect("production forest combat keeps the reviewed source floor", float(selected.floor_strip_top), 1.0)
 	_expect_true("production combat loads layered terrain art", int(selected.layer_count) >= 3)
 	_expect_true("production combat selection is not a capture override", not bool(selected.forced))
+	_expect("reduced motion keeps the combat backdrop static", cinematic.stage_render_state().ambient_motion, false)
+	cinematic.configure(GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "full")
+	_expect("full motion animates the same combat plate", cinematic.stage_render_state().ambient_motion, true)
+	cinematic.configure(GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced")
 	var frozen_variant := String(selected.variant)
 	cinematic._process(0.35)
 	cinematic._process(1.36)
@@ -332,7 +381,7 @@ func _test_multi_target(
 		"ability"
 	)
 	cinematic.configure(
-		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced", false
+		GraphicsProfiles.new().profile("voxel-sprites"), 1.0, "reduced"
 	)
 	_expect_true(
 		"multi-target close view enqueues",
@@ -351,7 +400,12 @@ func _test_multi_target(
 
 
 func _test_real_board_camera(before: Dictionary, terrain: Array) -> void:
-	var board = BoardView3D.new()
+	var board_script: GDScript = load("res://scripts/board_view_3d.gd")
+	if board_script == null or not board_script.can_instantiate():
+		_expect_true("board renderer must compile before its presentation checks", false)
+		quit(1)
+		return
+	var board = board_script.new()
 	board.set_profile(
 		"voxel-sprites", GraphicsProfiles.new().profile("voxel-sprites")
 	)
@@ -375,8 +429,8 @@ func _test_real_board_camera(before: Dictionary, terrain: Array) -> void:
 		float(midway.current_size) < float(tactical.current_size)
 	)
 	board.set_combat_focus_progress(1.0)
-	var actor_screen := board.screen_position_for_cell(Vector2i(0, 1))
-	var target_screen := board.screen_position_for_cell(Vector2i(3, 2))
+	var actor_screen: Vector2 = board.screen_position_for_cell(Vector2i(0, 1))
+	var target_screen: Vector2 = board.screen_position_for_cell(Vector2i(3, 2))
 	_expect_true(
 		"arbitrary pair orientation settles actor left and target right",
 		actor_screen.x < target_screen.x
@@ -422,8 +476,10 @@ func _test_cluster_landmarks(board) -> void:
 		board._landmark_visual_style("village_house"), "medieval"
 	)
 	var house_variations: Dictionary = {}
-	for house_x in 4:
-		house_variations[board._village_house_variation(Vector2i(house_x, 0))] = true
+	for house_y in 8:
+		for house_x in 8:
+			var plot := Vector2i(house_x, house_y)
+			house_variations[board._village_house_variation(plot)] = true
 	_expect(
 		"a settlement has four stable house variations",
 		house_variations.size(), 4
@@ -440,13 +496,12 @@ func _test_cluster_landmarks(board) -> void:
 				"the Medieval house stays inside its blocked footprint",
 				child is Sprite3D and (child as Sprite3D).pixel_size <= 0.00320
 			)
-			_expect_true(
-				"the resized Medieval house remains planted on the board",
-				child is Sprite3D and is_equal_approx(
-					(child as Sprite3D).position.y,
-					board._landmark_centre(Vector2i(0, 0)).y + 0.79
-				)
-			)
+			if child is Sprite3D:
+				var sprite := child as Sprite3D
+				var half_height := sprite.pixel_size * sprite.texture.get_height() * 0.5
+				var lower_edge := sprite.position.y - half_height * absf(board._camera.global_basis.y.y)
+				_expect_true("the resized Medieval house remains planted on the board",
+					is_equal_approx(lower_edge, float(board._natural_ground.height_at(Vector2i.ZERO))))
 	_expect("one footprint draws one Medieval building", cutout_count, 1)
 	board.configure(empty_board, [
 		2, 2, 2, 9,
@@ -510,10 +565,10 @@ func _test_castle_reveal(board) -> void:
 			and board._castle_roof.get_meta("grounded_bounds") == Rect2i(2, 0, 6, 6)
 	)
 	_expect_true(
-		"the roof owns one blendable material",
+		"the closed roof writes depth as an opaque volume",
 		board._castle_roof_material is StandardMaterial3D
 			and board._castle_roof_material.transparency
-				== BaseMaterial3D.TRANSPARENCY_ALPHA
+				== BaseMaterial3D.TRANSPARENCY_DISABLED
 	)
 	var inside := outside.duplicate(true)
 	inside.units[0].x = 2
@@ -529,6 +584,9 @@ func _test_castle_reveal(board) -> void:
 	_expect("crossing the rendered doorway arms its reveal", board._castle_reveal_target, 1.0)
 	board._update_castle_reveal(0.35)
 	var reveal_state: Dictionary = board.castle_presentation_state()
+	for material: StandardMaterial3D in board._castle_upper_materials:
+		_expect("every upper-storey material blends during reveal", material.transparency, BaseMaterial3D.TRANSPARENCY_ALPHA)
+		_expect_true("upper-storey materials share the cutaway opacity", is_equal_approx(material.albedo_color.a, float(reveal_state.roof_alpha)))
 	_expect_true(
 		"the keep roof dissolves smoothly instead of popping",
 		reveal_state.roof_alpha < 1.0 and reveal_state.roof_alpha > 0.0

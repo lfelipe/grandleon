@@ -5,17 +5,24 @@
 #include <grandleon/game_content/compiler.hpp>
 #include <grandleon/game_content/source_project.hpp>
 #include <grandleon/package_runtime/target_budget.hpp>
+#include <grandleon/simulation/encounter.hpp>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/char_string.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace grandleon::godot_frontend {
@@ -309,11 +316,13 @@ gd::Dictionary target_budget(
     const gc::GameSource& source,
     std::string_view id,
     std::string_view label,
-    std::uint32_t units_per_encounter
+    std::uint32_t units_per_encounter,
+    std::uint32_t cells_per_map = 0U
 ) {
     gd::Dictionary target;
     target["id"] = text(id);
     target["label"] = text(label);
+    target["cells_per_map"] = static_cast<std::int64_t>(cells_per_map);
     target["limited"] = units_per_encounter != 0U;
     target["units_per_encounter"] =
         static_cast<std::int64_t>(units_per_encounter);
@@ -352,6 +361,63 @@ gd::Dictionary target_budget(
     return target;
 }
 
+gd::Array budget_campaign_terrain(const gc::GameSource& source) {
+    constexpr std::array names{
+        "water", "road", "forest", "mountain", "sand", "snow", "swamp",
+        "hills", "ruins", "grass", "farmland", "bamboo", "paved"
+    };
+    static_assert(names.size() == gc::terrain_kind_count);
+    std::unordered_map<gc::StableId, const gc::Map*> maps;
+    std::unordered_map<gc::StableId, gc::StableId> encounter_maps;
+    for (const auto& map : source.maps) maps.emplace(map.id, &map);
+    for (const auto& encounter : source.encounters) {
+        encounter_maps.emplace(encounter.id, encounter.map_id);
+    }
+
+    gd::Array campaigns;
+    for (const auto& campaign : source.campaigns) {
+        std::unordered_map<gc::StableId, const gc::CampaignNode*> nodes;
+        for (const auto& node : campaign.nodes) nodes.emplace(node.id, &node);
+        std::array<bool, names.size() + 1> kinds{};
+        std::unordered_set<gc::StableId> visited, visited_maps;
+        std::vector<gc::StableId> pending{campaign.entry_node_id};
+        while (!pending.empty()) {
+            const auto id = pending.back();
+            pending.pop_back();
+            const auto found = nodes.find(id);
+            if (found == nodes.end() || !visited.insert(id).second) continue;
+            const auto& node = *found->second;
+            pending.insert(pending.end(), node.unconditional_targets.begin(), node.unconditional_targets.end());
+            for (const auto& route : node.conditional_targets) pending.push_back(route.target_id);
+            const auto encounter = encounter_maps.find(node.encounter_id);
+            if (encounter == encounter_maps.end() || !visited_maps.insert(encounter->second).second) continue;
+            const auto map = maps.find(encounter->second);
+            if (map == maps.end()) continue;
+            const auto add_kind = [&](std::uint8_t kind) {
+                if (kind <= gc::terrain_kind_unknown) kinds[kind] = true;
+            };
+            for (const auto kind : map->second->terrain_kinds) add_kind(kind);
+            const auto& outside = map->second->surroundings;
+            if (outside.mode == gc::MapSurroundingMode::manual) {
+                for (const auto kind : outside.terrain_kinds) add_kind(kind);
+            } else if (outside.mode == gc::MapSurroundingMode::fill ||
+                       outside.mode == gc::MapSurroundingMode::blend) {
+                add_kind(outside.fill_terrain_kind);
+            }
+        }
+        gd::Array terrain;
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            if (kinds[index]) terrain.push_back(text(names[index]));
+        }
+        gd::Dictionary entry;
+        entry["campaign_id"] = text(std::to_string(campaign.id));
+        entry["terrain_kinds"] = terrain;
+        entry["unknown_terrain"] = kinds[gc::terrain_kind_unknown];
+        campaigns.push_back(entry);
+    }
+    return campaigns;
+}
+
 gd::Array budget_stages(const gc::GameSource& source) {
     gd::Array stages;
     for (const gc::Encounter& encounter : source.encounters) {
@@ -367,6 +433,14 @@ gd::Array budget_stages(const gc::GameSource& source) {
 }  // namespace
 
 void GrandleonProjectCompiler::_bind_methods() {
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("replace_project_file", "source", "destination"),
+        &GrandleonProjectCompiler::replace_project_file
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("set_campaign_member_rules", "source_json", "campaign_id", "member_id", "rules_json"),
+        &GrandleonProjectCompiler::set_campaign_member_rules
+    );
     gd::ClassDB::bind_method(
         gd::D_METHOD("compile_source_json", "source_json"),
         &GrandleonProjectCompiler::compile_source_json
@@ -417,9 +491,10 @@ void GrandleonProjectCompiler::_bind_methods() {
         gd::D_METHOD(
             "add_campaign_chapter", "source_json", "campaign_id",
             "after_node_id", "map_id", "map_name", "story_node_id",
-            "story_name", "battle_node_id", "battle_name", "fill_terrain"
+            "story_name", "battle_node_id", "battle_name", "fill_terrain",
+            "transition_id"
         ),
-        &GrandleonProjectCompiler::add_campaign_chapter
+        &GrandleonProjectCompiler::add_campaign_chapter, DEFVAL(gd::String())
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD(
@@ -461,9 +536,9 @@ void GrandleonProjectCompiler::_bind_methods() {
     gd::ClassDB::bind_method(
         gd::D_METHOD(
             "add_placement", "source_json", "campaign_id", "node_id",
-            "placement_id", "unit_type_id", "side", "member_id", "x", "y"
+            "placement_id", "unit_type_id", "side", "member_id", "x", "y", "battle_only"
         ),
-        &GrandleonProjectCompiler::add_placement
+        &GrandleonProjectCompiler::add_placement, DEFVAL(false)
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD(
@@ -544,6 +619,14 @@ void GrandleonProjectCompiler::_bind_methods() {
     );
     gd::ClassDB::bind_method(
         gd::D_METHOD(
+            "enemy_level_preview", "base_stats", "growth_rates",
+            "default_level", "default_level_2p", "unit_level",
+            "unit_level_2p", "two_players"
+        ),
+        &GrandleonProjectCompiler::enemy_level_preview
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD(
             "add_unit_type_from_template", "source_json",
             "template_unit_type_id", "unit_type_id", "name"
         ),
@@ -605,6 +688,22 @@ void GrandleonProjectCompiler::_bind_methods() {
         &GrandleonProjectCompiler::set_unit_type_kit_entry
     );
     gd::ClassDB::bind_method(
+        gd::D_METHOD("set_unit_type_drops", "source_json", "unit_type_id", "drops_json"),
+        &GrandleonProjectCompiler::set_unit_type_drops
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("set_unit_type_carry_capacity", "source_json", "unit_type_id", "capacity", "stated"),
+        &GrandleonProjectCompiler::set_unit_type_carry_capacity
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("set_campaign_inventory_mode", "source_json", "campaign_id", "mode"),
+        &GrandleonProjectCompiler::set_campaign_inventory_mode
+    );
+    gd::ClassDB::bind_method(
+        gd::D_METHOD("set_campaign_node_shop", "source_json", "campaign_id", "node_id", "shop_json"),
+        &GrandleonProjectCompiler::set_campaign_node_shop
+    );
+    gd::ClassDB::bind_method(
         gd::D_METHOD(
             "insert_dialogue_line", "source_json", "dialogue_id",
             "after_line_index", "speaker", "line_text"
@@ -650,6 +749,17 @@ gd::String GrandleonProjectCompiler::stable_source_id(
     const gd::String& source_key
 ) const {
     return text(std::to_string(core::stable_content_id_v1(narrow(source_key))));
+}
+
+bool GrandleonProjectCompiler::replace_project_file(
+    const gd::String& source, const gd::String& destination
+) const {
+    std::error_code error;
+    std::filesystem::rename(
+        std::filesystem::u8path(narrow(source)),
+        std::filesystem::u8path(narrow(destination)), error
+    );
+    return !error;
 }
 
 gd::Dictionary GrandleonProjectCompiler::compile_source_json(
@@ -713,14 +823,27 @@ gd::Dictionary GrandleonProjectCompiler::target_budget_report(
 
     gd::Array targets;
     targets.push_back(target_budget(parsed.source, "pc", "PC", 0U));
-    targets.push_back(target_budget(
+    auto n64 = target_budget(
         parsed.source, "nintendo64", "Nintendo 64",
-        pr::target_budget::nintendo64_units_per_encounter
-    ));
-    targets.push_back(target_budget(
+        pr::target_budget::nintendo64_units_per_encounter,
+        pr::target_budget::nintendo64_cells_per_map
+    );
+    n64["terrain_bytes_per_cell"] = pr::target_budget::nintendo64_terrain_bytes_per_cell;
+    n64["terrain_kinds_limit"] = pr::target_budget::nintendo64_terrain_kinds_per_campaign;
+    n64["main_ram_bytes"] = pr::target_budget::nintendo64_main_ram_bytes;
+    targets.push_back(n64);
+
+    auto ps1 = target_budget(
         parsed.source, "playstation", "PlayStation",
         pr::target_budget::playstation_units_per_encounter
-    ));
+    );
+    ps1["map_side_limit"] = pr::target_budget::playstation_map_side;
+    ps1["vertex_pool"] = pr::target_budget::playstation_vertex_pool;
+    ps1["triangle_pool"] = pr::target_budget::playstation_triangle_pool;
+    ps1["main_ram_bytes"] = pr::target_budget::playstation_main_ram_bytes;
+    ps1["texture_vram_bytes"] = pr::target_budget::playstation_texture_vram_bytes;
+    targets.push_back(ps1);
+    result["campaign_terrain"] = budget_campaign_terrain(parsed.source);
     result["ok"] = true;
     result["targets"] = targets;
     result["stages"] = budget_stages(parsed.source);
@@ -882,7 +1005,8 @@ gd::Dictionary GrandleonProjectCompiler::add_campaign_chapter(
     const gd::String& story_name,
     const gd::String& battle_node_id,
     const gd::String& battle_name,
-    const gd::String& fill_terrain
+    const gd::String& fill_terrain,
+    const gd::String& transition_id
 ) const {
     gd::Dictionary result;
     result["ok"] = false;
@@ -893,7 +1017,7 @@ gd::Dictionary GrandleonProjectCompiler::add_campaign_chapter(
             narrow(source_json), narrow(campaign_id), narrow(after_node_id),
             narrow(map_id), narrow(map_name), narrow(story_node_id),
             narrow(story_name), narrow(battle_node_id), narrow(battle_name),
-            narrow(fill_terrain)
+            narrow(fill_terrain), narrow(transition_id)
         );
     if (!added) {
         for (const gc::SourceDiagnostic& diagnostic : added.diagnostics) {
@@ -1081,7 +1205,8 @@ gd::Dictionary GrandleonProjectCompiler::add_placement(
     const gd::String& side,
     const gd::String& member_id,
     std::int64_t x,
-    std::int64_t y
+    std::int64_t y,
+    bool battle_only
 ) const {
     gd::Dictionary result;
     result["ok"] = false;
@@ -1090,7 +1215,7 @@ gd::Dictionary GrandleonProjectCompiler::add_placement(
     const gc::SourceTextResult added = gc::add_source_placement_json(
         narrow(source_json), narrow(campaign_id), narrow(node_id),
         narrow(placement_id), narrow(unit_type_id), narrow(side),
-        narrow(member_id), x, y
+        narrow(member_id), x, y, battle_only
     );
     if (!added) {
         for (const gc::SourceDiagnostic& diagnostic : added.diagnostics) {
@@ -1412,6 +1537,53 @@ gd::Dictionary GrandleonProjectCompiler::set_dialogue_backdrop(
     return result;
 }
 
+gd::Dictionary GrandleonProjectCompiler::enemy_level_preview(
+    const gd::Dictionary& base_stats, const gd::Dictionary& growth_rates,
+    std::int64_t default_level, std::int64_t default_level_2p,
+    std::int64_t unit_level, std::int64_t unit_level_2p, bool two_players
+) const {
+    const auto as_level = [](std::int64_t value) {
+        return static_cast<std::uint8_t>(
+            std::clamp<std::int64_t>(value, 0, core::maximum_unit_level)
+        );
+    };
+    const auto level = core::effective_enemy_level(
+        {as_level(default_level), as_level(default_level_2p)},
+        {as_level(unit_level), as_level(unit_level_2p)}, two_players
+    );
+    constexpr auto bounded = simulation::maximum_stat;
+    constexpr auto wide = std::numeric_limits<std::int16_t>::max();
+    constexpr auto byte = std::numeric_limits<std::uint8_t>::max();
+    struct Field {
+        const char* key;
+        std::int32_t initial;
+        std::int32_t maximum;
+    };
+    constexpr Field fields[] = {
+        {"health", 1, wide}, {"strength", 0, bounded},
+        {"defense", 0, bounded}, {"resistance", 0, bounded},
+        {"movement", 1, byte}, {"actionPoints", 1, byte},
+        {"skill", 0, wide}, {"luck", 0, wide}, {"evasion", 0, wide},
+        {"magic", 0, bounded},
+    };
+    gd::Dictionary result;
+    result["level"] = level;
+    for (const auto& field : fields) {
+        const auto base = static_cast<std::int64_t>(
+            base_stats.get(field.key, field.initial)
+        );
+        const auto chance = static_cast<std::int64_t>(
+            growth_rates.get(field.key, 0)
+        );
+        result[field.key] = core::projected_stat_at_level(
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(base, 0, field.maximum)),
+            level, static_cast<std::uint8_t>(std::clamp<std::int64_t>(chance, 0, 100)),
+            field.maximum
+        );
+    }
+    return result;
+}
+
 gd::Dictionary GrandleonProjectCompiler::source_character_preview(
     const gd::String& source_json,
     const gd::String& unit_type_id
@@ -1606,6 +1778,34 @@ gd::Dictionary GrandleonProjectCompiler::set_campaign_member_player_nameable(
     return result;
 }
 
+gd::Dictionary GrandleonProjectCompiler::set_campaign_member_rules(
+    const gd::String& source_json,
+    const gd::String& campaign_id,
+    const gd::String& member_id,
+    const gd::String& rules_json
+) const {
+    gd::Dictionary result;
+    result["ok"] = false;
+    result["source"] = "";
+    gd::Array diagnostics;
+    const gc::SourceTextResult updated =
+        gc::set_source_campaign_member_rules_json(
+            narrow(source_json), narrow(campaign_id), narrow(member_id),
+            narrow(rules_json)
+        );
+    if (!updated) {
+        for (const gc::SourceDiagnostic& diagnostic : updated.diagnostics) {
+            diagnostics.push_back(source_diagnostic(diagnostic));
+        }
+        result["diagnostics"] = diagnostics;
+        return result;
+    }
+    result["ok"] = true;
+    result["source"] = text(updated.json);
+    result["diagnostics"] = diagnostics;
+    return result;
+}
+
 gd::Dictionary GrandleonProjectCompiler::set_campaign_member_modifier(
     const gd::String& source_json,
     const gd::String& campaign_id,
@@ -1715,6 +1915,65 @@ gd::Dictionary GrandleonProjectCompiler::set_unit_type_kit_entry(
     }
     result["ok"] = true;
     result["source"] = text(updated.json);
+    result["diagnostics"] = diagnostics;
+    return result;
+}
+
+gd::Dictionary GrandleonProjectCompiler::set_unit_type_drops(
+    const gd::String& source_json,
+    const gd::String& unit_type_id,
+    const gd::String& drops_json
+) const {
+    gd::Dictionary result;
+    const auto updated = gc::set_source_unit_type_drops_json(
+        narrow(source_json), narrow(unit_type_id), narrow(drops_json));
+    result["ok"] = static_cast<bool>(updated);
+    result["source"] = text(updated.json);
+    gd::Array diagnostics;
+    for (const auto& diagnostic : updated.diagnostics) diagnostics.push_back(source_diagnostic(diagnostic));
+    result["diagnostics"] = diagnostics;
+    return result;
+}
+
+gd::Dictionary GrandleonProjectCompiler::set_unit_type_carry_capacity(
+    const gd::String& source_json, const gd::String& unit_type_id,
+    std::int64_t capacity, bool stated
+) const {
+    gd::Dictionary result;
+    const auto updated = gc::set_source_unit_type_carry_capacity_json(narrow(source_json), narrow(unit_type_id), capacity, stated);
+    result["ok"] = static_cast<bool>(updated);
+    result["source"] = text(updated.json);
+    gd::Array diagnostics;
+    for (const auto& diagnostic : updated.diagnostics) diagnostics.push_back(source_diagnostic(diagnostic));
+    result["diagnostics"] = diagnostics;
+    return result;
+}
+
+gd::Dictionary GrandleonProjectCompiler::set_campaign_inventory_mode(
+    const gd::String& source_json, const gd::String& campaign_id,
+    const gd::String& mode
+) const {
+    gd::Dictionary result;
+    const auto updated = gc::set_source_campaign_inventory_mode_json(narrow(source_json), narrow(campaign_id), narrow(mode));
+    result["ok"] = static_cast<bool>(updated);
+    result["source"] = text(updated.json);
+    gd::Array diagnostics;
+    for (const auto& diagnostic : updated.diagnostics) diagnostics.push_back(source_diagnostic(diagnostic));
+    result["diagnostics"] = diagnostics;
+    return result;
+}
+
+gd::Dictionary GrandleonProjectCompiler::set_campaign_node_shop(
+    const gd::String& source_json, const gd::String& campaign_id,
+    const gd::String& node_id, const gd::String& shop_json
+) const {
+    gd::Dictionary result;
+    const auto updated = gc::set_source_campaign_node_shop_json(
+        narrow(source_json), narrow(campaign_id), narrow(node_id), narrow(shop_json));
+    result["ok"] = static_cast<bool>(updated);
+    result["source"] = text(updated.json);
+    gd::Array diagnostics;
+    for (const auto& diagnostic : updated.diagnostics) diagnostics.push_back(source_diagnostic(diagnostic));
     result["diagnostics"] = diagnostics;
     return result;
 }

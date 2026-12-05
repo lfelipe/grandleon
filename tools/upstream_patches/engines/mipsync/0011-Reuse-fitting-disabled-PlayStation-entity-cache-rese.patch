@@ -1,0 +1,104 @@
+From 6adfd1017345739f5eaa7905a2d45268ac5f6d1e Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 14:12:13 -0800
+Subject: [PATCH] Reuse fitting disabled PlayStation entity cache reservations
+
+Keep live projections and lighting when a disabled entity can hand over both reserved ranges. Invalidate the rebound entry and preserve the arena allocation counters. Use the existing global reset when no disabled reservation fits. Leave the existing policy as the default for other scenes.
+---
+ templates/ps1/starter/runtime/render.c | 48 ++++++++++++++++++--------
+ 1 file changed, 33 insertions(+), 15 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index bf4ce7f..551aa8e 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -496,6 +496,11 @@ static unsigned int active_background_texture_index(void) {
+ #define PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY 0
+ #endif
+ 
++/* Allow disabled static entities to give their reserved storage to another draw. */
++#ifndef PS1_RENDER_REUSE_DISABLED_ENTITY_CACHE
++#define PS1_RENDER_REUSE_DISABLED_ENTITY_CACHE 0
++#endif
++
+ static void reset_visibility_topology(void);
+ static void reset_static_entity_caches(void);
+ 
+@@ -1028,6 +1033,7 @@ static ps1_static_entity_cache* static_entity_cache_for(
+     ps1_static_entity_cache* free_entry = 0;
+     uint16_t vertex_capacity;
+     uint16_t triangle_capacity;
++    int reuse_storage = 0;
+     for (i = 0; i < PS1_STATIC_ENTITY_CACHE_MAX; ++i) {
+         ps1_static_entity_cache* entry = &s_static_entity_caches[i];
+         if (entry->entity == entity) {
+@@ -1057,20 +1063,29 @@ static ps1_static_entity_cache* static_entity_cache_for(
+          * Earlier draws have returned and their GPU packets contain copied
+          * values, so reclaiming here cannot invalidate an in-flight draw. */
+         for (i = 0; i < PS1_STATIC_ENTITY_CACHE_MAX; ++i) {
+-            const ps1_entity* cached = s_static_entity_caches[i].entity;
+-            if (cached && !cached->mesh_enabled) {
+-                reclaimable = 1;
++            ps1_static_entity_cache* entry = &s_static_entity_caches[i];
++            if (!entry->entity || entry->entity->mesh_enabled)
++                continue;
++            reclaimable = 1;
++            if (!PS1_RENDER_REUSE_DISABLED_ENTITY_CACHE)
++                break;
++            if (vertex_capacity <= entry->vertex_capacity &&
++                triangle_capacity <= entry->triangle_capacity) {
++                free_entry = entry;
++                reuse_storage = 1;
+                 break;
+             }
+         }
+-        if (!reclaimable)
+-            return 0;
+-        reset_static_entity_caches();
++        if (!reuse_storage) {
++            if (!reclaimable)
++                return 0;
++            reset_static_entity_caches();
+ #if PS1_RENDER_KEEP_IMMUTABLE_VISIBILITY_TOPOLOGY
+-        /* Allow one topology reset on a capacity miss after projection reclamation. */
+-        s_visibility_reclaimable = 1;
++            /* Allow one topology reset on a capacity miss after projection reclamation. */
++            s_visibility_reclaimable = 1;
+ #endif
+-        free_entry = &s_static_entity_caches[0];
++            free_entry = &s_static_entity_caches[0];
++        }
+     }
+     free_entry->entity = entity;
+     free_entry->mesh = 0;
+@@ -1078,18 +1093,21 @@ static ps1_static_entity_cache* static_entity_cache_for(
+     free_entry->lighting_norms = 0;
+     free_entry->lighting_face_norms = 0;
+     free_entry->lighting_tris = 0;
+-    free_entry->vertex_offset = s_static_vertex_cache_used;
+-    free_entry->vertex_capacity = vertex_capacity;
+-    free_entry->triangle_offset = s_static_triangle_cache_used;
+-    free_entry->triangle_capacity = triangle_capacity;
++    /* A retired slot keeps its original reservation so live offsets stay valid. */
++    if (!reuse_storage) {
++        free_entry->vertex_offset = s_static_vertex_cache_used;
++        free_entry->vertex_capacity = vertex_capacity;
++        free_entry->triangle_offset = s_static_triangle_cache_used;
++        free_entry->triangle_capacity = triangle_capacity;
++        s_static_vertex_cache_used += vertex_capacity;
++        s_static_triangle_cache_used += triangle_capacity;
++    }
+     free_entry->safe_clip_near_z = 0;
+     free_entry->needs_safe_clip = 0;
+     free_entry->visible_list_valid = 0;
+     free_entry->visible_triangle_count = 0;
+     free_entry->projection_valid = 0;
+     free_entry->lighting_valid = 0;
+-    s_static_vertex_cache_used += vertex_capacity;
+-    s_static_triangle_cache_used += triangle_capacity;
+     return free_entry;
+ }
+ 
+-- 
+2.53.0
+

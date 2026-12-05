@@ -1,0 +1,42 @@
+From bd7b427f27fbea7c1ec25f45e17c917de6e1736b Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Wed, 2 Dec 2026 19:39:04 -0800
+Subject: [PATCH] Store cached PlayStation screen depth at its native width
+
+The GTE SZ FIFO produces unsigned 16-bit depth. Store static projection depth in halfwords and read the scalar result into a register before narrowing the store. Keep camera-space clipping coordinates at full width.
+---
+ templates/ps1/starter/runtime/render.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 1a79965223213da20998884ec340e6e2f524b16f..8508345b040b0e36258cf9da242ac884ab6ddbb7 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -751,7 +751,8 @@ static uint8_t s_viewmodel_light_valid = 0;
+ static int32_t s_rigid_screen_cache[PS1_RIGID_VERTEX_CACHE_MAX];
+ static int32_t s_rigid_depth_cache[PS1_RIGID_VERTEX_CACHE_MAX];
+ static int32_t s_static_screen_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+-static int32_t s_static_depth_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
++/* The GTE SZ FIFO stores unsigned 16-bit screen depth. */
++static uint16_t s_static_depth_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+ /* Unclamped camera-space coordinates are shared by near-plane clipping and
+  * conservative frustum rejection. GTE screen/depth output alone loses signed
+  * Z and saturates XY for the large triangles adjacent to the camera. */
+@@ -3167,11 +3168,12 @@ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
+     gte_ldv0(&mesh->verts[index]);
+     gte_rtps();
+     gte_stsxy(&s_static_screen_cache[slot]);
+-    gte_stsz(&s_static_depth_cache[slot]);
++    /* Let the MFC2 load complete before storing the halfword. */
++    __asm__ volatile("mfc2 %0,$19\nnop\n" : "=r"(z));
++    s_static_depth_cache[slot] = (uint16_t)z;
+     gte_stlvnl(&s_static_camera_cache[slot]);
+     s_static_vertex_flags[slot] |= PS1_STATIC_VERTEX_CAMERA_VALID;
+     xy = s_static_screen_cache[slot];
+-    z = s_static_depth_cache[slot];
+     const int sx = (int16_t)xy, sy = (int16_t)(xy >> 16);
+     s_static_clip_codes[slot] = camera_outcode(&s_static_camera_cache[slot], near_z) |
+         (ps1_projection_vertex_needs_clip(xy, z, near_z, INT32_MAX, s_geom_screen)
+-- 
+2.53.0
+

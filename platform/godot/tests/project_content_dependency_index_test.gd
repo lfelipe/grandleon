@@ -81,9 +81,47 @@ func _init() -> void:
 	map_uses[0].label = "changed by caller"
 	_expect("returned uses cannot mutate the index", str(index.where_used("map", "cedar_field")[0].label).contains("Bridge Stand"), true)
 
-	index.rebuild({"schemaVersion": "1.4.0", "maps": [{"id": "new_map", "name": "New Map"}]})
+	index.rebuild({"schemaVersion": "1.5.0", "maps": [{"id": "new_map", "name": "New Map"}]})
 	_expect("rebuild clears old references", index.where_used("map", "cedar_field").size(), 0)
 	_expect("rebuild registers new unused content", index.can_delete("map", "new_map"), true)
+
+	var personal := _fixture()
+	personal.campaigns[0].roster[0]["startingWeaponIds"] = ["unused_sword"]
+	personal.campaigns[0].roster[0]["weaponAffinityTypeIds"] = ["blade"]
+	index.rebuild(personal)
+	_expect("a personal starting weapon cannot be deleted as unused", index.can_delete("weapon", "unused_sword"), false)
+	_expect("personal weapon dependency names the persistent hero", _labels_contain(index.where_used("weapon", "unused_sword"), "Rowan"), true)
+	_expect("personal affinities are indexed independently of class", _paths_contain(index.where_used("weapon_type", "blade"), ".weaponAffinityTypeIds[0]"), true)
+
+	var triggered := _fixture()
+	triggered.campaigns[0].flow.nodes[1]["entryAreas"] = [
+		{"id": "crossing", "name": "Crossing", "dialogueId": "entry_scene", "wavePlacementIds": ["march_captain"]},
+	]
+	triggered.dialogues.append({"id": "entry_scene", "name": "At the Crossing"})
+	index.rebuild(triggered)
+	_expect("an entry-area scene cannot be deleted", index.can_delete("dialogue", "entry_scene"), false)
+	_expect("entry-area scene names its trigger", _labels_contain(index.where_used("dialogue", "entry_scene"), "Crossing"), true)
+	_expect("entry-area scene gives its source path", _paths_contain(index.where_used("dialogue", "entry_scene"), ".entryAreas[0].dialogueId"), true)
+	_expect("a gated reinforcement is indexed", _paths_contain(index.where_used("placement", "march_captain"), ".entryAreas[0].wavePlacementIds[0]"), true)
+
+	var stocked := _fixture()
+	stocked.weapons.append({"id": "shop_blade", "name": "Shop Blade"})
+	stocked.campaigns[0].flow.nodes[1]["shop"] = {"offers": [
+		{"itemId": "spare_token"}, {"weaponId": "shop_blade"},
+	]}
+	stocked.unitTypes[1]["dropWeaponId"] = "unused_sword"
+	index.rebuild(stocked)
+	_expect("an item sold only in a shop cannot be deleted", index.can_delete("item", "spare_token"), false)
+	_expect("shop item dependency names the battle", _labels_contain(index.where_used("item", "spare_token"), "Bridge Stand"), true)
+	_expect("a weapon sold only in a shop cannot be deleted", index.can_delete("weapon", "shop_blade"), false)
+	_expect("shop weapon dependency identifies the offer", _paths_contain(index.where_used("weapon", "shop_blade"), ".shop.offers[1].weaponId"), true)
+	_expect("a weapon available only as loot cannot be deleted", index.can_delete("weapon", "unused_sword"), false)
+	_expect("weapon drop dependency names the enemy", _labels_contain(index.where_used("weapon", "unused_sword"), "March Captain"), true)
+	stocked.campaigns[0].flow.nodes[1].erase("shop")
+	stocked.campaigns[0].flow.nodes[1]["battleMerchant"] = {"itemId": "spare_token"}
+	index.rebuild(stocked)
+	_expect("an item sold only by the battle merchant cannot be deleted", index.can_delete("item", "spare_token"), false)
+	_expect("the merchant's item dependency identifies the offer", _paths_contain(index.where_used("item", "spare_token"), ".battleMerchant.itemId"), true)
 
 	if failures == 0:
 		print("project content dependency index smoke passed")
@@ -92,7 +130,7 @@ func _init() -> void:
 
 func _fixture() -> Dictionary:
 	return {
-		"schemaVersion": "1.4.0",
+		"schemaVersion": "1.5.0",
 		"gameId": "dependency_fixture",
 		"title": "Dependency Fixture",
 		"themeId": "autumn",

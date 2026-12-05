@@ -61,7 +61,8 @@ if [[ "${target}" == nintendo64 ]]; then
         echo "could not read the pinned Nintendo 64 renderer revisions" >&2
         exit 65
     }
-    image="grandleon/n64-pyrite-builder:${revision:0:8}-t3d-${tiny3d_revision:0:8}"
+    sdk_recipe="$("${repo_root}/platform/nintendo64/pyrite/toolchain/recipe-id.sh")"
+    image="grandleon/n64-pyrite-builder:${revision:0:8}-t3d-${tiny3d_revision:0:8}-${sdk_recipe}"
     if ! docker image inspect "${image}" >/dev/null 2>&1; then
         docker build \
             --file "${repo_root}/platform/nintendo64/pyrite/toolchain/Containerfile" \
@@ -176,7 +177,9 @@ else
     [[ "$(git -C "${temp}/mipsync" rev-parse HEAD)" == \
         "${mipsync_revision}" ]] || exit 65
 fi
-git -C "${repo_root}" archive --format=tar HEAD > "${temp}/source.tar"
+# Documentation screenshots are only used by readers outside the sandbox.
+git -C "${repo_root}" archive --format=tar HEAD -- . ':(exclude)docs/screenshots' \
+    > "${temp}/source.tar"
 source_revision="$(git -C "${repo_root}" rev-parse HEAD)"
 container="$(docker create --env "GRANDLEON_SOURCE_REVISION=${source_revision}" \
     "${image}" /bin/bash -euo pipefail -c '

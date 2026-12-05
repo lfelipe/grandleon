@@ -1,0 +1,32 @@
+{
+  "description": "Production MIPSYNC full-screen co-op shop, ordinary two-controller input and fresh-process memory-card recovery.",
+  "source": "tests/fixtures/campaign_projects/shop_campaign.json",
+  "source_sha256": "01aa559f01e802979f50f2109ca244b171cf240342939ac959eee98920907729",
+  "shop_fixture": {
+    "build": "out/loot06/ps1-shop-coop06-final",
+    "bin_sha256": "2599a34db21aea7fca6120fd1496d0e9ca62775a0e221f8e28c167838f7b78aa",
+    "build_log": "out/loot06/ps1-shop-coop06-final-build.log",
+    "native_purchase_log": "out/loot06/ps1-shop-coop06-final-probe.log",
+    "fresh_process_resume_log": "out/loot06/ps1-shop-coop06-final-resume.log",
+    "resume_scope": "Same normal production disc and persisted memory card in separate emulator processes; only ordinary controller inputs are written."
+  },
+  "behavior": [
+    "An ordinary co-op battle earns11gold; no injected wallet, roster or save state.",
+    "Both controllers see their own hero and may independently select goods.",
+    "Both purchase prompts initially select Back. Same-frame confirmation buys a tonic for each hero: gold7, Aren3/3, Mira2/3, finite stock0.",
+    "Full-pack/sold-out retries leave gold, packs and stock unchanged.",
+    "P1 marks Ready while P2 continues shopping and buys unlimited focus: gold4, bothpacks3/3; P1 readiness is preserved.",
+    "Fresh-process Continue restores exact purchases and resets transient readiness. P1Ready alone stays in the shop; P2Ready begins the actual next battle."
+  ],
+  "screenshots": {
+    "shop": "out/loot06/ps1-shop-coop-opening.png",
+    "confirmation": "out/loot06/ps1-shop-coop-confirm.png",
+    "capacity_refusal": "out/loot06/ps1-shop-coop-refused.png",
+    "resume": "out/loot06/ps1-shop-coop-resumed.png"
+  },
+  "limits": [
+    "Emulator validation; no hardware or new performance claim.",
+    "Full five-stage demo playthrough remains pending.",
+    "This shop is between battles; on-map merchants and selling remain future work."
+  ]
+}

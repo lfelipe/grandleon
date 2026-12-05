@@ -18,7 +18,7 @@ namespace grandleon::game_content {
 // it found, the version it wants, and the command that closes the gap;
 // `tools/source_schema/migration.mjs` is the other end, and
 // `tools/source_schema/test.mjs` pins this string to it.
-inline constexpr std::string_view supported_source_schema = "1.4.0";
+inline constexpr std::string_view supported_source_schema = "1.5.0";
 
 enum class SourceDiagnosticCode : std::uint8_t {
     invalid_json,
@@ -129,12 +129,10 @@ struct SourceMapCell final {
     std::string_view fill_terrain
 );
 
-// Adds the next linear campaign chapter after an existing encounter. The new
-// chapter contains a story moment, a battle cloned from the known-playable
-// encounter setup, and a fresh map filled with the selected terrain. The
-// existing encounter's single unconditional transition is rerouted through
-// the new chapter as one atomic edit; branched campaign graphs are left for a
-// future graph editor rather than guessed at here.
+// Inserts a story, battle and map along a chosen encounter transition.
+// An empty transition id retains the single unconditional route shortcut.
+// The chosen route keeps its condition and the new chapter leads to its
+// previous destination. Other routes are preserved.
 [[nodiscard]] SourceTextResult add_source_campaign_chapter_json(
     std::string_view source_json,
     std::string_view campaign_id,
@@ -145,7 +143,8 @@ struct SourceMapCell final {
     std::string_view story_name,
     std::string_view battle_node_id,
     std::string_view battle_name,
-    std::string_view fill_terrain
+    std::string_view fill_terrain,
+    std::string_view transition_id = {}
 );
 
 // Moves one complete Story -> Battle pair one place along the campaign's
@@ -256,9 +255,8 @@ struct SourceMapCell final {
 );
 
 // Adds or removes an opening encounter placement by portable identities.
-// Allied placements name the campaign member they field; enemy placements
-// omit that identity. Both operations preserve playability when the input was
-// already playable.
+// Opening allies name a member or explicitly field an archetype for one battle.
+// Both operations preserve playability when the input was already playable.
 [[nodiscard]] SourceTextResult add_source_placement_json(
     std::string_view source_json,
     std::string_view campaign_id,
@@ -268,7 +266,8 @@ struct SourceMapCell final {
     std::string_view side,
     std::string_view member_id,
     std::int64_t x,
-    std::int64_t y
+    std::int64_t y,
+    bool battle_only = false
 );
 
 [[nodiscard]] SourceTextResult remove_source_placement_json(
@@ -427,6 +426,13 @@ struct SourceMapCell final {
     bool player_nameable
 );
 
+// Replaces only this member's three optional personal rule fields. Omission
+// removes an override; an empty array remains an explicit empty choice.
+[[nodiscard]] SourceTextResult set_source_campaign_member_rules_json(
+    std::string_view source_json, std::string_view campaign_id,
+    std::string_view member_id, std::string_view rules_json
+);
+
 // Changes one portable character modifier. Stat names use the source schema's
 // statDeltaBlock vocabulary; `rangeBonus` uses its own bounded positive value.
 // Zero removes that modifier and removes an empty specificity object, which is
@@ -473,8 +479,40 @@ struct SourceMapCell final {
     bool included
 );
 
-// Creates one complete scene and attaches it to an existing story node as one
-// validated edit. The opening speaker may name a unit type for portable
+// Replaces only a role's defeat rewards as one edit. The object accepts
+// dropGold, dropWeaponId/dropWeaponChance and legacy dropItemId/dropChance.
+// Omission removes that reward; unknown fields, incomplete pairs and invalid
+// references are refused without changing the source.
+[[nodiscard]] SourceTextResult set_source_unit_type_drops_json(
+    std::string_view source_json,
+    std::string_view unit_type_id,
+    std::string_view drops_json
+);
+
+// Explicitly authors/removes the archetype capacity. An authored zero means
+// no carried copies; omission inherits the legacy unlimited behavior.
+[[nodiscard]] SourceTextResult set_source_unit_type_carry_capacity_json(
+    std::string_view source_json, std::string_view unit_type_id,
+    std::int64_t capacity, bool stated
+);
+
+// An explicit author action enables physical carried inventory. Mode is
+// "carried", or empty to omit it. Never called merely by opening or cloning.
+[[nodiscard]] SourceTextResult set_source_campaign_inventory_mode_json(
+    std::string_view source_json, std::string_view campaign_id,
+    std::string_view mode
+);
+
+// Replaces one battle's shop atomically, keeping offer identities authored by
+// the caller. A JSON object needs a nonempty offers array; literal null removes
+// the shop. This never enables carried inventory implicitly.
+[[nodiscard]] SourceTextResult set_source_campaign_node_shop_json(
+    std::string_view source_json, std::string_view campaign_id,
+    std::string_view node_id, std::string_view shop_json
+);
+
+// Creates one complete scene and attaches it to a story node or an ending
+// as one validated edit. The opening speaker may name a unit type for portable
 // portraits; backdrop may be empty to retain the ordinary flat presentation.
 [[nodiscard]] SourceTextResult add_source_dialogue_scene_json(
     std::string_view source_json,

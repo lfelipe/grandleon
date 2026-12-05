@@ -326,11 +326,11 @@ public:
             // identifier is drawn on one. The terminal presenter beside it
             // draws the numbered roster, because there a player types
             // `move 3 5 2` and needs to know which character is which.
-            const int span = std::max(
-                1,
-                (tile - 16) * unit.health /
-                    std::max<std::int16_t>(1, unit.maximum_health)
-            );
+            const int full = tile - 16;
+            const int span = std::clamp(
+                full * unit.health / std::max<std::int16_t>(1, unit.maximum_health), 1, full);
+            const SDL_Rect track{x + 7, y + tile - 13, full + 2, 6};
+            fill(renderer_, track, {8, 16, 24});
             const SDL_Rect bar{x + 8, y + tile - 12, span, 4};
             fill(renderer_, bar, health);
         }

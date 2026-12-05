@@ -53,6 +53,7 @@
 
 #ifdef GRANDLEON_TURN_CLIENT_CAMPAIGN
 #include <grandleon/client/campaign_session.hpp>
+#include <grandleon/client/shop_controller.hpp>
 #include <grandleon/client/console_name_editor.hpp>
 #include <grandleon/view/slot_menu.hpp>
 #endif
@@ -183,6 +184,8 @@ public:
 // naming which carried weapon, or zero for the one in hand), a cast (`ability`
 // set), a spent item (`item` set), a talk (`talk` set), the end of the
 // character's own turn, the character's information sheet, or the way out.
+enum class PackAction : std::uint8_t { none, open, inventory, ground, inspect, loot, pickup, drop, exchange, next, back, finish };
+
 struct MenuChoice final {
     // What to show. Owned by the shared display-name table, never by content.
     const char* label{nullptr};
@@ -241,6 +244,9 @@ struct MenuChoice final {
     // and only on a platform that says it has that display.
     bool fps{false};
     bool cancel{false};
+    // Pack rows reuse content for a typed stack or a spatial ground-pile ID.
+    PackAction pack{PackAction::none};
+    core::ContentCategory carried_category{core::ContentCategory::item};
 };
 
 // Room for what a character carries plus the four rows every menu is framed by:
@@ -1106,6 +1112,18 @@ protected:
     void expect(bool condition, const char* name);
 
 private:
+    enum class PackView : std::uint8_t { none, hub, inventory, ground, entry, loot, exchange };
+    struct PackState {
+        PackView view{PackView::none};
+        std::uint16_t page{};
+        std::uint64_t ground{};
+        sim::ContentId content{};
+        core::ContentCategory category{core::ContentCategory::item};
+    };
+    PackState pack_{};
+    void open_pack(const sim::EncounterSnapshot& snapshot);
+    void commit_pack(const sim::EncounterSnapshot& snapshot, const MenuChoice& row);
+    void back_pack(const sim::EncounterSnapshot& snapshot);
     // The part of board interaction that belongs to one local person. Query
     // vectors and menu rows are rebuilt on activation from the engine's current
     // snapshot; keeping them once rather than twice matters on the consoles.
@@ -1119,6 +1137,7 @@ private:
         bool menu_open{false};
         bool board_menu_open{false};
         bool sheet_open{false};
+        PackState pack{};
         grandleon::sheet::UnitSheet sheet{};
         Aim aim{Aim::none};
         sim::ContentId aim_weapon{0};
@@ -1168,7 +1187,7 @@ private:
     // not a character is selected. Three rows, none of which commands a
     // character: the way back to the battle, the end of this side's whole turn,
     // and the way out of the board.
-    void open_board_menu();
+    void open_board_menu(const sim::EncounterSnapshot& snapshot);
     // Whether the row the caret is on was taken out of the board menu, and what
     // taking it means. Split from `commit_menu_row` because the two menus share
     // a caret and a renderer and share nothing else: a row that ends a side's
@@ -1280,6 +1299,7 @@ private:
         const client::CompanyManagement* company = nullptr
     );
     void compose_member_menu(const client::CompanyManagement& company, int row);
+    client::ManagementIntent next_shop_intent(const client::CompanyManagement& company);
     void compose_name_editor(
         const client::RosterEntry& member,
         const client::ConsoleNameEditor& editor
@@ -1388,6 +1408,12 @@ private:
     // Which member row the management caret is on, and where the roster's
     // window was standing, kept across gestures so a player who gave something
     // is still standing in front of the same person on the same page.
+    client::shop::Controller shop_ui_;
+    std::size_t shop_catalog_top_{};
+    unsigned shop_focus_player_{};
+    int shop_pending_player_{-1};
+    client::ManagementError shop_result_error_{client::ManagementError::none};
+    bool shop_result_success_{};
     int manage_row_{0};
     int roster_top_{0};
     // A refusal this screen decided, waiting for the company page that says it.

@@ -39,8 +39,7 @@ build=$output/build
 
 git clone --quiet --no-checkout "$source" "$upstream"
 git -C "$upstream" checkout --quiet --detach "$UPSTREAM_REVISION"
-"$repo_root/tools/upstream_patches/manage.sh" apply mipsync "$upstream"
-patched_revision=$(git -C "$upstream" rev-parse HEAD)
+patched_tree=$("$repo_root/tools/upstream_patches/manage.sh" stage mipsync "$upstream")
 
 mkdir -p "$stage"
 cp -R "$upstream/templates/ps1/starter/." "$stage/"
@@ -50,6 +49,9 @@ cp "$mipsync_dir/runtime/scene_adapter.c" "$stage/scene_adapter.c"
 cp "$mipsync_dir/runtime/game_bridge.cpp" "$stage/game_bridge.cpp"
 cp "$mipsync_dir/runtime/game_bridge.h" "$stage/game_bridge.h"
 cp "$mipsync_dir/runtime/text_paging.h" "$stage/text_paging.h"
+cp "$mipsync_dir/runtime/packet_relocation.h" "$stage/packet_relocation.h"
+cp "$mipsync_dir/runtime/exact_snapshot.h" "$stage/exact_snapshot.h"
+cp "$mipsync_dir/runtime/terrain_motion.h" "$stage/terrain_motion.h"
 cp "$mipsync_dir/runtime/grandleon_audio.c" "$stage/grandleon_audio.c"
 cp "$mipsync_dir/runtime/grandleon_audio.h" "$stage/grandleon_audio.h"
 cp "$mipsync_dir/runtime/iso.xml" "$stage/iso.xml"
@@ -92,6 +94,7 @@ command -v "$docker" >/dev/null 2>&1 || { echo "container runtime is required: $
             -DPLAYSTATION_NUGGET=/nugget \
             -DGRANDLEON_SOURCE_ROOT=/src \
             -DGRANDLEON_LIBSTDCXX_TREE=/libstdcxx/tree.cc \
+            -DGRANDLEON_MIPSYNC_FRAME_TELEMETRY=ON \
             -DPSN00BSDK_ROOT=/psn \
             -DGRANDLEON_PSN00B_ARCHIVE_ROOT=/work/dependencies/psn00b
         cmake --build /work/build --target iso --parallel
@@ -107,7 +110,7 @@ python3 "$mipsync_dir/tools/write_build_manifest.py" \
     --size-tool "$PSN00BSDK_ROOT/bin/mipsel-none-elf-size" \
     --nm-tool "$PSN00BSDK_ROOT/bin/mipsel-none-elf-nm" \
     --upstream-base "$UPSTREAM_REVISION" \
-    --upstream-patched "$patched_revision" \
+    --upstream-patched-tree "$patched_tree" \
     --output "$output/build-manifest.json"
 
 printf 'CUE=%s\nBIN=%s\nMANIFEST=%s\n' \

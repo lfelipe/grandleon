@@ -5,6 +5,7 @@
 #include <grandleon/campaign/save.hpp>
 #include <grandleon/campaign/state.hpp>
 #include <grandleon/campaign_runtime/campaign_runtime.hpp>
+#include <grandleon/campaign_runtime/shop.hpp>
 #include <grandleon/client/presenter.hpp>
 #include <grandleon/client/session.hpp>
 #include <grandleon/package_format/package.hpp>
@@ -12,7 +13,10 @@
 #include <grandleon/package_runtime/encounter_loader.hpp>
 #include <grandleon/storage/slot_storage.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -152,6 +156,10 @@ struct RosterEntry final {
     std::string authored_name;
     bool player_nameable{false};
     bool has_player_name{false};
+    package_runtime::DefeatPolicy defeat_policy{package_runtime::DefeatPolicy::inherit};
+    std::uint16_t carry_capacity{};
+    bool states_carry_capacity{false};
+    std::uint8_t local_player{1};
 };
 
 // Why a named slot did not become a campaign.
@@ -333,14 +341,11 @@ struct BattleAftermath final {
     // standing in, which is why it means the same thing under either rule: it
     // is who fell, and never who was buried.
     //
-    // What became of them is `character_loss` below. Under the permanent rule
-    // every one of these is dead and their availability says so; under the
-    // recoverable rule every one of them is still available and still carrying
-    // what the battle left them with. A client that named these people without
-    // reading that rule would be a client that told a player somebody had died
-    // and then showed them on the next board.
+    // Each roster entry carries its resolved personal defeat policy. Read
+    // that entry's availability after commit to distinguish permanent death
+    // from withdrawal; different members may follow different rules.
     std::vector<campaign::PersistentEntityId> fallen;
-    // The rule that was in force, so a client may word the two cases apart.
+    // The legacy project fallback. Individual roster entries may override it.
     package_runtime::CharacterLoss character_loss{
         package_runtime::CharacterLoss::permanent
     };
@@ -364,6 +369,8 @@ struct BattleAftermath final {
     // What `campaign::complete_node` said: whether the campaign moved, where
     // to, and why not when it did not.
     campaign::NodeCompletion completion;
+    // Merchant battle settlement publishes its own durable checkpoint.
+    storage::StorageError save_error{storage::StorageError::none};
 };
 
 enum class CampaignSessionError : std::uint8_t {
@@ -385,6 +392,11 @@ enum class CampaignSessionError : std::uint8_t {
     // The flow neither ended nor moved within its bound. A graph that will not
     // hand the turn back is surfaced rather than spun on.
     flow_stalled,
+    incompatible_inventory_save,
+    story_save_failed,
+    resume_refused,
+    stage_save_failed,
+    battle_save_failed,
 };
 
 [[nodiscard]] std::string_view campaign_session_error_name(
@@ -416,6 +428,12 @@ enum class CampaignSessionError : std::uint8_t {
 // applied: a management gesture commits before this view is asked for again, so
 // two of these taken either side of a gesture differ by exactly what the
 // campaign committed.
+struct ShopOfferView final {
+    package_runtime::ShopOffer offer;
+    std::uint32_t remaining{};
+    bool limited{false};
+};
+
 struct CompanyManagement final {
     CampaignSessionError error{CampaignSessionError::none};
     // Where the company is standing, which is the node the next board is fought
@@ -426,6 +444,7 @@ struct CompanyManagement final {
     std::vector<RosterEntry> roster;
     // What the company owns beyond what its members carry.
     std::vector<campaign::InventoryStack> store;
+    bool has_shared_supplies{false};
     // Which members the next board has a placement for, ascending
     // (`campaign_runtime::members_a_board_places`). A member who is not here
     // cannot be put on this board by any availability, so a screen offers no
@@ -475,6 +494,10 @@ struct CompanyManagement final {
     // cannot leave, in a slot that has already been written. The way out has to
     // be on the screen the refusal lands on.
     std::vector<CampaignStage> stages;
+    simulation::InventoryMode inventory_mode{simulation::InventoryMode::legacy};
+    std::vector<ShopOfferView> shop_offers;
+    std::uint32_t gold{};
+    std::uint8_t local_players{1};
 };
 
 // Whether a fixed formation is genuinely ready to enter its board without a
@@ -487,9 +510,12 @@ struct CompanyManagement final {
 [[nodiscard]] inline bool company_can_start_directly(
     const CompanyManagement& company
 ) noexcept {
-    if (company.error != CampaignSessionError::none ||
+    if (company.error != CampaignSessionError::none || !company.shop_offers.empty() ||
         company.roster.empty() || company.has_deployment_options ||
-        !company.store.empty() ||
+        (company.inventory_mode == simulation::InventoryMode::legacy &&
+         std::any_of(company.store.begin(), company.store.end(), [](const auto& stack) {
+             return stack.item.category != core::ContentCategory::currency;
+         })) ||
         company.refused != campaign_runtime::RosterError::none) {
         return false;
     }
@@ -528,6 +554,7 @@ enum class ManagementVerb : std::uint8_t {
     // Leave. Nothing is lost: every gesture was committed and saved when it was
     // made.
     quit,
+    buy,
 };
 
 struct ManagementIntent final {
@@ -538,6 +565,8 @@ struct ManagementIntent final {
     // published. Zero for every other verb.
     std::uint64_t stage{};
     std::string name;
+    std::uint64_t shop_offer{};
+    std::uint8_t shop_player{1};
 
     ManagementIntent() = default;
     ManagementIntent(const ManagementIntent& other)
@@ -545,7 +574,7 @@ struct ManagementIntent final {
           member(other.member),
           item(other.item),
           stage(other.stage),
-          name(other.name.data(), other.name.size()) {}
+          name(other.name.data(), other.name.size()), shop_offer(other.shop_offer), shop_player(other.shop_player) {}
 
     ManagementIntent& operator=(const ManagementIntent& other) {
         if (this == &other) return *this;
@@ -554,6 +583,8 @@ struct ManagementIntent final {
         item = other.item;
         stage = other.stage;
         name.assign(other.name.data(), other.name.size());
+        shop_offer = other.shop_offer;
+        shop_player = other.shop_player;
         return *this;
     }
 
@@ -567,7 +598,7 @@ struct ManagementIntent final {
           member(other.member),
           item(other.item),
           stage(other.stage),
-          name(other.name.data(), other.name.size()) {}
+          name(other.name.data(), other.name.size()), shop_offer(other.shop_offer), shop_player(other.shop_player) {}
 
     ManagementIntent& operator=(ManagementIntent&& other) {
         if (this == &other) return *this;
@@ -576,6 +607,8 @@ struct ManagementIntent final {
         item = other.item;
         stage = other.stage;
         name.assign(other.name.data(), other.name.size());
+        shop_offer = other.shop_offer;
+        shop_player = other.shop_player;
         return *this;
     }
 
@@ -617,6 +650,19 @@ enum class ManagementError : std::uint8_t {
     unknown_member,
     fixed_name,
     invalid_name,
+    disallowed_weapon,
+    inventory_full,
+    non_transferable_currency,
+    shared_supplies_disabled,
+    unknown_offer,
+    sold_out,
+    insufficient_gold,
+    invalid_stock,
+    purchase_save_failed,
+    invalid_player,
+    not_owner,
+    save_failed,
+
 };
 
 [[nodiscard]] std::string_view management_error_name(
@@ -787,6 +833,10 @@ struct CampaignSessionOptions final {
     // configuration rather than save state: connecting a second controller
     // changes the next board's authored opposition, not the campaign record.
     std::uint8_t local_players{1};
+    // Publish a portable stage boundary before play, for front ends that
+    // pair it with an ordered in-battle intent journal.
+    bool checkpoint_before_battle{false};
+    std::uint64_t starting_stat_seed{};
 };
 
 
@@ -854,8 +904,8 @@ public:
     // Founds the roster from the content, enters the graph, and reads the slot
     // back over the top when the options ask for it. A slot that cannot
     // be honoured sets `refused` and fills `failure` in the vocabulary of
-    // whichever layer refused it; the freshly founded campaign is what stays
-    // standing, and playing continues.
+    // whichever layer refused it. An empty slot starts a fresh game. An
+    // existing checkpoint must load before the session can write to its slot.
     [[nodiscard]] CampaignSessionError begin(
         SlotFailure& failure,
         bool& refused,
@@ -869,6 +919,11 @@ public:
 
     // What the company owns beyond what its members carry, right now.
     [[nodiscard]] std::vector<campaign::InventoryStack> store() const;
+
+    [[nodiscard]] std::size_t completed_encounters() const;
+    [[nodiscard]] simulation::CampaignStatistics statistics() const;
+    [[nodiscard]] bool defeated() const noexcept;
+    [[nodiscard]] bool finished_in_defeat() const noexcept;
 
     // Where the campaign stands. `kind` says what to do next, and
     // `encounter_id` is meaningful only for an encounter node.
@@ -889,6 +944,11 @@ public:
     // A story node that recruits does it in that same batch, and `joined` is
     // who it brought in.
     [[nodiscard]] CampaignSessionError advance_story(
+        std::vector<RosterEntry>& joined
+    );
+
+    // Keep the current story and its rewards intact if its checkpoint fails.
+    [[nodiscard]] CampaignSessionError advance_story_and_save(
         std::vector<RosterEntry>& joined
     );
 
@@ -977,6 +1037,10 @@ public:
     // of the campaign.
     [[nodiscard]] CompanyManagement management();
 
+    [[nodiscard]] ManagementCommit buy_shop_offer(
+        campaign::PersistentEntityId member, std::uint64_t offer_id, std::uint8_t player = 1
+    );
+
     // One of `item` out of the store and into `member`'s hands.
     [[nodiscard]] ManagementCommit give_item(
         campaign::PersistentEntityId member,
@@ -1015,6 +1079,24 @@ public:
         BattleAftermath& aftermath
     );
 
+    [[nodiscard]] bool has_battle_checkpoint() const noexcept;
+    [[nodiscard]] static bool has_battle_checkpoint(const std::vector<std::uint8_t>& bytes);
+    [[nodiscard]] bool validate_restored_battle();
+    // Open immediately after prepare_board. The journal borrows this session.
+    [[nodiscard]] std::unique_ptr<BattleJournal> make_battle_journal();
+    [[nodiscard]] bool uses_battle_journal() const noexcept {
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (tracks_weapon_copies()) return true;
+#endif
+        return prepared_merchant_.has_value() || prepared_sight_.has_value();
+    }
+    [[nodiscard]] const std::vector<std::uint8_t>* remembered_battle_sight() const noexcept {
+        return prepared_sight_ ? &*prepared_sight_ : nullptr;
+    }
+    [[nodiscard]] SessionError play_prepared_battle(
+        const package_runtime::EncounterLoadResult& board, Presenter& presenter, BattleReport& report
+    );
+
     // Writes the campaign to its slot. Called after every commit, whether or
     // not the campaign moved: a node with no route out of it still buried
     // somebody and still taught somebody something.
@@ -1041,6 +1123,9 @@ private:
     struct AuthoredMember final {
         RosterEntry entry;
         std::uint64_t join_node_id{};
+        core::CharacterStart start{};
+        core::RoleStartingStats starting_stats{};
+        package_runtime::UnitProgression starting_progression{};
     };
 
     // The company as the campaign holds it right now: authored identities,
@@ -1082,6 +1167,10 @@ private:
     [[nodiscard]] ManagementCommit commit_management(
         std::vector<campaign::CampaignOutcomeOperation> operations
     );
+
+    void ensure_shop_parties();
+    std::vector<campaign_runtime::ShopParty> shop_parties_;
+    bool shop_parties_ready_{false};
 
     const package_format::LoadedPackage* package_;
     std::uint64_t campaign_id_;
@@ -1130,6 +1219,15 @@ private:
     std::uint64_t prepared_encounter_{};
     std::uint64_t prepared_sequence_{};
     bool prepared_ready_{false};
+    std::uint64_t prepared_generation_{};
+    std::optional<core::BattleMerchant> prepared_merchant_{};
+    std::optional<std::vector<std::uint8_t>> prepared_sight_;
+#ifdef GRANDLEON_WEAPON_CONDITION
+    [[nodiscard]] bool tracks_weapon_copies() const noexcept {
+        return package_ != nullptr &&
+            package_->find(package_format::SectionType::weapon_condition, graph_.campaign.stable_id) != nullptr;
+    }
+#endif
 
     // Which members the standing node's board has a placement for, and which
     // board that answer is about. A board's placements do not move when a

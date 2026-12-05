@@ -1,0 +1,146 @@
+From 7b5954e4601ab1b749b7d4baf2e5b54e5186ba6b Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Fri, 4 Dec 2026 17:33:32 -0800
+Subject: [PATCH] Store PlayStation clip flags with visible triangle indices
+
+For cache sizes up to 32768 triangles, keep the software clipping decision in the high bit of each cached local index. Larger cache sizes retain the separate flag array and the full index range.
+
+Keep the existing adjacent-quad eligibility and both clipping passes in their original draw order.
+---
+ templates/ps1/starter/runtime/render.c | 65 ++++++++++++++++++++------
+ 1 file changed, 52 insertions(+), 13 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index beb4c9b..0241a59 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -785,7 +785,40 @@ static uint8_t s_static_light_cache[PS1_STATIC_VERTEX_CACHE_TOTAL][3];
+ static uint8_t s_static_face_light_cache[PS1_STATIC_TRI_CACHE_TOTAL][3];
+ static uint8_t s_static_quad_valid[PS1_STATIC_TRI_CACHE_TOTAL];
+ static uint16_t s_static_visible_triangles[PS1_STATIC_TRI_CACHE_TOTAL];
++/* Standard cache sizes leave the top bit of each local face index free.
++ * Larger caches keep a separate array for the clipping flags. */
++#if PS1_STATIC_TRI_CACHE_TOTAL > 32768
+ static uint8_t s_static_safe_clip_cache[PS1_STATIC_TRI_CACHE_TOTAL];
++#endif
++#define PS1_VISIBLE_TRIANGLE_CLIP_BIT UINT16_C(0x8000)
++
++static inline uint16_t visible_triangle_word(unsigned cache_index, uint16_t index, int needs_clip) {
++#if PS1_STATIC_TRI_CACHE_TOTAL <= 32768
++    (void)cache_index;
++    return index | (needs_clip ? PS1_VISIBLE_TRIANGLE_CLIP_BIT : 0u);
++#else
++    s_static_safe_clip_cache[cache_index] = needs_clip;
++    return index;
++#endif
++}
++
++static inline uint16_t visible_triangle_index(uint16_t entry) {
++#if PS1_STATIC_TRI_CACHE_TOTAL <= 32768
++    return entry & ~PS1_VISIBLE_TRIANGLE_CLIP_BIT;
++#else
++    return entry;
++#endif
++}
++
++static inline int visible_triangle_needs_clip(uint16_t entry, unsigned cache_index) {
++#if PS1_STATIC_TRI_CACHE_TOTAL <= 32768
++    (void)cache_index;
++    return (entry & PS1_VISIBLE_TRIANGLE_CLIP_BIT) != 0;
++#else
++    (void)entry;
++    return s_static_safe_clip_cache[cache_index];
++#endif
++}
+ #define PS1_VISIBILITY_BATCH_TRIANGLES 32
+ #define PS1_VISIBILITY_BATCH_MAX ((PS1_STATIC_TRI_CACHE_TOTAL + 31) / 32 + PS1_VISIBILITY_TOPOLOGY_CACHE_MAX)
+ typedef struct {
+@@ -2836,7 +2869,8 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+     quad_ctx.visibility_certified = visible_triangles != 0;
+ 
+     for (draw_index = 0; draw_index < (visible_triangles ? visible_count : mesh->tri_count); ++draw_index) {
+-        ti = visible_triangles ? visible_triangles[draw_index] : draw_index;
++        const uint16_t visible_entry = visible_triangles ? visible_triangles[draw_index] : 0u;
++        ti = visible_triangles ? visible_triangle_index(visible_entry) : draw_index;
+         const ps1_mesh_tri* face = &mesh->tris[ti];
+         int32_t sxy0, sxy1, sxy2;
+         int32_t z0, z1, z2;
+@@ -2855,10 +2889,13 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+         uint16_t p0, p1, p2;
+ 
+         if (topology && ti + 1u < mesh->tri_count &&
+-            (!skip_unsafe || (visible_triangles &&
+-                !s_static_safe_clip_cache[triangle_offset + ti] &&
+-                !s_static_safe_clip_cache[triangle_offset + ti + 1u])) &&
+-            (!visible_triangles || (draw_index + 1u < visible_count && visible_triangles[draw_index + 1u] == ti + 1u)) &&
++            (visible_triangles
++                ? (draw_index + 1u < visible_count &&
++                   visible_triangle_index(visible_triangles[draw_index + 1u]) == ti + 1u &&
++                   (!skip_unsafe ||
++                    (!visible_triangle_needs_clip(visible_entry, triangle_offset + ti) &&
++                     !visible_triangle_needs_clip(visible_triangles[draw_index + 1u], triangle_offset + ti + 1u))))
++                : !skip_unsafe) &&
+             s_static_quad_valid[topology->triangle_offset + ti]) {
+             const uint16_t quad[4] = {
+                 face->i0, face->i1, face->i2, mesh->tris[ti + 1u].i2
+@@ -2920,7 +2957,7 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
+         z0 = s_static_projection_cache[vertex_offset + p0].depth;
+         z1 = s_static_projection_cache[vertex_offset + p1].depth;
+         z2 = s_static_projection_cache[vertex_offset + p2].depth;
+-        if (skip_unsafe && (visible_triangles ? s_static_safe_clip_cache[triangle_offset + ti] :
++        if (skip_unsafe && (visible_triangles ? visible_triangle_needs_clip(visible_entry, triangle_offset + ti) :
+             cached_triangle_needs_safe_clip(sxy0, sxy1, sxy2, z0, z1, z2, near_z, !authored_floor_face(ent, face))))
+             continue;
+         if (!visible_triangles && (z0 < near_z || z1 < near_z || z2 < near_z))
+@@ -3558,9 +3595,9 @@ static void __attribute__((noinline)) cache_world_visibility(
+                                 ensure_static_camera_position(m, static_vertex_offset, p1);
+                                 ensure_static_camera_position(m, static_vertex_offset, p2);
+                             }
+-                            s_static_safe_clip_cache[static_triangle_offset+ti] = needs_clip;
+                             if (needs_clip) static_cache->needs_safe_clip = 1;
+-                            s_static_visible_triangles[static_triangle_offset + static_cache->visible_triangle_count++] = ti;
++                            s_static_visible_triangles[static_triangle_offset + static_cache->visible_triangle_count++] =
++                                visible_triangle_word(static_triangle_offset + ti, ti, needs_clip);
+                         }
+                         }
+                         static_cache->visible_list_valid = 1;
+@@ -4567,8 +4604,10 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+             const uint16_t visible_count = static_cached && static_cache->visible_list_valid
+                 ? static_cache->visible_triangle_count : m->tri_count;
+             for (uint16_t draw_index = 0; draw_index < visible_count; ++draw_index) {
+-                const uint16_t ti = static_cached && static_cache->visible_list_valid
+-                    ? s_static_visible_triangles[static_triangle_offset + draw_index] : draw_index;
++                const int has_visible_list = static_cached && static_cache->visible_list_valid;
++                const uint16_t visible_entry = has_visible_list
++                    ? s_static_visible_triangles[static_triangle_offset + draw_index] : 0u;
++                const uint16_t ti = has_visible_list ? visible_triangle_index(visible_entry) : draw_index;
+                 const ps1_mesh_tri* t = &m->tris[ti];
+                 if (t->i0 >= m->vert_count || t->i1 >= m->vert_count || t->i2 >= m->vert_count)
+                     continue;
+@@ -4589,7 +4628,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                          s_static_clip_codes[static_vertex_offset + p2] & PS1_STATIC_OUTCODE_MASK))
+                         continue;
+                     if (split_cached_flat && !(static_cache->visible_list_valid
+-                        ? s_static_safe_clip_cache[static_triangle_offset+ti] : cached_triangle_needs_safe_clip(
++                        ? visible_triangle_needs_clip(visible_entry, static_triangle_offset + ti) : cached_triangle_needs_safe_clip(
+                             s_static_projection_cache[static_vertex_offset + p0].screen,
+                             s_static_projection_cache[static_vertex_offset + p1].screen,
+                             s_static_projection_cache[static_vertex_offset + p2].screen,
+@@ -4607,7 +4646,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                         const int32_t xy0 = s_static_projection_cache[static_vertex_offset + p0].screen;
+                         const int32_t xy1 = s_static_projection_cache[static_vertex_offset + p1].screen;
+                         const int32_t xy2 = s_static_projection_cache[static_vertex_offset + p2].screen;
+-                        if (!(static_cache->visible_list_valid ? s_static_safe_clip_cache[static_triangle_offset+ti] :
++                        if (!(static_cache->visible_list_valid ? visible_triangle_needs_clip(visible_entry, static_triangle_offset + ti) :
+                             cached_triangle_needs_safe_clip(xy0, xy1, xy2, z0, z1, z2, entity_near_z, !authored_floor_face(ent, t))) &&
+                             triangle_outside_screen((int16_t)xy0, (int16_t)(xy0 >> 16),
+                                 (int16_t)xy1, (int16_t)(xy1 >> 16),
+@@ -4967,7 +5006,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
+                         csxy1 = s_static_projection_cache[static_vertex_offset + p1].screen;
+                         csxy2 = s_static_projection_cache[static_vertex_offset + p2].screen;
+                         needs_cpu_clip = static_cache->visible_list_valid ?
+-                            s_static_safe_clip_cache[static_triangle_offset+ti] : cached_triangle_needs_safe_clip(
++                            visible_triangle_needs_clip(visible_entry, static_triangle_offset + ti) : cached_triangle_needs_safe_clip(
+                             csxy0, csxy1, csxy2,
+                             s_static_projection_cache[static_vertex_offset + p0].depth,
+                             s_static_projection_cache[static_vertex_offset + p1].depth,

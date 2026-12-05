@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +28,8 @@ import {
   THIRD_CHANGE,
   FOURTH_CHANGE,
   FIFTH_CHANGE,
-  SIXTH_CHANGE
+  SIXTH_CHANGE,
+  SEVENTH_CHANGE
 } from "./migration-example.mjs";
 import { main as upgradeMain, refusalMessage } from "./upgrade.mjs";
 
@@ -67,6 +69,241 @@ try {
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.resolve(directory, "../../tests/fixtures/source_projects");
+
+assert.deepEqual(validateProject(path.resolve(fixtures, "../campaign_projects/night_watch.json")), [],
+  "the authored Night Watch fixture passes source validation");
+
+{
+  const source = path.resolve(fixtures, "../campaign_projects/worn_blade.json");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-weapon-copies-"));
+  const filename = path.join(temp, "project.json");
+  const authored = JSON.parse(fs.readFileSync(source, "utf8"));
+  try {
+    assert.deepEqual(validateProject(source), [], "the condition fixture uses the release schema");
+    for (const [edit, code] of [
+      [campaign => { delete campaign.inventoryMode; }, "SOURCE_CARRIED_INVENTORY_REQUIRED"],
+      [campaign => { campaign.roster[0].carryCapacity = 3; }, "SOURCE_CARRY_CAPACITY_EXCEEDED"],
+      [campaign => { campaign.roster[1].startingWeaponCopies = [campaign.roster[0].startingWeaponCopies[0]]; },
+        "SOURCE_WEAPON_COPY_ID_DUPLICATE"]
+    ]) {
+      const variant = structuredClone(authored);
+      edit(variant.campaigns[0]);
+      fs.writeFileSync(filename, JSON.stringify(variant));
+      assert.ok(validateProject(filename).some(entry => entry.code === code), code);
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-battle-merchant-"));
+  const filename = path.join(temp, "project.json");
+  const source = path.resolve(fixtures, "../campaign_projects/market_ford.json");
+  const original = JSON.parse(fs.readFileSync(source, "utf8"));
+  try {
+    assert.deepEqual(validateProject(source), [], "the authored Market Ford fixture passes source validation");
+    const variants = [
+      [(campaign) => delete campaign.inventoryMode, "SOURCE_MERCHANT_REQUIRES_CARRIED_BATTLE"],
+      [(_campaign, battle) => battle.battleMerchant.x = 5, "SOURCE_MERCHANT_TILE"],
+      [(_campaign, battle) => battle.placements[1].twoPlayerPosition = {x:2,y:1}, "SOURCE_MERCHANT_TILE"],
+      [(_campaign, battle) => battle.deployment = {id:"deploy", tiles:[{x:0,y:1},{x:2,y:1}]}, "SOURCE_MERCHANT_TILE"],
+      [(_campaign, battle) => battle.shop = {offers:[{id:"ford_tonic", itemId:"tonic", price:6}]}, "SOURCE_MERCHANT_OFFER_DUPLICATE"]
+    ];
+    for (const [edit, expected] of variants) {
+      const project = structuredClone(original);
+      const campaign = project.campaigns[0];
+      edit(campaign, campaign.flow.nodes[1]);
+      fs.writeFileSync(filename, JSON.stringify(project));
+      assert.ok(validateProject(filename).some(diagnostic => diagnostic.code === expected), expected);
+    }
+  } finally {
+    fs.rmSync(temp, {recursive:true, force:true});
+  }
+}
+
+// Exercise every exact visual ID through the public schema validator. A
+// temporary source document also proves canonical source round trips keep it.
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-archetype-schema-"));
+  const filename = path.join(temp, "project.json");
+  try {
+    const project = JSON.parse(fs.readFileSync(path.join(fixtures, "valid/minimal.json"), "utf8"));
+    const ids = ["knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast"];
+    for (const id of ids) {
+      project.unitTypes[0].characterArchetypeId = id;
+      fs.writeFileSync(filename, serializeCanonical(project));
+      assert.deepEqual(validateProject(filename), [], `visual archetype ${id} is supported`);
+      assert.equal(JSON.parse(fs.readFileSync(filename, "utf8")).unitTypes[0].characterArchetypeId, id);
+    }
+    for (const invalid of ["scholar", "Mage", "royal mage", "mage ", "", 2, null, true, [], {}]) {
+      project.unitTypes[0].characterArchetypeId = invalid;
+      fs.writeFileSync(filename, JSON.stringify(project));
+      assert.ok(validateProject(filename).some(({ instancePath }) =>
+        instancePath === "/unitTypes/0/characterArchetypeId"
+      ), `invalid visual archetype ${JSON.stringify(invalid)} is rejected at its field`);
+    }
+    delete project.unitTypes[0].characterArchetypeId;
+    fs.writeFileSync(filename, serializeCanonical(project));
+    assert.deepEqual(validateProject(filename), [], "legacy projects need no visual-archetype field");
+    assert.ok(!Object.hasOwn(JSON.parse(fs.readFileSync(filename, "utf8")).unitTypes[0], "characterArchetypeId"));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-character-rules-"));
+  const filename = path.join(temp, "project.json");
+  try {
+    const project = JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
+    const member = project.campaigns[0].roster[0];
+    for (const policy of ["inherit", "permanent", "withdraw", "loseBattle"]) {
+      Object.assign(member, {weaponAffinityTypeIds: [], startingWeaponIds: [], defeatPolicy: policy});
+      fs.writeFileSync(filename, serializeCanonical(project));
+      assert.deepEqual(validateProject(filename), [], `personal policy ${policy} validates`);
+    }
+    for (const [field, bad] of [["defeatPolicy", "dead"], ["defeatPolicy", 2], ["defeatPolicy", null], ["weaponAffinityTypeIds", true], ["weaponAffinityTypeIds", ["unknown"]], ["startingWeaponIds", ["unknown"]]]) {
+      const before = member[field]; member[field] = bad;
+      fs.writeFileSync(filename, JSON.stringify(project));
+      assert.ok(validateProject(filename).length, `${field} refuses ${JSON.stringify(bad)}`);
+      member[field] = before;
+    }
+  } finally { fs.rmSync(temp, {recursive:true, force:true}); }
+}
+
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-battle-only-ally-"));
+  const filename = path.join(temp, "project.json");
+  try {
+    const project = JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
+    const battle = project.campaigns[0].flow.nodes[0];
+    const extra = {id: "ford_guard", unitTypeId: "guardian", side: "first",
+      battleOnly: true, player: 2, minimumPlayers: 2, x: 0, y: 1};
+    battle.placements.push(extra);
+    const codes = () => {
+      fs.writeFileSync(filename, serializeCanonical(project));
+      return validateProject(filename).map(({ code }) => code);
+    };
+    assert.deepEqual(codes(), [], "an explicit battle-only ally can belong just to the co-op army");
+    extra.id = battle.recruits[0].id;
+    assert.ok(codes().includes("SOURCE_CAMPAIGN_BATTLE_ONLY_MEMBER_ID"), "an extra cannot use a late recruit's key");
+    extra.id = "ford_guard";
+    extra.memberId = project.campaigns[0].roster[0].id;
+    assert.ok(codes().includes("SOURCE_CAMPAIGN_BATTLE_ONLY_ALLY"), "a roster placement cannot also be battle-only");
+    delete extra.memberId;
+    battle.deployment = {id: "ford_selection", capacity: 2};
+    assert.ok(codes().includes("SOURCE_CAMPAIGN_DEPLOYMENT_CAPACITY_UNREACHABLE"), "only roster placements count toward capacity");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+// Physical inventory is an explicit campaign choice, with no migration defaults.
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-loot-schema-"));
+  const filename = path.join(temp, "project.json");
+  try {
+    const base = JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
+    const campaign = base.campaigns[0];
+    const member = campaign.roster[0];
+    const role = base.unitTypes.find(value => value.id === member.unitTypeId);
+    base.weapons = [{id:"loot_sword",name:"Loot Sword",power:1,range:1}];
+    role.startingWeaponIds = ["loot_sword"];
+    campaign.inventoryMode = "carried";
+    role.carryCapacity = 64;
+    member.carryCapacity = 64;
+    Object.assign(role, {dropGold:32767, dropWeaponId:base.weapons[0].id, dropWeaponChance:100});
+    const verify = project => { fs.writeFileSync(filename, JSON.stringify(project)); return validateProject(filename); };
+    assert.deepEqual(verify(base), [], "typed physical loot and both capacity scopes validate");
+    campaign.startingStore = [{weaponId:"loot_sword",quantity:1}];
+    assert.ok(verify(base).some(value => value.code === "SOURCE_SHARED_EQUIPMENT_DISABLED"), "personal equipment cannot enter shared supplies");
+    delete campaign.startingStore;
+    for (const [field, bad] of [["dropGold",0],["dropGold",32768],["dropGold",true],["dropGold",null],["dropGold",1.5],
+      ["dropWeaponId","missing"],["dropWeaponId",null],["dropWeaponChance",0],["dropWeaponChance",101],["dropWeaponChance",false],
+      ["carryCapacity",-1],["carryCapacity",65],["carryCapacity",true],["carryCapacity",null]]) {
+      const previous = role[field]; role[field] = bad;
+      assert.ok(verify(base).length, `role ${field} refuses ${JSON.stringify(bad)}`); role[field] = previous;
+    }
+    for (const field of ["dropWeaponId","dropWeaponChance"]) {
+      const previous = role[field]; delete role[field];
+      assert.ok(verify(base).some(value => value.code === "SOURCE_DROP_INCOMPLETE"), "weapon pair cannot be half authored"); role[field] = previous;
+    }
+    delete campaign.inventoryMode;
+    assert.ok(verify(base).some(value => value.code === "SOURCE_CARRIED_INVENTORY_REQUIRED"), "legacy campaign cannot ignore explicit physical inventory rules");
+    campaign.inventoryMode = "carried";
+    member.carryCapacity = 0;
+    assert.ok(verify(base).some(value => value.code === "SOURCE_CARRY_CAPACITY_EXCEEDED"), "full initial pack is refused rather than truncated");
+    member.startingWeaponIds = []; role.startingItemIds = [];
+    assert.deepEqual(verify(base), [], "zero capacity with no owned copies is explicit and valid");
+    for (const bad of [-1,65,true,null,1.5]) { member.carryCapacity = bad; assert.ok(verify(base).length, "personal capacity is strictly bounded and typed"); }
+    member.carryCapacity = 0;
+    for (const bad of ["legacy","shared","",true,null]) { campaign.inventoryMode = bad; assert.ok(verify(base).length, "unknown mode never silently becomes legacy"); }
+    campaign.inventoryMode = "carried";
+    for (const explicit of [false,true]) {
+      const old = explicit ? structuredClone(base) : JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
+      old.schemaVersion = "1.4.0";
+      const before = structuredClone(old);
+      const upgraded = upgradeProject(sourceMigrations(), old);
+      assert.ok(upgraded.ok);
+      assert.deepEqual(upgraded.project, {...before,schemaVersion:"1.5.0"}, "opt-in, capacity, loot and omissions survive the release upgrade");
+      assert.deepEqual(old,before,"migration leaves original source untouched");
+      assert.deepEqual(upgraded.applied.map(step=>`${step.from}->${step.to}`), ["1.4.0->1.5.0"]);
+    }
+  } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+}
+
+// Shops are an authored preparation step; buying does not change a battle's
+// terrain or invent a shared equipment store. Omission stays omission.
+{
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-shop-schema-"));
+  const filename = path.join(temp, "project.json");
+  try {
+    const project = JSON.parse(fs.readFileSync(path.join(fixtures, "valid/campaign-roster.json"), "utf8"));
+    project.items = [{id:"potion", name:"Healing Potion", stackLimit:5, kind:"restore", power:2}];
+    project.weapons = [{id:"sword", name:"Sword", power:2, range:1}];
+    const campaign = project.campaigns[0];
+    campaign.inventoryMode = "carried";
+    const node = campaign.flow.nodes[0];
+    const shop = {offers:[{id:"potion_offer", itemId:"potion", price:1}, {id:"sword_offer", weaponId:"sword", price:32767, stock:65535}]};
+    node.shop = structuredClone(shop);
+    const verify = () => {fs.writeFileSync(filename, JSON.stringify(project)); return validateProject(filename);};
+    assert.deepEqual(verify(), [], "unlimited items and finite weapons coexist in a carried battle shop");
+    node.shop = {offers:Array.from({length:32}, (_,index)=>({id:`offer_${index}`,itemId:"potion",price:1}))};
+    assert.deepEqual(verify(), [], "a portable shop can offer all 32 supported rows");
+    node.shop.offers.push({id:"one_too_many",itemId:"potion",price:1});
+    assert.ok(verify().length, "33 offers exceed the shared shop limit");
+    for (const bad of [null, true, {}, {offers:[]}, {...shop,name:"Secret"}, {offers:[{id:"p",price:1}]},
+      {offers:[{id:"p",itemId:"potion",weaponId:"sword",price:1}]},
+      {offers:[{id:"p",itemId:"missing",price:1}]},
+      {offers:[{id:"p",itemId:"potion",price:1},{id:"p",weaponId:"sword",price:2}]}]) {
+      node.shop = bad; assert.ok(verify().length, "invalid shop shape/reference is refused");
+    }
+    for (const [key, values] of [["price",[0,32768,1.5,true,null]], ["stock",[0,65536,1.5,true,null]]]) {
+      for (const bad of values) {
+        node.shop = structuredClone(shop); node.shop.offers[0][key] = bad;
+        assert.ok(verify().length, `strict ${key} rejects ${JSON.stringify(bad)}`);
+      }
+    }
+    node.shop = structuredClone(shop);
+    delete campaign.inventoryMode;
+    assert.ok(verify().some(d=>d.code==="SOURCE_SHOP_REQUIRES_CARRIED_BATTLE"));
+    campaign.inventoryMode = "carried";
+    campaign.flow.nodes[2].shop = node.shop; delete node.shop;
+    assert.ok(verify().some(d=>d.code==="SOURCE_SHOP_REQUIRES_CARRIED_BATTLE"));
+    delete campaign.flow.nodes[2].shop;
+    for (const authored of [false,true]) {
+      if (authored) node.shop = structuredClone(shop);
+      project.schemaVersion = "1.4.0";
+      const before = structuredClone(project);
+      const upgraded = upgradeProject(sourceMigrations(), project);
+      assert.ok(upgraded.ok);
+      assert.deepEqual(upgraded.project, {...before,schemaVersion:"1.5.0"}, "shop migration preserves authored fields and omission exactly");
+      assert.deepEqual(upgraded.applied.map(s=>`${s.from}->${s.to}`), ["1.4.0->1.5.0"]);
+      assert.deepEqual(project,before,"shop migration never mutates the caller");
+    }
+  } finally {fs.rmSync(temp,{recursive:true,force:true});}
+}
 
 const validDiagnostics = validateProject(path.join(fixtures, "valid/minimal.json"));
 assert.deepEqual(validDiagnostics, [], "minimal project must be valid");
@@ -1225,6 +1462,20 @@ assert.ok(
     );
   }
 
+  for (const directory of fs.readdirSync(new URL("../../games/", import.meta.url))) {
+    const file = new URL(`../../games/${directory}/source/project.json`, import.meta.url);
+    if (fs.existsSync(file)) {
+      assert.equal(JSON.parse(fs.readFileSync(file)).schemaVersion, CURRENT_SOURCE_VERSION,
+        `${directory} sample source stays current`);
+    }
+  }
+  for (const template of ["blank_project", "starter_campaign"]) {
+    assert.equal(JSON.parse(read(`../../platform/godot/project/content/templates/${template}.json`))
+      .schemaVersion, CURRENT_SOURCE_VERSION, `${template} writes the current format`);
+  }
+  assert.equal(oneOf(read("../../platform/godot/project/scripts/creator/project_library.gd"),
+    /CURRENT_SCHEMA_VERSION := "([^"]+)"/, "Godot source version"), CURRENT_SOURCE_VERSION);
+
   // These are the sites that cannot import the registry directly: a JSON
   // schema, a C++ constant, and the authored sample projects.
 }
@@ -1240,13 +1491,13 @@ assert.ok(
   // says it does.
   assert.equal(
     sourceMigrations().size,
-    4,
-    "four steps ship: the ones that reach 1.1.0 through 1.4.0"
+    5,
+    "one step per released source version"
   );
   assert.deepEqual(
     sourceMigrations().versions(),
-    [FIRST_SOURCE_VERSION, "1.1.0", "1.2.0", "1.3.0", "1.4.0"],
-    "and therefore five versions a project may have been written at"
+    [FIRST_SOURCE_VERSION, "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"],
+    "the release chain visits only released schemas and the current destination"
   );
 
   // A project written before moments existed walks all the way up and is left
@@ -1267,16 +1518,17 @@ assert.ok(
         "1.0.0->1.1.0",
         "1.1.0->1.2.0",
         "1.2.0->1.3.0",
-        "1.3.0->1.4.0"
+        "1.3.0->1.4.0",
+        "1.4.0->1.5.0"
       ],
       "all steps, in the order the chain holds them"
     );
-    assert.equal(walked.project.schemaVersion, "1.4.0", "arriving at the version");
+    assert.equal(walked.project.schemaVersion, "1.5.0", "arriving at the version");
     assert.equal(walked.project.sourceLanguage, "en", "with historical English made explicit");
     assert.equal(walked.project.title, "An Old Game", "with the game untouched");
     assert.equal(
       walked.changed.length,
-      4,
+      5,
       "and one sentence for each step, which is what the author is shown"
     );
     assert.equal(
@@ -1320,6 +1572,26 @@ assert.ok(
     );
   }
 
+  // This additive step changes only the version. In particular, old omitted
+  // values and already-authored development fields have different meanings.
+  for (const fixture of ["../../games/demo/source/project.json",
+    "../../platform/playstation/mipsync/tests/fixtures/personal-character-campaign.json"]) {
+    const old = JSON.parse(fs.readFileSync(new URL(fixture, import.meta.url), "utf8"));
+    old.schemaVersion = "1.4.0";
+    old.sourceLanguage = "pt-BR";
+    const before = structuredClone(old);
+    const plan = planUpgrade(sourceMigrations(), old.schemaVersion);
+    assert.deepEqual(planChanges(plan), [
+      "heroes can keep personal equipment and defeat rules, carry and collect items, and visit shops before battles"
+    ]);
+    const walked = upgradeProject(sourceMigrations(), old);
+    assert.equal(walked.ok, true);
+    assert.deepEqual(walked.applied.map(({from, to}) => `${from}->${to}`), ["1.4.0->1.5.0"]);
+    assert.deepEqual(walked.project, {...before, schemaVersion: "1.5.0"},
+      "the migration retains authored personal rules and never materializes omissions");
+    assert.deepEqual(old, before, "inspection and migration do not mutate the caller");
+  }
+
   // A chain runs in order, and the project it produces is the one the last step
   // left behind rather than the one any earlier step did.
   const project = { schemaVersion: EXAMPLE_OLDEST, title: "An Old Game" };
@@ -1333,7 +1605,8 @@ assert.ok(
       "1.0.0->1.1.0",
       "1.1.0->1.2.0",
       "1.2.0->1.3.0",
-      "1.3.0->1.4.0"
+      "1.3.0->1.4.0",
+      "1.4.0->1.5.0"
     ],
     "one version at a time, in order, and never in a leap"
   );
@@ -1362,7 +1635,8 @@ assert.ok(
       THIRD_CHANGE,
       FOURTH_CHANGE,
       FIFTH_CHANGE,
-      SIXTH_CHANGE
+      SIXTH_CHANGE,
+      SEVENTH_CHANGE
     ],
     "what changed, in the order it changed, in words an author can read"
   );
@@ -1374,14 +1648,15 @@ assert.ok(
       THIRD_CHANGE,
       FOURTH_CHANGE,
       FIFTH_CHANGE,
-      SIXTH_CHANGE
+      SIXTH_CHANGE,
+      SEVENTH_CHANGE
     ],
     "and the same list before anything has run, which is what the dialog asks "
       + "the author to agree to"
   );
   assert.deepEqual(
     planChanges(planUpgrade(exampleMigrations(), "0.9.0")),
-    [SECOND_CHANGE, THIRD_CHANGE, FOURTH_CHANGE, FIFTH_CHANGE, SIXTH_CHANGE],
+    [SECOND_CHANGE, THIRD_CHANGE, FOURTH_CHANGE, FIFTH_CHANGE, SIXTH_CHANGE, SEVENTH_CHANGE],
     "a project part of the way up is told only what is left to do to it"
   );
 
@@ -1553,6 +1828,13 @@ assert.ok(
   assert.deepEqual(nothing.changed, []);
   assert.deepEqual(nothing.project, current);
   assert.notEqual(nothing.project, current, "and is still a copy, never the original");
+  for (const version of ["1.6.0", "1.7.0"]) {
+    const later = { schemaVersion: version };
+    const refused = upgradeProject(sourceMigrations(), later);
+    assert.equal(refused.refusal, "downgrade_refused");
+    assert.equal(refused.project, undefined);
+    assert.equal(later.schemaVersion, version);
+  }
 }
 
 {
@@ -1566,6 +1848,7 @@ assert.ok(
   let verdict;
   try {
     verdict = upgradeMain(["--check", demo]);
+    assert.equal(upgradeMain([demo]), 0, "the current source needs no in-place migration");
   } finally {
     console.log = spoke;
   }
@@ -1589,6 +1872,34 @@ assert.ok(
     ),
     /no way up from 0\.9\.0.*Nothing was changed/s
   );
+}
+
+{
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "grandleon-duplicate-source-"));
+  const filename = path.join(temporary, "project.json");
+  const report = [];
+  const logError = console.error;
+  try {
+    console.error = (line) => report.push(line);
+    for (const subject of [
+      '"title": "First",\n"title": "Second"',
+      String.raw`"nested": [{"title": "First",` + "\n" + String.raw`"t\u0069tle": "Second"}]`
+    ]) {
+      const source = `{\n"schemaVersion": "${CURRENT_SOURCE_VERSION}",\n${subject}\n}\n`;
+      fs.writeFileSync(filename, source);
+      const [diagnostic] = validateProject(filename);
+      assert.equal(diagnostic.code, "SOURCE_JSON_DUPLICATE_KEY");
+      assert.equal(diagnostic.line, 4);
+      assert.equal(diagnostic.column, 1);
+      assert.equal(upgradeMain(["--check", filename]), 2);
+      assert.equal(upgradeMain([filename]), 2);
+      assert.match(report.at(-1), /project\.json:4:1: duplicate object key "title"/);
+      assert.equal(fs.readFileSync(filename, "utf8"), source, "the rejected file stays intact");
+    }
+  } finally {
+    console.error = logError;
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 }
 
 console.log("source schema fixtures passed");

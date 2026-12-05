@@ -28,6 +28,8 @@ func _run() -> void:
 	service.select_language("es", false)
 	_expect("selected language changes", service.current_language(), "es")
 	_expect("Spanish shell message resolves", service.text("home.create_edit"), "CREAR / EDITAR JUEGOS")
+	_expect("Spanish project cards offer a translated Play button",
+		service.text("creator.projects.test"), "PROBAR CAMPAÑA")
 	_expect(
 		"Spanish fallback guidance is translated",
 		service.text("localization.fallback_notice"),
@@ -36,6 +38,8 @@ func _run() -> void:
 	_expect("unknown message is visible and deterministic", service.text("missing.message"), "[missing.message]")
 	service.select_language("pt-BR", false)
 	_expect("Portuguese shell message resolves", service.text("home.create_edit"), "CRIAR / EDITAR JOGOS")
+	_expect("Portuguese project search preserves the query",
+		service.text("creator.projects.no_match", {"query": "Canção"}), "Nenhum projeto corresponde a “Canção”.")
 	_expect(
 		"Portuguese deployment prompt resolves",
 		service.text("player.deployment.start"),
@@ -132,6 +136,13 @@ func _run() -> void:
 	)
 	player._show_session_menu_page("settings")
 	_expect("player settings title uses Portuguese", player.session_menu_title.text, "CONFIGURAÇÕES")
+	_expect("performance details are hidden by default", player.session_menu_diagnostics.visible, false)
+	player.session_menu_fps.pressed.emit()
+	player._update_session_diagnostics(true)
+	_expect("Show FPS enables the performance details", player.session_menu_diagnostics.visible, true)
+	player.session_menu_fps.pressed.emit()
+	player._update_session_diagnostics(true)
+	_expect("disabling Show FPS hides the performance details", player.session_menu_diagnostics.visible, false)
 	_expect(
 		"player settings choices use Portuguese",
 		player.session_menu_camera.text,
@@ -178,6 +189,15 @@ func _run() -> void:
 	system_portuguese.free()
 	system_spanish.free()
 	await process_frame
+	# The shell previews start music and focus sounds. Stop their playback
+	# before shutting down the audio server rather than leaking test streams.
+	var audio := root.get_node("PCAudio")
+	for stream_player: Node in audio.get_children():
+		if stream_player is AudioStreamPlayer:
+			stream_player.stop()
+			stream_player.stream = null
+	audio.set("_streams", {})
+	await create_timer(0.15).timeout
 
 	if failures == 0:
 		print("localization shell smoke passed")
@@ -194,6 +214,8 @@ func _audit_catalogs() -> void:
 		var language: Dictionary = language_value
 		var code := str(language.get("code", ""))
 		var catalog := _json_dictionary(str(language.get("catalog", "")))
+		_expect("%s catalog keeps translations inside messages" % code,
+			_sorted_keys(catalog), ["language", "messages"])
 		catalogs[code] = catalog.get("messages", {})
 	_expect("the source catalog is available", catalogs.has(source_code), true)
 	if not catalogs.has(source_code):

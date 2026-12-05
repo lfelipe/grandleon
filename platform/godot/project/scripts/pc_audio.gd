@@ -13,9 +13,13 @@ var _music_level := 0.45
 var _music_player: AudioStreamPlayer
 var _music_theme := ""
 var _bound_buttons: Dictionary = {}
+var _shutting_down := false
+var _retiring_playbacks: Array[WeakRef] = []
 
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	get_tree().root.close_requested.connect(request_quit)
 	_build_streams()
 	_music_player = AudioStreamPlayer.new()
 	_music_player.bus = &"Master"
@@ -39,13 +43,60 @@ func set_effects_level(value: float) -> void:
 		player.volume_db = linear_to_db(maxf(_effects_level, 0.00001))
 	if is_zero_approx(_effects_level):
 		for player: AudioStreamPlayer in _players:
+			_remember_retiring_playback(player)
 			player.stop()
 
 
-func _exit_tree() -> void:
+func request_quit(exit_code := 0) -> void:
+	if _shutting_down:
+		return
+	_shutting_down = true
+	var tree := get_tree()
+	tree.root.set_disable_input(true)
 	for player: AudioStreamPlayer in _players:
-		player.stop()
-		player.stream = null
+		_remember_retiring_playback(player)
+	if is_instance_valid(_music_player):
+		_remember_retiring_playback(_music_player)
+	_release_playback()
+	for player: AudioStreamPlayer in _players:
+		player.queue_free()
+	_players.clear()
+	if is_instance_valid(_music_player):
+		_music_player.queue_free()
+		_music_player = null
+	# AudioServer retires playback references on its mixer thread. Observe
+	# their release instead of guessing a delay from the output buffer size.
+	# Keep an unavailable audio backend from holding application exit forever.
+	var deadline := Time.get_ticks_msec() + 1000
+	await tree.process_frame
+	await tree.process_frame
+	while _retiring_playbacks.any(func(value: WeakRef): return value.get_ref() != null):
+		if Time.get_ticks_msec() >= deadline:
+			break
+		await tree.process_frame
+
+	tree.quit(exit_code)
+
+
+func _exit_tree() -> void:
+	_release_playback()
+
+
+func _remember_retiring_playback(player: AudioStreamPlayer) -> void:
+	if not player.has_stream_playback():
+		return
+	# Stopped or replaced streams can still belong to the mixer after the
+	# player has lost its playback reference.
+	_retiring_playbacks = _retiring_playbacks.filter(func(value: WeakRef): return value.get_ref() != null)
+	_retiring_playbacks.append(weakref(player.get_stream_playback()))
+
+
+func _release_playback() -> void:
+	_music_theme = ""
+	for player: AudioStreamPlayer in _players:
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
 	if is_instance_valid(_music_player):
 		_music_player.stop()
 		_music_player.stream = null
@@ -68,7 +119,7 @@ func music_level() -> float:
 
 
 func play_music(theme := "cedar_overture") -> bool:
-	if theme not in MUSIC_THEMES or not is_instance_valid(_music_player):
+	if _shutting_down or theme not in MUSIC_THEMES or not is_instance_valid(_music_player):
 		return false
 	if theme == _music_theme:
 		return true
@@ -76,6 +127,7 @@ func play_music(theme := "cedar_overture") -> bool:
 	if not stream is AudioStream:
 		return false
 	_music_theme = theme
+	_remember_retiring_playback(_music_player)
 	_music_player.stream = stream
 	_music_player.volume_db = linear_to_db(maxf(_music_level, 0.00001))
 	_music_player.play()
@@ -92,10 +144,11 @@ func level_name() -> String:
 
 
 func play_cue(cue: String) -> bool:
-	if is_zero_approx(_effects_level) or not _streams.has(cue) or _players.is_empty():
+	if _shutting_down or is_zero_approx(_effects_level) or not _streams.has(cue) or _players.is_empty():
 		return false
 	var player := _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
+	_remember_retiring_playback(player)
 	player.stop()
 	player.stream = _streams[cue]
 	player.volume_db = linear_to_db(_effects_level)
@@ -122,7 +175,8 @@ func cues_for_events(events: Array, action: String, content_id := 0,
 			"unit_moved":
 				cues["move"] = true
 			"unit_damaged":
-				cues[_combat_cue(event, action, content_id, definitions, snapshot, initial_actor)] = true
+				if not snapshot.has("player_sight") or int(event.get("related_unit_id", 0)) != 0:
+					cues[_combat_cue(event, action, content_id, definitions, snapshot, initial_actor)] = true
 				cues["impact"] = true
 			"attack_missed":
 				cues[_combat_cue(event, action, content_id, definitions, snapshot, initial_actor)] = true
@@ -155,13 +209,16 @@ func present_combat_beat(beat: Dictionary, action: String, content_id: int,
 		elif bool(beat.get("endured", false)):
 			play_cue("endure")
 		return
+	play_cue(combat_beat_cue(beat, action, content_id, definitions))
+
+
+func combat_beat_cue(beat: Dictionary, action: String, content_id: int, definitions: Dictionary) -> String:
 	if bool(beat.get("restored", false)):
-		play_cue("healing")
-		return
+		return "healing"
 	var actor: Dictionary = beat.get("actor", {})
 	var counter := bool(beat.get("counter", false))
-	play_cue(_combat_cue(beat.get("event", {}), "attack" if counter else action,
-		0 if counter else content_id, definitions, {"units": [actor]}, int(actor.get("id", 0))))
+	return _combat_cue(beat.get("event", {}), "attack" if counter else action,
+		0 if counter else content_id, definitions, {"units": [actor]}, int(actor.get("id", 0)))
 
 
 func _combat_cue(event: Dictionary, action: String, content_id: int,
@@ -205,7 +262,7 @@ func cue_length_msec(cue: String) -> int:
 
 func _on_node_added(node: Node) -> void:
 	if node is BaseButton:
-		call_deferred("_bind_button", node)
+		_bind_button(node)
 
 
 func _bind_existing_buttons() -> void:
@@ -221,13 +278,23 @@ func _bind_buttons_below(node: Node) -> void:
 
 func _bind_button(button: BaseButton) -> void:
 	var id := button.get_instance_id()
-	if _bound_buttons.has(id) or not is_instance_valid(button):
+	if _bound_buttons.has(id):
 		return
 	_bound_buttons[id] = true
-	button.focus_entered.connect(play_cue.bind("focus"))
-	button.mouse_entered.connect(_play_button_hover.bind(button))
-	button.pressed.connect(play_cue.bind("confirm"))
-	button.tree_exiting.connect(_forget_button.bind(id))
+	# Reparenting keeps signal connections even though tree_exiting clears
+	# the registry. Reuse those callbacks when a layout moves a button.
+	var focus := play_cue.bind("focus")
+	var hover := _play_button_hover.bind(button)
+	var confirm := play_cue.bind("confirm")
+	var forget := _forget_button.bind(id)
+	if not button.focus_entered.is_connected(focus):
+		button.focus_entered.connect(focus)
+	if not button.mouse_entered.is_connected(hover):
+		button.mouse_entered.connect(hover)
+	if not button.pressed.is_connected(confirm):
+		button.pressed.connect(confirm)
+	if not button.tree_exiting.is_connected(forget):
+		button.tree_exiting.connect(forget)
 
 
 func _play_button_hover(button: BaseButton) -> void:

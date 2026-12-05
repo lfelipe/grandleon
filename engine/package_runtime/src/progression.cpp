@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/package_runtime/progression.hpp>
+#include <grandleon/package_format/package.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -71,6 +72,24 @@ private:
 
 }  // namespace
 
+bool load_role_starting_stats(const LoadedPackage& package, std::uint64_t unit_type_id,
+                              core::RoleStartingStats& stats) {
+    stats = {};
+    const auto* record = package.find(SectionType::starting_stat_ranges, unit_type_id);
+    if (!record) return true;
+    Reader reader(package, *record);
+    std::uint8_t varying = 0;
+    if (!reader.u8(varying) || varying > 1U) return false;
+    stats.vary_enemies = varying != 0;
+    for (auto& range : stats.ranges) {
+        std::uint16_t low = 0, high = 0;
+        if (!reader.u16(low) || !reader.u16(high)) return false;
+        range = {static_cast<std::int16_t>(low), static_cast<std::int16_t>(high)};
+        if (!range.valid()) return false;
+    }
+    return reader.finished() && stats.authored();
+}
+
 UnitProgressionLoad load_unit_progression(
     const LoadedPackage& package,
     std::uint64_t unit_type_id
@@ -80,6 +99,12 @@ UnitProgressionLoad load_unit_progression(
         package.find(SectionType::unit_types, unit_type_id);
     if (record == nullptr) {
         return result;
+    }
+    UnitProgression progression;
+    if (const auto* healing = package.find(SectionType::healing_experience, unit_type_id)) {
+        Reader amount(package, *healing);
+        if (!amount.u16(progression.healing_experience) ||
+            progression.healing_experience == 0 || !amount.finished()) return result;
     }
     Reader reader(package, *record);
     // Name, class, faction, weapons, items, abilities: everything the board
@@ -94,9 +119,9 @@ UnitProgressionLoad load_unit_progression(
     // why every package already on disk keeps loading.
     if (reader.finished()) {
         result.found = true;
+        result.progression = progression;
         return result;
     }
-    UnitProgression progression;
     if (!(reader.u16(progression.experience_award) &&
           reader.u16(progression.experience_per_level))) {
         return result;

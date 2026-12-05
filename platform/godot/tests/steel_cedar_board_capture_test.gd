@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 extends SceneTree
 
-const BoardView3D = preload("res://scripts/board_view_3d.gd")
+const SceneryStyle = preload("res://scripts/scenery_style.gd")
 const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const CAPTURE_SIZE := Vector2i(1280, 720)
 const MAPS := [
@@ -27,7 +27,7 @@ const MAPS := [
 		"node": "gate_village", "file": "steel-cedar-gate-village.png",
 		"id": "07cb9d097af3a9a1", "size": Vector2i(18, 12),
 		"focus": Vector2i(12, 6), "feature": "village_house", "feature_count": 24,
-		"visuals": {"medieval": 6},
+		"visuals": {"medieval": 6, "abandoned_cart": 1, "village_well": 1, "walled_garden": 1, "watchtower": 1, "town_wall": 9},
 	},
 	{
 		"node": "twin_gate", "file": "steel-cedar-twin-gate.png",
@@ -38,6 +38,7 @@ const MAPS := [
 ]
 
 var failures := 0
+var captures_written := 0
 
 
 func _init() -> void:
@@ -53,13 +54,25 @@ func _run() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(output_dir)
 	get_root().size = CAPTURE_SIZE
-	for spec: Dictionary in MAPS:
+	var capture_specs := MAPS.duplicate(true)
+	var family := _argument("--house-family=")
+	if not family.is_empty():
+		if family == "medieval" or not SceneryStyle.document().houses.families.has(family):
+			_fail("unknown house family")
+			quit(1)
+			return
+		capture_specs = capture_specs.filter(func(spec: Dictionary) -> bool: return spec.node == "gate_village")
+		capture_specs[0].feature = family + "_house"
+		capture_specs[0].visuals = {family: 6}
+		capture_specs[0].file = family + "-village.png"
+	for spec: Dictionary in capture_specs:
 		var battle := await _load_real_battle(source_path, spec)
 		if battle.is_empty():
 			continue
 		await _verify_and_capture(battle, spec, output_dir.path_join(String(spec.file)))
+	_expect("every real campaign view writes a capture", captures_written, capture_specs.size())
 	if failures == 0:
-		print("five real Steel and Cedar Godot board captures passed")
+		print("%d real Steel and Cedar Godot board captures passed" % captures_written)
 	quit(1 if failures > 0 else 0)
 
 
@@ -73,6 +86,9 @@ func _load_real_battle(source_path: String, spec: Dictionary) -> Dictionary:
 	if source.is_empty():
 		_fail("Steel and Cedar source must be readable")
 		return {}
+	var family := _argument("--house-family=")
+	if not family.is_empty():
+		source = source.replace('"mountain_village_house"', '"mountain_%s_house"' % family)
 	var entry := '"entryNodeId": "prologue"'
 	if not source.contains(entry):
 		_fail("Steel and Cedar keeps its expected entry node")
@@ -121,7 +137,13 @@ func _verify_and_capture(
 			feature_count += 1
 	_expect("%s landmark footprint" % spec.node, feature_count, int(spec.feature_count))
 
-	var board = BoardView3D.new()
+	# Autoloads are available after _run begins. Preloading this dependency
+	# before SceneTree startup fails to resolve the RenderQuality singleton.
+	var board_script: GDScript = load("res://scripts/board_view_3d.gd")
+	if board_script == null or not board_script.can_instantiate():
+		_fail("board renderer must compile before capturing %s" % spec.node)
+		return
+	var board = board_script.new()
 	board.set_profile("voxel-sprites", GraphicsProfiles.new().profile("voxel-sprites"))
 	get_root().add_child(board)
 	await process_frame
@@ -135,25 +157,61 @@ func _verify_and_capture(
 		}
 	)
 	_expect(
-		"%s selects the Medieval family" % spec.node,
+		"%s selects the natural terrain family" % spec.node,
 		String(board.castle_presentation_state().terrain_family),
-		"medieval_temperate"
+		str(spec.get("terrain_family", "natural_temperate"))
 	)
 	for style: String in spec.visuals:
 		_expect(
 			"%s renders %s landmarks" % [spec.node, style],
 			_count_landmark_style(board._terrain_root, style, board), int(spec.visuals[style])
 		)
+	var geometry := {"instances": 0, "resources": {}}
+	_count_primitive_meshes(board._terrain_root, geometry)
+	if int(geometry.instances) > 20:
+		_expect_true(
+			"%s shares repeated terrain geometry" % spec.node,
+			geometry.resources.size() * 2 < int(geometry.instances)
+		)
+	print("%s terrain: %d primitive instances, %d shared meshes" % [
+		spec.node, int(geometry.instances), geometry.resources.size()
+	])
+	var batches := {"instances": 0, "resources": {}}
+	_count_scenery_batches(board._terrain_root, batches)
+	if int(batches.instances) > 20:
+		_expect_true("%s shares detailed foliage and stem meshes" % spec.node,
+			batches.resources.size() * 2 < int(batches.instances))
 	board._focus_tactical_camera(spec.focus)
 	board._update_tactical_camera(10.0)
 	board.set_process(false)
+	if String(spec.node) == "cedar_watch":
+		var flames: Array = board._ambient_props.filter(func(prop: Dictionary) -> bool: return prop.flame)
+		_expect_true("Cedar Watch registers the six authored flames", flames.size() >= 6)
+		if not flames.is_empty():
+			var flame: Node3D = flames[0].node
+			var foot := flame.position
+			board._pulse = 0.0
+			board._update_ambient_terrain()
+			var before := flame.scale
+			board._pulse = 0.2
+			board._update_ambient_terrain()
+			_expect_true("the flame flickers in place", not flame.scale.is_equal_approx(before) and flame.position == foot)
+			board.set_ambient_motion_enabled(false)
+			_expect("reduced motion restores the static flame silhouette", flame.scale, Vector3.ONE)
 	if String(spec.node) == "twin_gate":
 		_expect(
 			"Twin Gate capture uses the exact keep",
 			board.castle_presentation_state().bounds, Rect2i(13, 4, 6, 6)
 		)
+	var overview := _argument("--overview=") == "true"
+	if overview:
+		board._camera.size = maxf(float(expected_size.x), float(expected_size.y)) * 1.10
+		board._camera.position -= board._camera_focus_current
+		board._camera_focus_current = Vector3.ZERO
+		board._camera_focus_target = Vector3.ZERO
+		board._camera.look_at(Vector3.ZERO)
 	var focus_state: Dictionary = board.tactical_camera_state()
-	if expected_size.x >= 16:
+	if expected_size.x >= 16 and not overview:
 		_expect_true(
 			"%s capture exercises camera scrolling" % spec.node,
 			absf(float((focus_state.target as Vector3).x)) > 0.1
@@ -163,8 +221,25 @@ func _verify_and_capture(
 	await RenderingServer.frame_post_draw
 	var error := get_root().get_viewport().get_texture().get_image().save_png(output_path)
 	_expect("%s capture writes a frame" % spec.node, error, OK)
+	if error == OK:
+		captures_written += 1
 	board.queue_free()
 	await process_frame
+
+
+func _count_scenery_batches(node: Node, counts: Dictionary) -> void:
+	if node is MultiMeshInstance3D:
+		counts.instances += 1
+		counts.resources[node.multimesh.mesh.get_instance_id()] = true
+	for child: Node in node.get_children():
+		_count_scenery_batches(child, counts)
+
+
+func _count_primitive_meshes(node: Node, counts: Dictionary) -> void:
+	if node is MeshInstance3D and node.mesh is PrimitiveMesh:
+		counts.instances += 1
+		counts.resources[node.mesh.get_instance_id()] = true
+	for child: Node in node.get_children(): _count_primitive_meshes(child, counts)
 
 
 func _count_landmark_style(root: Node, style: String, board: Node) -> int:

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: MIT
 #include <grandleon/package_runtime/encounter_loader.hpp>
+#include <grandleon/package_runtime/dialogue.hpp>
+#include <grandleon/package_runtime/inventory.hpp>
+#include <grandleon/simulation/carried_inventory.hpp>
+#include <grandleon/core/level_growth.hpp>
 
 #include <grandleon/package_runtime/progression.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -153,6 +159,30 @@ struct ClassStats final {
     std::int16_t magic{};
 };
 
+void project_enemy_stats(ClassStats& stats, const UnitProgression& profile,
+                         std::uint8_t level) {
+    const auto project = [level, &profile](auto& stat, GrowableStat key,
+                                         std::int32_t maximum) {
+        using Value = std::remove_reference_t<decltype(stat)>;
+        stat = static_cast<Value>(core::projected_stat_at_level(
+            stat, level, profile.chance_of(key), maximum
+        ));
+    };
+    constexpr auto bounded = simulation::maximum_stat;
+    constexpr auto wide = std::numeric_limits<std::int16_t>::max();
+    constexpr auto byte = std::numeric_limits<std::uint8_t>::max();
+    project(stats.health, GrowableStat::health, wide);
+    project(stats.strength, GrowableStat::strength, bounded);
+    project(stats.defense, GrowableStat::defense, bounded);
+    project(stats.resistance, GrowableStat::resistance, bounded);
+    project(stats.movement, GrowableStat::movement, byte);
+    project(stats.action_points, GrowableStat::action_points, byte);
+    project(stats.skill, GrowableStat::skill, wide);
+    project(stats.luck, GrowableStat::luck, wide);
+    project(stats.evasion, GrowableStat::evasion, wide);
+    project(stats.magic, GrowableStat::magic, bounded);
+}
+
 // Reach and power of the weapon in hand. A unit with no weapon keeps the
 // bare-handed defaults rather than becoming unable to attack.
 struct EquippedWeapon final {
@@ -266,7 +296,9 @@ bool read_unit_type(
     // halves), so a package carrying one of them is a package this build does
     // not understand rather than a unit type that half-drops. The chance is a
     // whole percentage for the same reason a weapon's accuracy is.
-    return reader.finished() && faction_id != 0 && drop_chance <= 100U &&
+    // Faction is optional presentation metadata. A zero ID lets the player
+    // draw the unit with its side's default colour.
+    return reader.finished() && drop_chance <= 100U &&
            (drop_item_id == 0) == (drop_chance == 0);
 }
 
@@ -546,6 +578,23 @@ bool read_objective(
             objective.round_count = rounds;
             break;
         }
+        case 5U: {
+            objective.kind = simulation::ObjectiveKind::reach_tiles;
+            std::uint8_t count = 0;
+            if (!reader.u8(count) || count == 0 || count > 16U) {
+                error = EncounterLoadError::malformed_payload;
+                return false;
+            }
+            for (std::uint8_t index = 0; index < count; ++index) {
+                simulation::Position tile;
+                if (!reader.i16(tile.x) || !reader.i16(tile.y) || tile.x < 0 || tile.y < 0) {
+                    error = EncounterLoadError::malformed_payload;
+                    return false;
+                }
+                objective.exit_tiles.push_back(tile);
+            }
+            break;
+        }
         default:
             error = EncounterLoadError::unsupported_objective;
             return false;
@@ -644,6 +693,26 @@ EncounterLoadResult load_encounter(
         return fail(EncounterLoadError::missing_record);
     }
 
+    if(!validate_inventory_sections(package)) return fail(EncounterLoadError::malformed_payload);
+    const auto* merchants = package.find(SectionType::battle_merchants);
+    if ((merchants != nullptr) != ((package.required_features & package_format::feature_battle_merchants) != 0) ||
+        (merchants != nullptr && (merchants->flags != package_format::section_flag_required ||
+            merchants->records.empty() || std::any_of(merchants->records.begin(), merchants->records.end(),
+                [&](const auto& record) { return package.find(SectionType::encounters, record.stable_id) == nullptr; })))) {
+        return fail(EncounterLoadError::malformed_payload);
+    }
+    const auto* sight = package.find(SectionType::allied_sight);
+    if ((sight != nullptr) != ((package.required_features & package_format::feature_allied_sight) != 0) ||
+        (sight != nullptr && (sight->flags != package_format::section_flag_required || sight->records.empty() ||
+            std::any_of(sight->records.begin(), sight->records.end(), [&](const auto& record) {
+                Reader radius_reader(package, record);
+                std::uint8_t radius{};
+                return package.find(SectionType::encounters, record.stable_id) == nullptr ||
+                    !radius_reader.u8(radius) || radius == 0U || !radius_reader.finished();
+            })))) {
+        return fail(EncounterLoadError::malformed_payload);
+    }
+    const auto carrying = inventory_mode(package,SectionType::encounter_inventory,encounter_id);
     Reader reader(package, *encounter);
     std::uint64_t map_id = 0;
     std::uint8_t encoded_order = 0;
@@ -769,6 +838,51 @@ EncounterLoadResult load_encounter(
     }
     if (!read_abilities(package, result.definition.abilities)) {
         return fail(EncounterLoadError::malformed_payload);
+    }
+    result.definition.starting_stat_seed = encounter_id;
+    if (const auto* record = package.find(SectionType::role_matchups, package_format::role_matchups_record_id)) {
+        Reader values(package, *record);
+        std::uint16_t damage = 0, count = 0;
+        auto& matchups = result.definition.role_matchups;
+        if (!values.u16(damage) || damage == 0 || damage > core::RoleMatchups::maximum_damage ||
+            !values.u16(count) || count == 0 || count > core::RoleMatchups::maximum_pairs) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        matchups.damage = static_cast<std::int16_t>(damage);
+        matchups.pairs.resize(count);
+        for (auto& pair : matchups.pairs) {
+            if (!values.u64(pair.strong) || !values.u64(pair.weak) ||
+                !package.find(SectionType::unit_types, pair.strong) ||
+                !package.find(SectionType::unit_types, pair.weak)) {
+                return fail(EncounterLoadError::malformed_payload);
+            }
+        }
+        if (!values.finished() || !matchups.valid()) return fail(EncounterLoadError::malformed_payload);
+    }
+    core::EnemyLevels default_enemy_levels;
+    std::map<std::uint64_t, core::EnemyLevels> enemy_levels;
+    if (const auto* levels = package.find(SectionType::enemy_levels, encounter_id)) {
+        Reader values(package, *levels);
+        std::uint16_t count = 0;
+        if (!values.u8(default_enemy_levels.level) ||
+            !values.u8(default_enemy_levels.two_player_level) ||
+            !default_enemy_levels.valid() || !values.u16(count) ||
+            (count == 0 && !default_enemy_levels.specified()) ||
+            count > values.remaining() / 10U) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        for (std::uint16_t index = 0; index < count; ++index) {
+            std::uint64_t placement_id = 0;
+            core::EnemyLevels override_levels;
+            if (!values.u64(placement_id) || placement_id == 0 ||
+                !values.u8(override_levels.level) ||
+                !values.u8(override_levels.two_player_level) ||
+                !override_levels.valid() || !override_levels.specified() ||
+                !enemy_levels.emplace(placement_id, override_levels).second) {
+                return fail(EncounterLoadError::malformed_payload);
+            }
+        }
+        if (!values.finished()) return fail(EncounterLoadError::malformed_payload);
     }
     // Sparse placement minima live outside the encounter record so an
     // unscaled encounter retains its historical bytes. The section is
@@ -948,6 +1062,27 @@ EncounterLoadResult load_encounter(
         if (!read_class(package, *unit_class, stats)) {
             return fail(EncounterLoadError::malformed_payload);
         }
+        const auto level_override = enemy_levels.find(instance_id);
+        core::EnemyLevels placement_levels;
+        if (level_override != enemy_levels.end()) {
+            if (encoded_side != 2U) return fail(EncounterLoadError::malformed_payload);
+            placement_levels = level_override->second;
+            enemy_levels.erase(level_override);
+        }
+        core::RoleStartingStats starting_stats{};
+        if (encoded_side == 2U) {
+            const auto level = core::effective_enemy_level(
+                default_enemy_levels, placement_levels, local_players > 1U
+            );
+            if (level > 1U) {
+                const auto progression = load_unit_progression(package, unit_type_id);
+                if (!progression) return fail(EncounterLoadError::malformed_payload);
+                project_enemy_stats(stats, progression.progression, level);
+                if (!load_role_starting_stats(package, unit_type_id, starting_stats)) {
+                    return fail(EncounterLoadError::malformed_payload);
+                }
+            }
+        }
         const auto scaling = minimum_players.find(instance_id);
         const bool scaled = scaling != minimum_players.end();
         const auto ownership = placement_players.find(instance_id);
@@ -1017,6 +1152,38 @@ EncounterLoadResult load_encounter(
                 drop_chance
             }
         );
+        auto& loaded_unit = result.definition.units.back();
+        if (result.behaviors.back().behavior == tactics::Behavior::patrol) {
+            loaded_unit.patrol_route = result.behaviors.back().patrol;
+        }
+        if (starting_stats.vary_enemies) loaded_unit.enemy_stat_ranges = starting_stats.ranges;
+        const auto inventory = unit_inventory_rules(package,unit_type_id);
+        loaded_unit.drop_gold = inventory.drop_gold;
+        loaded_unit.drop_weapon_id = inventory.drop_weapon_id;
+        loaded_unit.drop_weapon_chance = inventory.drop_weapon_chance;
+        if(carrying==simulation::InventoryMode::carried){
+            loaded_unit.carry_capacity=inventory.carry_capacity;
+            loaded_unit.states_carry_capacity=inventory.states_carry_capacity;
+            loaded_unit.weapon_affinities=inventory.weapon_affinities;
+            loaded_unit.states_weapon_affinities=inventory.states_weapon_affinities;
+            for(const auto id:weapons){
+                if(simulation::add_carried(loaded_unit.carried_inventory,
+                    {core::ContentCategory::weapon,id,1},false,0)!=simulation::InventoryError::none)
+                    return fail(EncounterLoadError::malformed_payload);
+            }
+            for(const auto id:items){
+                if(simulation::add_carried(loaded_unit.carried_inventory,
+                    {core::ContentCategory::item,id,1},false,0)!=simulation::InventoryError::none)
+                    return fail(EncounterLoadError::malformed_payload);
+            }
+            EquippedWeapon unused;
+            if(loaded_unit.drop_weapon_id && !read_carried_weapons(package,{loaded_unit.drop_weapon_id},
+                result.definition.weapons,registered_weapons,unused))
+                return fail(EncounterLoadError::malformed_payload);
+            if(loaded_unit.drop_item_id && !read_carried_items(package,{loaded_unit.drop_item_id},
+                result.definition.items,registered_items))
+                return fail(EncounterLoadError::malformed_payload);
+        }
         result.definition.units.back().local_player =
             encoded_side == 1U
                 ? (local_players > 1U && ownership != placement_players.end()
@@ -1024,7 +1191,8 @@ EncounterLoadResult load_encounter(
                        : 1U)
                 : 0U;
     }
-    if (scaled_placements_seen.size() != minimum_players.size()) {
+    if (!enemy_levels.empty() ||
+        scaled_placements_seen.size() != minimum_players.size()) {
         return fail(EncounterLoadError::missing_reference);
     }
     if (owned_placements_seen.size() != placement_players.size()) {
@@ -1038,7 +1206,8 @@ EncounterLoadResult load_encounter(
             objectives[index].kind ==
                 simulation::ObjectiveKind::defeat_target ||
             objectives[index].kind ==
-                simulation::ObjectiveKind::protect_target;
+                simulation::ObjectiveKind::protect_target ||
+            objectives[index].kind == simulation::ObjectiveKind::reach_tiles;
         if (!needs_target) continue;
         const auto found = placement_instances.find(objective_targets[index]);
         if (found == placement_instances.end()) {
@@ -1047,6 +1216,73 @@ EncounterLoadResult load_encounter(
         objectives[index].target_unit_id = found->second;
     }
     result.definition.objectives = std::move(objectives);
+    result.definition.inventory_mode=carrying;
+    if (const auto* hidden = package.find(SectionType::hidden_items, encounter_id)) {
+        Reader hidden_reader(package, *hidden);
+        std::uint16_t count = 0;
+        if (!hidden_reader.u16(count) || count == 0 || count > core::maximum_hidden_items) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        for (std::uint16_t index = 0; index < count; ++index) {
+            core::HiddenItem discovery;
+            std::uint8_t weapon = 0;
+            std::uint8_t glint = 0;
+            if (!hidden_reader.u64(discovery.flag) || !hidden_reader.u64(discovery.item) ||
+                !hidden_reader.i16(discovery.x) || !hidden_reader.i16(discovery.y) ||
+                !hidden_reader.u8(weapon) || !hidden_reader.u8(glint) || weapon > 1 || glint > 1) {
+                return fail(EncounterLoadError::malformed_payload);
+            }
+            discovery.weapon = weapon != 0;
+            discovery.glint = glint != 0;
+            EquippedWeapon unused;
+            const bool registered = discovery.weapon
+                ? read_carried_weapons(package, {discovery.item}, result.definition.weapons, registered_weapons, unused)
+                : read_carried_items(package, {discovery.item}, result.definition.items, registered_items);
+            if (!registered) return fail(EncounterLoadError::missing_reference);
+            result.definition.hidden_items.push_back(discovery);
+        }
+        if (!hidden_reader.finished()) return fail(EncounterLoadError::malformed_payload);
+    }
+    if (const auto* entry_areas = package.find(SectionType::entry_areas, encounter_id)) {
+        Reader reader(package, *entry_areas);
+        std::uint16_t count = 0;
+        if (!reader.u16(count) || count == 0 || count > 32U) return fail(EncounterLoadError::malformed_payload);
+        for (std::uint16_t index = 0; index < count; ++index) {
+            simulation::EntryArea area;
+            std::uint8_t tiles = 0;
+            std::uint16_t arrivals = 0;
+            if (!reader.u64(area.id) || !reader.u64(area.dialogue_id) || !reader.u8(tiles) ||
+                area.id == 0 || tiles == 0 || tiles > 16U) return fail(EncounterLoadError::malformed_payload);
+            if (area.dialogue_id != 0 && package.find(SectionType::dialogue, area.dialogue_id) == nullptr) {
+                return fail(EncounterLoadError::missing_reference);
+            }
+            for (std::uint8_t tile = 0; tile < tiles; ++tile) {
+                simulation::Position cell;
+                if (!reader.i16(cell.x) || !reader.i16(cell.y)) return fail(EncounterLoadError::malformed_payload);
+                area.tiles.push_back(cell);
+            }
+            if (!reader.u16(arrivals) || arrivals > 32U || (arrivals == 0 && area.dialogue_id == 0)) {
+                return fail(EncounterLoadError::malformed_payload);
+            }
+            for (std::uint16_t arrival = 0; arrival < arrivals; ++arrival) {
+                std::uint64_t id = 0;
+                if (!reader.u64(id) || id == 0) return fail(EncounterLoadError::malformed_payload);
+                if (excluded_placements.count(id) != 0) continue;
+                if (std::none_of(result.definition.units.begin(), result.definition.units.end(),
+                    [id](const simulation::UnitDefinition& unit) { return unit.id == id; })) {
+                    return fail(EncounterLoadError::missing_reference);
+                }
+                area.arrivals.push_back(id);
+            }
+            if (area.dialogue_id != 0) {
+                result.moments.push_back({area.id, MomentTrigger::area_entered, 0, area.dialogue_id});
+            }
+            if (area.dialogue_id != 0 || !area.arrivals.empty()) {
+                result.definition.entry_areas.push_back(std::move(area));
+            }
+        }
+        if (!reader.finished()) return fail(EncounterLoadError::malformed_payload);
+    }
     result.definition.turn_order =
         encoded_order == 3U ? simulation::TurnOrder::initiative
         : encoded_order == 2U ? simulation::TurnOrder::side_blocks
@@ -1089,6 +1325,23 @@ EncounterLoadResult load_encounter(
         if (!talk_reader.finished()) {
             return fail(EncounterLoadError::malformed_payload);
         }
+    }
+    for (const auto& unit : result.definition.units) {
+        if (package.find(SectionType::map_conversations, unit.id) == nullptr) continue;
+        const auto offer = load_map_conversation(package, unit.id);
+        if (offer.questions.empty() || unit.talk_record_id == 0 ||
+            offer.result_flag == unit.talk_record_id) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        simulation::TalkReply reply;
+        reply.target = unit.id;
+        reply.flag = offer.result_flag;
+        for (const auto& question : offer.questions) {
+            for (const auto& answer : question.answers) {
+                if (answer.next == 0) reply.answers.push_back(answer.result);
+            }
+        }
+        result.definition.talk_replies.push_back(std::move(reply));
     }
 
     // What is said while this battle is on, out of the moments section. Optional
@@ -1248,6 +1501,36 @@ EncounterLoadResult load_encounter(
         return fail(EncounterLoadError::malformed_payload);
     }
 
+    if (const auto* record = package.find(SectionType::battle_merchants, encounter_id)) {
+        Reader merchant_reader(package, *record);
+        core::BattleMerchant merchant;
+        if (carrying != simulation::InventoryMode::carried || !merchant_reader.u64(merchant.offer_id) ||
+            !merchant_reader.u64(merchant.item_id) || !merchant_reader.i16(merchant.x) ||
+            !merchant_reader.i16(merchant.y) || !merchant_reader.u16(merchant.price) ||
+            !merchant_reader.u16(merchant.stock) || !merchant_reader.finished() ||
+            !core::valid_battle_merchant(merchant, result.definition.width, result.definition.height)) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        const simulation::Position position{merchant.x, merchant.y};
+        if (std::any_of(result.definition.units.begin(), result.definition.units.end(),
+                        [&](const auto& unit) { return unit.position == position; }) ||
+            std::find(result.definition.deployment_tiles.begin(), result.definition.deployment_tiles.end(), position) !=
+                result.definition.deployment_tiles.end()) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+        if (!read_carried_items(package, {merchant.item_id}, result.definition.items, registered_items)) {
+            return fail(EncounterLoadError::missing_reference);
+        }
+        result.definition.battle_merchant = merchant;
+    }
+    if (const auto* record = package.find(SectionType::allied_sight, encounter_id)) {
+        Reader radius_reader(package, *record);
+        if (!radius_reader.u8(result.definition.allied_sight_radius) ||
+            result.deployment_capacity != 0U || !simulation::valid_allied_sight_rules(result.definition)) {
+            return fail(EncounterLoadError::malformed_payload);
+        }
+    }
+
     // The kinds of every weapon this board can produce, and what one kind
     // beating another is worth. Read last, because the set of kinds is not
     // known until every carried weapon has been: a board resolves the kinds
@@ -1300,6 +1583,51 @@ EncounterLoadResult load_encounter(
         }
     }
     return result;
+}
+
+bool load_weapon_definition(
+    const LoadedPackage& package, std::uint64_t weapon_id,
+    simulation::WeaponDefinition& weapon
+) { return read_weapon(package, weapon_id, weapon); }
+
+bool resolve_equipment_library(
+    const LoadedPackage& package, simulation::EncounterDefinition& definition
+) {
+    std::vector<std::uint64_t> weapon_ids, item_ids;
+    if (const auto* section = package.find(SectionType::weapons)) {
+        for (const auto& record : section->records) weapon_ids.push_back(record.stable_id);
+    }
+    if (const auto* section = package.find(SectionType::items)) {
+        for (const auto& record : section->records) item_ids.push_back(record.stable_id);
+    }
+    std::set<std::uint64_t> weapons, items;
+    for (const auto& weapon : definition.weapons) weapons.insert(weapon.id);
+    for (const auto& item : definition.items) items.insert(item.id);
+    EquippedWeapon equipped;
+    if (!read_carried_weapons(package, weapon_ids, definition.weapons, weapons, equipped) ||
+        !read_carried_items(package, item_ids, definition.items, items)) return false;
+    return resolve_carried_equipment(package, definition);
+}
+
+bool resolve_carried_equipment(
+    const LoadedPackage& package, simulation::EncounterDefinition& definition
+) {
+    std::set<std::uint64_t> weapons, items, kinds;
+    for (const auto& weapon : definition.weapons) weapons.insert(weapon.id);
+    for (const auto& item : definition.items) items.insert(item.id);
+    for (const auto& kind : definition.weapon_types) kinds.insert(kind.id);
+    for (const auto& unit : definition.units) {
+        EquippedWeapon equipped;
+        if (!read_carried_weapons(package, unit.weapon_ids, definition.weapons, weapons, equipped) ||
+            !read_carried_items(package, unit.item_ids, definition.items, items)) return false;
+    }
+    for (const auto& weapon : definition.weapons) {
+        if (weapon.weapon_type == 0U || !kinds.insert(weapon.weapon_type).second) continue;
+        simulation::WeaponTypeDefinition type;
+        if (!read_weapon_type(package, weapon.weapon_type, type)) return false;
+        if (!type.strong_against.empty()) definition.weapon_types.push_back(std::move(type));
+    }
+    return true;
 }
 
 }  // namespace grandleon::package_runtime

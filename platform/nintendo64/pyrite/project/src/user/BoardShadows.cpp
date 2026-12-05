@@ -1,12 +1,12 @@
 #include "BoardShadows.hpp"
 
-#include <cassert>
+#include <algorithm>
 
 namespace grandleon::nintendo64::pyrite {
 namespace {
 
 constexpr std::size_t kVerticesPerShadow = 4U;
-constexpr std::int16_t kUvEnd = 32 << 5;
+constexpr std::int16_t kUvEnd = 31 << 5;
 
 void set_vertex(
     T3DVertPacked* buffer,
@@ -45,15 +45,23 @@ void BoardShadows::add(
     std::int16_t x,
     std::int16_t y,
     std::int16_t z,
-    std::int16_t radius
+    std::int16_t radius,
+    float score
 ) {
-    if (count_ >= capacity) return;
-    const std::size_t first = count_ * kVerticesPerShadow;
+    std::size_t index = count_;
+    if (index == capacity) {
+        const auto worst = std::max_element(scores_.begin(), scores_.end());
+        if (score >= *worst) return;
+        index = static_cast<std::size_t>(worst - scores_.begin());
+    } else {
+        ++count_;
+    }
+    scores_[index] = score;
+    const std::size_t first = index * kVerticesPerShadow;
     set_vertex(vertices_, first + 0U, x - radius, y, z - radius, 0, kUvEnd);
     set_vertex(vertices_, first + 1U, x + radius, y, z - radius, kUvEnd, kUvEnd);
     set_vertex(vertices_, first + 2U, x + radius, y, z + radius, kUvEnd, 0);
     set_vertex(vertices_, first + 3U, x - radius, y, z + radius, 0, 0);
-    ++count_;
 }
 
 void BoardShadows::draw() const {
@@ -64,10 +72,10 @@ void BoardShadows::draw() const {
         rdpq_mode_filter(FILTER_BILINEAR);
         rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-        rdpq_mode_alphacompare(24);
+        rdpq_mode_alphacompare(2);
         rdpq_mode_fog(0);
     rdpq_mode_end();
-    rdpq_set_prim_color({0, 0, 0, 0x42});
+    rdpq_set_prim_color({10, 14, 24, 0x58});
     rdpq_sprite_upload(TILE0, texture_, nullptr);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED

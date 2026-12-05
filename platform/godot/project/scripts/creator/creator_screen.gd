@@ -2,10 +2,15 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const PortableCampaignExporter = preload("res://scripts/creator/portable_campaign_exporter.gd")
+const DocumentTransfer = preload("res://scripts/creator/document_transfer.gd")
 const StandaloneExporter = preload("res://scripts/creator/standalone_exporter.gd")
 const ConsoleBuilder = preload("res://scripts/creator/console_builder.gd")
 
 var library
+var portable_campaign_exporter
+var document_transfer: Node
+var export_campaign_button: Button
 var standalone_exporter
 var console_builder
 var project_list: VBoxContainer
@@ -16,6 +21,13 @@ var project_filter: LineEdit
 var project_buttons: Dictionary = {}
 var project_campaign_selects: Dictionary = {}
 var project_notice_labels: Dictionary = {}
+var migration_layer: Control
+var migration_body: Label
+var migration_confirm_button: Button
+var migration_cancel_button: Button
+var migration_project_id := ""
+var migration_continue := Callable()
+var pending_import: Dictionary = {}
 var new_campaign_layer: Control
 var new_campaign_title: LineEdit
 var new_campaign_create_button: Button
@@ -45,20 +57,41 @@ var import_buttons: Array[Button] = []
 var import_open_button: Button
 var import_refresh_button: Button
 var import_dialog: FileDialog
+var hub_actions_panel: PanelContainer
+var hub_projects_panel: PanelContainer
+var hub_actions: BoxContainer
+var hub_actions_title: Label
+var hub_home_button: Button
+var hub_hint: Label
+var hub_explanation: Label
 var screenshot_path := ""
 var screenshot_frames := -1
 
 
 func _ready() -> void:
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	PCNavigation.set_ui_button_bridge(true)
 	_parse_arguments()
-	library = ProjectLibrary.new()
+	if library == null:
+		library = ProjectLibrary.new()
+	portable_campaign_exporter = PortableCampaignExporter.new(library)
+	document_transfer = DocumentTransfer.new()
+	add_child(document_transfer)
+	document_transfer.completed.connect(func(): _set_export_status(_t("creator.export.saved"), false))
+	document_transfer.failed.connect(func(): _set_export_status(_t("creator.export.error.storage_error"), true))
+	document_transfer.cancelled.connect(func(): _set_export_status(_t("creator.export.cancelled"), false))
 	standalone_exporter = StandaloneExporter.new(library)
 	console_builder = ConsoleBuilder.new(library)
 	_build_interface()
 	_refresh_projects()
 	if first_button != null:
 		first_button.grab_focus()
+	if CreatorContext.hub_action == "export":
+		CreatorContext.hub_action = ""
+		var loaded: Dictionary = library.load_source(CreatorContext.project_id)
+		if bool(loaded.get("ok", false)):
+			_open_export_center(CreatorContext.project_id, str(loaded.project.get("title", "")))
 
 
 func _process(_delta: float) -> void:
@@ -74,9 +107,16 @@ func _process(_delta: float) -> void:
 		get_tree().quit()
 
 
+func _exit_tree() -> void:
+	DocumentTransfer.discard_staged(pending_import)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if new_campaign_layer != null and new_campaign_layer.visible:
+		var viewport := get_viewport()
+		if migration_layer != null and migration_layer.visible:
+			_close_migration()
+		elif new_campaign_layer != null and new_campaign_layer.visible:
 			_close_new_campaign()
 		elif export_layer != null and export_layer.visible and console_builder != null and console_builder.busy():
 			_set_export_status("BUILD IN PROGRESS  /  WAIT FOR THE CONSOLE ARTIFACT", false)
@@ -90,7 +130,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_import()
 		else:
 			_open_home()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _parse_arguments() -> void:
@@ -103,6 +143,7 @@ func _parse_arguments() -> void:
 
 
 func _build_interface() -> void:
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -119,6 +160,9 @@ func _build_interface() -> void:
 	language_select = OptionButton.new()
 	language_select.position = Vector2(1500, 52)
 	language_select.size = Vector2(340, 56)
+	if OS.has_feature("android"):
+		language_select.position = Vector2(1420, 32)
+		language_select.size.x = 420
 	language_select.add_theme_font_size_override("font_size", 17)
 	language_select.tooltip_text = _t("language.label")
 	var current_language := Localization.current_language()
@@ -140,26 +184,37 @@ func _build_interface() -> void:
 	add_child(title)
 
 	var explanation := Label.new()
+	hub_explanation = explanation
 	explanation.text = _t("creator.explanation")
 	explanation.position = Vector2(84, 190)
 	explanation.size = Vector2(1700, 70)
+	if OS.has_feature("android"):
+		explanation.position = Vector2(80, 176)
+		explanation.size = Vector2(1760, 108)
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.add_theme_font_size_override("font_size", 19)
 	explanation.add_theme_color_override("font_color", Color("a9bdc9"))
 	add_child(explanation)
 
 	var actions_panel := PanelContainer.new()
+	hub_actions_panel = actions_panel
 	actions_panel.position = Vector2(80, 280)
 	actions_panel.size = Vector2(560, 650)
+	if OS.has_feature("android"):
+		actions_panel.position.y = 310
+		actions_panel.size.y = 700
 	actions_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
 	add_child(actions_panel)
-	var actions := VBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.vertical = true
+	hub_actions = actions
 	actions.add_theme_constant_override("separation", 18)
 	actions_panel.add_child(actions)
 	var actions_title := _label(_t("creator.create.heading"), 18, Color("69d9ff"))
 	actions.add_child(actions_title)
+	hub_actions_title = actions_title
 	var campaign := _button(_t("creator.new_campaign"))
 	campaign.tooltip_text = _t("creator.new_campaign.help")
 	campaign.pressed.connect(_open_new_campaign)
@@ -170,19 +225,25 @@ func _build_interface() -> void:
 	import_open_button.pressed.connect(_open_import)
 	actions.add_child(import_open_button)
 	var home := _button(_t("creator.main_menu"))
+	hub_home_button = home
 	home.pressed.connect(_open_home)
 	actions.add_child(home)
 	var hint := _label(
-		_t("creator.controls_hint"),
+		_t("creator.mobile_hint" if OS.has_feature("android") else "creator.controls_hint"),
 		16, Color("718896")
 	)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size.y = 86
 	actions.add_child(hint)
+	hub_hint = hint
 
 	var projects_panel := PanelContainer.new()
+	hub_projects_panel = projects_panel
 	projects_panel.position = Vector2(680, 280)
 	projects_panel.size = Vector2(1160, 650)
+	if OS.has_feature("android"):
+		projects_panel.position.y = 310
+		projects_panel.size.y = 700
 	projects_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
@@ -194,7 +255,7 @@ func _build_interface() -> void:
 	project_filter = LineEdit.new()
 	project_filter.placeholder_text = "SEARCH PROJECTS"
 	project_filter.clear_button_enabled = true
-	project_filter.custom_minimum_size = Vector2(1040, 54)
+	project_filter.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 1040, 54)
 	project_filter.add_theme_font_size_override("font_size", 18)
 	project_filter.text_changed.connect(_filter_projects)
 	projects_column.add_child(project_filter)
@@ -216,6 +277,93 @@ func _build_interface() -> void:
 	_build_rename_layer()
 	_build_import_layer()
 	_build_import_dialog()
+	_build_migration_layer()
+	_fit_mobile_canvas()
+
+
+func _build_migration_layer() -> void:
+	migration_layer = Control.new()
+	migration_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	migration_layer.visible = false
+	migration_layer.z_index = 40
+	add_child(migration_layer)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.01, 0.02, 0.035, 0.88)
+	migration_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.position = Vector2(-550, -330)
+	panel.size = Vector2(1100, 660)
+	panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 22, Color("69d9ff")))
+	migration_layer.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 20)
+	panel.add_child(column)
+	column.add_child(_label(_t("creator.migration.title"), 34, Color("f2f7f9")))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+	migration_body = _label("", 24, Color("a9bdc9"))
+	migration_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	migration_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(migration_body)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
+	actions.add_theme_constant_override("separation", 18)
+	column.add_child(actions)
+	migration_confirm_button = _button(_t("creator.migration.confirm"))
+	migration_confirm_button.custom_minimum_size.x = 0
+	migration_confirm_button.pressed.connect(_confirm_migration)
+	actions.add_child(migration_confirm_button)
+	migration_cancel_button = _button(_t("common.cancel"))
+	migration_cancel_button.custom_minimum_size.x = 0
+	migration_cancel_button.pressed.connect(_close_migration)
+	actions.add_child(migration_cancel_button)
+
+
+func _request_migration(project_id: String, migration: Dictionary, continuation: Callable) -> void:
+	migration_project_id = project_id
+	migration_continue = continuation
+	var paragraphs: PackedStringArray = [_t("creator.migration.help")]
+	for step: Dictionary in migration.get("steps", []):
+		paragraphs.append(_t(str(step.message_key)))
+	paragraphs.append(_t("creator.migration.backup"))
+	migration_body.text = "\n\n".join(paragraphs)
+	migration_layer.visible = true
+	migration_cancel_button.grab_focus()
+
+
+func _close_migration(restore_focus := true) -> void:
+	var project_id := migration_project_id
+	DocumentTransfer.discard_staged(pending_import)
+	pending_import = {}
+	migration_layer.visible = false
+	migration_project_id = ""
+	migration_continue = Callable()
+	if not restore_focus: return
+	if project_id.is_empty():
+		_focus_import_inbox_now()
+	else:
+		_focus_project_now(project_id)
+
+
+func _confirm_migration() -> void:
+	var project_id := migration_project_id
+	var continuation := migration_continue
+	var staged := pending_import
+	pending_import = {}
+	_close_migration(false)
+	if not staged.is_empty():
+		_import_staged_project(staged)
+		return
+	if project_id.is_empty():
+		if continuation.is_valid(): continuation.call()
+		return
+	var loaded := _prepare_project_open(project_id, Callable(), true)
+	if loaded.ok and continuation.is_valid():
+		continuation.call()
 
 
 func _build_new_campaign_layer() -> void:
@@ -239,28 +387,27 @@ func _build_new_campaign_layer() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 18)
 	panel.add_child(column)
-	column.add_child(_label("NEW CAMPAIGN", 18, Color("69d9ff")))
-	column.add_child(_label("What is your adventure called?", 38, Color("f2f7f9")))
+	column.add_child(_label(_t("first_battle.new_heading"), 18, Color("69d9ff")))
+	column.add_child(_label(_t("first_battle.new_question"), 38, Color("f2f7f9")))
 	var explanation := _label(
-		"You will begin with one complete battle, two heroes, enemies, a goal, and "
-		+ "a short story scene. Everything can be replaced as your campaign grows.",
+		_t("first_battle.new_help"),
 		19,
 		Color("a9bdc9")
 	)
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 86
 	column.add_child(explanation)
-	column.add_child(_label("CAMPAIGN NAME", 16, Color("69d9ff")))
+	column.add_child(_label(_t("first_battle.new_name"), 16, Color("69d9ff")))
 	new_campaign_title = LineEdit.new()
-	new_campaign_title.text = "My Adventure"
-	new_campaign_title.placeholder_text = "My Adventure"
+	new_campaign_title.text = _t("first_battle.new_default")
+	new_campaign_title.placeholder_text = _t("first_battle.new_default")
 	new_campaign_title.max_length = 160
 	new_campaign_title.custom_minimum_size = Vector2(980, 72)
 	new_campaign_title.add_theme_font_size_override("font_size", 25)
 	new_campaign_title.text_submitted.connect(_create_named_campaign_from_text)
 	column.add_child(new_campaign_title)
 	var guidance := _label(
-		"Next: shape the first map  →  write the story  →  test the campaign",
+		_t("first_battle.new_steps"),
 		18,
 		Color("72e08f")
 	)
@@ -269,11 +416,11 @@ func _build_new_campaign_layer() -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
-	new_campaign_create_button = _button("CREATE & OPEN FIRST MAP")
+	new_campaign_create_button = _button(_t("first_battle.new_create"))
 	new_campaign_create_button.custom_minimum_size = Vector2(470, 82)
 	new_campaign_create_button.pressed.connect(_create_named_campaign)
 	actions.add_child(new_campaign_create_button)
-	var cancel := _button("BACK")
+	var cancel := _button(_t("common.back"))
 	cancel.custom_minimum_size = Vector2(300, 82)
 	cancel.pressed.connect(_close_new_campaign)
 	actions.add_child(cancel)
@@ -357,16 +504,20 @@ func _build_export_layer() -> void:
 		"panel", _panel(Color("0c1d29"), 22, Color("69d9ff"))
 	)
 	export_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 12)
-	panel.add_child(column)
-	column.add_child(_label("FINISH & EXPORT", 18, Color("69d9ff")))
+	scroll.add_child(column)
+	column.add_child(_label(_t("creator.export.heading"), 18, Color("69d9ff")))
 	export_title = _label("CAMPAIGN", 34, Color("f2f7f9"))
 	export_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	export_title.custom_minimum_size.y = 48
 	column.add_child(export_title)
 	var explanation := _label(
-		"Keep editing with a portable project, or build a game people can launch directly.",
+		_t("creator.export.explanation"),
 		18,
 		Color("a9bdc9")
 	)
@@ -376,7 +527,7 @@ func _build_export_layer() -> void:
 	var campaign_row := HBoxContainer.new()
 	campaign_row.add_theme_constant_override("separation", 14)
 	column.add_child(campaign_row)
-	var campaign_label := _label("STARTING CAMPAIGN", 15, Color("69d9ff"))
+	var campaign_label := _label(_t("creator.export.starting"), 15, Color("69d9ff"))
 	campaign_label.custom_minimum_size = Vector2(230, 54)
 	campaign_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	campaign_row.add_child(campaign_label)
@@ -388,24 +539,28 @@ func _build_export_layer() -> void:
 	export_campaign_select.item_selected.connect(_select_export_campaign)
 	campaign_row.add_child(export_campaign_select)
 	export_first_button = _button(
-		"PORTABLE PROJECT  /  READY\nEditable archive for another Grandleon installation"
+		_t("creator.export.source")
 	)
 	export_first_button.custom_minimum_size.y = 92
 	export_first_button.pressed.connect(_export_portable_from_center)
 	column.add_child(export_first_button)
-	export_linux_button = _button("LINUX PC GAME  /  CHECKING PLAYER SHELL")
+	export_campaign_button = _button(_t("creator.export.campaign"))
+	export_campaign_button.custom_minimum_size.y = 92
+	export_campaign_button.pressed.connect(_export_campaign_from_center)
+	column.add_child(export_campaign_button)
+	export_linux_button = _button("PC GAME  /  CHECKING PLAYER SHELL")
 	export_linux_button.custom_minimum_size.y = 92
 	export_linux_button.pressed.connect(_export_linux_from_center)
 	column.add_child(export_linux_button)
 	export_nintendo_64_button = _button(
-		"NINTENDO 64 ROM  /  BUILDER NOT INSTALLED\nUse the release tools outside the game for now"
+		_t("creator.export.console_missing", {"target": "NINTENDO 64 ROM"})
 	)
 	export_nintendo_64_button.custom_minimum_size.y = 92
 	export_nintendo_64_button.disabled = true
 	export_nintendo_64_button.pressed.connect(_start_console_export.bind("nintendo64"))
 	column.add_child(export_nintendo_64_button)
 	export_playstation_button = _button(
-		"PLAYSTATION DISC  /  BUILDER NOT INSTALLED\nUse the release tools outside the game for now"
+		_t("creator.export.console_missing", {"target": "PLAYSTATION BIN / CUE"})
 	)
 	export_playstation_button.custom_minimum_size.y = 92
 	export_playstation_button.disabled = true
@@ -422,7 +577,7 @@ func _build_export_layer() -> void:
 
 
 func _open_new_campaign() -> void:
-	new_campaign_title.text = "My Adventure"
+	new_campaign_title.text = _t("first_battle.new_default")
 	new_campaign_layer.visible = true
 	new_campaign_title.grab_focus()
 	new_campaign_title.select_all()
@@ -476,11 +631,16 @@ func _create_campaign_from(template_path: String, title: String, open_editor: bo
 		_focus_project(str(created.id))
 		return
 	CreatorContext.open_project(str(created.id))
-	get_tree().change_scene_to_file("res://map_editor.tscn")
+	var created_project: Variant = JSON.parse_string(str(created.get("source", "{}")))
+	if created_project is Dictionary and not created_project.get("campaigns", []).is_empty():
+		CreatorContext.guided_workflow = true
+		get_tree().change_scene_to_file("res://first_battle.tscn")
+	else:
+		get_tree().change_scene_to_file("res://map_editor.tscn")
 
 
 func _open_project_actions(project_id: String, title: String) -> void:
-	var loaded := _prepare_project_open(project_id)
+	var loaded := _prepare_project_open(project_id, _open_project_actions.bind(project_id, title))
 	if not loaded.ok:
 		return
 	title = str(loaded.project.get("title", title))
@@ -524,7 +684,7 @@ func _army_selected_project() -> void:
 
 func _settings_selected_project() -> void:
 	var project_id := project_actions_id
-	if not _prepare_project_open(project_id).ok:
+	if not _prepare_project_open(project_id, _settings_selected_project).ok:
 		return
 	project_actions_layer.visible = false
 	project_actions_id = ""
@@ -535,7 +695,7 @@ func _settings_selected_project() -> void:
 
 func _translations_selected_project() -> void:
 	var project_id := project_actions_id
-	if not _prepare_project_open(project_id).ok:
+	if not _prepare_project_open(project_id, _translations_selected_project).ok:
 		return
 	project_actions_layer.visible = false
 	project_actions_id = ""
@@ -568,20 +728,27 @@ func _open_export_center(project_id: String, title: String) -> void:
 
 
 func _refresh_export_center() -> void:
-	var available: Dictionary = standalone_exporter.linux_availability()
+	export_campaign_button.disabled = export_campaign_id.is_empty()
+	if OS.has_feature("android"):
+		export_linux_button.disabled = true
+		export_linux_button.text = _t("creator.export.pc_only")
+		_refresh_console_export_availability()
+		_set_export_status(_t("creator.export.choose"), false)
+		return
+	var available: Dictionary = standalone_exporter.availability()
 	export_linux_button.disabled = not bool(available.ok) or export_campaign_id.is_empty()
 	if available.ok:
 		export_linux_button.text = (
-			"LINUX PC GAME  /  READY\nStandalone player build without creator tools or saves"
+			"PC GAME  /  READY\nStandalone player build without creator tools or saves"
 		)
 	else:
 		export_linux_button.text = (
-			"LINUX PC GAME  /  PLAYER SHELL NOT INSTALLED\n"
-			+ "Install the full Linux release to enable this target"
+			"PC GAME  /  PLAYER SHELL NOT INSTALLED\n"
+			+ "Install the full PC release to enable this target"
 		)
 	export_linux_button.tooltip_text = str(available.message)
 	_refresh_console_export_availability()
-	_set_export_status("CHOOSE A FORMAT", false)
+	_set_export_status(_t("creator.export.choose"), false)
 
 
 func _refresh_export_campaigns() -> void:
@@ -653,14 +820,18 @@ func _export_portable_from_center() -> void:
 	if not exported.ok:
 		_set_export_status("EXPORT FAILED  /  %s" % exported.message, true)
 		return
+	if OS.has_feature("android"):
+		document_transfer.save_document(str(exported.path), str(exported.name))
+		return
 	var archive_name := str(exported.name).to_upper()
 	_set_export_status("READY  /  %s" % archive_name, false)
 	_set_status("EXPORTED  /  %s" % archive_name, false)
 
 
 func _export_linux_from_center() -> void:
+	if OS.has_feature("android"): return
 	export_linux_button.disabled = true
-	_set_export_status("BUILDING LINUX PC GAME…", false)
+	_set_export_status("BUILDING PC GAME…", false)
 	call_deferred("_build_linux_export")
 
 
@@ -669,7 +840,7 @@ func _build_linux_export() -> void:
 		_set_export_status("BUILD FAILED  /  NO PROJECT SELECTED", true)
 		_refresh_export_center()
 		return
-	var built: Dictionary = standalone_exporter.export_linux_player(
+	var built: Dictionary = standalone_exporter.export_player(
 		export_project_id, export_campaign_id
 	)
 	if not built.ok:
@@ -677,13 +848,16 @@ func _build_linux_export() -> void:
 		_refresh_linux_export_availability()
 		return
 	var bundle_name := str(built.name).to_upper()
-	_set_export_status("READY  /  %s  /  PLAYER-ONLY LINUX GAME" % bundle_name, false)
-	_set_status("BUILT LINUX PC GAME  /  %s" % bundle_name, false)
+	_set_export_status("READY  /  %s  /  PLAYER-ONLY PC GAME" % bundle_name, false)
+	_set_status("BUILT PC GAME  /  %s" % bundle_name, false)
 	_refresh_linux_export_availability()
 
 
 func _refresh_linux_export_availability() -> void:
-	var available: Dictionary = standalone_exporter.linux_availability()
+	if OS.has_feature("android"):
+		export_linux_button.disabled = true
+		return
+	var available: Dictionary = standalone_exporter.availability()
 	export_linux_button.disabled = not bool(available.ok) or export_campaign_id.is_empty()
 	export_linux_button.tooltip_text = str(available.message)
 
@@ -694,23 +868,38 @@ func _refresh_console_export_availability() -> void:
 			export_nintendo_64_button if target == "nintendo64"
 			else export_playstation_button
 		)
-		var available: Dictionary = console_builder.availability(target)
+		if OS.has_feature("android"):
+			button.disabled = true
+			button.text = _t("creator.export.console_pc_only", {"platform": "Nintendo 64" if target == "nintendo64" else "PlayStation"})
+			continue
+		var available: Dictionary = console_builder.probe(target)
 		button.disabled = (
 			not bool(available.ok)
 			or console_builder.busy()
 			or export_campaign_id.is_empty()
 		)
-		button.tooltip_text = str(available.get("message", "Installed builder payload is ready."))
+		button.tooltip_text = str(available.get("message", ""))
+		if target == "nintendo64" and available.ok and not export_campaign_id.is_empty():
+			var loaded: Dictionary = library.load_source(export_project_id)
+			if loaded.ok:
+				var preflight := CampaignReadiness.nintendo64_limits(loaded.project, export_campaign_id)
+				if not preflight.ok:
+					button.tooltip_text = str(preflight.message)
 		var title := "NINTENDO 64 ROM" if target == "nintendo64" else "PLAYSTATION BIN / CUE"
 		if available.ok:
-			button.text = "%s  /  READY\nBuilder %s · portable source only" % [
-				title, str(available.version)
-			]
+			button.text = _t("creator.export.console_installed", {"target": title, "version": available.version})
 		else:
-			button.text = "%s  /  BUILDER NOT INSTALLED\nOptional builder payload required" % title
+			match available.get("code", ""):
+				"builder_not_installed":
+					button.text = _t("creator.export.console_missing", {"target": title})
+				"builder_incompatible":
+					button.text = _t("creator.export.console_incompatible", {"target": title})
+				_:
+					button.text = _t("creator.export.console_invalid", {"target": title})
 
 
 func _start_console_export(target: String) -> void:
+	if OS.has_feature("android"): return
 	if export_project_id.is_empty():
 		_set_export_status("BUILD FAILED  /  NO PROJECT SELECTED", true)
 		return
@@ -724,7 +913,7 @@ func _start_console_export(target: String) -> void:
 	export_first_button.disabled = true
 	export_linux_button.disabled = true
 	_refresh_console_export_availability()
-	_set_export_status(str(started.message), false)
+	_set_export_status(_t("creator.export.console_working", {"target": started.message}), false)
 
 
 func _finish_console_export(result: Dictionary) -> void:
@@ -735,7 +924,13 @@ func _finish_console_export(result: Dictionary) -> void:
 		_set_export_status("BUILD FAILED  /  %s" % str(result.get("message", "UNKNOWN ERROR")).to_upper(), true)
 		return
 	var target := "NINTENDO 64 ROM" if str(result.target) == "nintendo64" else "PLAYSTATION BIN / CUE"
-	_set_export_status("READY  /  %s  /  %s" % [str(result.name).to_upper(), target], false)
+	var status := "READY  /  %s  /  %s" % [str(result.name).to_upper(), target]
+	var warnings := PackedStringArray(result.get("warnings", []))
+	if not warnings.is_empty():
+		status += "\n\n" + "\n".join(warnings)
+	_set_export_status(status, false)
+	if not warnings.is_empty():
+		export_status_label.add_theme_color_override("font_color", Color("ffca63"))
 	_set_status("BUILT %s  /  %s" % [target, str(result.name).to_upper()], false)
 
 
@@ -803,7 +998,7 @@ func _build_import_dialog() -> void:
 		"*.grandleon.zip ; Grandleon project archives",
 	])
 	import_dialog.current_dir = library.import_directory()
-	import_dialog.use_native_dialog = false
+	import_dialog.use_native_dialog = OS.has_feature("android")
 	import_dialog.file_selected.connect(_import_project)
 	import_dialog.canceled.connect(_focus_import_inbox)
 	add_child(import_dialog)
@@ -861,9 +1056,8 @@ func _build_import_layer() -> void:
 	import_refresh_button.custom_minimum_size = Vector2(250, 76)
 	import_refresh_button.pressed.connect(_refresh_import_inbox)
 	actions.add_child(import_refresh_button)
-	var browse := _button("DESKTOP BROWSE")
+	var browse := _button("BROWSE FILES")
 	browse.custom_minimum_size = Vector2(330, 76)
-	browse.tooltip_text = "Optional mouse and keyboard file browser."
 	browse.pressed.connect(_open_import_dialog)
 	actions.add_child(browse)
 	var cancel := _button("BACK")
@@ -920,9 +1114,11 @@ func _refresh_projects() -> void:
 		project_list.add_child(entry)
 		var project_source: Dictionary = project.get("project", {})
 		var progress := _project_progress(project_source)
-		var edit := _button("CONTINUE CREATING  /  %s\n%s" % [title, progress])
+		var edit := _button(("%s\n%s" if OS.has_feature("android") else "CONTINUE CREATING  /  %s\n%s") % [title, progress])
 		edit.disabled = not bool(project.get("readable", false))
-		edit.custom_minimum_size = Vector2(1040, 86)
+		edit.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 1040, 86)
+		if OS.has_feature("android"):
+			edit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		edit.pressed.connect(_edit_project.bind(str(project.id)))
 		entry.add_child(edit)
@@ -942,6 +1138,14 @@ func _refresh_projects() -> void:
 			project_notice_labels[str(project.id)] = notice
 		if edit.disabled:
 			edit.tooltip_text = str(project.get("reason", "This project cannot be opened."))
+			if project.recovery.get("backup_available", false):
+				var recover := _button(_t("creator.recovery.copy"))
+				recover.tooltip_text = _t("creator.recovery.help")
+				recover.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				recover.set_meta("recover_project", str(project.id))
+				recover.pressed.connect(_recover_project.bind(str(project.id)))
+				entry.add_child(recover)
+			continue
 		var actions := HBoxContainer.new()
 		actions.add_theme_constant_override("separation", 10)
 		entry.add_child(actions)
@@ -949,7 +1153,7 @@ func _refresh_projects() -> void:
 		var campaign_select: OptionButton = null
 		if choices.size() > 1:
 			campaign_select = OptionButton.new()
-			campaign_select.custom_minimum_size = Vector2(390, 58)
+			campaign_select.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 390, 58)
 			campaign_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			campaign_select.add_theme_font_size_override("font_size", 17)
 			for choice: Dictionary in choices:
@@ -961,22 +1165,22 @@ func _refresh_projects() -> void:
 			campaign_select.disabled = edit.disabled
 			actions.add_child(campaign_select)
 			project_campaign_selects[str(project.id)] = campaign_select
-		var play := _button("TEST SELECTED" if campaign_select != null else "TEST CAMPAIGN")
-		play.disabled = edit.disabled
-		play.custom_minimum_size = Vector2(280 if campaign_select != null else 310, 58)
+		var play := _button(_t("creator.projects.test_selected" if campaign_select != null else "creator.projects.test"))
+		play.custom_minimum_size = Vector2(0 if OS.has_feature("android") else (280 if campaign_select != null else 310), 58)
+		play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if campaign_select != null:
 			play.pressed.connect(_play_selected_project.bind(str(project.id), campaign_select))
 		else:
 			play.pressed.connect(_play_project.bind(str(project.id)))
 		actions.add_child(play)
-		var more := _button("MORE")
-		more.disabled = edit.disabled
-		more.custom_minimum_size = Vector2(270 if campaign_select != null else 470, 58)
+		var more := _button(_t("creator.projects.more"))
+		more.custom_minimum_size = Vector2(0 if OS.has_feature("android") else (270 if campaign_select != null else 470), 58)
+		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		more.pressed.connect(_open_project_actions.bind(str(project.id), title))
 		actions.add_child(more)
 	if matches == 0:
 		var empty_match := _label(
-			"No projects match ‘%s’." % project_filter.text.strip_edges(),
+			_t("creator.projects.no_match", {"query": project_filter.text.strip_edges()}),
 			20, Color("718896")
 		)
 		empty_match.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1043,6 +1247,18 @@ func _duplicate_project(project_id: String) -> void:
 	_focus_project(str(created.id))
 
 
+func _recover_project(project_id: String) -> void:
+	var recovered: Dictionary = library.recover_project_copy(project_id)
+	if not recovered.ok:
+		_set_status(_t("creator.recovery.failed"), true)
+		return
+	if project_filter != null:
+		project_filter.text = ""
+	_refresh_projects()
+	_set_status(_t("creator.recovery.saved"), false)
+	_focus_project(str(recovered.id))
+
+
 func _export_project(project_id: String) -> void:
 	var exported: Dictionary = library.export_project(project_id)
 	if not exported.ok:
@@ -1071,7 +1287,7 @@ func _refresh_import_inbox() -> void:
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		empty.custom_minimum_size.y = 80
 		import_list.add_child(empty)
-		_set_import_status("COPY AN ARCHIVE INTO THE INBOX, THEN REFRESH", false)
+		_set_import_status("BROWSE FOR AN ARCHIVE OR ADD IT TO THE INBOX", false)
 	else:
 		for archive_entry: Dictionary in archives:
 			var archive_name := str(archive_entry.name)
@@ -1091,12 +1307,30 @@ func _refresh_import_inbox() -> void:
 
 
 func _open_import_dialog() -> void:
-	import_dialog.current_dir = library.import_directory()
+	if not OS.has_feature("android"):
+		import_dialog.current_dir = library.import_directory()
 	import_dialog.popup_centered_ratio(0.78)
 
 
 func _import_project(path: String) -> void:
-	var imported: Dictionary = library.import_project(path)
+	var staged := DocumentTransfer.stage_import(path, true)
+	if not staged.ok:
+		_set_import_status(_t("creator.export.error.storage_error"), true)
+		return
+	var opened: Dictionary = library.archive.read_archive(str(staged.path))
+	if opened.ok:
+		var upgrade: Dictionary = library._upgrade_legacy_source(str(opened.source))
+		if upgrade.ok and str(upgrade.get("migration", {}).get("status", "")) == "pending":
+			DocumentTransfer.discard_staged(pending_import)
+			pending_import = staged
+			_request_migration("", upgrade.migration, Callable())
+			return
+	_import_staged_project(staged)
+
+
+func _import_staged_project(staged: Dictionary) -> void:
+	var imported: Dictionary = library.import_project(str(staged.path))
+	DocumentTransfer.discard_staged(staged)
 	if not imported.ok:
 		_set_status("IMPORT FAILED  /  %s" % imported.message, true)
 		_set_import_status("IMPORT FAILED  /  %s" % imported.message, true)
@@ -1197,7 +1431,12 @@ func _focus_project_now(project_id: String) -> void:
 		first_button.grab_focus()
 
 
-func _prepare_project_open(project_id: String) -> Dictionary:
+func _prepare_project_open(project_id: String, continuation := Callable(), confirmed := false) -> Dictionary:
+	if not confirmed:
+		var inspected: Dictionary = library.inspect_source(project_id)
+		if inspected.ok and str(inspected.get("migration", {}).get("status", "")) == "pending":
+			_request_migration(project_id, inspected.migration, continuation)
+			return {"ok": false, "code": "migration_pending"}
 	var loaded: Dictionary = library.load_source(project_id)
 	if not loaded.ok:
 		_set_status("OPEN FAILED  /  %s" % loaded.message, true)
@@ -1210,32 +1449,41 @@ func _prepare_project_open(project_id: String) -> Dictionary:
 		_refresh_projects()
 		if migration_completed and recovery_completed:
 			_set_status(
-				"RESTORED PREVIOUS COPY  /  UPDATED 1.3 → 1.4  /  RECOVERY COPY KEPT",
+				"RESTORED PREVIOUS COPY  /  UPDATED %s → %s  /  RECOVERY COPY KEPT" % [
+					str(migration.from_schema).trim_suffix(".0"), str(migration.to_schema).trim_suffix(".0")
+				],
 				false
 			)
 		elif migration_completed:
-			_set_status("UPDATED 1.3 → 1.4  /  ORIGINAL RECOVERY COPY KEPT", false)
+			_set_status("UPDATED %s → %s  /  ORIGINAL RECOVERY COPY KEPT" % [
+				str(migration.from_schema).trim_suffix(".0"), str(migration.to_schema).trim_suffix(".0")
+			], false)
 		else:
 			_set_status("RESTORED PREVIOUS COPY  /  PRESERVED COPY STILL AVAILABLE", false)
 	return loaded
 
 
 func _edit_project(project_id: String) -> void:
-	if not _prepare_project_open(project_id).ok:
+	var loaded := _prepare_project_open(project_id, _edit_project.bind(project_id))
+	if not loaded.ok:
 		return
 	CreatorContext.open_project(project_id)
-	get_tree().change_scene_to_file("res://campaign_editor.tscn")
+	if not loaded.project.get("campaigns", []).is_empty():
+		CreatorContext.guided_workflow = true
+		get_tree().change_scene_to_file("res://first_battle.tscn")
+	else:
+		get_tree().change_scene_to_file("res://map_editor.tscn")
 
 
 func _edit_campaign(project_id: String) -> void:
-	if not _prepare_project_open(project_id).ok:
+	if not _prepare_project_open(project_id, _edit_campaign.bind(project_id)).ok:
 		return
 	CreatorContext.open_project(project_id)
 	get_tree().change_scene_to_file("res://campaign_editor.tscn")
 
 
 func _edit_army(project_id: String) -> void:
-	if not _prepare_project_open(project_id).ok:
+	if not _prepare_project_open(project_id, _edit_army.bind(project_id)).ok:
 		return
 	CreatorContext.open_project(project_id)
 	get_tree().change_scene_to_file("res://army_editor.tscn")
@@ -1250,7 +1498,7 @@ func _play_selected_project(project_id: String, selector: OptionButton) -> void:
 
 func _play_project(project_id: String, selected_campaign_id := "") -> void:
 	CreatorContext.clear()
-	var loaded: Dictionary = _prepare_project_open(project_id)
+	var loaded: Dictionary = _prepare_project_open(project_id, _play_project.bind(project_id, selected_campaign_id))
 	if not loaded.ok:
 		return
 	var compiler = ClassDB.instantiate("GrandleonProjectCompiler")
@@ -1306,7 +1554,10 @@ func _select_language(index: int) -> void:
 
 
 func _rebuild_localized_interface() -> void:
+	DocumentTransfer.discard_staged(pending_import)
+	pending_import = {}
 	for child: Node in get_children():
+		if child == document_transfer: continue
 		remove_child(child)
 		child.queue_free()
 	first_button = null
@@ -1385,3 +1636,62 @@ func _panel(fill: Color, radius: int, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 22
 	style.content_margin_bottom = 22
 	return style
+
+
+func _export_campaign_package(project_id: String, campaign_id: String, destination := "") -> Dictionary:
+	return portable_campaign_exporter.export_campaign_package(project_id, campaign_id, destination)
+
+
+func _export_campaign_from_center() -> void:
+	var exported := _export_campaign_package(export_project_id, export_campaign_id)
+	if not exported.get("ok", false):
+		var code := str(exported.get("code", "project_not_playable"))
+		if code not in ["native_compiler_unavailable", "campaign_selection_required", "solo_army_missing", "player_one_ownership_missing", "player_two_ownership_missing", "unsupported_assets", "project_not_playable", "package_too_large", "storage_error"]:
+			code = "project_not_playable"
+		_set_export_status(_t("creator.export.error." + code), true)
+		return
+	if OS.has_feature("android"):
+		document_transfer.save_document(str(exported.bundle_path), str(exported.bundle_name))
+	else:
+		_set_export_status(_t("creator.export.ready", {"path": str(exported.bundle_path)}), false)
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+		var mobile = load("res://scripts/mobile_layout.gd")
+		_layout_mobile_hub(mobile.current_rect(get_viewport()).size.x / mobile.units_per_dp(get_viewport()) < 720)
+
+
+func _layout_mobile_hub(compact: bool) -> void:
+	if hub_actions_panel == null: return
+	hub_explanation.visible = not compact
+	hub_actions_title.visible = not compact
+	hub_hint.visible = not compact
+	hub_actions.vertical = not compact
+	for child: Node in hub_actions.get_children():
+		if child is Button:
+			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			child.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			if not child.has_meta("hub_full_text"): child.set_meta("hub_full_text", child.text)
+			var key := "new" if child == first_button else ("home" if child == hub_home_button else "import")
+			child.text = _t("creator.mobile." + key) if compact else str(child.get_meta("hub_full_text"))
+	if compact:
+		hub_actions_panel.position = Vector2(80, 216)
+		hub_actions_panel.size = Vector2(1760, 194)
+		hub_projects_panel.position = Vector2(80, 434)
+		hub_projects_panel.size = Vector2(1760, 576)
+	else:
+		hub_actions_panel.position = Vector2(80, 310)
+		hub_actions_panel.size = Vector2(560, 700)
+		hub_projects_panel.position = Vector2(680, 310)
+		hub_projects_panel.size = Vector2(1160, 700)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)

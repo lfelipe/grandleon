@@ -12,7 +12,7 @@ local line = ptr('GRANDLEON_STORY_LINE_ADDRESS', 'uint32_t*')
 local page = ptr('GRANDLEON_STORY_PAGE_ADDRESS', 'uint32_t*')
 local ids = ptr('GRANDLEON_SPEAKER_IDS_ADDRESS', 'uint64_t*')
 local textures = ptr('GRANDLEON_SPEAKER_TEXTURES_ADDRESS', 'uint32_t*')
-local count = ptr('GRANDLEON_SPEAKER_COUNT_ADDRESS', 'uint32_t*')
+local count = assert(tonumber(os.getenv('GRANDLEON_SPEAKER_COUNT')))
 local desired = assert(tonumber(os.getenv('GRANDLEON_STORY_LANGUAGE_INDEX')))
 local cast = {ffi.new('uint64_t', 9937314275672741875ULL),
               ffi.new('uint64_t', 12773256886657188408ULL),
@@ -21,7 +21,7 @@ local frame, phase, settings_rows, expected_line, line_ticks = 0, 0, 0, 0, 0
 local observed, capture = {}, nil
 local player_ticks = 0
 local function expected_texture(index)
-  for binding = 0, tonumber(count[0]) - 1 do
+  for binding = 0, count - 1 do
     if ids[binding] == cast[index + 1] then return tonumber(textures[binding]) end
   end
   error('authored story actor has no portrait registry entry')

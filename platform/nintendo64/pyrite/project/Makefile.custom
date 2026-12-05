@@ -18,6 +18,26 @@ N64_CXXFLAGS += -std=gnu++20 -fno-exceptions -O3 -Isrc -Isrc/user \
 	-I$(GRANDLEON_REPO)/platform/client/include \
 	-I$(GRANDLEON_REPO)/platform/storage/include \
 	-I$(GRANDLEON_REPO)/platform/view/include
+ifeq ($(GRANDLEON_N64_WEAPON_CONDITION),ON)
+N64_CXXFLAGS += -DGRANDLEON_WEAPON_CONDITION
+endif
+ifeq ($(GRANDLEON_PYRITE_HISTORY_TRIAL),ON)
+N64_CXXFLAGS += -DGRANDLEON_PYRITE_HISTORY_TRIAL
+endif
+
+# Pyrite copies its engine sources into the project before invoking make.
+# Apply the reviewed upstream patch series to that generated copy before its build.
+PYRITE_PATCH_DIR := $(GRANDLEON_REPO)/tools/upstream_patches/engines/pyrite
+.PHONY: grandleon-pyrite-patches
+grandleon-pyrite-patches: $(PYRITE_PATCH_DIR)/series
+	@export GIT_CEILING_DIRECTORIES="$(abspath .)"; \
+	for name in $$(sed -e 's/[[:space:]]*#.*$$//' -e '/^[[:space:]]*$$/d' "$<"); do \
+		patch="$(PYRITE_PATCH_DIR)/$$name"; \
+		if ! git -C "$(ENGINE_DIR)" apply -p3 --reverse --check "$$patch" 2>/dev/null; then \
+			git -C "$(ENGINE_DIR)" apply -p3 "$$patch"; \
+		fi; \
+	done
+$(ENGINE_DIR)/build/engine.a: grandleon-pyrite-patches
 
 GRANDLEON_LIBS := \
 	$(GRANDLEON_N64_BUILD)/libgrandleon_client_campaign.a \
@@ -90,4 +110,15 @@ GRANDLEON_DFS_INPUTS := \
 .PHONY: grandleon-assets-force
 grandleon-assets-force:
 $(GRANDLEON_DFS_INPUTS): grandleon-assets-force
-$(BUILD_DIR)/$(ROM_NAME).dfs: $(GRANDLEON_DFS_INPUTS)
+
+# The converter can report success after a temporary-file write failure. Its
+# output is then empty or contains just a nine-byte compression header.
+.PHONY: grandleon-assets-check
+grandleon-assets-check: $(GRANDLEON_DFS_INPUTS) filesystem/p64/font.ia4.sprite
+	@for sprite in $(filter %.sprite,$^); do \
+		if ! bytes=$$(wc -c < "$$sprite") || [ "$$bytes" -le 9 ]; then \
+			printf 'Nintendo 64 export refused: incomplete sprite %s. Check free space and the temporary-directory quota.\n' "$$sprite" >&2; \
+			exit 1; \
+		fi; \
+	done
+$(BUILD_DIR)/$(ROM_NAME).dfs: grandleon-assets-check

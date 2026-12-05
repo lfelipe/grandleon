@@ -19,6 +19,8 @@ CUES = ("focus", "confirm", "cancel", "refuse", "dialogue", "move", "attack",
         "impact", "ability", "miss", "restore", "item", "talk", "defeat",
         "endure", "victory", "blade", "bow", "heavy", "arcane", "healing")
 FILTERS = ((0, 0), (60, 0), (115, -52), (98, -55), (122, -60))
+CDDA_SAMPLE_RATE = 44100
+CDDA_FRAMES_PER_SECTOR = CDDA_SAMPLE_RATE // 75
 
 
 def pcm(path: Path) -> list[int]:
@@ -80,7 +82,7 @@ def write_music(repo: Path, target: Path) -> None:
         with wave.open(str(target / f"{theme}.wav"), "wb") as stream:
             stream.setnchannels(2)
             stream.setsampwidth(2)
-            stream.setframerate(44100)
+            stream.setframerate(CDDA_SAMPLE_RATE)
             for start in range(0, len(samples), 22050):
                 output = array("h")
                 for index in range(start, min(start + 22050, len(samples))):
@@ -91,6 +93,10 @@ def write_music(repo: Path, target: Path) -> None:
                 if sys.byteorder != "little":
                     output.byteswap()
                 stream.writeframesraw(output.tobytes())
+            # Supply the entire final sector so mastering cannot copy stale
+            # bytes from its audio buffer after the last PCM frame.
+            padding_frames = -(2 * len(samples)) % CDDA_FRAMES_PER_SECTOR
+            stream.writeframesraw(bytes(padding_frames * 4))
 
 
 def generate(repo: Path, target: Path) -> None:

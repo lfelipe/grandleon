@@ -3,6 +3,7 @@
 """Compile generated localized multi-speaker data, preserving order and cast IDs."""
 import argparse
 import json
+import os
 import re
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -10,11 +11,15 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+repo = root.parents[2]
 spec = spec_from_file_location('grandleon_simulation_generator', root / 'tools/generate_simulation.py')
 module = module_from_spec(spec)
 spec.loader.exec_module(module)
 parser = argparse.ArgumentParser()
 parser.add_argument('--compiler', default='g++')
+parser.add_argument('--compiler-arg', action='append', default=[])
+parser.add_argument('--emulator', action='append', default=[])
+parser.add_argument('--executable-suffix', default='.exe' if os.name == 'nt' else '')
 parser.add_argument('--manifest', action='append', type=Path, default=[])
 parser.add_argument('--scene-data', type=Path)
 args = parser.parse_args()
@@ -24,21 +29,40 @@ for code in ('en', 'es', 'pt-BR'):
     languages.append({'code': code, 'nodes': [
         {'id': 7, 'name': 'Parley', 'dialogue': 'obsolete first-line-only fallback',
          'dialogue_lines': [
-             {'speaker': 'Vere', 'text': code + ': the envoy speaks first.', 'unit_type_id': '901'},
+             {'speaker': 'Vere', 'text': code + ': the envoy speaks first.', 'unit_type_id': '901', 'backdrop': 3},
              {'speaker': 'Rowan', 'text': code + ': the commander answers.', 'unit_type_id': '902'},
              {'speaker': 'Masatora', 'text': code + ': the lord answers last.', 'unit_type_id': '903'}]},
         {'id': 8, 'name': 'Legacy', 'dialogue': code + ': compatible flat text'},
     ], 'moments': [{'dialogue_id': 9, 'lines': [
-        {'speaker': 'Masatora', 'text': code + ': battle speech', 'unit_type_id': '903'}]}]})
+        {'speaker': 'Masatora', 'text': code + ': battle speech', 'unit_type_id': '903', 'backdrop': 2}]}],
+        'conversations': [{
+            'unit': '18446744073709551000', 'flag': '18446744073709551001', 'key': 'reply_gate',
+            'speaker': code + ': Mensageira',
+            'questions': [
+                {'id': 1, 'text': code + ': Olá', 'answers': [
+                    {'text': code + ': Sim', 'next': 2, 'result': 1},
+                    {'text': code + ': Não', 'next': 0, 'result': 2},
+                ]},
+                {'id': 2, 'text': code + ': Para onde?', 'answers': [
+                    {'text': code + ': À ponte', 'next': 0, 'result': 3},
+                    {'text': code + ': À aldeia', 'next': 0, 'result': 4},
+                ]},
+            ],
+        }],
+    })
 
 emitted = '\n'.join(module.emit_localizations({'languages': languages}))
 assert 'obsolete first-line-only fallback' not in emitted
-prefix = '''#include <cstdint>
+prefix = '''#include <grandleon/core/map_conversation.hpp>
+#include <cstdint>
 #include <vector>
 #include <string_view>
 #include <cassert>
 struct grandleon_generated_dialogue_line {
- const char* speaker{}; const char* text{}; std::uint64_t unit_type_id{};
+ const char* speaker{}; const char* text{}; std::uint64_t unit_type_id{}; std::uint8_t backdrop{};
+};
+struct grandleon_generated_conversation_offer {
+ const char* speaker{""}; grandleon::core::MapConversation conversation;
 };
 '''
 checks = []
@@ -51,20 +75,31 @@ for index, code in enumerate(('en', 'es', 'pt-BR')):
         checks += [f'assert(std::string_view(lines[{offset}].speaker)=="{speaker}");',
                    f'assert(lines[{offset}].unit_type_id=={cast});',
                    f'assert(std::string_view(lines[{offset}].text)=="{code}: {text}");']
-    checks += [f'assert(std::string_view(grandleon_generated_campaign_node_dialogue_for({index},7))==lines[0].text);',
+    checks += ['assert(lines[0].backdrop==3 && lines[1].backdrop==0);',
+               f'assert(std::string_view(grandleon_generated_campaign_node_dialogue_for({index},7))==lines[0].text);',
                f'const auto& legacy=grandleon_generated_campaign_node_lines({index},8);',
                'assert(legacy.size()==1 && legacy[0].unit_type_id==0 && !legacy[0].speaker[0]);',
                f'assert(std::string_view(legacy[0].text)=="{code}: compatible flat text");',
                f'const auto& battle=grandleon_generated_moment_lines({index},9);',
-               'assert(battle.size()==1 && battle[0].unit_type_id==903); }']
+               'assert(battle.size()==1 && battle[0].unit_type_id==903 && battle[0].backdrop==2);',
+               f'const auto generated=grandleon_generated_conversation({index},18446744073709551000ULL);',
+               f'assert(std::string_view(generated.speaker)=="{code}: Mensageira");',
+               'const auto& offer=generated.conversation;',
+               'assert(offer.result_flag==18446744073709551001ULL && offer.key=="reply_gate");',
+               f'assert(offer.questions.size()==2 && offer.questions[0].text=="{code}: Olá");',
+               f'assert(offer.questions[0].answers[0].next==2 && offer.questions[0].answers[1].text=="{code}: Não");',
+               'assert(offer.questions[1].answers[0].result==3 && offer.questions[1].answers[1].result==4);',
+               f'assert(grandleon_generated_conversation({index},0).conversation.questions.empty()); }}']
 with tempfile.TemporaryDirectory(prefix='grandleon-structured-dialogue-') as directory:
     source = Path(directory) / 'test.cpp'
-    binary = Path(directory) / 'test'
-    source.write_text(prefix + module.dialogue_span_declaration() + emitted + '\nint main(){\n' + '\n'.join(checks) + '\n}\n')
-    subprocess.run([args.compiler, '-std=c++17', '-Wall', '-Wextra', '-Werror',
+    binary = Path(directory) / ('test' + args.executable_suffix)
+    source.write_text(prefix + module.dialogue_span_declaration() + emitted + '\nint main(){\n' + '\n'.join(checks) + '\n}\n',
+                      encoding='utf-8')
+    subprocess.run([args.compiler, *args.compiler_arg, '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                    '-I', str(repo / 'engine/core/include'),
                     str(source), '-o', str(binary)], check=True)
-    subprocess.run([str(binary)], check=True)
-print('PS1_STRUCTURED_DIALOGUE_PASS languages=3 speakers=3 ordered_lines=9 typed_battle_cast=3 legacy_flat=3')
+    subprocess.run(args.emulator + [str(binary)], check=True)
+print('PS1_STRUCTURED_DIALOGUE_PASS languages=3 speakers=3 ordered_lines=9 typed_battle_cast=3 legacy_flat=3 translated_conversations=3')
 
 
 def stable_id(key):

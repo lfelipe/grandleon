@@ -111,6 +111,7 @@ if [ "${self_test}" -eq 1 ]; then
     printf 'RESULT PASS 0/0\n' > "${scratch}/empty.log"
     printf 'RESULT PASS 20/20\n' > "${scratch}/short.log"
     printf 'RESULT PASS 38/39\n' > "${scratch}/partial.log"
+    printf 'RESULT PASS 1/99999999999999999999999\n' > "${scratch}/oversized.log"
     printf 'RESULT PASS\n' > "${scratch}/countless.log"
     printf 'info: booting\ninfo: nothing was checked\n' > "${scratch}/silent.log"
     printf 'info: this run wants RESULT PASS 39/39\n' > "${scratch}/echo.log"
@@ -125,6 +126,10 @@ if [ "${self_test}" -eq 1 ]; then
         --log "${scratch}/short.log" --require "^RESULT PASS " --min-checks 39
     refuse "a run that passed 38 of 39" \
         --log "${scratch}/partial.log" --require "^RESULT PASS " --min-checks 39
+    refuse "a verdict with an oversized assertion count" \
+        --log "${scratch}/oversized.log" --require "^RESULT PASS " --min-checks 39
+    refuse "an oversized minimum assertion count" \
+        --log "${scratch}/good.log" --require "^RESULT PASS " --min-checks 99999999999999999999999
     refuse "a verdict with no count at all" \
         --log "${scratch}/countless.log" --require "^RESULT PASS " --min-checks 39
     # The anchoring control. An unanchored `RESULT PASS` is satisfied by a
@@ -135,6 +140,8 @@ if [ "${self_test}" -eq 1 ]; then
 
     accept "the run the floor was derived from" \
         --log "${scratch}/good.log" --require "^RESULT PASS " --min-checks 39
+    accept "an exact verdict with an end-of-line anchor" \
+        --log "${scratch}/good.log" --require "^RESULT PASS 39/39$" --min-checks 39
     accept "a run that grew an assertion" \
         --log "${scratch}/more.log" --require "^RESULT PASS " --min-checks 39
 
@@ -147,9 +154,10 @@ if [ "${self_test}" -eq 1 ]; then
 fi
 
 [ -n "${log}" ] && [ -n "${require}" ] || usage
-case "${min_checks}" in
-    ''|*[!0-9]*) echo "--min-checks must be a number" >&2; exit 2 ;;
-esac
+if [[ ! "${min_checks}" =~ ^[0-9]{1,9}$ ]]; then
+    echo "--min-checks must be a decimal number of at most nine digits" >&2
+    exit 2
+fi
 
 subject="the harness"
 [ -n "${what}" ] && subject="${what}"
@@ -159,7 +167,7 @@ if [ ! -r "${log}" ]; then
     exit 1
 fi
 
-verdict="$(grep -m1 -o "${require}.*" "${log}" || true)"
+verdict="$(grep -m1 -- "${require}" "${log}" || true)"
 if [ -z "${verdict}" ]; then
     echo "error: ${subject} never said '${require}'." >&2
     echo "Log: ${log}" >&2
@@ -178,6 +186,11 @@ if [ "${min_checks}" -gt 0 ]; then
     fi
     passed="${counts% *}"
     total="${counts#* }"
+    if [[ ! "${passed}" =~ ^[0-9]{1,9}$ || ! "${total}" =~ ^[0-9]{1,9}$ ]]; then
+        echo "error: ${subject} reported an assertion count outside the supported range." >&2
+        echo "Log: ${log}" >&2
+        exit 1
+    fi
     if [ "${passed}" -ne "${total}" ]; then
         echo "error: ${subject} passed ${passed} of ${total} assertions." >&2
         echo "Log: ${log}" >&2

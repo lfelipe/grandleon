@@ -1,8 +1,15 @@
 # SPDX-License-Identifier: MIT
 extends Control
 
+const SceneryStyle = preload("res://scripts/scenery_style.gd")
 const ArtLibrary = preload("res://scripts/art_library.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
+const InventoryEditor = preload("res://scripts/creator/inventory_editor.gd")
+const BattleGoals = preload("res://scripts/creator/battle_goals.gd")
+const StageEvents = preload("res://scripts/creator/stage_events.gd")
+const CampaignEditor = preload("res://scripts/creator/campaign_editor.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
@@ -13,8 +20,20 @@ const SURROUNDINGS_RECOMMENDED_DEPTH := 3
 const TERRAIN_PALETTE := [
 	"grass", "forest", "mountain", "water", "road", "bridge", "sand",
 	"ruins", "farmland", "snow", "swamp", "hills", "bamboo", "paved",
+	"mountain_castle_wall", "paved_castle_floor", "paved_castle_door", "paved_castle_dais",
 ]
 const LANDMARKS := {
+	"landmark_scifi_house": {"kind": "scifi_house", "source_id": "mountain_scifi_house", "label_key": "map.landmark.scifi_house", "clear_terrain": "paved"},
+	"landmark_mythical_house": {"kind": "mythical_house", "source_id": "mountain_mythical_house", "label_key": "map.landmark.mythical_house", "clear_terrain": "paved"},
+	"landmark_nature_house": {"kind": "nature_house", "source_id": "mountain_nature_house", "label_key": "map.landmark.nature_house", "clear_terrain": "grass"},
+	"landmark_undead_house": {"kind": "undead_house", "source_id": "mountain_undead_house", "label_key": "map.landmark.undead_house", "clear_terrain": "ruins"},
+
+	"landmark_sengoku_house": {"kind": "sengoku_house", "source_id": "mountain_sengoku_house", "label_key": "map.landmark.sengoku_house", "clear_terrain": "paved"},
+	"landmark_pirates_house": {"kind": "pirates_house", "source_id": "mountain_pirates_house", "label_key": "map.landmark.pirates_house", "clear_terrain": "paved"},
+	"landmark_abandoned_cart": {"kind": "abandoned_cart", "source_id": "mountain_abandoned_cart", "label_key": "map.landmark.abandoned_cart", "clear_terrain": "paved"},
+	"landmark_village_well": {"kind": "village_well", "source_id": "mountain_village_well", "label_key": "map.landmark.village_well", "clear_terrain": "paved"},
+	"landmark_watchtower": {"kind": "watchtower", "source_id": "mountain_watchtower", "label_key": "map.landmark.watchtower", "clear_terrain": "paved"},
+	"landmark_walled_garden": {"kind": "walled_garden", "source_id": "mountain_walled_garden", "label_key": "map.landmark.walled_garden", "clear_terrain": "grass"},
 	"landmark_house": {
 		"kind": "village_house",
 		"source_id": "mountain_village_house",
@@ -27,12 +46,48 @@ const LANDMARKS := {
 		"label_key": "map.landmark.ancient_grove",
 		"clear_terrain": "forest",
 	},
+	"landmark_forest_orchard_tree": {
+		"kind": "forest_orchard_tree", "source_id": "forest_orchard_tree",
+		"label_key": "map.landmark.forest_orchard_tree", "clear_terrain": "forest",
+		"size": Vector2i.ONE, "walkable": true, "badge": "map.landmark.tree_badge",
+	},
+	"landmark_farmland_orchard_tree": {
+		"kind": "farmland_orchard_tree", "source_id": "farmland_orchard_tree",
+		"label_key": "map.landmark.farmland_orchard_tree", "clear_terrain": "farmland",
+		"size": Vector2i.ONE, "walkable": true, "badge": "map.landmark.tree_badge",
+	},
+	"landmark_orchard_bell": {
+		"kind": "orchard_bell", "source_id": "paved_orchard_bell",
+		"label_key": "map.landmark.orchard_bell", "clear_terrain": "paved",
+		"size": Vector2i(2, 1), "walkable": true, "badge": "map.landmark.bell_badge",
+	},
+	"landmark_road_signal_beacon": {
+		"kind": "road_signal_beacon", "source_id": "road_signal_beacon",
+		"label_key": "map.landmark.road_signal_beacon", "clear_terrain": "road",
+		"size": Vector2i.ONE, "walkable": true, "badge": "map.landmark.beacon_badge",
+	},
+	"landmark_paved_signal_beacon": {
+		"kind": "paved_signal_beacon", "source_id": "paved_signal_beacon",
+		"label_key": "map.landmark.paved_signal_beacon", "clear_terrain": "paved",
+		"size": Vector2i.ONE, "walkable": true, "badge": "map.landmark.beacon_badge",
+	},
+	"landmark_watch_ruin": {
+		"kind": "watch_ruin", "source_id": "ruins_watch_ruin",
+		"label_key": "map.landmark.watch_ruin", "clear_terrain": "ruins",
+		"size": Vector2i.ONE, "walkable": true, "badge": "map.landmark.ruin_badge",
+	},
+	"landmark_town_wall": {
+		"kind": "town_wall", "source_id": "mountain_town_wall",
+		"label_key": "map.landmark.town_wall", "clear_terrain": "paved",
+		"size": Vector2i.ONE, "badge": "map.landmark.wall_badge",
+	},
 }
 const OBJECTIVE_KINDS := [
 	{"id": "defeatAllOpponents", "label_key": "map.objective.kind.defeat_all"},
 	{"id": "defeatTarget", "label_key": "map.objective.kind.defeat_target"},
 	{"id": "protectTarget", "label_key": "map.objective.kind.protect_target"},
 	{"id": "surviveRounds", "label_key": "map.objective.kind.survive"},
+	{"id": "reachTiles", "label_key": "map.objective.kind.reach"},
 ]
 const FORCE_MODES := ["opening", "once", "repeating"]
 const FORCE_BEHAVIORS := ["hold", "patrol", "pursue"]
@@ -49,10 +104,29 @@ var encounters: Array[Dictionary] = []
 var encounter_index := 0
 var selected_terrain := "grass"
 var active_tool := "brush"
+var hidden_item_layer: Control
+var hidden_item_cell_label: Label
+var hidden_item_feedback: Label
+var hidden_item_select: OptionButton
+var hidden_item_glint: CheckBox
+var hidden_item_apply: Button
+var hidden_item_remove: Button
+var hidden_item_move: Button
+var hidden_item_cell := Vector2i.ZERO
+var moving_hidden_item := ""
 var rectangle_anchor := -1
+var inventory_editor: Control
+var placement_inventory_button: Button
+var forces_inventory_button: Button
+var forces_growth_button: Button
+var forces_levels_button: Button
+var forces_levels_form: VBoxContainer
+var forces_level_inputs: Dictionary = {}
+var forces_levels_preview: Label
+var forces_apply_levels_button: Button
 var selected_placement_id := ""
 var pending_placement: Dictionary = {}
-var placement_side := "second"
+var placement_kind := "enemy"
 var placement_candidates: Array[Dictionary] = []
 var placement_candidate_index := 0
 var deployment_editing := false
@@ -68,20 +142,18 @@ var patrol_draft: Array[int] = []
 var patrol_original: Array[int] = []
 var tool_before_patrol := "brush"
 var objective_mode := "assigned"
+var objective_edit_original: Dictionary
 var objective_candidates: Array[Dictionary] = []
 var objective_candidate_index := 0
 var objective_kind_index := 0
 var objective_side := "first"
 var objective_targets: Array[Dictionary] = []
 var objective_target_index := 0
-var objective_rounds := 3
 var dirty := false
 var undo_stack: Array[String] = []
 var redo_stack: Array[String] = []
 var budget_report: Dictionary = {}
 var discard_armed_until := 0
-var resize_width := 1
-var resize_height := 1
 var resize_preview: Dictionary = {}
 var surroundings_mode := "continue"
 var surroundings_depth := SURROUNDINGS_RECOMMENDED_DEPTH
@@ -91,9 +163,6 @@ var preview_players := 1
 var force_candidates: Array[Dictionary] = []
 var force_candidate_index := 0
 var force_mode := "opening"
-var force_round := 2
-var force_every := 2
-var force_times := 2
 var force_behavior := "hold"
 var moment_candidates: Array[Dictionary] = []
 var moment_candidate_index := 0
@@ -104,24 +173,35 @@ var moment_two_player_only := false
 var title_label: Label
 var map_select: OptionButton
 var encounter_select: OptionButton
-var experience_select: OptionButton
+var experience_tabs: TabBar
 var tool_buttons: Dictionary = {}
-var palette_list: VBoxContainer
+var landmark_select: OptionButton
+var selected_landmark_tool := "landmark_house"
+var palette_list: Container
 var palette_buttons: Dictionary = {}
+var mobile_pan_pointer := -1
+var mobile_board_scroll: ScrollContainer
+var mobile_pan_mode := false
+var mobile_pan_button: Button
+var mobile_map_zoom := 1.0
+var touch_brush_pointer := -1
+var touch_brush_terrain: Array = []
+var touch_brush_last := -1
 var grid: GridContainer
 var empty_label: Label
 var status_label: Label
 var target_budget_label: Label
+var target_budget_details: Label
+var target_budget_button: Button
 var save_button: Button
 var undo_button: Button
 var redo_button: Button
 var play_button: Button
 var add_unit_button: Button
 var placement_layer: Control
-var placement_side_button: Button
+var placement_kind_buttons: Dictionary[String, Button] = {}
 var placement_candidate_label: Label
 var placement_apply_button: Button
-var placement_first_button: Button
 var deployment_button: Button
 var deployment_actions: HBoxContainer
 var deployment_apply_button: Button
@@ -134,25 +214,48 @@ var patrol_apply_button: Button
 var objective_button: Button
 var objective_layer: Control
 var objective_mode_button: Button
+var objective_mode_buttons: Dictionary = {}
 var objective_candidate_label: Label
 var objective_previous_button: Button
 var objective_next_button: Button
 var objective_options: VBoxContainer
 var objective_kind_button: Button
+var objective_exits_field: VBoxContainer
+var objective_exits_button: Button
+var objective_area_actions: HBoxContainer
+var objective_area_painting := false
+var objective_area_cells: Array[int] = []
+var objective_area_previous: Array[int] = []
+var painting_entry_area := false
+var entry_areas_layer: Control
+var entry_areas_button: Button
+var entry_area_select: OptionButton
+var entry_area_name: LineEdit
+var entry_area_dialogue: OptionButton
+var entry_area_waves: ItemList
+var entry_area_paint: Button
+var entry_area_remove: Button
+var entry_area_status: Label
 var objective_side_button: Button
 var objective_target_button: Button
-var objective_rounds_row: HBoxContainer
-var objective_rounds_label: Label
+var objective_rounds_field: VBoxContainer
+var objective_rounds_input: SpinBox
+var objective_name_field: VBoxContainer
+var objective_name_input: LineEdit
+var objective_edit_feedback: Label
+var objective_edit_button: Button
+var objective_close_button: Button
 var objective_primary_button: Button
 var objective_first_button: Button
 var forces_layer: Control
 var forces_first_button: Button
 var forces_candidate_label: Label
 var forces_mode_button: Button
-var forces_round_label: Label
-var forces_repeat_row: HBoxContainer
-var forces_every_label: Label
-var forces_times_label: Label
+var forces_arrival_fields: VBoxContainer
+var forces_repeat_row: BoxContainer
+var forces_round_input: SpinBox
+var forces_every_input: SpinBox
+var forces_times_input: SpinBox
 var forces_behavior_button: Button
 var forces_patrol_button: Button
 var forces_scaling_button: Button
@@ -167,12 +270,11 @@ var moments_remove_button: Button
 var moments_earlier_button: Button
 var moments_later_button: Button
 var resize_layer: Control
-var resize_width_label: Label
-var resize_height_label: Label
+var resize_width_input: SpinBox
+var resize_height_input: SpinBox
 var resize_fill_label: Label
 var resize_preview_label: Label
 var resize_apply_button: Button
-var resize_first_button: Button
 var surroundings_button: Button
 var surroundings_layer: Control
 var surroundings_mode_button: Button
@@ -194,6 +296,7 @@ var visibility_help_label: Label
 var visibility_radius_label: Label
 var visibility_summary_label: Label
 var visibility_radius := 2
+var visibility_rectangle := false
 var board_panel: PanelContainer
 var setup_button: Button
 var setup_layer: Control
@@ -207,6 +310,8 @@ var talk_layer: Control
 var talk_title: Label
 var talk_guidance: Label
 var talk_write_button: Button
+var talk_questions_button: Button
+var conversation_editor: Control
 var talk_remove_button: Button
 var talk_campaign_id := ""
 var talk_node_id := ""
@@ -223,6 +328,9 @@ var rename_battle_input: LineEdit
 var rename_apply_button: Button
 var chapter_layer: Control
 var chapter_title: LineEdit
+var chapter_route_field: VBoxContainer
+var chapter_route_select: OptionButton
+var chapter_feedback: Label
 var chapter_create_button: Button
 var look_layer: Control
 var look_button: Button
@@ -244,17 +352,33 @@ var dependency_id := ""
 
 
 func _ready() -> void:
-	library = ProjectLibrary.new()
+	_fit_mobile_canvas()
+	get_viewport().size_changed.connect(_fit_mobile_canvas)
+	if library == null:
+		library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
+	preview_players = clampi(CreatorContext.map_preview_players, 1, 2)
 	_build_interface()
 	_load_project()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		if dependency_layer != null and dependency_layer.visible:
+		var viewport := get_viewport()
+		if inventory_editor != null and inventory_editor.visible:
+			inventory_editor.close()
+		elif touch_brush_pointer >= 0:
+			_cancel_touch_brush()
+		elif dependency_layer != null and dependency_layer.visible:
 			_close_dependency_review()
+		elif conversation_editor != null and conversation_editor.visible:
+			_close_conversation_editor()
+		elif hidden_item_layer != null and hidden_item_layer.visible:
+			_close_hidden_item()
+		elif not moving_hidden_item.is_empty():
+			moving_hidden_item = ""
+			_set_status(_t("map.hidden_item.choose_tile"), false)
 		elif talk_layer != null and talk_layer.visible:
 			_close_talk_choice()
 		elif look_layer != null and look_layer.visible:
@@ -264,7 +388,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif interior_visibility_layer != null and interior_visibility_layer.visible:
 			_close_visibility()
 		elif objective_layer != null and objective_layer.visible:
-			_close_objectives()
+			_cancel_objective_action()
 		elif forces_layer != null and forces_layer.visible:
 			_close_forces()
 		elif moments_layer != null and moments_layer.visible:
@@ -283,13 +407,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_rename()
 		elif more_layer != null and more_layer.visible:
 			_close_more()
+		elif entry_areas_layer != null and entry_areas_layer.visible:
+			entry_areas_layer.hide()
+			setup_button.grab_focus()
+		elif objective_area_painting:
+			_finish_objective_area(false)
 		elif deployment_editing:
 			_cancel_deployment_edit()
 		elif patrol_editing:
 			_cancel_patrol_edit()
+		elif active_tool == "visibility" and visibility_rectangle and rectangle_anchor >= 0:
+			var anchor := rectangle_anchor
+			rectangle_anchor = -1
+			_refresh_grid(anchor)
+			_set_status(_t("map.visibility.rectangle_ready"), false)
 		else:
 			_request_projects()
-		get_viewport().set_input_as_handled()
+		if viewport != null: viewport.set_input_as_handled()
 
 
 func _load_project() -> void:
@@ -315,8 +449,26 @@ func _load_project() -> void:
 	var requested_action: String = CreatorContext.take_map_action()
 	if requested_action == "add_chapter":
 		call_deferred("_open_new_chapter")
+	elif requested_action == "place_sides":
+		call_deferred("_open_add_placement")
+	elif requested_action == "place_opening_ally":
+		call_deferred("_open_add_placement", "hero")
+	elif requested_action in ["assign_player_one", "assign_player_two"]:
+		call_deferred("_open_player_assignment", 1 if requested_action == "assign_player_one" else 2)
+	elif requested_action == "objectives":
+		call_deferred("_open_objectives")
+	elif requested_action == "return_from_force_growth":
+		var placement_id := str(CreatorContext.force_growth_target.get("placement_id", ""))
+		CreatorContext.force_growth_target = {}
+		call_deferred("_open_forces", placement_id)
 	else:
 		map_select.call_deferred("grab_focus")
+
+
+func _open_player_assignment(player: int) -> void:
+	_select_experience_preview(1)
+	_select_tool("ownership")
+	_set_status(_t("map.ownership.choose_player_one" if player == 1 else "map.ownership.choose_player_two"), false)
 
 
 func _apply_diagnostic_focus(diagnostic: Dictionary) -> void:
@@ -412,7 +564,9 @@ func _refresh_maps() -> void:
 func _select_map(index: int) -> void:
 	if index < 0 or index >= maps.size():
 		return
+	_reset_area_edit()
 	map_index = index
+	moving_hidden_item = ""
 	if active_tool in ["surroundings", "visibility"]:
 		active_tool = "brush"
 	_reset_deployment_edit()
@@ -422,6 +576,7 @@ func _select_map(index: int) -> void:
 	selected_placement_id = ""
 	pending_placement = {}
 	_refresh_encounters()
+	_update_target_budget_labels()
 	_refresh_palette()
 	_refresh_grid(0)
 	_update_tool_selection()
@@ -431,7 +586,8 @@ func _select_map(index: int) -> void:
 func _refresh_encounters() -> void:
 	encounters.clear()
 	encounter_select.clear()
-	var requested_encounter_index := -1
+	var requested_indices: Array[int] = []
+	var campaign_indices: Array[int] = []
 	var map_id := str(_current_map().get("id", ""))
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
@@ -452,6 +608,8 @@ func _refresh_encounters() -> void:
 				"campaign": campaign,
 				"node": node,
 			})
+			if str(campaign.get("id", "")) == CreatorContext.campaign_id:
+				campaign_indices.append(encounters.size() - 1)
 			if (
 				str(node.get("id", "")) == CreatorContext.encounter_id
 				and (
@@ -459,7 +617,7 @@ func _refresh_encounters() -> void:
 					or str(campaign.get("id", "")) == CreatorContext.campaign_id
 				)
 			):
-				requested_encounter_index = encounters.size() - 1
+				requested_indices.append(encounters.size() - 1)
 			encounter_select.add_item(
 				"%s / %s" % [
 					str(campaign.get("name", _t("map.fallback.campaign"))),
@@ -469,21 +627,42 @@ func _refresh_encounters() -> void:
 	encounter_select.disabled = encounters.is_empty()
 	if encounters.is_empty():
 		encounter_select.add_item(_t("map.encounter.none"))
-		encounter_index = 0
+		encounter_index = -1
 	else:
-		encounter_index = (
-			requested_encounter_index
-			if requested_encounter_index >= 0
-			else clampi(encounter_index, 0, encounters.size() - 1)
-		)
+		# A map can belong to several battles, even in different campaigns.
+		# Preserve an unambiguous authored context; never silently choose the
+		# first encounter merely because it appears first in the source array.
+		encounter_index = -1
+		if requested_indices.size() == 1:
+			encounter_index = requested_indices[0]
+		elif requested_indices.is_empty() and campaign_indices.size() == 1:
+			encounter_index = campaign_indices[0]
+		elif encounters.size() == 1:
+			encounter_index = 0
 		encounter_select.select(encounter_index)
+		if encounter_index < 0:
+			encounter_select.text = _t("map.encounter.choose")
+	_remember_battle_selection()
+
+
+func _remember_battle_selection() -> void:
+	var encounter := _current_encounter()
+	CreatorContext.choose_map(
+		str(_current_map().get("id", "")),
+		str(encounter.get("node", {}).get("id", ""))
+	)
+	if not encounter.is_empty():
+		CreatorContext.choose_campaign(str(encounter.campaign_id))
 
 
 func _select_encounter(index: int) -> void:
 	if index < 0 or index >= encounters.size():
 		return
+	_reset_area_edit()
 	encounter_index = index
-	_refresh_target_budget()
+	moving_hidden_item = ""
+	_remember_battle_selection()
+	_update_target_budget_labels()
 	_reset_deployment_edit()
 	_reset_patrol_edit()
 	selected_placement_id = ""
@@ -496,12 +675,16 @@ func _select_encounter(index: int) -> void:
 
 
 func _select_experience_preview(index: int) -> void:
-	if experience_select == null or index < 0 or index >= experience_select.item_count:
+	if experience_tabs == null or index < 0 or index >= experience_tabs.tab_count:
 		return
-	preview_players = clampi(int(experience_select.get_item_metadata(index)), 1, 2)
+	if experience_tabs.current_tab != index:
+		experience_tabs.current_tab = index
+		return
+	preview_players = index + 1
+	CreatorContext.map_preview_players = preview_players
 	selected_placement_id = ""
 	pending_placement = {}
-	_refresh_grid(0)
+	_refresh_grid()
 	_set_status(
 		_t("map.status.preview", {"mode": _t(
 			"map.preview.solo" if preview_players == 1 else "map.preview.coop"
@@ -532,14 +715,21 @@ func _refresh_target_budget() -> void:
 	if compiler == null or target_budget_label == null:
 		return
 	budget_report = compiler.target_budget_report(source)
+	_update_target_budget_labels()
+
+
+func _update_target_budget_labels() -> void:
 	target_budget_label.text = _target_impact_summary()
-	var over := _current_stage_is_over_budget()
+	var over := _current_stage_is_over_budget() or _current_map_is_over_budget()
+	over = over or not _n64_atlas_warnings(_active_campaign_terrain()).is_empty()
 	target_budget_label.add_theme_color_override(
 		"font_color", Color("ffca63") if over else Color("a9bdc9")
 	)
-	target_budget_label.tooltip_text = (
-		_t("map.targets.tooltip")
-	)
+	target_budget_label.tooltip_text = _t("map.targets.tooltip")
+	target_budget_button.disabled = not budget_report.get("ok", false) or _current_map().is_empty()
+	target_budget_details.visible = target_budget_button.button_pressed and not target_budget_button.disabled
+	if target_budget_details.visible:
+		target_budget_details.text = _target_budget_detail_text()
 
 
 func _budget_target(target_id: String) -> Dictionary:
@@ -572,20 +762,101 @@ func _current_stage_is_over_budget(additional_units: int = 0) -> bool:
 	return false
 
 
+func _map_dimension_warnings(width: int, height: int) -> PackedStringArray:
+	var warnings := PackedStringArray()
+	var cells_limit := int(_budget_target("nintendo64").get("cells_per_map", 0))
+	if cells_limit > 0 and width * height > cells_limit:
+		warnings.append(_t("map.targets.map_over_budget"))
+	var side_limit := int(_budget_target("playstation").get("map_side_limit", 0))
+	if side_limit > 0 and maxi(width, height) > side_limit:
+		warnings.append(_t("map.targets.ps1_map_over_budget", {"limit": side_limit}))
+	return warnings
+
+
+func _current_map_is_over_budget() -> bool:
+	var map := _current_map()
+	return not _map_dimension_warnings(int(map.get("width", 0)), int(map.get("height", 0))).is_empty()
+
+
+func _active_campaign_terrain() -> Dictionary:
+	var encounter := _current_encounter()
+	if encounter.is_empty():
+		return {}
+	var identity := str(compiler.stable_source_id(str(encounter.campaign_id)))
+	for value: Dictionary in budget_report.get("campaign_terrain", []):
+		if str(value.campaign_id) == identity:
+			return value
+	return {}
+
+
+func _n64_atlas_warnings(terrain: Dictionary) -> PackedStringArray:
+	var warnings := PackedStringArray()
+	var kinds: Array = terrain.get("terrain_kinds", [])
+	var limit := int(_budget_target("nintendo64").get("terrain_kinds_limit", 0))
+	if limit > 0 and kinds.size() > limit:
+		warnings.append(_t("map.targets.n64_atlas_over_budget", {
+			"kinds": kinds.size(), "limit": limit,
+		}))
+	if terrain.get("unknown_terrain", false):
+		warnings.append(_t("map.targets.n64_atlas_unknown"))
+	return warnings
+
+
+func _target_budget_detail_text() -> String:
+	var map := _current_map()
+	var width := int(map.get("width", 0))
+	var height := int(map.get("height", 0))
+	var n64 := _budget_target("nintendo64")
+	var ps1 := _budget_target("playstation")
+	var lines := PackedStringArray([
+		_t("map.targets.n64_details", {
+			"terrain_kib": str(width * height * int(n64.get("terrain_bytes_per_cell", 0)) / 1024.0).trim_suffix(".0"),
+			"ram_mib": int(float(n64.get("main_ram_bytes", 0)) / 1048576.0),
+		}),
+	])
+	var atlas := _active_campaign_terrain()
+	if not atlas.is_empty():
+		var kinds := PackedStringArray()
+		for kind: String in atlas.terrain_kinds:
+			kinds.append(_t("map.terrain." + kind))
+		lines.append(_t("map.targets.n64_atlas", {
+			"count": kinds.size(), "limit": n64.get("terrain_kinds_limit", 0),
+			"terrain": ", ".join(kinds),
+		}))
+	lines.append(_t("map.targets.ps1_details", {
+		"width": width, "height": height, "side_limit": ps1.get("map_side_limit", 0),
+		"vertices": ps1.get("vertex_pool", 0), "triangles": ps1.get("triangle_pool", 0),
+		"ram_mib": int(float(ps1.get("main_ram_bytes", 0)) / 1048576.0),
+		"texture_kib": int(float(ps1.get("texture_vram_bytes", 0)) / 1024.0),
+	}))
+	lines.append(_t("map.targets.export_details"))
+	return "\n".join(lines)
+
+
 func _target_impact_summary(additional_units: int = 0) -> String:
 	if not bool(budget_report.get("ok", false)):
 		return _t("map.targets.unavailable")
-	if _current_encounter().is_empty():
-		return _t("map.targets.choose_battle")
-	var units := _current_stage_units() + additional_units
-	var n64_limit := int(_budget_target("nintendo64").get("units_per_encounter", 0))
-	var ps1_limit := int(_budget_target("playstation").get("units_per_encounter", 0))
-	var prefix := _t("map.targets.after_add" if additional_units > 0 else "map.targets.label")
-	var summary := _t("map.targets.summary", {
-		"prefix": prefix, "units": units, "n64_limit": n64_limit, "ps1_limit": ps1_limit,
-	})
-	if _current_stage_is_over_budget(additional_units):
-		summary += _t("map.targets.over_budget_suffix")
+	var summary := _t("map.targets.choose_battle")
+	if not _current_encounter().is_empty():
+		var units := _current_stage_units() + additional_units
+		var n64_limit := int(_budget_target("nintendo64").get("units_per_encounter", 0))
+		var ps1_limit := int(_budget_target("playstation").get("units_per_encounter", 0))
+		var prefix := _t("map.targets.after_add" if additional_units > 0 else "map.targets.label")
+		summary = _t("map.targets.summary", {
+			"prefix": prefix, "units": units, "n64_limit": n64_limit, "ps1_limit": ps1_limit,
+		})
+		if _current_stage_is_over_budget(additional_units):
+			summary += _t("map.targets.over_budget_suffix")
+	var map := _current_map()
+	var cell_limit := int(_budget_target("nintendo64").get("cells_per_map", 0))
+	if cell_limit > 0 and not map.is_empty():
+		summary += _t("map.targets.map_cells", {
+			"cells": int(map.get("width", 0)) * int(map.get("height", 0)), "limit": cell_limit,
+		})
+	var warnings := _map_dimension_warnings(int(map.get("width", 0)), int(map.get("height", 0)))
+	warnings.append_array(_n64_atlas_warnings(_active_campaign_terrain()))
+	if not warnings.is_empty():
+		summary += "  ·  " + "  ·  ".join(warnings)
 	return summary
 
 
@@ -623,9 +894,12 @@ func _refresh_palette() -> void:
 	):
 		selected_terrain = names[0]
 	for name: String in names:
-		var button := _button(_terrain_label(name), 330, 54)
+		var button := _button(_terrain_label(name), 250 if OS.has_feature("android") else 330, 54)
 		button.icon = _terrain_icon(name, 0)
-		button.tooltip_text = _t("map.terrain.paint_tooltip", {"terrain": _terrain_label(name)})
+		button.tooltip_text = (
+			_t("map.terrain." + name + ".help") if name.contains("_castle_")
+			else _t("map.terrain.paint_tooltip", {"terrain": _terrain_label(name)})
+		)
 		button.pressed.connect(_select_terrain.bind(name))
 		palette_list.add_child(button)
 		palette_buttons[name] = button
@@ -633,23 +907,59 @@ func _refresh_palette() -> void:
 
 
 func _select_terrain(name: String) -> void:
+	if mobile_pan_button != null:
+		mobile_pan_button.set_pressed_no_signal(false)
+		mobile_pan_mode = false
+		_update_mobile_pan_filters()
+		if mobile_map_zoom < 1.0:
+			mobile_map_zoom = 1.0
+			_refresh_grid()
 	var landmark := _landmark_definition_for_source(name)
 	if not landmark.is_empty():
 		_select_tool(str(landmark.tool))
 		return
 	selected_terrain = name
+	_clear_stamp_preview()
+	if name == "paved_castle_door" or LANDMARKS.has(active_tool) or active_tool == "landmark_remove":
+		_select_tool("brush")
+	_update_tool_selection()
 	_update_palette_selection()
 	_set_status(_t("map.status.terrain", {"terrain": _terrain_label(name)}), false)
 	_focus_cell(0)
 
 
 func _select_tool(name: String) -> void:
+	if objective_area_painting:
+		_finish_objective_area(false)
+		return
+	_clear_stamp_preview()
+	if name != "hidden_item": moving_hidden_item = ""
+	if name in ["fill", "rectangle"] and selected_terrain == "paved_castle_door":
+		_set_status(_t("map.terrain.paved_castle_door.help"), false)
+		return
+	if mobile_pan_button != null:
+		mobile_pan_button.set_pressed_no_signal(false)
+		mobile_pan_mode = false
+		_update_mobile_pan_filters()
+		if mobile_map_zoom < 1.0:
+			mobile_map_zoom = 1.0
+			_refresh_grid()
 	if deployment_editing and name != "deployment":
 		_reset_deployment_edit()
 	if patrol_editing and name != "patrol":
 		_reset_patrol_edit()
+	if LANDMARKS.has(name):
+		selected_landmark_tool = name
+		if landmark_select != null:
+			for index in landmark_select.item_count:
+				if str(landmark_select.get_item_metadata(index)) == name:
+					landmark_select.select(index)
+					landmark_select.tooltip_text = _t(str(LANDMARKS[name].label_key))
+	var clear_visibility_corner := active_tool == "visibility" and visibility_rectangle and rectangle_anchor >= 0
 	active_tool = name
 	rectangle_anchor = -1
+	if clear_visibility_corner:
+		_refresh_grid()
 	selected_placement_id = ""
 	if name != "add_unit":
 		pending_placement = {}
@@ -666,12 +976,16 @@ func _select_tool(name: String) -> void:
 func _update_tool_selection() -> void:
 	for name: String in tool_buttons:
 		var button: Button = tool_buttons[name]
-		var display := _tool_label(name)
+		button.disabled = name in ["fill", "rectangle"] and selected_terrain == "paved_castle_door"
+		var landmark := LANDMARKS.has(name)
+		if landmark and name != selected_landmark_tool:
+			continue # Landmark types share one stamp button.
+		var display := _t("map.landmark.place") if landmark else _tool_label(name)
 		button.text = ("● " if name == active_tool else "  ") + display
 	if setup_button != null:
 		var setup_names := [
 			"add_unit", "unit", "remove_unit", "deployment", "ownership",
-			"scaling", "talk", "surroundings", "visibility",
+			"scaling", "talk", "hidden_item", "surroundings", "visibility",
 		]
 		setup_button.text = (
 			"● %s" % _tool_label(active_tool, true)
@@ -726,9 +1040,13 @@ func _refresh_grid(focus_index := -1) -> void:
 	var deployment_cells: Array[int] = []
 	var patrol_cells: Array[int] = []
 	var objective_targets_by_cell: Dictionary = {}
+	var exit_names_by_cell: Dictionary = {}
+	var discoveries_by_cell: Dictionary = {}
 	var encounter := _current_encounter()
 	if not encounter.is_empty():
 		var node: Dictionary = encounter.node
+		for discovery: Dictionary in node.get("hiddenItems", []):
+			discoveries_by_cell[int(discovery.y) * width + int(discovery.x)] = discovery
 		deployment_cells = (
 			deployment_draft.duplicate()
 			if deployment_editing
@@ -737,6 +1055,26 @@ func _refresh_grid(focus_index := -1) -> void:
 		if patrol_editing:
 			patrol_cells.assign(patrol_draft)
 		objective_targets_by_cell = _objective_target_cells(node, width)
+		var goal_definitions := _objective_definitions_by_id()
+		for goal_id: String in node.get("objectiveIds", []):
+			if objective_area_painting and goal_id == objective_edit_original.get("id", ""):
+				continue
+			var goal: Dictionary = goal_definitions.get(goal_id, {})
+			for tile: Dictionary in goal.get("exitTiles", []):
+				var cell_index := int(tile.y) * width + int(tile.x)
+				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
+				exit_names_by_cell[cell_index].append(str(goal.get("name", goal_id)))
+		for area: Dictionary in node.get("entryAreas", []):
+			if painting_entry_area and area.id == entry_area_select.get_selected_metadata():
+				continue
+			for tile: Dictionary in area.tiles:
+				var cell_index := int(tile.y) * width + int(tile.x)
+				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
+				exit_names_by_cell[cell_index].append(str(area.name))
+		if objective_area_painting:
+			for cell_index: int in objective_area_cells:
+				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
+				exit_names_by_cell[cell_index].append(entry_area_name.text if painting_entry_area else _objective_form_name())
 		for placement_value: Variant in node.get("placements", []):
 			if not placement_value is Dictionary:
 				continue
@@ -756,6 +1094,8 @@ func _refresh_grid(focus_index := -1) -> void:
 	var tile_size := clampi(
 		floori(minf(830.0 / outer_width, 620.0 / outer_height)), 34, 96
 	)
+	if OS.has_feature("android"):
+		tile_size = roundi(maxf(48 * load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport()) / maxf(scale.x, 0.1), 96) * mobile_map_zoom)
 	var ring_index := 0
 	var manual_terrain: Array = outside.get("terrain", [])
 	for outer_y in range(-outside_depth, height + outside_depth):
@@ -771,7 +1111,9 @@ func _refresh_grid(focus_index := -1) -> void:
 					outer_x, outer_y, width, height, outside_depth
 				):
 					outside_name = str(outside.get("terrainId", selected_terrain))
-				var outside_cell := _button("", tile_size, tile_size)
+				var outside_cell := _map_tile_button(tile_size)
+				outside_cell.mouse_filter = Control.MOUSE_FILTER_IGNORE if mobile_pan_mode else Control.MOUSE_FILTER_STOP
+				outside_cell.set_meta("mobile_tile", true)
 				outside_cell.icon = _terrain_icon(outside_name, 255)
 				outside_cell.expand_icon = true
 				outside_cell.modulate = Color(0.72, 0.78, 0.82, 0.92)
@@ -784,24 +1126,40 @@ func _refresh_grid(focus_index := -1) -> void:
 				continue
 			var index := outer_y * width + outer_x
 			var name := str(terrain[index]) if index < terrain.size() else "grass"
-			var cell := _button("", tile_size, tile_size)
+			var cell := _map_tile_button(tile_size)
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE if mobile_pan_mode else Control.MOUSE_FILTER_STOP
+			cell.set_meta("mobile_tile", true)
 			cell.icon = _terrain_icon(name, _terrain_mask(index, width, height, terrain))
 			cell.expand_icon = true
 			var landmark: Dictionary = landmark_cells.get(index, {})
 			cell.tooltip_text = _t("map.cell.tooltip", {
-				"x": outer_x, "y": outer_y, "terrain": _terrain_label(name),
+				"x": outer_x, "y": outer_y,
+				"terrain": _terrain_label(str(landmark.get("clear_terrain", name))),
 				"landmark": (
 					_t("map.cell.landmark_suffix", {
-						"landmark": _landmark_kind_label(str(landmark.kind)),
+						"landmark": str(landmark.label),
+						"width": landmark.size.x, "height": landmark.size.y,
 					})
+					+ ("" if landmark.walkable else _t("map.cell.landmark_blocked"))
 					if not landmark.is_empty() else ""
 				),
 			})
+			if name.contains("_castle_"):
+				_add_castle_piece_marker(cell, name, tile_size)
 			if visibility_cells.has(index):
 				_add_visibility_marker(cell, tile_size)
+			if active_tool == "visibility" and visibility_rectangle and index == rectangle_anchor:
+				var corner := _label(_t("map.visibility.corner"), clampi(tile_size / 7, 7, 12), Color("e3ccff"))
+				corner.name = "VisibilityRectangleCorner"
+				corner.position = Vector2(1, 1)
+				corner.size = Vector2(tile_size - 2, 16)
+				corner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				corner.clip_text = true
+				corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(corner)
 			_add_playable_boundary(cell, outer_x, outer_y, width, height, tile_size)
 			if not landmark.is_empty() and landmark.anchor == Vector2i(outer_x, outer_y):
-				_add_landmark_badge(cell, str(landmark.kind), tile_size)
+				_add_landmark_badge(cell, landmark, tile_size)
 			if placements_by_cell.has(index):
 				_add_placement_badge(cell, placements_by_cell[index])
 			if deployment_cells.has(index):
@@ -810,10 +1168,55 @@ func _refresh_grid(focus_index := -1) -> void:
 				_add_patrol_badge(cell, tile_size, patrol_cells.find(index) + 1)
 			if objective_targets_by_cell.has(index):
 				_add_objective_marker(cell, objective_targets_by_cell[index])
+			if exit_names_by_cell.has(index):
+				var exit_badge := _label("⚑", clampi(tile_size / 3, 12, 25), Color("9ae7b4"))
+				exit_badge.position = Vector2(tile_size * 0.70, tile_size * 0.56)
+				exit_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(exit_badge)
+				cell.tooltip_text += "\n" + ", ".join(exit_names_by_cell[index])
+			if discoveries_by_cell.has(index):
+				var discovery: Dictionary = discoveries_by_cell[index]
+				var marker := _label("✦", clampi(tile_size / 3, 12, 26), Color("ffe085"))
+				marker.name = "HiddenItemMarker"
+				marker.position = Vector2(tile_size * 0.66, 1)
+				marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(marker)
+				cell.tooltip_text += "\n" + _t("map.hidden_item.marker", {
+					"item": StageEvents.equipment_name(project, discovery),
+				})
+			cell.set_meta("terrain_index", index)
 			cell.pressed.connect(_paint_cell.bind(index))
+			cell.mouse_entered.connect(_preview_stamp.bind(index, width))
+			cell.mouse_exited.connect(_clear_stamp_preview)
 			grid.add_child(cell)
 	if focus_index >= 0:
 		call_deferred("_focus_cell", focus_index)
+
+
+func _add_castle_piece_marker(cell: Control, terrain_id: String, tile_size: int) -> void:
+	var marker := Control.new()
+	marker.name = "CastlePieceMarker"
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var inset := maxf(3.0, tile_size * 0.22)
+	var size := tile_size - inset * 2
+	marker.draw.connect(func() -> void:
+		var colour := Color("f0d99c")
+		var box := Rect2(inset, inset, size, size)
+		match terrain_id:
+			"mountain_castle_wall":
+				marker.draw_rect(box, Color("554d45"))
+				marker.draw_rect(box, colour, false, 1.0)
+				marker.draw_line(Vector2(inset, tile_size * 0.5), Vector2(inset + size, tile_size * 0.5), colour)
+			"paved_castle_door":
+				marker.draw_rect(box, Color("a97535"), false, 2.0)
+				marker.draw_line(Vector2(inset, tile_size * 0.5), Vector2(inset + size, tile_size * 0.5), colour, 2.0)
+			"paved_castle_dais":
+				marker.draw_rect(box, Color("9f5e49"))
+				marker.draw_rect(box.grow(-size * 0.2), colour, false, 1.0)
+			_:
+				marker.draw_rect(box, colour, false, 1.0)
+	)
+	cell.add_child(marker)
 
 
 func _add_playable_boundary(
@@ -863,6 +1266,17 @@ func _landmark_definition_for_source(source_id: String) -> Dictionary:
 	return {}
 
 
+func _landmark_footprint(anchor: Vector2i, size: Vector2i, board_size: Vector2i) -> Array[int]:
+	var cells: Array[int] = []
+	var end := anchor + size
+	if end.x > board_size.x or end.y > board_size.y:
+		return cells
+	for y in range(anchor.y, end.y):
+		for x in range(anchor.x, end.x):
+			cells.append(y * board_size.x + x)
+	return cells
+
+
 func _landmark_layout(width: int, height: int, terrain: Array) -> Dictionary:
 	if width < 1 or height < 1 or terrain.size() != width * height:
 		return {"ok": false, "detail": _t("map.landmark.error.incomplete_terrain"), "features": []}
@@ -877,7 +1291,10 @@ func _landmark_layout(width: int, height: int, terrain: Array) -> Dictionary:
 			var definition := _landmark_definition_for_source(source_id)
 			if definition.is_empty():
 				continue
-			if x + 1 >= width or y + 1 >= height:
+			var anchor := Vector2i(x, y)
+			var size: Vector2i = definition.get("size", Vector2i(2, 2))
+			var cells := _landmark_footprint(anchor, size, Vector2i(width, height))
+			if cells.is_empty():
 				return {
 					"ok": false,
 					"detail": _t("map.landmark.error.outside", {
@@ -885,26 +1302,27 @@ func _landmark_layout(width: int, height: int, terrain: Array) -> Dictionary:
 					}),
 					"features": features,
 				}
-			var cells: Array[int] = [
-				index, index + 1, index + width, index + width + 1,
-			]
 			for cell: int in cells:
 				if visited.has(cell) or str(terrain[cell]) != source_id:
 					return {
 						"ok": false,
 						"detail": _t("map.landmark.error.footprint", {
 							"landmark": _t(str(definition.label_key)), "x": x, "y": y,
+							"width": size.x, "height": size.y,
 						}),
 						"features": features,
 					}
 			for cell: int in cells:
 				visited[cell] = true
 			features.append({
-				"anchor": Vector2i(x, y),
+				"anchor": anchor,
+				"size": size,
 				"kind": str(definition.kind),
 				"source_id": source_id,
 				"clear_terrain": str(definition.clear_terrain),
 				"label": _t(str(definition.label_key)),
+				"walkable": bool(definition.get("walkable", false)),
+				"badge": str(definition.get("badge", definition.label_key)),
 				"cells": cells,
 			})
 	return {"ok": true, "detail": "", "features": features}
@@ -922,10 +1340,13 @@ func _landmark_cells_by_index(width: int, height: int, terrain: Array) -> Dictio
 	return by_cell
 
 
-func _add_landmark_badge(cell: Button, kind: String, tile_size: int) -> void:
+func _add_landmark_badge(cell: Button, landmark: Dictionary, tile_size: int) -> void:
 	var label := Label.new()
+	var kind := str(landmark.kind)
 	label.text = _t(
-		"map.landmark.grove_badge" if kind == "ancient_grove" else "map.landmark.house_badge"
+		"map.landmark.grove_badge" if kind == "ancient_grove" else
+		"map.landmark.house_badge" if SceneryStyle.is_house_kind(kind) else
+		str(landmark.badge)
 	)
 	label.add_theme_font_size_override("font_size", clampi(tile_size / 6, 8, 13))
 	label.add_theme_color_override("font_color", Color("fff0b0"))
@@ -934,6 +1355,7 @@ func _add_landmark_badge(cell: Button, kind: String, tile_size: int) -> void:
 	label.add_theme_constant_override("shadow_offset_y", 2)
 	label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 4)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.clip_text = true
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(label)
 
@@ -1024,7 +1446,8 @@ func _add_placement_badge(cell: Button, placements: Array) -> void:
 				})
 		details.append(
 			_t("map.placement.tooltip", {
-				"side": _side_label(str(placement.get("side", "unit"))),
+				"side": _t("map.placement.kind_battle_ally") if placement.get("battleOnly", false)
+					else _side_label(str(placement.get("side", "unit"))),
 				"player": (
 					_t("map.placement.player_suffix", {
 						"player": clampi(int(placement.get("player", 1)), 1, 2),
@@ -1118,9 +1541,10 @@ func _add_visibility_marker(cell: Button, tile_size: int) -> void:
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(shade)
-	var label := _label(_t("map.visibility.cell_badge"), 9, Color("d6c8ff"))
+	var label := _label("●" if tile_size < 48 else _t("map.visibility.cell_badge"), 9, Color("d6c8ff"))
 	label.position = Vector2(4, tile_size - 22)
-	label.size = Vector2(maxi(28, tile_size - 8), 18)
+	label.size = Vector2(maxi(1, tile_size - 8), 18)
+	label.clip_text = true
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(label)
@@ -1147,7 +1571,7 @@ func _objective_target_cells(node: Dictionary, width: int) -> Dictionary:
 			continue
 		var objective: Dictionary = definitions[objective_id]
 		var kind := str(objective.get("kind", "defeatAllOpponents"))
-		if kind != "defeatTarget" and kind != "protectTarget":
+		if kind not in ["defeatTarget", "protectTarget", "reachTiles"]:
 			continue
 		var target := str(objective.get("targetPlacementId", ""))
 		if not target.is_empty():
@@ -1212,6 +1636,7 @@ func _project_theme_index() -> int:
 
 
 func _paint_cell(index: int) -> void:
+	if touch_brush_pointer >= 0 or mobile_pan_mode: return
 	var map := _current_map()
 	if map.is_empty() or compiler == null:
 		return
@@ -1220,7 +1645,9 @@ func _paint_cell(index: int) -> void:
 	if width <= 0 or index < 0 or index >= terrain.size():
 		_set_status(_t("map.error.cell_not_editable"), true)
 		return
-	if active_tool == "deployment":
+	if objective_area_painting:
+		_toggle_objective_area_cell(index)
+	elif active_tool == "deployment":
 		_toggle_deployment_cell(index)
 	elif active_tool == "patrol":
 		_toggle_patrol_cell(index)
@@ -1234,14 +1661,28 @@ func _paint_cell(index: int) -> void:
 		_toggle_placement_scaling_at(index, width)
 	elif active_tool == "talk":
 		_toggle_placement_talk_at(index, width)
+	elif active_tool == "hidden_item":
+		_select_hidden_item_tile(Vector2i(index % width, index / width))
 	elif active_tool == "visibility":
-		_toggle_visibility_cell(index)
+		if visibility_rectangle:
+			_visibility_rectangle_at(index, width)
+		else:
+			_toggle_visibility_cell(index)
 	elif active_tool == "unit":
 		_move_unit_at(index, width)
 	elif LANDMARKS.has(active_tool):
 		_place_landmark_at(index, width, terrain, active_tool)
 	elif active_tool == "landmark_remove":
 		_remove_landmark_at(index, width, terrain)
+	elif selected_terrain == "paved_castle_door" and active_tool == "brush":
+		var footprint := _doorway_stamp(index, width, terrain)
+		if not footprint.ok:
+			_set_status(_t(str(footprint.error)), true)
+			_focus_cell(index)
+			return
+		var changed := terrain.duplicate()
+		for cell: int in footprint.cells: changed[cell] = selected_terrain
+		_apply_terrain(changed, index, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
 	elif active_tool == "fill":
 		_fill_from(index, width, terrain)
 	elif active_tool == "rectangle":
@@ -1250,6 +1691,54 @@ func _paint_cell(index: int) -> void:
 		var changed := terrain.duplicate()
 		changed[index] = selected_terrain
 		_apply_terrain(changed, index, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
+
+
+func _doorway_stamp(index: int, width: int, terrain: Array) -> Dictionary:
+	if width <= 0 or index < 0 or index >= terrain.size():
+		return {"ok": false, "error": "map.castle.doorway_needs_space", "cells": []}
+	# Clicking either half of an existing doorway never extends or duplicates it.
+	if str(terrain[index]) == "paved_castle_door":
+		return {"ok": true, "cells": []}
+	if index + width >= terrain.size():
+		return {"ok": false, "error": "map.castle.doorway_needs_space", "cells": []}
+	for neighbour: int in [index - width, index + width, index + width * 2]:
+		if neighbour >= 0 and neighbour < terrain.size() and str(terrain[neighbour]) == "paved_castle_door":
+			return {"ok": false, "error": "map.castle.doorway_overlap", "cells": []}
+	return {"ok": true, "cells": [index, index + width]}
+
+
+func _clear_stamp_preview() -> void:
+	if grid == null: return
+	for cell: Node in grid.get_children():
+		var preview := cell.get_node_or_null("StampPreview")
+		if preview != null:
+			cell.remove_child(preview)
+			preview.queue_free()
+
+
+func _preview_stamp(index: int, width: int) -> void:
+	_clear_stamp_preview()
+	var terrain: Array = _current_map().get("terrain", [])
+	var footprint := {}
+	if LANDMARKS.has(active_tool):
+		footprint = _landmark_stamp(index, width, terrain, LANDMARKS[active_tool])
+	elif active_tool == "brush" and selected_terrain == "paved_castle_door":
+		footprint = _doorway_stamp(index, width, terrain)
+	else:
+		return
+	var cells: Array = footprint.cells if footprint.ok else [index]
+	for cell: Node in grid.get_children():
+		if not cells.has(int(cell.get_meta("terrain_index", -1))): continue
+		var preview := Panel.new()
+		preview.name = "StampPreview"
+		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var border := StyleBoxFlat.new()
+		border.bg_color = Color(0.9, 0.7, 0.25, 0.10) if footprint.ok else Color(0.9, 0.2, 0.2, 0.10)
+		border.border_color = Color("f4d181") if footprint.ok else Color("ff7a83")
+		border.set_border_width_all(3)
+		preview.add_theme_stylebox_override("panel", border)
+		cell.add_child(preview)
+		preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _landmark_footprint_blocker(cells: Array[int], width: int) -> String:
@@ -1286,48 +1775,45 @@ func _landmark_footprint_blocker(cells: Array[int], width: int) -> String:
 	return ""
 
 
-func _place_landmark_at(index: int, width: int, terrain: Array, tool: String) -> void:
-	var definition: Dictionary = LANDMARKS.get(tool, {})
-	if definition.is_empty():
-		_set_status(_t("map.error.landmark_unavailable"), true)
-		return
-	var height := terrain.size() / width
-	var x := index % width
-	var y := index / width
-	if x + 1 >= width or y + 1 >= height:
-		_set_status(
-			_t("map.error.landmark_needs_cells", {
-				"landmark": _t(str(definition.label_key)),
-			}),
-			true
+func _landmark_stamp(index: int, width: int, terrain: Array, definition: Dictionary) -> Dictionary:
+	var board_size := Vector2i(width, terrain.size() / width)
+	var anchor := Vector2i(index % width, index / width)
+	var size: Vector2i = definition.get("size", Vector2i(2, 2))
+	var cells := _landmark_footprint(anchor, size, board_size)
+	if cells.is_empty():
+		return {"ok": false, "error": _t("map.error.landmark_needs_cells", {
+			"landmark": _t(str(definition.label_key)), "width": size.x, "height": size.y,
+		})}
+	for cell: int in cells:
+		if _landmark_definition_for_source(str(terrain[cell])).is_empty():
+			continue
+		var feature := _cluster_landmark_for_cell(cell % width, cell / width, width, board_size.y, terrain)
+		if feature.get("anchor") != anchor or feature.get("size") != size:
+			return {"ok": false, "error": _t("map.error.landmark_overlap")}
+	# All players recognize a bell by its left edge. Leave a tile between two bells.
+	if str(definition.source_id) == "paved_orchard_bell":
+		var touches_bell := (
+			(anchor.x > 0 and str(terrain[index - 1]) == "paved_orchard_bell")
+			or (anchor.x + size.x < width and str(terrain[index + size.x]) == "paved_orchard_bell")
 		)
-		_focus_cell(index)
-		return
-	var cells: Array[int] = [
-		index, index + 1, index + width, index + width + 1,
-	]
-	var layout := _landmark_layout(width, height, terrain)
-	if not bool(layout.ok):
-		_set_status(_t("map.error.landmark_footprint", {"detail": str(layout.detail)}), true)
-		_focus_cell(index)
-		return
-	for feature_value: Variant in layout.features:
-		var feature: Dictionary = feature_value
-		var overlaps := false
-		for cell: int in feature.cells:
-			if cells.has(cell):
-				overlaps = true
-		if overlaps and feature.anchor != Vector2i(x, y):
-			_set_status(_t("map.error.landmark_overlap"), true)
-			_focus_cell(index)
-			return
-	var blocker := _landmark_footprint_blocker(cells, width)
-	if not blocker.is_empty():
-		_set_status(_t("map.error.landmark_not_placed", {"detail": blocker}), true)
+		if touches_bell:
+			return {"ok": false, "error": _t("map.error.bell_spacing")}
+	if not bool(definition.get("walkable", false)):
+		var blocker := _landmark_footprint_blocker(cells, width)
+		if not blocker.is_empty():
+			return {"ok": false, "error": _t("map.error.landmark_not_placed", {"detail": blocker})}
+	return {"ok": true, "cells": cells}
+
+
+func _place_landmark_at(index: int, width: int, terrain: Array, tool: String) -> void:
+	var definition: Dictionary = LANDMARKS[tool]
+	var footprint := _landmark_stamp(index, width, terrain, definition)
+	if not footprint.ok:
+		_set_status(str(footprint.error), true)
 		_focus_cell(index)
 		return
 	var changed := terrain.duplicate()
-	for cell: int in cells:
+	for cell: int in footprint.cells:
 		changed[cell] = str(definition.source_id)
 	_apply_terrain(
 		changed, index,
@@ -1383,7 +1869,7 @@ func _member_display_name(member_id: String) -> String:
 	var encounter := _current_encounter()
 	if encounter.is_empty():
 		return ""
-	for value: Variant in encounter.campaign.get("roster", []):
+	for value: Variant in CampaignRoster.members(encounter.campaign):
 		if value is Dictionary and str(value.get("id", "")) == member_id:
 			return str(value.get("name", _t("map.fallback.character")))
 	return ""
@@ -1406,8 +1892,10 @@ func _add_unit_at(index: int, width: int) -> void:
 		return
 	var node: Dictionary = encounter.node
 	var display_name := str(pending_placement.get("name", _t("map.fallback.character")))
+	var battle_only := bool(pending_placement.get("battle_only", false))
 	var placement_id := _unique_placement_id(
-		str(pending_placement.get("member_id", pending_placement.get("unit_type_id", "unit")))
+		str(pending_placement.get("member_id", pending_placement.get("unit_type_id", "unit"))),
+		battle_only
 	)
 	var added: Dictionary = compiler.add_placement(
 		source,
@@ -1418,7 +1906,8 @@ func _add_unit_at(index: int, width: int) -> void:
 		str(pending_placement.get("side", "second")),
 		str(pending_placement.get("member_id", "")),
 		index % width,
-		index / width
+		index / width,
+		battle_only
 	)
 	if not added.ok:
 		_set_status(_t("map.error.add_refused", {"detail": _diagnostic_code(added)}), true)
@@ -1469,11 +1958,11 @@ func _toggle_placement_scaling_at(index: int, width: int) -> void:
 	var encounter := _current_encounter()
 	var placement := _placement_at(index, width)
 	if encounter.is_empty() or placement.is_empty():
-		_set_status(_t("map.error.choose_enemy_scaling"), true)
+		_set_status(_t("map.scaling.choose_unit"), true)
 		_focus_cell(index)
 		return
-	if str(placement.get("side", "second")) != "second":
-		_set_status(_t("map.error.allies_all_player_counts"), true)
+	if str(placement.get("side", "second")) == "first" and int(placement.get("player", 1)) != 2:
+		_set_status(_t("map.error.scaling_assign_player_two"), true)
 		_focus_cell(index)
 		return
 	var node: Dictionary = encounter.node
@@ -1599,6 +2088,133 @@ func _toggle_placement_talk_at(index: int, width: int) -> void:
 	)
 
 
+func _setup_hidden_items() -> void:
+	if _current_encounter().is_empty():
+		return
+	if str(_current_encounter().campaign.get("inventoryMode", "legacy")) != "carried":
+		setup_layer.hide()
+		_set_status(_t("map.hidden_item.personal_packs"), true)
+		return
+	_choose_setup_tool("hidden_item")
+	_set_status(_t("map.hidden_item.choose_tile"), false)
+
+func _hidden_item_at(cell: Vector2i) -> Dictionary:
+	for discovery: Dictionary in _current_encounter().get("node", {}).get("hiddenItems", []):
+		if Vector2i(int(discovery.x), int(discovery.y)) == cell: return discovery
+	return {}
+
+func _select_hidden_item_tile(cell: Vector2i) -> void:
+	if _current_encounter().is_empty(): return
+	var existing := _hidden_item_at(cell)
+	if not moving_hidden_item.is_empty():
+		if not existing.is_empty() and existing.flagId != moving_hidden_item:
+			_set_status(_t("map.hidden_item.tile_taken"), true)
+			return
+		for discovery: Dictionary in _current_encounter().node.get("hiddenItems", []):
+			if discovery.flagId != moving_hidden_item: continue
+			var moved := discovery.duplicate(true)
+			moved.x = cell.x
+			moved.y = cell.y
+			if _save_hidden_item(moving_hidden_item, moved, cell):
+				moving_hidden_item = ""
+			return
+		moving_hidden_item = ""
+		return
+	hidden_item_cell = cell
+	hidden_item_cell_label.text = _t("map.hidden_item.tile", {"x": cell.x, "y": cell.y})
+	hidden_item_feedback.text = ""
+	hidden_item_select.clear()
+	for category: String in ["items", "weapons"]:
+		var key := "itemId" if category == "items" else "weaponId"
+		for gear: Dictionary in project.get(category, []):
+			hidden_item_select.add_item(str(gear.name))
+			var row := hidden_item_select.item_count - 1
+			hidden_item_select.set_item_metadata(row, {"field": key, "id": str(gear.id)})
+			if existing.get(key) == gear.id: hidden_item_select.select(row)
+	hidden_item_glint.button_pressed = bool(existing.get("glint", true))
+	hidden_item_apply.disabled = hidden_item_select.item_count == 0
+	hidden_item_move.visible = not existing.is_empty()
+	hidden_item_remove.visible = not existing.is_empty()
+	if hidden_item_apply.disabled: hidden_item_feedback.text = _t("map.hidden_item.no_gear")
+	hidden_item_layer.show()
+	hidden_item_select.call_deferred("grab_focus")
+
+func _close_hidden_item() -> void:
+	hidden_item_layer.hide()
+	_focus_cell(hidden_item_cell.y * int(_current_map().get("width", 1)) + hidden_item_cell.x)
+
+func _apply_hidden_item() -> void:
+	if hidden_item_select.selected < 0: return
+	var old := _hidden_item_at(hidden_item_cell)
+	var flag := str(old.get("flagId", ""))
+	if flag.is_empty():
+		var battle := _current_encounter()
+		var owner := "%s/%s/%d/%d" % [battle.campaign_id, battle.node.id, hidden_item_cell.x, hidden_item_cell.y]
+		flag = "find_" + str(compiler.stable_source_id(owner))
+		var used := {}
+		for campaign: Dictionary in project.campaigns:
+			used.merge(StageEvents.flags(campaign.flow.nodes))
+		while used.has(flag): flag += "_2"
+	var gear: Dictionary = hidden_item_select.get_selected_metadata()
+	var discovery := {
+		"flagId": flag, "x": hidden_item_cell.x, "y": hidden_item_cell.y,
+		"glint": hidden_item_glint.button_pressed,
+	}
+	discovery[str(gear.field)] = gear.id
+	if _save_hidden_item(flag, discovery, hidden_item_cell): _close_hidden_item()
+
+func _move_hidden_item() -> void:
+	moving_hidden_item = str(_hidden_item_at(hidden_item_cell).flagId)
+	_close_hidden_item()
+	_set_status(_t("map.hidden_item.move_tile"), false)
+
+func _remove_hidden_item() -> void:
+	var flag := str(_hidden_item_at(hidden_item_cell).flagId)
+	var flags := {flag: true}
+	for campaign: Dictionary in project.campaigns:
+		for node: Dictionary in campaign.flow.nodes:
+			for edge: Dictionary in node.get("transitions", []):
+				if StageEvents.reads(edge.get("when", {}), flags):
+					hidden_item_feedback.text = _t("map.hidden_item.route_uses_item", {"stage": node.name})
+					return
+	if _save_hidden_item(flag, {}, hidden_item_cell): _close_hidden_item()
+
+func _save_hidden_item(flag: String, discovery: Dictionary, focus_cell: Vector2i) -> bool:
+	var encounter := _current_encounter()
+	var candidate: Dictionary = project.duplicate(true)
+	for campaign: Dictionary in candidate.campaigns:
+		if campaign.id != encounter.campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != encounter.node.id: continue
+			var hidden: Array = node.get("hiddenItems", [])
+			var index := hidden.find_custom(func(old: Dictionary) -> bool: return old.flagId == flag)
+			if discovery.is_empty():
+				if index < 0: return false
+				hidden.remove_at(index)
+			elif index >= 0:
+				hidden[index] = discovery
+			else:
+				hidden.append(discovery)
+			if hidden.is_empty(): node.erase("hiddenItems")
+			else: node.hiddenItems = hidden
+			var updated := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+			var checked: Dictionary = compiler.compile_source_json(updated)
+			if not checked.ok:
+				var detail := _t("map.hidden_item.refused", {"detail": _diagnostic_detail(checked)})
+				hidden_item_feedback.text = detail
+				_set_status(detail, true)
+				return false
+			if _integer_numbers(candidate) != _integer_numbers(project):
+				_push_undo(source)
+				source = updated
+				redo_stack.clear()
+				dirty = true
+				_read_source()
+				_refresh_maps_after_edit(focus_cell.y * int(_current_map().width) + focus_cell.x)
+			_set_status(_t("map.hidden_item.saved"), false)
+			return true
+	return false
+
 func _talk_node() -> Dictionary:
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary or str(campaign_value.get("id", "")) != talk_campaign_id:
@@ -1688,8 +2304,49 @@ func _write_talk_conversation() -> void:
 	if dialogue_id.is_empty() or (dirty and not _save()):
 		return
 	talk_layer.visible = false
-	CreatorContext.choose_dialogue(dialogue_id)
-	get_tree().change_scene_to_file("res://story_editor.tscn")
+	_enter_story(dialogue_id, preview_players)
+
+func _edit_conversation_questions() -> void:
+	for placement: Dictionary in _talk_node().get("placements", []):
+		if placement.id == talk_placement_id:
+			talk_layer.hide()
+			var talk: Dictionary = placement.get("talk", {})
+			conversation_editor.open(talk.get("questions", []), int(talk.get("nextReplyId", 1)))
+			if OS.has_feature("android"): _fit_mobile_canvas()
+			return
+
+func _close_conversation_editor() -> void:
+	conversation_editor.hide()
+	talk_layer.show()
+	talk_questions_button.grab_focus()
+
+func _apply_conversation_questions(questions: Array, next_reply_id: int) -> void:
+	var candidate: Dictionary = project.duplicate(true)
+	for campaign: Dictionary in candidate.campaigns:
+		if campaign.id != talk_campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != talk_node_id: continue
+			for placement: Dictionary in node.get("placements", []):
+				if placement.id != talk_placement_id: continue
+				var talk: Dictionary = placement.talk
+				if not talk.has("replyFlagId"):
+					talk.replyFlagId = "reply_" + str(compiler.stable_source_id(talk.flagId))
+				talk.questions = questions
+				talk.nextReplyId = next_reply_id
+				var updated := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+				var checked: Dictionary = compiler.compile_source_json(updated)
+				if not checked.ok:
+					conversation_editor.feedback.text = _t("conversation.editor.invalid", {"detail": _diagnostic_detail(checked)})
+					return
+				if _integer_numbers(talk) != _integer_numbers(_talk_node().placements.filter(func(unit): return unit.id == talk_placement_id)[0].talk):
+					_push_undo(source)
+					source = updated
+					redo_stack.clear()
+					dirty = true
+					_read_source()
+					_refresh_maps_after_edit(talk_cell_index)
+				_close_conversation_editor()
+				return
 
 
 func _coop_opening_dialogue_id() -> String:
@@ -1730,7 +2387,7 @@ func _coop_opening_character() -> Dictionary:
 		for campaign_value: Variant in project.get("campaigns", []):
 			if not campaign_value is Dictionary or str(campaign_value.get("id", "")) != campaign_id:
 				continue
-			for member_value: Variant in campaign_value.get("roster", []):
+			for member_value: Variant in CampaignRoster.members(campaign_value):
 				if member_value is Dictionary and str(member_value.get("id", "")) == member_id:
 					unit_type_id = str(member_value.get("unitTypeId", unit_type_id))
 					display_name = str(member_value.get("name", display_name))
@@ -1844,8 +2501,7 @@ func _write_coop_opening_story() -> void:
 	if dialogue_id.is_empty() or (dirty and not _save()):
 		return
 	setup_layer.visible = false
-	CreatorContext.choose_dialogue(dialogue_id)
-	get_tree().change_scene_to_file("res://story_editor.tscn")
+	_enter_story(dialogue_id, 2)
 
 
 func _remove_talk_choice() -> void:
@@ -1869,7 +2525,7 @@ func _remove_talk_choice() -> void:
 	)
 
 
-func _unique_placement_id(base: String) -> String:
+func _unique_placement_id(base: String, battle_only := false) -> String:
 	var safe_base := base if not base.is_empty() else "unit"
 	var existing: Array[String] = []
 	var encounter := _current_encounter()
@@ -1878,6 +2534,9 @@ func _unique_placement_id(base: String) -> String:
 		for placement_value: Variant in node.get("placements", []):
 			if placement_value is Dictionary:
 				existing.append(str(placement_value.get("id", "")))
+		if battle_only:
+			for member: Dictionary in CampaignRoster.members(encounter.campaign):
+				existing.append(str(member.get("id", "")))
 	if not existing.has(safe_base):
 		return safe_base
 	var sequence := 2
@@ -2021,7 +2680,7 @@ func _deployment_fieldable_count() -> int:
 		return 0
 	var count := 0
 	for value: Variant in encounter.node.get("placements", []):
-		if value is Dictionary and str(value.get("side", "second")) == "first":
+		if value is Dictionary and str(value.get("side", "second")) == "first" and not value.get("battleOnly", false):
 			count += 1
 	return count
 
@@ -2316,8 +2975,10 @@ func _move_unit_at(index: int, width: int) -> void:
 		_focus_cell(index)
 		return
 
+	var moved_placement: Dictionary = {}
 	for placement_value: Variant in placements:
 		if placement_value is Dictionary and str(placement_value.get("id", "")) == selected_placement_id:
+			moved_placement = placement_value
 			var position := _placement_preview_position(placement_value)
 			if position.x == x and position.y == y:
 				selected_placement_id = ""
@@ -2325,14 +2986,17 @@ func _move_unit_at(index: int, width: int) -> void:
 				_set_status(_t("map.status.move_cancelled"), false)
 				return
 			break
-	var moved_name := _t("map.fallback.character")
-	for placement_value: Variant in placements:
-		if placement_value is Dictionary and str(placement_value.get("id", "")) == selected_placement_id:
-			moved_name = _placement_display_name(placement_value)
-			break
+	if moved_placement.is_empty():
+		return
+	var moved_name := _placement_display_name(moved_placement)
+	var entry_areas: Array = node.get("entryAreas", [])
+	var is_reinforcement := moved_placement.has("arrival") or entry_areas.any(
+		func(area: Variant) -> bool:
+			return area is Dictionary and selected_placement_id in area.get("wavePlacementIds", [])
+	)
 	var moved: Dictionary = (
 		_move_two_player_position(selected_placement_id, x, y)
-		if preview_players >= 2
+		if preview_players >= 2 and not is_reinforcement
 		else compiler.move_placement(
 			source,
 			str(encounter.get("campaign_id", "")),
@@ -2493,6 +3157,7 @@ func _create_map() -> void:
 	if not added.ok:
 		_set_status(_t("map.error.create_refused", {"detail": _diagnostic_code(added)}), true)
 		return
+	_reset_area_edit()
 	_push_undo(source)
 	source = added.source
 	redo_stack.clear()
@@ -2514,6 +3179,7 @@ func _undo() -> void:
 	if undo_stack.is_empty():
 		return
 	redo_stack.append(source)
+	_reset_area_edit()
 	_reset_deployment_edit()
 	_reset_patrol_edit()
 	source = undo_stack.pop_back()
@@ -2530,6 +3196,7 @@ func _redo() -> void:
 	if redo_stack.is_empty():
 		return
 	_push_undo(source)
+	_reset_area_edit()
 	_reset_deployment_edit()
 	_reset_patrol_edit()
 	source = redo_stack.pop_back()
@@ -2542,16 +3209,14 @@ func _redo() -> void:
 	_set_status(_t("map.status.redo"), false)
 
 
-func _open_add_placement() -> void:
+func _open_add_placement(kind := "enemy") -> void:
 	if _current_encounter().is_empty():
 		_set_status(_t("map.error.placement_needs_battle"), true)
 		return
 	pending_placement = {}
-	placement_side = "second"
-	placement_candidate_index = 0
 	placement_layer.visible = true
-	_refresh_placement_candidates()
-	placement_first_button.call_deferred("grab_focus")
+	_select_placement_kind(kind)
+	placement_kind_buttons[kind].call_deferred("grab_focus")
 
 
 func _close_add_placement() -> void:
@@ -2561,8 +3226,10 @@ func _close_add_placement() -> void:
 	setup_button.call_deferred("grab_focus")
 
 
-func _toggle_placement_side() -> void:
-	placement_side = "first" if placement_side == "second" else "second"
+func _select_placement_kind(kind: String) -> void:
+	placement_kind = kind
+	for key: String in placement_kind_buttons:
+		placement_kind_buttons[key].set_pressed_no_signal(key == kind)
 	placement_candidate_index = 0
 	_refresh_placement_candidates()
 
@@ -2582,7 +3249,7 @@ func _refresh_placement_candidates() -> void:
 	if encounter.is_empty():
 		_update_placement_candidate()
 		return
-	if placement_side == "first":
+	if placement_kind == "hero":
 		var used_members: Array[String] = []
 		var node: Dictionary = encounter.node
 		for placement_value: Variant in node.get("placements", []):
@@ -2591,7 +3258,7 @@ func _refresh_placement_candidates() -> void:
 				if not used.is_empty():
 					used_members.append(used)
 		var campaign: Dictionary = encounter.campaign
-		for member_value: Variant in campaign.get("roster", []):
+		for member_value: Variant in CampaignRoster.members(campaign):
 			if not member_value is Dictionary:
 				continue
 			var member_id := str(member_value.get("id", ""))
@@ -2601,6 +3268,7 @@ func _refresh_placement_candidates() -> void:
 				"name": str(member_value.get("name", member_id)),
 				"unit_type_id": str(member_value.get("unitTypeId", "")),
 				"member_id": member_id,
+				"join_node_name": str(member_value.get("join_node_name", "")),
 				"side": "first",
 			})
 	else:
@@ -2614,7 +3282,8 @@ func _refresh_placement_candidates() -> void:
 				"name": str(unit_value.get("name", unit_type_id)),
 				"unit_type_id": unit_type_id,
 				"member_id": "",
-				"side": "second",
+				"side": "second" if placement_kind == "enemy" else "first",
+				"battle_only": placement_kind == "battle_ally",
 			})
 	placement_candidate_index = clampi(
 		placement_candidate_index, 0,
@@ -2624,27 +3293,30 @@ func _refresh_placement_candidates() -> void:
 
 
 func _update_placement_candidate() -> void:
-	placement_side_button.text = (
-		_t("map.placement.side_ally" if placement_side == "first" else "map.placement.side_enemy")
-	)
-	placement_side_button.add_theme_color_override(
-		"font_color", Color("69d9ff") if placement_side == "first" else Color("ff7a83")
-	)
+	placement_inventory_button.visible = placement_kind == "enemy"
+	placement_inventory_button.disabled = placement_candidates.is_empty()
 	placement_apply_button.disabled = placement_candidates.is_empty()
 	if placement_candidates.is_empty():
 		placement_candidate_label.text = (
 			_t("map.placement.no_allies")
-			if placement_side == "first"
-			else _t("map.placement.no_enemies")
+			if placement_kind == "hero"
+			else _t("map.placement.no_archetypes")
 		)
 		return
 	var candidate: Dictionary = placement_candidates[placement_candidate_index]
 	placement_candidate_label.text = _t("map.placement.choice", {
 		"name": str(candidate.get("name", _t("map.fallback.unit"))),
-		"side": _t("map.side.ally" if placement_side == "first" else "map.side.enemy"),
+		"side": _t("map.placement.kind_" + placement_kind),
 		"current": placement_candidate_index + 1,
 		"total": placement_candidates.size(),
 	})
+	var join_name := str(candidate.get("join_node_name", ""))
+	if not join_name.is_empty():
+		placement_candidate_label.text += "\n" + _t("map.placement.joins_after", {"stage": join_name})
+	if placement_kind == "battle_ally":
+		placement_candidate_label.text += "\n" + _t("map.placement.battle_ally_help")
+	elif placement_kind == "enemy":
+		placement_candidate_label.text += "\n" + InventoryEditor.summary(_inventory_role(str(candidate.unit_type_id)), project, _t)
 	placement_candidate_label.text += "\n%s" % _target_impact_summary(1)
 
 
@@ -2665,6 +3337,54 @@ func _begin_add_placement() -> void:
 	call_deferred("_focus_cell", 0)
 
 
+func _inventory_role(identity: String) -> Dictionary:
+	for role: Dictionary in project.get("unitTypes", []):
+		if str(role.get("id", "")) == identity: return role
+	return {}
+
+
+func _open_placement_inventory() -> void:
+	if placement_kind != "enemy" or placement_candidates.is_empty(): return
+	_open_inventory(str(placement_candidates[placement_candidate_index].unit_type_id), placement_inventory_button)
+
+
+func _open_force_inventory() -> void:
+	if _selected_force().is_empty(): return
+	_open_inventory(str(_selected_force().get("unitTypeId", "")), forces_inventory_button)
+
+
+func _open_force_growth() -> void:
+	var placement := _selected_force()
+	if placement.is_empty() or (dirty and not _save()):
+		return
+	_remember_battle_selection()
+	CreatorContext.force_growth_target = {
+		"role_id": str(placement.unitTypeId), "placement_id": str(placement.id),
+	}
+	get_tree().change_scene_to_file("res://army_editor.tscn")
+
+
+func _open_inventory(identity: String, focus: Control) -> void:
+	var encounter := _current_encounter()
+	if encounter.is_empty(): return
+	inventory_editor.open(source, project, str(encounter.get("campaign_id", "")), identity, focus)
+
+
+func _accept_inventory_edit(updated: Dictionary) -> void:
+	if not updated.ok or str(updated.source) == source: return
+	var selected_force_id := str(_selected_force().get("id", ""))
+	_push_undo(source)
+	redo_stack.clear()
+	source = str(updated.source)
+	dirty = true
+	_read_source()
+	_refresh_maps_after_edit(-1)
+	_refresh_placement_candidates()
+	_collect_force_candidates(selected_force_id)
+	_update_forces_view()
+	_set_status(_t("inventory.saved_draft"), false)
+
+
 func _open_objectives() -> void:
 	if deployment_editing:
 		_set_status(_t("map.error.finish_deployment_first"), true)
@@ -2673,27 +3393,92 @@ func _open_objectives() -> void:
 		_set_status(_t("map.error.objectives_need_battle"), true)
 		return
 	objective_mode = "assigned"
+	objective_edit_original = {}
+	objective_edit_feedback.hide()
 	objective_candidate_index = 0
 	objective_kind_index = 0
 	objective_side = "first"
 	objective_target_index = 0
-	objective_rounds = 3
+	objective_rounds_input.value = 3
+	objective_area_cells.clear()
+	objective_name_input.text = ""
 	objective_layer.visible = true
 	_refresh_objective_targets()
 	_refresh_objective_candidates()
-	objective_first_button.call_deferred("grab_focus")
+	call_deferred("_focus_objective_tab")
+
+
+func _focus_objective_tab() -> void:
+	if is_inside_tree() and objective_layer.visible:
+		objective_mode_buttons[objective_mode].grab_focus()
 
 
 func _close_objectives() -> void:
 	objective_layer.visible = false
 	objective_candidates.clear()
 	objective_targets.clear()
-	setup_button.call_deferred("grab_focus")
+	if is_inside_tree(): setup_button.grab_focus()
+
+
+func _cancel_objective_action() -> void:
+	if objective_mode == "edit":
+		_return_to_assigned_objectives(str(objective_edit_original.id))
+	else:
+		_close_objectives()
+
+
+func _edit_current_objective() -> void:
+	if objective_mode != "assigned" or objective_candidates.is_empty():
+		return
+	objective_edit_original = objective_candidates[objective_candidate_index]
+	var kind := str(objective_edit_original.get("kind", "defeatAllOpponents"))
+	for index in OBJECTIVE_KINDS.size():
+		if OBJECTIVE_KINDS[index].id == kind:
+			objective_kind_index = index
+			break
+	objective_mode = "edit"
+	objective_side = str(objective_edit_original.get("side", "first"))
+	_select_default_objective_target()
+	for index in objective_targets.size():
+		if objective_targets[index].id == objective_edit_original.get("targetPlacementId"):
+			objective_target_index = index
+			break
+	objective_rounds_input.value = int(objective_edit_original.get("rounds", 3))
+	objective_rounds_input.get_line_edit().text = str(int(objective_rounds_input.value))
+	objective_area_cells.clear()
+	var width := int(_current_map().get("width", 0))
+	for cell: Dictionary in objective_edit_original.get("exitTiles", []):
+		objective_area_cells.append(int(cell.y) * width + int(cell.x))
+	var name := str(objective_edit_original.get("name", ""))
+	objective_name_input.text = "" if name == _new_objective_name() else name
+	objective_edit_feedback.hide()
+	_update_objective_view()
+	objective_kind_button.grab_focus()
 
 
 func _cycle_objective_mode() -> void:
 	var modes := ["assigned", "available", "new"]
-	objective_mode = modes[(modes.find(objective_mode) + 1) % modes.size()]
+	_select_objective_mode(modes[(modes.find(objective_mode) + 1) % modes.size()])
+
+
+func _select_objective_mode(mode: String) -> void:
+	if mode not in ["assigned", "available", "new"]: return
+	if objective_mode == "edit" and mode == "assigned":
+		_return_to_assigned_objectives(str(objective_edit_original.id))
+		return
+	if mode == "new" and objective_mode != "new":
+		objective_name_input.text = ""
+		objective_area_cells.clear()
+	if objective_mode == "edit" and mode == "new":
+		objective_kind_index = 0
+		objective_side = "first"
+		_select_default_objective_target()
+		objective_rounds_input.value = 3
+		objective_rounds_input.get_line_edit().text = "3"
+		objective_area_cells.clear()
+	objective_edit_original = {}
+	objective_edit_feedback.hide()
+	objective_mode = mode
 	objective_candidate_index = 0
 	_refresh_objective_candidates()
 
@@ -2711,13 +3496,25 @@ func _cycle_objective_kind(delta: int = 1) -> void:
 	objective_kind_index = wrapi(
 		objective_kind_index + delta, 0, OBJECTIVE_KINDS.size()
 	)
-	objective_target_index = 0
+	_select_default_objective_target()
 	_update_objective_view()
 
 
 func _toggle_objective_side() -> void:
 	objective_side = "second" if objective_side == "first" else "first"
+	_select_default_objective_target()
 	_update_objective_view()
+
+
+func _select_default_objective_target() -> void:
+	var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
+	var target_side := objective_side
+	if kind == "defeatTarget": target_side = "second" if objective_side == "first" else "first"
+	for index in objective_targets.size():
+		if str(objective_targets[index].get("side", "second")) == target_side:
+			objective_target_index = index
+			return
+	objective_target_index = 0
 
 
 func _cycle_objective_target() -> void:
@@ -2729,11 +3526,6 @@ func _cycle_objective_target() -> void:
 	_update_objective_view()
 
 
-func _change_objective_rounds(delta: int) -> void:
-	objective_rounds = clampi(objective_rounds + delta, 1, 65535)
-	_update_objective_view()
-
-
 func _refresh_objective_targets() -> void:
 	objective_targets.clear()
 	var encounter := _current_encounter()
@@ -2741,7 +3533,7 @@ func _refresh_objective_targets() -> void:
 		return
 	var member_names := {}
 	var campaign: Dictionary = encounter.campaign
-	for member_value: Variant in campaign.get("roster", []):
+	for member_value: Variant in CampaignRoster.members(campaign):
 		if member_value is Dictionary:
 			member_names[str(member_value.get("id", ""))] = str(
 				member_value.get("name", member_value.get("id", "Member"))
@@ -2785,12 +3577,23 @@ func _current_objective_ids() -> Array[String]:
 
 func _objective_is_compatible(objective: Dictionary) -> bool:
 	var kind := str(objective.get("kind", "defeatAllOpponents"))
-	if kind != "defeatTarget" and kind != "protectTarget":
+	if kind not in ["defeatTarget", "protectTarget", "reachTiles"]:
 		return true
 	var target_id := str(objective.get("targetPlacementId", ""))
 	for target: Dictionary in objective_targets:
-		if str(target.get("id", "")) == target_id:
+		if str(target.get("id", "")) != target_id:
+			continue
+		if kind != "reachTiles":
 			return true
+		if target.get("side", "second") != objective.get("side", "first"):
+			return false
+		var map := _current_map()
+		var width := int(map.get("width", 0))
+		var height := int(map.get("height", 0))
+		var exits: Array = objective.get("exitTiles", [])
+		return not exits.is_empty() and exits.all(
+			func(tile: Dictionary) -> bool: return not _coordinate_is_clipped(tile, width, height)
+		)
 	return false
 
 
@@ -2824,23 +3627,11 @@ func _objective_kind_label(kind: String) -> String:
 
 
 func _objective_summary(objective: Dictionary) -> String:
-	var kind := str(objective.get("kind", "defeatAllOpponents"))
-	var lines := PackedStringArray([
-		str(objective.get("name", objective.get("id", "Objective"))),
-		_t("map.objective.summary_kind", {
-			"kind": _objective_kind_label(kind),
-			"side": _side_label(str(objective.get("side", "first"))),
-		}),
-	])
-	if kind == "defeatTarget" or kind == "protectTarget":
-		lines.append(
-			_t("map.objective.summary_target", {"target": _objective_target_display_name(
-				str(objective.get("targetPlacementId", ""))
-			).to_upper()})
-		)
-	elif kind == "surviveRounds":
-		lines.append(_t("map.objective.summary_rounds", {"rounds": int(objective.get("rounds", 1))}))
-	return "\n".join(lines)
+	var encounter := _current_encounter()
+	return "%s\n%s" % [
+		str(objective.get("name", _t("map.fallback.objective"))),
+		BattleGoals.describe(objective, project, encounter.get("campaign", {}), encounter.get("node", {}), _t),
+	]
 
 
 func _objective_target_display_name(target_id: String) -> String:
@@ -2856,42 +3647,44 @@ func _new_objective_name() -> String:
 		return "Defeat all opponents"
 	if kind == "surviveRounds":
 		return "Survive %d round%s" % [
-			objective_rounds, "" if objective_rounds == 1 else "s",
+			int(objective_rounds_input.value), "" if objective_rounds_input.value == 1 else "s",
 		]
 	var target_name := "target"
 	if not objective_targets.is_empty():
 		target_name = str(objective_targets[objective_target_index].get("name", "target"))
+	if kind == "reachTiles": return "Escort " + target_name
 	return ("Defeat " if kind == "defeatTarget" else "Protect ") + target_name
 
 
 func _new_objective_summary() -> String:
-	var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
-	var lines := PackedStringArray([
-		_new_objective_name(),
-		_t("map.objective.summary_kind", {
-			"kind": _t(str(OBJECTIVE_KINDS[objective_kind_index].label_key)),
-			"side": _side_label(objective_side),
-		}),
-	])
-	if kind == "defeatTarget" or kind == "protectTarget":
-		lines.append(
-			_t("map.objective.summary_target", {"target": (
-				str(objective_targets[objective_target_index].get("name", _t("map.fallback.character"))).to_upper()
-				if not objective_targets.is_empty()
-				else _t("map.objective.no_placement")
-			)})
-		)
-	elif kind == "surviveRounds":
-		lines.append(_t("map.objective.summary_rounds", {"rounds": objective_rounds}))
-	return "\n".join(lines)
+	var objective := {
+		"name": _objective_form_name(),
+		"kind": str(OBJECTIVE_KINDS[objective_kind_index].id),
+		"side": objective_side,
+		"rounds": int(objective_rounds_input.value),
+		"targetPlacementId": str(objective_targets[objective_target_index].get("id", "")) if not objective_targets.is_empty() else "",
+	}
+	return _objective_summary(objective)
+
+
+func _objective_form_name() -> String:
+	if (objective_mode == "edit" or (objective_mode == "new" and OBJECTIVE_KINDS[objective_kind_index].id == "reachTiles")) and not objective_name_input.text.strip_edges().is_empty():
+		return objective_name_input.text.strip_edges()
+	return _new_objective_name()
 
 
 func _update_objective_view() -> void:
-	objective_mode_button.text = _t("map.objective.mode." + objective_mode)
-	var browsing := objective_mode != "new"
+	var editing := objective_mode == "edit"
+	for mode: String in objective_mode_buttons:
+		objective_mode_buttons[mode].set_pressed_no_signal(mode == ("assigned" if editing else objective_mode))
+	var browsing := not editing and objective_mode != "new"
 	objective_previous_button.visible = browsing
 	objective_next_button.visible = browsing
 	objective_options.visible = not browsing
+	var area_goal: bool = not browsing and OBJECTIVE_KINDS[objective_kind_index].id == "reachTiles"
+	objective_name_field.visible = editing or area_goal
+	objective_edit_button.visible = objective_mode == "assigned" and not objective_candidates.is_empty()
+	objective_close_button.text = _t("map.cancel" if editing else "map.close")
 	if browsing:
 		objective_previous_button.disabled = objective_candidates.size() < 2
 		objective_next_button.disabled = objective_candidates.size() < 2
@@ -2915,13 +3708,17 @@ func _update_objective_view() -> void:
 
 	var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
 	objective_candidate_label.text = _new_objective_summary()
+	if editing or area_goal:
+		objective_name_input.placeholder_text = _new_objective_name()
 	objective_kind_button.text = _t("map.objective.kind_label", {
 		"kind": _t(str(OBJECTIVE_KINDS[objective_kind_index].label_key)),
 	})
-	objective_side_button.text = _t("map.objective.side_label", {"side": _side_label(objective_side)})
-	var targeted := kind == "defeatTarget" or kind == "protectTarget"
+	objective_side_button.text = _t("goals.owner." + objective_side)
+	var targeted := kind in ["defeatTarget", "protectTarget", "reachTiles"]
 	objective_target_button.visible = targeted
-	objective_rounds_row.visible = kind == "surviveRounds"
+	objective_rounds_field.visible = kind == "surviveRounds"
+	objective_exits_field.visible = kind == "reachTiles"
+	objective_exits_button.text = _t("map.objective.paint_area", {"count": objective_area_cells.size()})
 	if targeted:
 		objective_target_button.text = (
 			_t("map.objective.target_label", {"target": str(
@@ -2930,9 +3727,74 @@ func _update_objective_view() -> void:
 			if not objective_targets.is_empty()
 			else _t("map.objective.target_none")
 		)
-	objective_rounds_label.text = str(objective_rounds)
-	objective_primary_button.text = _t("map.objective.create_attach")
+	objective_primary_button.text = _t("map.objective.apply_edit" if editing else "map.objective.create_attach")
 	objective_primary_button.disabled = targeted and objective_targets.is_empty()
+	if kind == "reachTiles":
+		objective_primary_button.disabled = objective_primary_button.disabled or _objective_exit_tiles().is_empty()
+		if not objective_targets.is_empty():
+			objective_primary_button.disabled = objective_primary_button.disabled or str(objective_targets[objective_target_index].side) != objective_side
+
+
+func _begin_objective_area(entry := false) -> void:
+	if touch_brush_pointer >= 0: _cancel_touch_brush()
+	painting_entry_area = entry
+	objective_area_previous.assign(objective_area_cells)
+	objective_area_painting = true
+	(entry_areas_layer if entry else objective_layer).hide()
+	objective_area_actions.show()
+	_refresh_grid()
+	_focus_cell(objective_area_cells[0] if not objective_area_cells.is_empty() else 0)
+
+
+func _toggle_objective_area_cell(index: int) -> void:
+	var previous := objective_area_cells.find(index)
+	if previous >= 0:
+		objective_area_cells.remove_at(previous)
+	elif objective_area_cells.size() < 16:
+		objective_area_cells.append(index)
+		objective_area_cells.sort()
+	else:
+		_set_status(_t("map.objective.area_limit"), true)
+		return
+	_refresh_grid(index)
+
+
+func _finish_objective_area(keep: bool) -> void:
+	if not objective_area_painting:
+		return
+	if not keep: objective_area_cells.assign(objective_area_previous)
+	objective_area_previous.clear()
+	objective_area_painting = false
+	objective_area_actions.hide()
+	_refresh_grid()
+	if painting_entry_area:
+		painting_entry_area = false
+		entry_areas_layer.show()
+		_update_entry_area_paint_label()
+		entry_area_paint.grab_focus()
+	else:
+		objective_layer.show()
+		_update_objective_view()
+		objective_exits_button.grab_focus()
+
+
+func _reset_area_edit() -> void:
+	objective_area_painting = false
+	painting_entry_area = false
+	objective_area_cells.clear()
+	objective_area_previous.clear()
+	objective_area_actions.hide()
+	entry_areas_layer.hide()
+	objective_layer.hide()
+	objective_edit_original = {}
+
+
+func _objective_exit_tiles() -> Array[Dictionary]:
+	var width := int(_current_map().get("width", 0))
+	var cells: Array[Dictionary] = []
+	if width > 0:
+		for index in objective_area_cells: cells.append({"x": index % width, "y": index / width})
+	return cells
 
 
 func _unique_objective_id(base: String) -> String:
@@ -2949,24 +3811,33 @@ func _unique_objective_id(base: String) -> String:
 
 
 func _apply_objective_action() -> void:
-	if objective_primary_button.disabled:
+	if not objective_layer.visible or objective_primary_button.disabled:
 		return
 	var encounter := _current_encounter()
 	if encounter.is_empty():
 		return
 	var node: Dictionary = encounter.node
+	if objective_mode == "edit":
+		_apply_objective_revision(encounter)
+		return
 	if objective_mode == "new":
 		var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
+		if kind == "surviveRounds":
+			objective_rounds_input.apply()
 		var base_ids := {
 			"defeatAllOpponents": "defeat_all_opponents",
 			"defeatTarget": "defeat_target",
 			"protectTarget": "protect_target",
 			"surviveRounds": "survive_rounds",
+			"reachTiles": "escort",
 		}
 		var objective_id := _unique_objective_id(str(base_ids[kind]))
 		var target_id := ""
-		if kind == "defeatTarget" or kind == "protectTarget":
+		if kind in ["defeatTarget", "protectTarget", "reachTiles"]:
 			target_id = str(objective_targets[objective_target_index].get("id", ""))
+		if kind == "reachTiles":
+			_add_escort_goal(encounter, objective_id, target_id)
+			return
 		var added: Dictionary = compiler.add_encounter_objective(
 			source,
 			str(encounter.get("campaign_id", "")),
@@ -2976,7 +3847,7 @@ func _apply_objective_action() -> void:
 			kind,
 			objective_side,
 			target_id,
-			objective_rounds if kind == "surviveRounds" else 0
+			int(objective_rounds_input.value) if kind == "surviveRounds" else 0
 		)
 		_accept_objective_edit(added, _t("map.objective.created", {
 			"name": _new_objective_name().to_upper(),
@@ -3004,6 +3875,85 @@ func _apply_objective_action() -> void:
 	_accept_objective_edit(updated, message, objective_id)
 
 
+func _add_escort_goal(encounter: Dictionary, goal_id: String, target_id: String) -> void:
+	var candidate := project.duplicate(true)
+	var goal := {"id": goal_id, "name": _objective_form_name(), "kind": "reachTiles",
+		"side": objective_side, "targetPlacementId": target_id, "exitTiles": _objective_exit_tiles()}
+	var definitions: Array = candidate.get("objectives", [])
+	definitions.append(goal)
+	candidate["objectives"] = definitions
+	for campaign: Dictionary in candidate.campaigns:
+		if campaign.id != encounter.campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != encounter.node.id: continue
+			var goals: Array = node.get("objectiveIds", [])
+			goals.append(goal_id)
+			node["objectiveIds"] = goals
+		break
+	var updated := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+	var checked: Dictionary = compiler.compile_source_json(updated)
+	if not checked.ok:
+		_show_objective_feedback(_t("map.error.objective_refused", {"detail": _diagnostic_detail(checked)}))
+		return
+	_accept_objective_edit({"ok": true, "source": updated}, _t("map.objective.created", {"name": goal.name}), goal_id)
+
+
+func _apply_objective_revision(encounter: Dictionary) -> void:
+	var goal := objective_edit_original.duplicate(true)
+	var kind := str(OBJECTIVE_KINDS[objective_kind_index].id)
+	if kind == "surviveRounds":
+		objective_rounds_input.apply()
+		var rounds := int(objective_rounds_input.value)
+		if rounds != int(goal.get("rounds", 0)):
+			goal.rounds = rounds
+	else:
+		goal.erase("rounds")
+	if kind == "reachTiles": goal.exitTiles = _objective_exit_tiles()
+	else: goal.erase("exitTiles")
+	if kind in ["defeatTarget", "protectTarget", "reachTiles"]:
+		goal.targetPlacementId = objective_targets[objective_target_index].id
+	else:
+		goal.erase("targetPlacementId")
+	if kind != str(goal.get("kind", "defeatAllOpponents")):
+		goal.kind = kind
+	if objective_side != str(goal.get("side", "first")):
+		goal.side = objective_side
+	goal.name = _objective_form_name()
+	if goal == objective_edit_original:
+		_return_to_assigned_objectives(str(goal.id))
+		return
+	var candidate: Dictionary = project.duplicate(true)
+	var revision := BattleGoals.revise(candidate, str(encounter.campaign_id), str(encounter.node.id), goal, compiler.stable_source_id)
+	if not revision.ok:
+		var dependent := str(revision.get("dependent", ""))
+		var detail := ""
+		for node: Dictionary in encounter.campaign.flow.nodes:
+			if node.id == dependent:
+				detail = _t("map.objective.route_uses_shared_goal", {"stage": str(node.get("name", dependent))})
+				break
+		if revision.get("priority", false):
+			detail = _t("map.objective.edit_priority")
+		_show_objective_feedback(detail if not detail.is_empty() else _t("map.objective.edit_unavailable"))
+		return
+	var updated := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+	var checked: Dictionary = compiler.compile_source_json(updated)
+	if not checked.ok:
+		var invalid_source: bool = checked.diagnostics.any(
+			func(diagnostic: Dictionary) -> bool: return diagnostic.get("phase") == "source"
+		)
+		# Match native goal edits so authors can work on one battle at a time.
+		if invalid_source or compiler.compile_source_json(source).ok:
+			_show_objective_feedback(_t("map.error.objective_refused", {"detail": _diagnostic_detail(checked)}))
+			return
+	_accept_objective_edit({"ok": true, "source": updated}, _t("map.objective.updated", {"name": goal.name}), str(revision.id))
+
+
+func _show_objective_feedback(message: String) -> void:
+	objective_edit_feedback.text = message
+	objective_edit_feedback.show()
+	objective_edit_feedback.get_parent().get_parent().call_deferred("ensure_control_visible", objective_edit_feedback)
+
+
 func _accept_objective_edit(updated: Dictionary, message: String, selected_id: String) -> void:
 	if not updated.ok:
 		_set_status(_t("map.error.objective_refused", {"detail": _diagnostic_detail(updated)}), true)
@@ -3014,34 +3964,46 @@ func _accept_objective_edit(updated: Dictionary, message: String, selected_id: S
 	dirty = true
 	_read_source()
 	_refresh_maps_after_edit(0)
-	objective_mode = "assigned"
 	_refresh_objective_targets()
+	_return_to_assigned_objectives(selected_id)
+	_set_status(_t("map.status.unsaved_detail", {"detail": message}), false)
+
+
+func _return_to_assigned_objectives(selected_id: String) -> void:
+	objective_mode = "assigned"
+	objective_edit_original = {}
+	objective_edit_feedback.hide()
 	_refresh_objective_candidates()
 	for index in objective_candidates.size():
 		if str(objective_candidates[index].get("id", "")) == selected_id:
 			objective_candidate_index = index
 			break
 	_update_objective_view()
-	_set_status(_t("map.status.unsaved_detail", {"detail": message}), false)
-	objective_mode_button.call_deferred("grab_focus")
+	call_deferred("_focus_objective_tab")
 
 
-func _open_forces() -> void:
+func _open_forces(placement_id := "") -> void:
 	var encounter := _current_encounter()
 	if encounter.is_empty():
 		_set_status(_t("map.error.forces_need_battle"), true)
 		return
-	_collect_force_candidates()
+	_collect_force_candidates(placement_id)
 	_load_force_draft()
 	forces_layer.visible = true
 	_update_forces_view()
-	forces_first_button.call_deferred("grab_focus")
+	var focus := forces_first_button if placement_id.is_empty() or forces_growth_button.disabled else forces_growth_button
+	(func():
+		if is_instance_valid(focus) and focus.is_visible_in_tree(): focus.grab_focus()
+	).call_deferred()
 
 
 func _close_forces() -> void:
 	forces_layer.visible = false
 	setup_layer.visible = true
-	setup_first_button.call_deferred("grab_focus")
+	(func():
+		if is_instance_valid(setup_first_button) and setup_first_button.is_visible_in_tree():
+			setup_first_button.grab_focus()
+	).call_deferred()
 
 
 func _collect_force_candidates(preferred_id := "") -> void:
@@ -3080,13 +4042,11 @@ func _cycle_force_candidate(delta: int) -> void:
 
 func _load_force_draft() -> void:
 	var placement := _selected_force()
-	if placement.is_empty():
-		force_mode = "opening"
-		force_round = 2
-		force_every = 2
-		force_times = 2
-		force_behavior = "hold"
-		return
+	var node: Dictionary = _current_encounter().get("node", {})
+	for field: String in ["enemyLevel", "enemyLevel2P"]:
+		forces_level_inputs[field].set_value_no_signal(float(node.get(field, 1 if field == "enemyLevel" else 0)))
+	for field: String in ["level", "level2P"]:
+		forces_level_inputs[field].set_value_no_signal(float(placement.get(field, 0)))
 	var arrival: Dictionary = (
 		placement.get("arrival", {})
 		if placement.get("arrival", {}) is Dictionary else {}
@@ -3095,9 +4055,9 @@ func _load_force_draft() -> void:
 		force_mode = "opening"
 	else:
 		force_mode = "repeating" if arrival.has("every") else "once"
-	force_round = clampi(int(arrival.get("round", 2)), 2, 4095)
-	force_every = clampi(int(arrival.get("every", 2)), 1, 4095)
-	force_times = clampi(int(arrival.get("times", 2)), 2, 64)
+	forces_round_input.value = int(arrival.get("round", 2))
+	forces_every_input.value = int(arrival.get("every", 2))
+	forces_times_input.value = int(arrival.get("times", 2))
 	force_behavior = str(placement.get("behavior", "hold"))
 	if not FORCE_BEHAVIORS.has(force_behavior):
 		force_behavior = "hold"
@@ -3106,21 +4066,6 @@ func _load_force_draft() -> void:
 func _cycle_force_mode() -> void:
 	var index := maxi(0, FORCE_MODES.find(force_mode))
 	force_mode = FORCE_MODES[(index + 1) % FORCE_MODES.size()]
-	_update_forces_view()
-
-
-func _change_force_round(delta: int) -> void:
-	force_round = clampi(force_round + delta, 2, 4095)
-	_update_forces_view()
-
-
-func _change_force_every(delta: int) -> void:
-	force_every = clampi(force_every + delta, 1, 4095)
-	_update_forces_view()
-
-
-func _change_force_times(delta: int) -> void:
-	force_times = clampi(force_times + delta, 2, 64)
 	_update_forces_view()
 
 
@@ -3174,28 +4119,28 @@ func _update_forces_view() -> void:
 			_t("map.forces.none")
 		)
 	else:
-		var arrival: Dictionary = (
-			placement.get("arrival", {})
-			if placement.get("arrival", {}) is Dictionary else {}
-		)
 		var schedule := _t("map.forces.schedule.opening")
-		if not arrival.is_empty():
-			schedule = _t("map.forces.schedule.arrives", {"round": int(arrival.get("round", 2))})
-			if arrival.has("every"):
+		if force_mode != "opening":
+			schedule = _t("map.forces.schedule.arrives", {"round": int(forces_round_input.value)})
+			if force_mode == "repeating":
 				schedule += _t("map.forces.schedule.repeat", {
-					"every": int(arrival.get("every", 1)),
-					"times": int(arrival.get("times", 2)),
+					"every": int(forces_every_input.value),
+					"times": int(forces_times_input.value),
 				})
 		forces_candidate_label.text = _t("map.forces.choice", {
 			"name": _placement_display_name(placement).to_upper(),
 			"schedule": schedule,
 			"x": int(placement.get("x", 0)), "y": int(placement.get("y", 0)),
 		})
+		forces_candidate_label.text += "\n" + InventoryEditor.summary(_inventory_role(str(placement.get("unitTypeId", ""))), project, _t)
+	forces_inventory_button.disabled = not available
+	forces_growth_button.disabled = not available
+	forces_levels_button.disabled = not available
+	forces_apply_levels_button.disabled = not available
+	_refresh_force_level_preview()
 	forces_mode_button.text = _t("map.forces.mode." + force_mode)
-	forces_round_label.text = _t("map.forces.round", {"round": force_round})
+	forces_arrival_fields.visible = available and force_mode != "opening"
 	forces_repeat_row.visible = force_mode == "repeating"
-	forces_every_label.text = _t("map.forces.every", {"every": force_every})
-	forces_times_label.text = _t("map.forces.waves_total", {"times": force_times})
 	forces_behavior_button.text = _t("map.forces.behavior." + force_behavior)
 	forces_patrol_button.visible = force_behavior == "patrol"
 	forces_patrol_button.disabled = not available
@@ -3222,53 +4167,26 @@ func _update_forces_view() -> void:
 	)
 
 
-func _apply_force_schedule() -> void:
+func _force_edit() -> Dictionary:
 	var selected := _selected_force()
 	var encounter := _current_encounter()
 	if selected.is_empty() or encounter.is_empty():
-		return
-	var selected_id := str(selected.get("id", ""))
+		return {}
 	var candidate: Dictionary = project.duplicate(true)
-	var changed := false
-	for campaign_value: Variant in candidate.get("campaigns", []):
-		if not campaign_value is Dictionary:
-			continue
-		var campaign: Dictionary = campaign_value
-		if str(campaign.get("id", "")) != str(encounter.get("campaign_id", "")):
-			continue
-		var flow: Dictionary = campaign.get("flow", {})
-		for node_value: Variant in flow.get("nodes", []):
-			if not node_value is Dictionary:
-				continue
-			var node: Dictionary = node_value
-			if str(node.get("id", "")) != str(encounter.node.get("id", "")):
-				continue
-			for placement_value: Variant in node.get("placements", []):
-				if not placement_value is Dictionary:
-					continue
-				var placement: Dictionary = placement_value
-				if str(placement.get("id", "")) != selected_id:
-					continue
-				placement.behavior = force_behavior
-				if force_behavior != "patrol":
-					placement.erase("patrolPoints")
-				if force_mode == "opening":
-					placement.erase("arrival")
-				else:
-					placement.arrival = {"round": force_round}
-					if force_mode == "repeating":
-						placement.arrival.every = force_every
-						placement.arrival.times = force_times
-				changed = true
-				break
-			break
-		break
-	if not changed:
-		return
-	var portable: Dictionary = _integer_numbers(candidate)
-	var candidate_source := JSON.stringify(portable, "  ", true) + "\n"
+	for campaign: Dictionary in candidate.get("campaigns", []):
+		if campaign.id != encounter.campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != encounter.node.id: continue
+			for placement: Dictionary in node.placements:
+				if placement.id == selected.id:
+					return {"project": candidate, "node": node, "placement": placement}
+	return {}
+
+
+func _accept_force_edit(edit: Dictionary, message: String) -> void:
+	var candidate_source := JSON.stringify(_integer_numbers(edit.project), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
-	if not checked.ok:
+	if not CampaignReadiness.allows_draft_opening(checked):
 		_set_status(_t("map.error.force_schedule_refused", {"detail": _diagnostic_detail(checked)}), true)
 		return
 	if candidate_source != source:
@@ -3277,17 +4195,94 @@ func _apply_force_schedule() -> void:
 		redo_stack.clear()
 		dirty = true
 		_read_source()
-		_refresh_maps_after_edit(0)
-	_collect_force_candidates(selected_id)
+		_refresh_maps_after_edit(-1)
+	_collect_force_candidates(str(edit.placement.id))
 	_load_force_draft()
 	_update_forces_view()
-	_set_status(
-		_t("map.status.unsaved_detail", {"detail": _t(
-			"map.forces.updated_opening" if force_mode == "opening"
-			else "map.forces.updated_wave"
-		)}),
-		false
-	)
+	_set_status(_t("map.status.unsaved_detail", {"detail": message}) if checked.ok else _diagnostic_detail(checked), not checked.ok)
+
+
+func _apply_force_schedule() -> void:
+	var edit := _force_edit()
+	if edit.is_empty(): return
+	var placement: Dictionary = edit.placement
+	placement.behavior = force_behavior
+	if force_behavior != "patrol":
+		placement.erase("patrolPoints")
+	if force_mode == "opening":
+		placement.erase("arrival")
+	else:
+		forces_round_input.apply()
+		placement.arrival = {"round": int(forces_round_input.value)}
+		if force_mode == "repeating":
+			forces_every_input.apply()
+			forces_times_input.apply()
+			placement.arrival.every = int(forces_every_input.value)
+			placement.arrival.times = int(forces_times_input.value)
+	_accept_force_edit(edit, _t("map.forces.updated_opening" if force_mode == "opening" else "map.forces.updated_wave"))
+
+
+func _toggle_force_levels() -> void:
+	forces_levels_form.visible = not forces_levels_form.visible
+	_refresh_force_level_preview()
+	if forces_levels_form.visible:
+		forces_level_inputs.enemyLevel.get_line_edit().grab_focus()
+
+
+func _apply_force_levels() -> void:
+	var edit := _force_edit()
+	if edit.is_empty(): return
+	for field: String in forces_level_inputs:
+		var input: SpinBox = forces_level_inputs[field]
+		input.apply()
+		var target: Dictionary = edit.node if field.begins_with("enemy") else edit.placement
+		var level := int(input.value)
+		if level == (1 if field == "enemyLevel" else 0):
+			target.erase(field)
+		else:
+			target[field] = level
+	_accept_force_edit(edit, _t("map.forces.levels_updated"))
+
+
+func _refresh_force_level_preview() -> void:
+	if not forces_levels_form.visible: return
+	var placement := _selected_force()
+	var role := _inventory_role(str(placement.get("unitTypeId", "")))
+	forces_levels_preview.text = ""
+	if role.is_empty(): return
+	for profile: Dictionary in project.get("classes", []):
+		if profile.id != role.get("classId", ""): continue
+		var lines: PackedStringArray = []
+		for players in [1, 2]:
+			if players < int(placement.get("minimumPlayers", 1)): continue
+			var stats: Dictionary = compiler.enemy_level_preview(
+				profile.get("baseStats", {}), role.get("growthRates", {}),
+				int(forces_level_inputs.enemyLevel.value), int(forces_level_inputs.enemyLevel2P.value),
+				int(forces_level_inputs.level.value), int(forces_level_inputs.level2P.value), players == 2
+			)
+			lines.append(_t("map.forces.levels_preview", {"players": players, "level": stats.level}))
+			var values: PackedStringArray = []
+			var starting: Dictionary = role.get("startingStats", {})
+			var varies := int(stats.level) > 1 and bool(starting.get("varyEnemies", false))
+			for key: String in ["health", "strength", "defense", "resistance", "movement", "actionPoints", "skill", "luck", "evasion", "magic", "speed"]:
+				# Speed can vary at the start, but it has no level growth.
+				var total := int(stats.get(key, profile.get("baseStats", {}).get(key, 1)))
+				var shown := str(total)
+				var limits: Dictionary = starting.get(key, {})
+				if varies and not limits.is_empty():
+					var maximum := 32767
+					if key in ["movement", "actionPoints", "speed"]:
+						maximum = 255
+					elif key in ["strength", "defense", "resistance", "magic"]:
+						maximum = 16383
+					var minimum := 1 if key in ["health", "movement", "actionPoints", "speed"] else 0
+					var low := clampi(total + int(limits.minDelta), minimum, maximum)
+					var high := clampi(total + int(limits.maxDelta), minimum, maximum)
+					shown = str(low) if low == high else "%d–%d" % [low, high]
+				values.append("%s %s" % [_t("army.stat." + ("actions" if key == "actionPoints" else key)), shown])
+			lines.append("  ·  ".join(values))
+		forces_levels_preview.text = "\n".join(lines)
+		return
 
 
 func _open_moments() -> void:
@@ -3468,7 +4463,7 @@ func _add_battle_moment(kind: String) -> void:
 func _accept_moment_candidate(candidate: Dictionary, message: String) -> bool:
 	var candidate_source := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
-	if not checked.ok:
+	if not CampaignReadiness.allows_draft_opening(checked):
 		_set_status(_t("map.error.moment_refused", {"detail": _diagnostic_detail(checked)}), true)
 		return false
 	_push_undo(source)
@@ -3477,7 +4472,7 @@ func _accept_moment_candidate(candidate: Dictionary, message: String) -> bool:
 	dirty = true
 	_read_source()
 	_refresh_maps_after_edit(0)
-	_set_status(_t("map.status.unsaved_detail", {"detail": message}), false)
+	_set_status(_t("map.status.unsaved_detail", {"detail": message}) if checked.ok else _diagnostic_detail(checked), not checked.ok)
 	return true
 
 
@@ -3540,8 +4535,7 @@ func _edit_battle_moment() -> void:
 	if dialogue_id.is_empty() or (dirty and not _save()):
 		return
 	moments_layer.visible = false
-	CreatorContext.choose_dialogue(dialogue_id)
-	get_tree().change_scene_to_file("res://story_editor.tscn")
+	_enter_story(dialogue_id, maxi(preview_players, int(moment_candidates[moment_candidate_index].get("minimumPlayers", 1))))
 
 
 func _open_surroundings() -> void:
@@ -3834,10 +4828,13 @@ func _close_visibility() -> void:
 	tool_buttons["visibility"].call_deferred("grab_focus")
 
 
-func _begin_visibility_paint() -> void:
+func _begin_visibility_paint(rectangle := false) -> void:
 	interior_visibility_layer.visible = false
 	setup_layer.visible = false
 	_select_tool("visibility")
+	visibility_rectangle = rectangle
+	if rectangle:
+		_set_status(_t("map.visibility.rectangle_ready"), false)
 
 
 func _change_visibility_radius(delta: int) -> void:
@@ -3856,6 +4853,29 @@ func _clear_visibility() -> void:
 		return
 	_apply_visual_visibility([], -1, _t("map.visibility.cleared"))
 	_update_visibility_summary()
+
+
+func _visibility_rectangle_at(index: int, width: int) -> void:
+	if rectangle_anchor < 0:
+		rectangle_anchor = index
+		_refresh_grid(index)
+		_set_status(_t("map.rectangle.choose_corner"), false)
+		return
+	var cells := _visibility_cells(_current_map())
+	var area: Array[int] = []
+	for y in range(mini(rectangle_anchor / width, index / width), maxi(rectangle_anchor / width, index / width) + 1):
+		for x in range(mini(rectangle_anchor % width, index % width), maxi(rectangle_anchor % width, index % width) + 1):
+			area.append(y * width + x)
+	var remove := area.all(func(cell): return cells.has(cell))
+	for cell: int in area:
+		if remove: cells.erase(cell)
+		elif not cells.has(cell): cells.append(cell)
+	cells.sort()
+	rectangle_anchor = -1
+	_apply_visual_visibility(cells, index, _t(
+		"map.visibility.rectangle_removed" if remove else "map.visibility.rectangle_added",
+		{"count": area.size()}
+	))
 
 
 func _toggle_visibility_cell(index: int) -> void:
@@ -3911,11 +4931,9 @@ func _open_resize() -> void:
 	if map.is_empty():
 		_set_status(_t("map.error.resize_need_map"), true)
 		return
-	resize_width = int(map.get("width", 1))
-	resize_height = int(map.get("height", 1))
 	resize_layer.visible = true
-	_update_resize_preview()
-	resize_first_button.call_deferred("grab_focus")
+	_set_resize_dimensions(int(map.get("width", 1)), int(map.get("height", 1)))
+	resize_width_input.get_line_edit().call_deferred("grab_focus")
 
 
 func _close_resize() -> void:
@@ -3923,17 +4941,11 @@ func _close_resize() -> void:
 	map_select.call_deferred("grab_focus")
 
 
-func _change_resize_width(delta: int) -> void:
-	_set_resize_dimensions(resize_width + delta, resize_height)
-
-
-func _change_resize_height(delta: int) -> void:
-	_set_resize_dimensions(resize_width, resize_height + delta)
-
-
 func _set_resize_dimensions(width: int, height: int) -> void:
-	resize_width = clampi(width, 1, 256)
-	resize_height = clampi(height, 1, 256)
+	resize_width_input.set_value_no_signal(width)
+	resize_height_input.set_value_no_signal(height)
+	for input: SpinBox in [resize_width_input, resize_height_input]:
+		input.get_line_edit().text = str(int(input.value))
 	_update_resize_preview()
 
 
@@ -3945,15 +4957,24 @@ func _update_resize_preview() -> void:
 		return
 	var old_width := int(map.get("width", 1))
 	var old_height := int(map.get("height", 1))
+	var resize_width := int(resize_width_input.value)
+	var resize_height := int(resize_height_input.value)
 	var overlap_width := mini(old_width, resize_width)
 	var overlap_height := mini(old_height, resize_height)
 	var retained := overlap_width * overlap_height
 	var terrain_clipped := old_width * old_height - retained
 	var terrain_added := resize_width * resize_height - retained
 	var placement_clipped := 0
+	var coop_clipped := 0
+	var patrol_clipped := 0
+	var hidden_clipped := 0
 	var deployment_clipped := 0
+	var entry_clipped := 0
+	var exit_clipped := 0
 	var encounters := 0
 	var map_id := str(map.get("id", ""))
+	var definitions := _objective_definitions_by_id()
+	var checked_exits := {}
 	for campaign_value: Variant in project.get("campaigns", []):
 		if not campaign_value is Dictionary:
 			continue
@@ -3969,11 +4990,34 @@ func _update_resize_preview() -> void:
 			if str(node.get("kind", "")) != "encounter" or str(node.get("mapId", "")) != map_id:
 				continue
 			encounters += 1
+			for area: Dictionary in node.get("entryAreas", []):
+				for tile: Dictionary in area.get("tiles", []):
+					if _coordinate_is_clipped(tile, resize_width, resize_height):
+						entry_clipped += 1
+			for objective_id: String in node.get("objectiveIds", []):
+				if checked_exits.has(objective_id):
+					continue
+				checked_exits[objective_id] = true
+				var objective: Dictionary = definitions.get(objective_id, {})
+				if objective.get("kind") != "reachTiles":
+					continue
+				for tile: Dictionary in objective.get("exitTiles", []):
+					if _coordinate_is_clipped(tile, resize_width, resize_height):
+						exit_clipped += 1
+			for discovery: Dictionary in node.get("hiddenItems", []):
+				if _coordinate_is_clipped(discovery, resize_width, resize_height):
+					hidden_clipped += 1
 			for placement_value: Variant in node.get("placements", []):
-				if placement_value is Dictionary and _coordinate_is_clipped(
-					placement_value, resize_width, resize_height
-				):
+				if not placement_value is Dictionary:
+					continue
+				if _coordinate_is_clipped(placement_value, resize_width, resize_height):
 					placement_clipped += 1
+				var coop: Dictionary = placement_value.get("twoPlayerPosition", {})
+				if not coop.is_empty() and _coordinate_is_clipped(coop, resize_width, resize_height):
+					coop_clipped += 1
+				for point: Dictionary in placement_value.get("patrolPoints", []):
+					if _coordinate_is_clipped(point, resize_width, resize_height):
+						patrol_clipped += 1
 			var deployment_value: Variant = node.get("deployment", {})
 			if deployment_value is Dictionary:
 				var deployment: Dictionary = deployment_value
@@ -3982,7 +5026,21 @@ func _update_resize_preview() -> void:
 						tile_value, resize_width, resize_height
 					):
 						deployment_clipped += 1
-	var blocked := placement_clipped > 0 or deployment_clipped > 0
+	var cut_landmark := ""
+	var new_size := Vector2i(resize_width, resize_height)
+	var landmark_layout := _landmark_layout(old_width, old_height, map.get("terrain", []))
+	for feature: Dictionary in landmark_layout.features:
+		var anchor: Vector2i = feature.anchor
+		if anchor.x >= new_size.x or anchor.y >= new_size.y:
+			continue
+		if _landmark_footprint(anchor, feature.size, new_size).is_empty():
+			cut_landmark = str(feature.label)
+			break
+	var blocked := (
+		placement_clipped + deployment_clipped + coop_clipped + patrol_clipped + hidden_clipped > 0
+		or entry_clipped + exit_clipped > 0
+		or not cut_landmark.is_empty()
+	)
 	var outside_value: Dictionary = (
 		map.get("surroundings", {}) if map.get("surroundings", {}) is Dictionary else {}
 	)
@@ -4006,13 +5064,16 @@ func _update_resize_preview() -> void:
 		"terrain_added": terrain_added,
 		"encounters": encounters,
 		"placement_clipped": placement_clipped,
+		"coop_clipped": coop_clipped,
+		"patrol_clipped": patrol_clipped,
+		"hidden_clipped": hidden_clipped,
 		"deployment_clipped": deployment_clipped,
+		"entry_clipped": entry_clipped,
+		"exit_clipped": exit_clipped,
 		"outside_before": outside_before,
 		"outside_after": outside_after,
 		"blocked": blocked,
 	}
-	resize_width_label.text = str(resize_width)
-	resize_height_label.text = str(resize_height)
 	resize_fill_label.text = _t("map.resize.new_cells", {"terrain": _terrain_label(selected_terrain)})
 	var lines := PackedStringArray([
 		_t("map.resize.dimensions", {
@@ -4033,17 +5094,32 @@ func _update_resize_preview() -> void:
 				"terrain": _terrain_label(selected_terrain),
 			})
 		)
-	if blocked:
+	if placement_clipped > 0 or deployment_clipped > 0:
 		lines.append(
 			_t("map.resize.blocked", {
 				"placements": placement_clipped, "tiles": deployment_clipped,
 			})
 		)
-	else:
+	if coop_clipped > 0:
+		lines.append(_t("map.resize.blocked_coop", {"count": coop_clipped}))
+	if patrol_clipped > 0:
+		lines.append(_t("map.resize.blocked_patrol", {"count": patrol_clipped}))
+	if hidden_clipped > 0:
+		lines.append(_t("map.resize.blocked_hidden", {"count": hidden_clipped}))
+	if entry_clipped > 0:
+		lines.append(_t("map.resize.blocked_entry", {"count": entry_clipped}))
+	if exit_clipped > 0:
+		lines.append(_t("map.resize.blocked_exit", {"count": exit_clipped}))
+	if not cut_landmark.is_empty():
+		lines.append(_t("map.resize.cuts_landmark", {"landmark": cut_landmark}))
+	if not blocked:
 		lines.append(_t("map.resize.safe"))
+	var console_warnings := _map_dimension_warnings(resize_width, resize_height)
+	lines.append_array(console_warnings)
 	resize_preview_label.text = "\n".join(lines)
+	var preview_color := Color("72e08f") if console_warnings.is_empty() else Color("ffca63")
 	resize_preview_label.add_theme_color_override(
-		"font_color", Color("ff7a83") if blocked else Color("72e08f")
+		"font_color", Color("ff7a83") if blocked else preview_color
 	)
 	resize_apply_button.disabled = blocked or (
 		old_width == resize_width and old_height == resize_height
@@ -4057,9 +5133,14 @@ func _coordinate_is_clipped(value: Dictionary, width: int, height: int) -> bool:
 
 
 func _apply_resize() -> void:
+	resize_width_input.apply()
+	resize_height_input.apply()
+	_update_resize_preview()
 	if resize_apply_button.disabled:
 		return
 	var map := _current_map()
+	var resize_width := int(resize_width_input.value)
+	var resize_height := int(resize_height_input.value)
 	var resized: Dictionary = compiler.resize_map(
 		source, str(map.get("id", "")), resize_width, resize_height,
 		selected_terrain
@@ -4067,6 +5148,7 @@ func _apply_resize() -> void:
 	if not resized.ok:
 		_set_status(_t("map.error.resize_refused", {"detail": _diagnostic_code(resized)}), true)
 		return
+	_reset_area_edit()
 	_push_undo(source)
 	source = resized.source
 	redo_stack.clear()
@@ -4096,29 +5178,50 @@ func _play_draft() -> void:
 	if compiler == null:
 		_set_status(_t("map.error.compiler_unavailable"), true)
 		return
-	var compiled: Dictionary = compiler.compile_source_json(source)
+	var encounter := _current_encounter()
+	if encounter.is_empty():
+		_set_status(_t("map.error.play_choose_battle"), true)
+		encounter_select.grab_focus()
+		return
+	# Use the same disposable direct-battle campaign as the guide and outline.
+	# Compiling the full source here would replay its opening and earlier battles.
+	var builder = CampaignEditor.new()
+	builder.project = project
+	builder.campaign = encounter.campaign
+	if not builder._battle_player_count_allowed(encounter.node, preview_players):
+		builder.free()
+		_set_status(_t("campaign.error.battle_player_count"), true)
+		experience_tabs.grab_focus()
+		return
+	var preview: Dictionary = builder._battle_preview_source(str(encounter.node.get("id", "")))
+	builder.free()
+	if not bool(preview.get("ok", false)):
+		_set_status(str(preview.get("message", _t("campaign.error.battle_test_unavailable"))), true)
+		return
+	var compiled: Dictionary = compiler.compile_source_json(str(preview.source))
 	if not compiled.ok:
 		_set_status(_t("map.error.not_playable", {"detail": _diagnostic_code(compiled)}), true)
 		return
-	var campaigns: Array = project.get("campaigns", [])
-	if campaigns.is_empty():
-		_set_status(_t("map.error.play_needs_campaign"), true)
-		return
-	var campaign := str(_current_encounter().get("campaign_id", CreatorContext.campaign_id))
-	if campaign.is_empty() and campaigns.size() == 1 and campaigns[0] is Dictionary:
-		campaign = str(campaigns[0].get("id", ""))
-	if campaign.is_empty():
-		_set_status(_t("map.error.play_choose_battle"), true)
-		return
 	if dirty and not _save():
 		return
-	LaunchContext.stage_package(compiled.package, campaign, true)
+	_remember_battle_selection()
+	LaunchContext.stage_package(
+		compiled.package, str(encounter.campaign_id), true, preview_players,
+		"res://map_editor.tscn", str(encounter.node.get("name", _t("map.test_battle")))
+	)
 	get_tree().change_scene_to_file("res://main.tscn")
 
 
 func _open_story() -> void:
 	if dirty and not _save():
 		return
+	_enter_story("", preview_players)
+
+
+func _enter_story(dialogue_id: String, players: int) -> void:
+	CreatorContext.choose_dialogue(dialogue_id)
+	CreatorContext.story_return_scene = "res://map_editor.tscn"
+	CreatorContext.story_preview_players = players
 	get_tree().change_scene_to_file("res://story_editor.tscn")
 
 
@@ -4129,6 +5232,10 @@ func _open_army() -> void:
 
 
 func _request_projects() -> void:
+	if CreatorContext.guided_workflow:
+		if dirty and not _save(): return
+		get_tree().change_scene_to_file("res://first_battle.tscn")
+		return
 	if dirty and Time.get_ticks_msec() > discard_armed_until:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("map.error.unsaved_changes"), true)
@@ -4154,6 +5261,14 @@ func _diagnostic_detail(result: Dictionary) -> String:
 	var diagnostics: Array = result.get("diagnostics", [])
 	if diagnostics.is_empty() or not diagnostics[0] is Dictionary:
 		return _t("map.error.project_incomplete")
+	match str(diagnostics[0].get("code", "")):
+		"missing_opening_opponent": return _t("first_battle.needs_opponent")
+		"missing_opening_ally": return _t("creator.export.error.solo_army_missing")
+		"objective_target_recruited_after_battle": return _t("map.objective.recruit_target")
+		"invalid_objective":
+			var path := str(diagnostics[0].get("path", ""))
+			if path.ends_with(".escort_target"): return _t("map.objective.escort_start")
+			if path.ends_with(".exit_tiles"): return _t("map.objective.escort_exit")
 	var detail := str(diagnostics[0].get("detail", ""))
 	return detail.to_upper() if not detail.is_empty() else _diagnostic_code(result)
 
@@ -4217,6 +5332,7 @@ func _update_actions() -> void:
 
 
 func _build_interface() -> void:
+	_fit_mobile_canvas()
 	var background := ColorRect.new()
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = Color("07111b")
@@ -4231,10 +5347,14 @@ func _build_interface() -> void:
 	subtitle.position = Vector2(80, 84)
 	subtitle.size = Vector2(1760, 54)
 	add_child(subtitle)
+	if OS.has_feature("android"): subtitle.hide()
 
 	var toolbar := HBoxContainer.new()
 	toolbar.position = Vector2(80, 148)
 	toolbar.size = Vector2(1760, 62)
+	if OS.has_feature("android"):
+		toolbar.position.y = 106
+		toolbar.size.y = 132
 	toolbar.add_theme_constant_override("separation", 12)
 	add_child(toolbar)
 	save_button = _button(_t("map.save"), 150, 58)
@@ -4243,13 +5363,13 @@ func _build_interface() -> void:
 	undo_button = _button(_t("map.undo"), 130, 58)
 	undo_button.pressed.connect(_undo)
 	toolbar.add_child(undo_button)
-	play_button = _button(_t("map.test"), 240, 58)
-	play_button.tooltip_text = _t("map.test_tooltip")
+	play_button = _button(_t("map.test_battle"), 240, 58)
+	play_button.tooltip_text = _t("map.test_battle_tooltip")
 	play_button.pressed.connect(_play_draft)
 	toolbar.add_child(play_button)
-	var story := _button(_t("map.next_story"), 220, 58)
-	story.tooltip_text = _t("map.next_story_tooltip")
-	story.pressed.connect(_open_story)
+	var story := _button(_t("first_battle.back") if CreatorContext.guided_workflow else _t("map.next_story"), 220, 58)
+	story.tooltip_text = _t("first_battle.back") if CreatorContext.guided_workflow else _t("map.next_story_tooltip")
+	story.pressed.connect(_request_projects if CreatorContext.guided_workflow else _open_story)
 	toolbar.add_child(story)
 	more_button = _button(_t("map.more"), 160, 58)
 	more_button.pressed.connect(_open_more)
@@ -4259,16 +5379,21 @@ func _build_interface() -> void:
 	toolbar_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	toolbar_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	toolbar.add_child(toolbar_hint)
+	if OS.has_feature("android"): toolbar_hint.hide()
 
 	var tools_panel := PanelContainer.new()
 	tools_panel.position = Vector2(80, 232)
 	tools_panel.size = Vector2(410, 760)
+	if OS.has_feature("android"):
+		tools_panel.position = Vector2(40, 260)
+		tools_panel.size = Vector2(600, 748)
 	tools_panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35)))
 	add_child(tools_panel)
 	var tools_column := VBoxContainer.new()
 	tools_column.add_theme_constant_override("separation", 12)
 	tools_panel.add_child(tools_column)
-	tools_column.add_child(_label(_t("map.map_label"), 17, Color("69d9ff")))
+	var map_label := _label(_t("map.map_label"), 17, Color("69d9ff"))
+	tools_column.add_child(map_label)
 	map_select = OptionButton.new()
 	map_select.custom_minimum_size = Vector2(330, 58)
 	map_select.add_theme_font_size_override("font_size", 19)
@@ -4280,19 +5405,8 @@ func _build_interface() -> void:
 	encounter_select.add_theme_font_size_override("font_size", 15)
 	encounter_select.item_selected.connect(_select_encounter)
 	tools_column.add_child(encounter_select)
-	tools_column.add_child(_label(_t("map.experience_preview"), 17, Color("69d9ff")))
-	experience_select = OptionButton.new()
-	experience_select.custom_minimum_size = Vector2(330, 52)
-	experience_select.add_theme_font_size_override("font_size", 15)
-	experience_select.add_item(_t("map.preview.option.solo"))
-	experience_select.set_item_metadata(0, 1)
-	experience_select.add_item(_t("map.preview.option.coop"))
-	experience_select.set_item_metadata(1, 2)
-	experience_select.select(0)
-	experience_select.tooltip_text = _t("map.preview.tooltip")
-	experience_select.item_selected.connect(_select_experience_preview)
-	tools_column.add_child(experience_select)
-	tools_column.add_child(_label(_t("map.tool_label"), 17, Color("69d9ff")))
+	var tool_label := _label(_t("map.tool_label"), 17, Color("69d9ff"))
+	tools_column.add_child(tool_label)
 	var tool_row := HBoxContainer.new()
 	tool_row.add_theme_constant_override("separation", 6)
 	tools_column.add_child(tool_row)
@@ -4307,6 +5421,15 @@ func _build_interface() -> void:
 	setup_button.tooltip_text = _t("map.setup.open_tooltip")
 	setup_button.pressed.connect(_open_setup)
 	tools_column.add_child(setup_button)
+	objective_area_actions = HBoxContainer.new()
+	objective_area_actions.hide()
+	tools_column.add_child(objective_area_actions)
+	var keep_area := _button(_t("map.objective.keep_area"), 0, 48)
+	keep_area.pressed.connect(_finish_objective_area.bind(true))
+	objective_area_actions.add_child(keep_area)
+	var cancel_area := _button(_t("map.cancel"), 0, 48)
+	cancel_area.pressed.connect(_finish_objective_area.bind(false))
+	objective_area_actions.add_child(cancel_area)
 	deployment_actions = HBoxContainer.new()
 	deployment_actions.add_theme_constant_override("separation", 6)
 	deployment_actions.visible = false
@@ -4352,23 +5475,53 @@ func _build_interface() -> void:
 	patrol_cancel.pressed.connect(_cancel_patrol_edit)
 	patrol_actions.add_child(patrol_cancel)
 	tools_column.add_child(_label(_t("map.landmarks"), 17, Color("69d9ff")))
+	# One chooser keeps the terrain palette visible as landmark families grow.
 	var landmark_row := HBoxContainer.new()
 	landmark_row.add_theme_constant_override("separation", 6)
 	tools_column.add_child(landmark_row)
-	for landmark_tool: String in ["landmark_house", "landmark_grove", "landmark_remove"]:
-		var landmark_button := _button(_t("map.tool." + landmark_tool), 102, 46)
-		landmark_button.add_theme_font_size_override("font_size", 12)
-		landmark_button.tooltip_text = _t("map.tool." + landmark_tool + "_tooltip")
-		landmark_button.pressed.connect(_select_tool.bind(landmark_tool))
-		landmark_row.add_child(landmark_button)
-		tool_buttons[landmark_tool] = landmark_button
+	landmark_select = OptionButton.new()
+	landmark_select.custom_minimum_size = Vector2(170, 44)
+	landmark_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	landmark_select.fit_to_longest_item = false
+	landmark_select.clip_text = true
+	landmark_select.tooltip_text = _t("map.landmarks")
+	landmark_row.add_child(landmark_select)
+	for tool: String in ["landmark_house"] + LANDMARKS.keys():
+		if tool == "landmark_house" and landmark_select.item_count > 0:
+			continue
+		landmark_select.add_item(_t(str(LANDMARKS[tool].label_key)))
+		landmark_select.set_item_metadata(landmark_select.item_count - 1, tool)
+	landmark_select.item_selected.connect(func(index: int) -> void:
+		_select_tool(str(landmark_select.get_item_metadata(index))))
+	var stamp := _button(_t("map.landmark.place"), 90, 44)
+	stamp.add_theme_font_size_override("font_size", 12)
+	stamp.tooltip_text = _t("map.tool.landmark_stamp_tooltip")
+	stamp.pressed.connect(func() -> void: _select_tool(selected_landmark_tool))
+	landmark_row.add_child(stamp)
+	for tool: String in LANDMARKS:
+		tool_buttons[tool] = stamp
+	var remove_stamp := _button(_t("map.tool.landmark_remove"), 90, 44)
+	remove_stamp.add_theme_font_size_override("font_size", 12)
+	remove_stamp.tooltip_text = _t("map.tool.landmark_remove_tooltip")
+	remove_stamp.pressed.connect(_select_tool.bind("landmark_remove"))
+	landmark_row.add_child(remove_stamp)
+	tool_buttons["landmark_remove"] = remove_stamp
 	_update_tool_selection()
-	tools_column.add_child(_label(_t("map.terrain_label"), 17, Color("69d9ff")))
+	var terrain_label := _label(_t("map.terrain_label"), 17, Color("69d9ff"))
+	tools_column.add_child(terrain_label)
 	var palette_scroll := ScrollContainer.new()
 	palette_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	palette_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	tools_column.add_child(palette_scroll)
-	palette_list = VBoxContainer.new()
+	if OS.has_feature("android"):
+		palette_scroll.custom_minimum_size.y = 280
+		var mobile_palette := GridContainer.new()
+		mobile_palette.columns = 2
+		palette_list = mobile_palette
+		palette_list.add_theme_constant_override("h_separation", 12)
+		palette_list.add_theme_constant_override("v_separation", 12)
+	else:
+		palette_list = VBoxContainer.new()
 	palette_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	palette_list.add_theme_constant_override("separation", 7)
 	palette_scroll.add_child(palette_list)
@@ -4376,18 +5529,68 @@ func _build_interface() -> void:
 	board_panel = PanelContainer.new()
 	board_panel.position = Vector2(520, 232)
 	board_panel.size = Vector2(1320, 760)
+	if OS.has_feature("android"):
+		board_panel.position = Vector2(670, 260)
+		board_panel.size = Vector2(1210, 748)
+		var priority := [map_label, map_select, tool_label, tool_row, terrain_label, palette_scroll]
+		for at in priority.size(): tools_column.move_child(priority[at], at)
 	board_panel.add_theme_stylebox_override("panel", _panel(Color("091721"), 18, Color(0.20, 0.62, 0.78, 0.25)))
 	add_child(board_panel)
 	var board_column := VBoxContainer.new()
 	board_column.add_theme_constant_override("separation", 10)
 	board_panel.add_child(board_column)
+	experience_tabs = TabBar.new()
+	experience_tabs.custom_minimum_size = Vector2(0, 58)
+	experience_tabs.add_theme_font_size_override("font_size", 22)
+	experience_tabs.add_theme_stylebox_override("tab_selected", _panel(Color("16384b"), 10, Color("69d9ff")))
+	experience_tabs.add_theme_stylebox_override("tab_unselected", _panel(Color("0c1d29"), 10, Color("345163")))
+	experience_tabs.add_theme_color_override("font_selected_color", Color("f2f7f9"))
+	experience_tabs.add_theme_color_override("font_unselected_color", Color("a9bdc9"))
+	for players: int in [1, 2]:
+		experience_tabs.add_tab("%dP" % players)
+		experience_tabs.set_tab_metadata(players - 1, players)
+		experience_tabs.set_tab_tooltip(players - 1, _t("map.preview.option.solo" if players == 1 else "map.preview.option.coop"))
+	experience_tabs.current_tab = preview_players - 1
+	experience_tabs.tab_changed.connect(_select_experience_preview)
+	board_column.add_child(experience_tabs)
 	var board_title := _label(_t("map.board"), 17, Color("69d9ff"))
+	if OS.has_feature("android"):
+		var map_controls := HBoxContainer.new()
+		map_controls.add_theme_constant_override("separation", 12)
+		board_column.add_child(map_controls)
+		mobile_pan_button = _button(_t("map.mobile.pan"), 220, 126)
+		mobile_pan_button.toggle_mode = true
+		mobile_pan_button.toggled.connect(_mobile_set_pan)
+		map_controls.add_child(mobile_pan_button)
+		for item: Dictionary in [{"text": "−", "factor": 0.8}, {"text": "+", "factor": 1.25}]:
+			var zoom := _button(item.text, 126, 126)
+			zoom.pressed.connect(_mobile_zoom_map.bind(float(item.factor)))
+			map_controls.add_child(zoom)
+		var overview := _button(_t("map.mobile.overview"), 240, 126)
+		overview.pressed.connect(_mobile_overview)
+		map_controls.add_child(overview)
+		board_title.text = _t("map.mobile.paint_hint")
+		board_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	board_column.add_child(board_title)
 	target_budget_label = _label(_t("map.targets.checking"), 15, Color("a9bdc9"))
 	target_budget_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	target_budget_label.custom_minimum_size.y = 24
-	board_column.add_child(target_budget_label)
+	target_budget_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var target_row := HBoxContainer.new()
+	target_row.add_theme_constant_override("separation", 12)
+	board_column.add_child(target_row)
+	target_row.add_child(target_budget_label)
+	target_budget_button = _button(_t("map.targets.details"), 220, 42)
+	target_budget_button.toggle_mode = true
+	target_budget_button.toggled.connect(func(_enabled: bool) -> void: _update_target_budget_labels())
+	target_row.add_child(target_budget_button)
+	target_budget_details = _label("", 16, Color("a9bdc9"))
+	target_budget_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	target_budget_details.hide()
+	board_column.add_child(target_budget_details)
 	var board_scroll := ScrollContainer.new()
+	mobile_board_scroll = board_scroll
+	board_scroll.follow_focus = OS.has_feature("android")
 	board_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_column.add_child(board_scroll)
@@ -4413,6 +5616,7 @@ func _build_interface() -> void:
 	add_child(status_label)
 	_build_placement_overlay()
 	_build_objective_overlay()
+	_build_entry_areas_overlay()
 	_build_forces_overlay()
 	_build_moments_overlay()
 	_build_resize_overlay()
@@ -4420,16 +5624,26 @@ func _build_interface() -> void:
 	_build_visibility_overlay()
 	_build_setup_overlay()
 	_build_talk_overlay()
+	_build_hidden_item_overlay()
 	_build_more_overlay()
+	inventory_editor = InventoryEditor.new()
+	add_child(inventory_editor)
+	inventory_editor.setup(self)
+	inventory_editor.edited.connect(_accept_inventory_edit)
+
+
+func _can_change_map_setup() -> bool:
+	if deployment_editing:
+		_set_status(_t("map.error.finish_deployment_first"), true)
+	elif patrol_editing:
+		_set_status(_t("map.error.finish_patrol_first"), true)
+	else:
+		return true
+	return false
 
 
 func _open_setup() -> void:
-	if deployment_editing:
-		_set_status(_t("map.error.finish_deployment_first"), true)
-		return
-	if patrol_editing:
-		_set_status(_t("map.error.finish_patrol_first"), true)
-		return
+	if not _can_change_map_setup(): return
 	_collect_copy_setup_candidates()
 	copy_setup_button.disabled = copy_setup_candidates.is_empty()
 	copy_setup_button.text = (
@@ -4454,6 +5668,12 @@ func _close_setup() -> void:
 func _choose_setup_tool(name: String) -> void:
 	setup_layer.visible = false
 	_select_tool(name)
+
+
+func _setup_scaling() -> void:
+	_select_experience_preview(1)
+	_choose_setup_tool("scaling")
+	_set_status(_t("map.scaling.choose_unit"), false)
 
 
 func _setup_add_character() -> void:
@@ -4573,6 +5793,43 @@ func _copied_setup_placements(source_node: Dictionary) -> Array:
 	return placements
 
 
+func _keep_setup_conversations(placements: Array, target: Dictionary) -> bool:
+	var replaced := {}
+	for placement: Dictionary in placements:
+		replaced[placement.id] = placement
+	for original: Dictionary in target.get("placements", []):
+		if not original.has("talk"):
+			continue
+		var copied: Dictionary = replaced.get(original.id, {})
+		if copied.is_empty() or copied.get("side") != "second" or copied.has("arrival"):
+			return false
+		if copied.get("unitTypeId") != original.get("unitTypeId") or int(copied.get("minimumPlayers", 1)) != int(original.get("minimumPlayers", 1)):
+			return false
+		copied.talk = original.talk
+	return true
+
+
+func _copy_setup_entry_waves(source_node: Dictionary, target: Dictionary) -> void:
+	var areas: Array = target.get("entryAreas", [])
+	var already_triggered := {}
+	for area: Dictionary in areas:
+		for placement_id: String in area.get("wavePlacementIds", []):
+			already_triggered[placement_id] = true
+	for area: Dictionary in source_node.get("entryAreas", []):
+		var waves: Array = area.get("wavePlacementIds", []).filter(
+			func(id: String) -> bool: return not already_triggered.has(id)
+		)
+		if waves.is_empty():
+			continue
+		var copied := area.duplicate(true)
+		copied.id = _unique_battle_moment_id(str(area.id), areas)
+		copied.erase("dialogueId")
+		copied.wavePlacementIds = waves
+		areas.append(copied)
+	if not areas.is_empty():
+		target.entryAreas = areas
+
+
 func _apply_copy_setup() -> void:
 	if copy_setup_select.selected < 0 or copy_setup_select.selected >= copy_setup_candidates.size():
 		return
@@ -4580,7 +5837,7 @@ func _apply_copy_setup() -> void:
 	if current.is_empty():
 		_set_status(_t("map.error.copy_target_missing"), true)
 		return
-	var source_node: Dictionary = copy_setup_candidates[copy_setup_select.selected].node
+	var source_node: Dictionary = copy_setup_candidates[copy_setup_select.selected].node.duplicate(true)
 	var source_name := str(copy_setup_candidates[copy_setup_select.selected].name)
 	var campaign_id := str(current.get("campaign_id", ""))
 	var target_node_id := str(current.node.get("id", ""))
@@ -4595,13 +5852,15 @@ func _apply_copy_setup() -> void:
 			if not nodes[node_index] is Dictionary or str(nodes[node_index].get("id", "")) != target_node_id:
 				continue
 			var target: Dictionary = nodes[node_index].duplicate(true)
-			for field: String in ["placements", "objectiveIds", "turnOrder", "deployment"]:
+			var placements := _copied_setup_placements(source_node)
+			if not _keep_setup_conversations(placements, target):
+				_set_status(_t("map.error.copy_setup_conversations"), true)
+				return
+			target.placements = placements
+			_copy_setup_entry_waves(source_node, target)
+			for field: String in ["objectiveIds", "turnOrder", "deployment", "enemyLevel", "enemyLevel2P"]:
 				if source_node.has(field):
-					target[field] = (
-						_copied_setup_placements(source_node)
-						if field == "placements"
-						else source_node[field].duplicate(true)
-					)
+					target[field] = source_node[field]
 				else:
 					target.erase(field)
 			nodes[node_index] = target
@@ -4684,10 +5943,18 @@ func _build_setup_overlay() -> void:
 	objective_button = _button(_t("map.objective.open"), 500, 66)
 	objective_button.pressed.connect(_setup_objectives)
 	choices.add_child(objective_button)
+	entry_areas_button = _button(_t("map.entry_areas.title"), 500, 66)
+	entry_areas_button.pressed.connect(_open_entry_areas)
+	choices.add_child(entry_areas_button)
 	var ownership_button := _button(_t("map.setup.ownership"), 500, 66)
 	ownership_button.pressed.connect(_choose_setup_tool.bind("ownership"))
 	choices.add_child(ownership_button)
 	tool_buttons["ownership"] = ownership_button
+	var scaling_button := _button(_t("map.tool.scaling"), 500, 66)
+	scaling_button.tooltip_text = _t("map.scaling.choose_unit")
+	scaling_button.pressed.connect(_setup_scaling)
+	choices.add_child(scaling_button)
+	tool_buttons["scaling"] = scaling_button
 	var forces_button := _button(_t("map.forces.open"), 500, 66)
 	forces_button.pressed.connect(_setup_forces)
 	choices.add_child(forces_button)
@@ -4713,6 +5980,10 @@ func _build_setup_overlay() -> void:
 	talk_button.pressed.connect(_choose_setup_tool.bind("talk"))
 	column.add_child(talk_button)
 	tool_buttons["talk"] = talk_button
+	var hidden_item_button := _button(_t("map.tool.hidden_item"), 500, 66)
+	hidden_item_button.pressed.connect(_setup_hidden_items)
+	choices.add_child(hidden_item_button)
+	tool_buttons["hidden_item"] = hidden_item_button
 	var coop_story_button := _button(
 		_t("map.setup.coop_story"), 1014, 66
 	)
@@ -4730,6 +6001,61 @@ func _build_setup_overlay() -> void:
 	_update_tool_selection()
 	_build_copy_setup_overlay()
 
+
+func _build_hidden_item_overlay() -> void:
+	hidden_item_layer = Control.new()
+	hidden_item_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hidden_item_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	hidden_item_layer.z_index = 38
+	hidden_item_layer.hide()
+	add_child(hidden_item_layer)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.005, 0.01, 0.016, 0.90)
+	hidden_item_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(510, 190)
+	panel.size = Vector2(900, 700)
+	panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 18, Color("ffe085")))
+	hidden_item_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var form := VBoxContainer.new()
+	form.add_theme_constant_override("separation", 14)
+	form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(form)
+	form.add_child(_label(_t("map.tool.hidden_item"), 24, Color("ffe085")))
+	hidden_item_cell_label = _label("", 18, Color("a9bdc9"))
+	form.add_child(hidden_item_cell_label)
+	hidden_item_select = OptionButton.new()
+	hidden_item_select.fit_to_longest_item = false
+	hidden_item_select.clip_text = true
+	hidden_item_select.custom_minimum_size.y = 58
+	form.add_child(hidden_item_select)
+	hidden_item_glint = CheckBox.new()
+	hidden_item_glint.text = _t("map.hidden_item.glint")
+	hidden_item_glint.custom_minimum_size.y = 58
+	form.add_child(hidden_item_glint)
+	var hint := _label(_t("map.hidden_item.route_hint"), 17, Color("a9bdc9"))
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	form.add_child(hint)
+	hidden_item_feedback = _label("", 18, Color("ffe085"))
+	hidden_item_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	form.add_child(hidden_item_feedback)
+	hidden_item_apply = _button(_t("map.apply"), 0, 58)
+	hidden_item_apply.pressed.connect(_apply_hidden_item)
+	form.add_child(hidden_item_apply)
+	hidden_item_move = _button(_t("map.hidden_item.move"), 0, 58)
+	hidden_item_move.pressed.connect(_move_hidden_item)
+	form.add_child(hidden_item_move)
+	hidden_item_remove = _button(_t("map.hidden_item.remove"), 0, 58)
+	hidden_item_remove.pressed.connect(_remove_hidden_item)
+	form.add_child(hidden_item_remove)
+	var cancel := _button(_t("map.cancel"), 0, 58)
+	cancel.pressed.connect(_close_hidden_item)
+	form.add_child(cancel)
 
 func _build_talk_overlay() -> void:
 	talk_layer = Control.new()
@@ -4763,12 +6089,19 @@ func _build_talk_overlay() -> void:
 	talk_write_button = _button(_t("map.talk.write"), 840, 66)
 	talk_write_button.pressed.connect(_write_talk_conversation)
 	column.add_child(talk_write_button)
+	talk_questions_button = _button(_t("conversation.editor.title"), 840, 66)
+	talk_questions_button.pressed.connect(_edit_conversation_questions)
+	column.add_child(talk_questions_button)
 	talk_remove_button = _button(_t("map.talk.remove"), 840, 66)
 	talk_remove_button.pressed.connect(_remove_talk_choice)
 	column.add_child(talk_remove_button)
 	var done := _button(_t("map.talk.done"), 840, 66)
 	done.pressed.connect(_close_talk_choice)
 	column.add_child(done)
+	conversation_editor = load("res://scripts/creator/conversation_editor.gd").new()
+	add_child(conversation_editor)
+	conversation_editor.applied.connect(_apply_conversation_questions)
+	conversation_editor.cancelled.connect(_close_conversation_editor)
 
 
 func _build_copy_setup_overlay() -> void:
@@ -4824,6 +6157,7 @@ func _build_copy_setup_overlay() -> void:
 
 
 func _open_more() -> void:
+	if not _can_change_map_setup(): return
 	more_layer.visible = true
 	more_first_button.call_deferred("grab_focus")
 
@@ -4940,6 +6274,7 @@ func _confirm_map_delete() -> bool:
 			_t("map.error.map_not_deleted", {"detail": _diagnostic_detail(checked)}), true
 		)
 		return false
+	_reset_area_edit()
 	_push_undo(source)
 	redo_stack.clear()
 	source = candidate_source
@@ -5127,7 +6462,11 @@ func _select_look(index: int, field: String) -> void:
 func _refresh_look_preview() -> void:
 	var terrain_names := ["grass", "forest", "road", "water"]
 	for index in look_terrain_previews.size():
-		look_terrain_previews[index].texture = _terrain_icon(terrain_names[index], 0)
+		var name: String = terrain_names[index]
+		var path := "res://assets/natural_materials/%d_%s.png" % [_project_theme_index(), name]
+		look_terrain_previews[index].texture = (
+			load(path) if ResourceLoader.exists(path) else _terrain_icon(name, 0)
+		)
 	look_character_preview.texture = null
 	look_character_label.text = _t("map.look.character_preview")
 	var unit_types: Array = project.get("unitTypes", [])
@@ -5179,10 +6518,51 @@ func _open_new_chapter() -> void:
 		return
 	var sequence := _next_chapter_sequence()
 	chapter_title.text = "Chapter %d" % sequence
+	_prepare_chapter_routes(encounter)
 	more_layer.visible = false
 	chapter_layer.visible = true
 	chapter_title.call_deferred("grab_focus")
 	chapter_title.call_deferred("select_all")
+
+
+func _prepare_chapter_routes(encounter: Dictionary) -> void:
+	var routes: Array = encounter.node.get("transitions", [])
+	chapter_route_select.clear()
+	chapter_feedback.hide()
+	chapter_create_button.disabled = routes.size() != 1
+	chapter_route_field.visible = routes.size() > 1 or (routes.size() == 1 and routes[0].has("when"))
+	if routes.is_empty():
+		_show_chapter_feedback(_t("map.chapter.no_route"))
+		return
+	if not chapter_route_field.visible:
+		return
+	if routes.size() > 1:
+		chapter_route_select.add_item(_t("map.chapter.choose_route"))
+		chapter_route_select.set_item_disabled(0, true)
+	var destinations := {}
+	for node: Dictionary in encounter.campaign.flow.nodes:
+		destinations[node.id] = str(node.get("name", node.id)).to_upper()
+	var definitions := _objective_definitions_by_id()
+	for index in routes.size():
+		var route: Dictionary = routes[index]
+		var when: Dictionary = route.get("when", {})
+		var condition := _t("campaign.condition.always" if when.is_empty() else "campaign.condition.advanced")
+		if when.get("kind") == "objectiveResult" and when.get("result") in ["victory", "defeat"]:
+			var goal: Dictionary = definitions.get(when.get("objectiveId", ""), {})
+			condition = _t("campaign.condition.goal_won_named" if when.get("result") == "victory" else "campaign.condition.goal_lost_named", {
+				"name": str(goal.get("name", _t("campaign.fallback.goal"))),
+			})
+		chapter_route_select.add_item(_t("campaign.outcome.entry", {
+			"number": index + 1, "condition": condition,
+			"target": destinations.get(route.targetNodeId, _t("campaign.outcome.missing_destination")),
+		}))
+		chapter_route_select.set_item_metadata(chapter_route_select.item_count - 1, str(route.id))
+	chapter_route_select.select(0)
+
+
+func _show_chapter_feedback(message: String) -> void:
+	chapter_feedback.text = message
+	chapter_feedback.show()
 
 
 func _close_new_chapter() -> void:
@@ -5195,9 +6575,11 @@ func _create_chapter_from_text(_value: String) -> void:
 
 
 func _create_chapter() -> void:
+	if chapter_create_button.disabled:
+		return
 	var title := chapter_title.text.strip_edges()
 	if title.is_empty():
-		_set_status(_t("map.error.chapter_name"), true)
+		_show_chapter_feedback(_t("map.error.chapter_name"))
 		chapter_title.grab_focus()
 		return
 	var encounter := _current_encounter()
@@ -5207,6 +6589,9 @@ func _create_chapter() -> void:
 		return
 	var sequence := _next_chapter_sequence()
 	var base := "chapter_%d" % sequence
+	var route_id := ""
+	if chapter_route_field.visible:
+		route_id = str(chapter_route_select.get_selected_metadata())
 	var added: Dictionary = compiler.add_campaign_chapter(
 		source,
 		str(encounter.get("campaign_id", "")),
@@ -5217,11 +6602,13 @@ func _create_chapter() -> void:
 		"Before %s" % title,
 		base + "_battle",
 		"%s Battle" % title,
-		selected_terrain
+		selected_terrain,
+		route_id
 	)
 	if not added.ok:
-		_set_status(_t("map.error.chapter_not_created", {"detail": _diagnostic_detail(added)}), true)
+		_show_chapter_feedback(_t("map.error.chapter_not_created", {"detail": _diagnostic_detail(added)}))
 		return
+	_reset_area_edit()
 	_push_undo(source)
 	source = str(added.source)
 	redo_stack.clear()
@@ -5445,7 +6832,12 @@ func _build_chapter_overlay() -> void:
 	chapter_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 18)
-	panel.add_child(column)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
 	column.add_child(_label(_t("map.chapter.heading"), 20, Color("69d9ff")))
 	column.add_child(_label(_t("map.chapter.title"), 34, Color("f2f7f9")))
 	var explanation := _label(
@@ -5454,16 +6846,31 @@ func _build_chapter_overlay() -> void:
 		Color("a9bdc9")
 	)
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	explanation.custom_minimum_size.y = 130
 	column.add_child(explanation)
 	column.add_child(_label(_t("map.chapter.name"), 16, Color("69d9ff")))
 	chapter_title = LineEdit.new()
-	chapter_title.custom_minimum_size = Vector2(940, 68)
+	chapter_title.custom_minimum_size.y = 68
 	chapter_title.max_length = 140
 	chapter_title.add_theme_font_size_override("font_size", 24)
 	chapter_title.text_submitted.connect(_create_chapter_from_text)
 	column.add_child(chapter_title)
-	var actions := HBoxContainer.new()
+	chapter_route_field = VBoxContainer.new()
+	column.add_child(chapter_route_field)
+	chapter_route_field.add_child(_label(_t("map.chapter.route"), 16, Color("69d9ff")))
+	chapter_route_select = OptionButton.new()
+	chapter_route_select.custom_minimum_size.y = 64
+	chapter_route_select.fit_to_longest_item = false
+	chapter_route_select.clip_text = true
+	chapter_route_select.item_selected.connect(func(_index: int) -> void:
+		chapter_create_button.disabled = false
+		chapter_feedback.hide()
+	)
+	chapter_route_field.add_child(chapter_route_select)
+	chapter_feedback = _label("", 19, Color("ffca63"))
+	chapter_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(chapter_feedback)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	chapter_create_button = _button(_t("map.chapter.create"), 420, 72)
@@ -5583,7 +6990,12 @@ func _build_placement_overlay() -> void:
 	placement_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 18)
-	panel.add_child(column)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	panel.add_child(scroll)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
 	column.add_child(_label(_t("map.placement.heading"), 24, Color("69d9ff")))
 	var explanation := _label(
 		_t("map.placement.help"),
@@ -5592,15 +7004,23 @@ func _build_placement_overlay() -> void:
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 72
 	column.add_child(explanation)
-	placement_first_button = _button(_t("map.placement.toggle_side"), 360, 64)
-	placement_first_button.pressed.connect(_toggle_placement_side)
-	placement_side_button = placement_first_button
-	column.add_child(placement_side_button)
+	var kinds := BoxContainer.new()
+	kinds.set_meta("mobile_wrap_actions", true)
+	kinds.add_theme_constant_override("separation", 12)
+	column.add_child(kinds)
+	for kind: String in ["enemy", "hero", "battle_ally"]:
+		var button := _button(_t("map.placement.kind_" + kind), 0, 60)
+		button.toggle_mode = true
+		button.pressed.connect(_select_placement_kind.bind(kind))
+		kinds.add_child(button)
+		placement_kind_buttons[kind] = button
 	placement_candidate_label = _label("", 25, Color("f2f7f9"))
+	placement_candidate_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	placement_candidate_label.custom_minimum_size.y = 110
 	placement_candidate_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	column.add_child(placement_candidate_label)
-	var candidate_row := HBoxContainer.new()
+	var candidate_row := BoxContainer.new()
+	candidate_row.set_meta("mobile_wrap_actions", true)
 	candidate_row.add_theme_constant_override("separation", 12)
 	column.add_child(candidate_row)
 	var previous := _button(_t("map.previous"), 240, 60)
@@ -5609,7 +7029,11 @@ func _build_placement_overlay() -> void:
 	var next := _button(_t("map.next"), 240, 60)
 	next.pressed.connect(_cycle_placement_candidate.bind(1))
 	candidate_row.add_child(next)
-	var actions := HBoxContainer.new()
+	placement_inventory_button = _button(_t("inventory.open"), 0, 56)
+	placement_inventory_button.pressed.connect(_open_placement_inventory)
+	column.add_child(placement_inventory_button)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 12)
 	column.add_child(actions)
 	placement_apply_button = _button(_t("map.placement.apply"), 300, 64)
@@ -5620,11 +7044,183 @@ func _build_placement_overlay() -> void:
 	actions.add_child(cancel)
 
 
+func _build_entry_areas_overlay() -> void:
+	entry_areas_layer = Control.new()
+	entry_areas_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	entry_areas_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	entry_areas_layer.z_index = 34
+	entry_areas_layer.hide()
+	add_child(entry_areas_layer)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.005, 0.01, 0.016, 0.86)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	entry_areas_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(430, 130)
+	panel.size = Vector2(1060, 820)
+	panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 18, Color("9ae7b4")))
+	entry_areas_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	panel.add_child(scroll)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 12)
+	scroll.add_child(column)
+	column.add_child(_label(_t("map.entry_areas.title"), 24, Color("9ae7b4")))
+	var help := _label(_t("map.entry_areas.help"), 17, Color("a9bdc9"))
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(help)
+	entry_area_select = OptionButton.new()
+	entry_area_select.custom_minimum_size.y = 52
+	entry_area_select.item_selected.connect(_select_entry_area)
+	column.add_child(entry_area_select)
+	entry_area_name = LineEdit.new()
+	entry_area_name.placeholder_text = _t("map.entry_areas.name")
+	entry_area_name.max_length = 160
+	entry_area_name.custom_minimum_size.y = 52
+	column.add_child(entry_area_name)
+	entry_area_paint = _button("", 0, 52)
+	entry_area_paint.pressed.connect(_begin_objective_area.bind(true))
+	column.add_child(entry_area_paint)
+	entry_area_dialogue = OptionButton.new()
+	entry_area_dialogue.custom_minimum_size.y = 52
+	column.add_child(entry_area_dialogue)
+	column.add_child(_label(_t("map.entry_areas.waves"), 17, Color("a9bdc9")))
+	entry_area_waves = ItemList.new()
+	entry_area_waves.select_mode = ItemList.SELECT_MULTI
+	entry_area_waves.custom_minimum_size.y = 150
+	entry_area_waves.add_theme_constant_override("v_separation", 14)
+	column.add_child(entry_area_waves)
+	entry_area_status = _label("", 17, Color("ffca63"))
+	entry_area_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(entry_area_status)
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
+	column.add_child(actions)
+	var save_area := _button(_t("map.entry_areas.save"), 0, 55)
+	save_area.pressed.connect(_apply_entry_area.bind(false))
+	actions.add_child(save_area)
+	entry_area_remove = _button(_t("map.entry_areas.remove"), 0, 55)
+	entry_area_remove.pressed.connect(_apply_entry_area.bind(true))
+	actions.add_child(entry_area_remove)
+	var close := _button(_t("map.close"), 0, 55)
+	close.pressed.connect(func() -> void:
+		entry_areas_layer.hide()
+		setup_button.grab_focus()
+	)
+	actions.add_child(close)
+
+
+func _open_entry_areas(selected := "") -> void:
+	var encounter := _current_encounter()
+	if encounter.is_empty():
+		_set_status(_t("map.error.objectives_need_battle"), true)
+		return
+	setup_layer.hide()
+	entry_area_select.clear()
+	entry_area_select.add_item(_t("map.entry_areas.new"))
+	entry_area_select.set_item_metadata(0, "")
+	var index := 0
+	for area: Dictionary in encounter.node.get("entryAreas", []):
+		entry_area_select.add_item(str(area.name))
+		entry_area_select.set_item_metadata(entry_area_select.item_count - 1, area.id)
+		if area.id == selected: index = entry_area_select.item_count - 1
+	entry_area_select.select(index)
+	_select_entry_area(index)
+	entry_areas_layer.show()
+	entry_area_select.grab_focus()
+
+
+func _select_entry_area(index: int) -> void:
+	var node: Dictionary = _current_encounter().get("node", {})
+	var selected: String = entry_area_select.get_item_metadata(index)
+	var area: Dictionary = {}
+	var other_waves: Array = []
+	for candidate: Dictionary in node.get("entryAreas", []):
+		if candidate.id == selected: area = candidate
+		else: other_waves.append_array(candidate.get("wavePlacementIds", []))
+	entry_area_name.text = str(area.get("name", ""))
+	entry_area_status.text = ""
+	entry_area_remove.disabled = area.is_empty()
+	objective_area_cells.clear()
+	var width := int(_current_map().get("width", 0))
+	for tile: Dictionary in area.get("tiles", []):
+		objective_area_cells.append(int(tile.y) * width + int(tile.x))
+	_update_entry_area_paint_label()
+	entry_area_dialogue.clear()
+	entry_area_dialogue.add_item(_t("map.entry_areas.no_dialogue"))
+	entry_area_dialogue.set_item_metadata(0, "")
+	entry_area_dialogue.select(0)
+	for dialogue: Dictionary in project.get("dialogues", []):
+		entry_area_dialogue.add_item(str(dialogue.get("name", dialogue.id)))
+		var item := entry_area_dialogue.item_count - 1
+		entry_area_dialogue.set_item_metadata(item, dialogue.id)
+		if dialogue.id == area.get("dialogueId"): entry_area_dialogue.select(item)
+	entry_area_waves.clear()
+	for placement: Dictionary in node.get("placements", []):
+		if placement.has("memberId") or placement.has("arrival") or placement.has("talk") or other_waves.has(placement.id):
+			continue
+		var item := entry_area_waves.add_item(_placement_display_name(placement))
+		entry_area_waves.set_item_metadata(item, placement.id)
+		if placement.id in area.get("wavePlacementIds", []): entry_area_waves.select(item, false)
+
+
+func _update_entry_area_paint_label() -> void:
+	entry_area_paint.text = _t("map.entry_areas.paint", {"count": objective_area_cells.size()})
+
+
+func _apply_entry_area(remove: bool) -> void:
+	if not entry_areas_layer.visible:
+		return
+	var encounter := _current_encounter()
+	if encounter.is_empty(): return
+	var selected: String = entry_area_select.get_selected_metadata()
+	var candidate := project.duplicate(true)
+	for campaign: Dictionary in candidate.get("campaigns", []):
+		if campaign.id != encounter.campaign_id: continue
+		for node: Dictionary in campaign.flow.nodes:
+			if node.id != encounter.node.id: continue
+			var areas: Array = node.get("entryAreas", [])
+			var index := -1
+			for at in areas.size():
+				if areas[at].id == selected: index = at
+			if remove and index >= 0:
+				areas.remove_at(index)
+				selected = ""
+			elif not remove:
+				var waves: Array[String] = []
+				for at: int in entry_area_waves.get_selected_items():
+					waves.append(entry_area_waves.get_item_metadata(at))
+				var dialogue: String = entry_area_dialogue.get_selected_metadata()
+				var title := entry_area_name.text.strip_edges()
+				if title.is_empty() or objective_area_cells.is_empty() or (waves.is_empty() and dialogue.is_empty()):
+					entry_area_status.text = _t("map.entry_areas.required")
+					return
+				if index < 0: selected = _unique_battle_moment_id("entry_area", areas)
+				var area := {"id": selected, "name": title, "tiles": _objective_exit_tiles()}
+				if not dialogue.is_empty(): area.dialogueId = dialogue
+				if not waves.is_empty(): area.wavePlacementIds = waves
+				if index < 0: areas.append(area)
+				else: areas[index] = area
+			if areas.is_empty(): node.erase("entryAreas")
+			else: node["entryAreas"] = areas
+			break
+		break
+	if _accept_moment_candidate(candidate, _t("map.entry_areas.saved")):
+		_open_entry_areas(selected)
+	else:
+		entry_area_status.text = _t("map.entry_areas.invalid")
+
+
 func _build_objective_overlay() -> void:
 	objective_layer = Control.new()
 	objective_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	objective_layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	objective_layer.visible = false
+	objective_layer.z_index = 34
 	add_child(objective_layer)
 	var shade := ColorRect.new()
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -5640,24 +7236,42 @@ func _build_objective_overlay() -> void:
 	objective_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 14)
-	panel.add_child(column)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
 	column.add_child(_label(_t("map.objective.heading"), 24, Color("ffca63")))
 	var explanation := _label(
-		_t("map.objective.help"),
+		_t("goals.help"),
 		19, Color("a9bdc9")
 	)
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	explanation.custom_minimum_size.y = 66
 	column.add_child(explanation)
-	objective_first_button = _button(_t("map.objective.view"), 420, 60)
-	objective_first_button.pressed.connect(_cycle_objective_mode)
+	var tabs := BoxContainer.new()
+	tabs.set_meta("mobile_wrap_actions", true)
+	tabs.add_theme_constant_override("separation", 10)
+	column.add_child(tabs)
+	var group := ButtonGroup.new()
+	for mode: String in ["assigned", "available", "new"]:
+		var tab := _button(_t("goals.tab." + mode), 0, 60)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.toggle_mode = true
+		tab.button_group = group
+		tab.pressed.connect(_select_objective_mode.bind(mode))
+		tabs.add_child(tab)
+		objective_mode_buttons[mode] = tab
+	objective_first_button = objective_mode_buttons.assigned
 	objective_mode_button = objective_first_button
-	column.add_child(objective_mode_button)
 	objective_candidate_label = _label("", 22, Color("f2f7f9"))
-	objective_candidate_label.custom_minimum_size.y = 150
+	objective_candidate_label.custom_minimum_size.y = 100
+	objective_candidate_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	objective_candidate_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	column.add_child(objective_candidate_label)
-	var navigation := HBoxContainer.new()
+	var navigation := BoxContainer.new()
+	navigation.set_meta("mobile_wrap_actions", true)
 	navigation.add_theme_constant_override("separation", 12)
 	column.add_child(navigation)
 	objective_previous_button = _button(_t("map.previous"), 240, 56)
@@ -5670,7 +7284,8 @@ func _build_objective_overlay() -> void:
 	objective_options = VBoxContainer.new()
 	objective_options.add_theme_constant_override("separation", 10)
 	column.add_child(objective_options)
-	var kind_side := HBoxContainer.new()
+	var kind_side := BoxContainer.new()
+	kind_side.set_meta("mobile_wrap_actions", true)
 	kind_side.add_theme_constant_override("separation", 12)
 	objective_options.add_child(kind_side)
 	objective_kind_button = _button(_t("map.objective.kind"), 610, 56)
@@ -5685,32 +7300,42 @@ func _build_objective_overlay() -> void:
 	objective_target_button.add_theme_font_size_override("font_size", 15)
 	objective_target_button.pressed.connect(_cycle_objective_target)
 	objective_options.add_child(objective_target_button)
-	objective_rounds_row = HBoxContainer.new()
-	objective_rounds_row.add_theme_constant_override("separation", 10)
-	objective_options.add_child(objective_rounds_row)
-	var rounds_minus := _button("−", 120, 56)
-	rounds_minus.pressed.connect(_change_objective_rounds.bind(-1))
-	objective_rounds_row.add_child(rounds_minus)
-	objective_rounds_label = _label("3", 25, Color("f2f7f9"))
-	objective_rounds_label.custom_minimum_size = Vector2(160, 56)
-	objective_rounds_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	objective_rounds_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	objective_rounds_row.add_child(objective_rounds_label)
-	var rounds_plus := _button("+", 120, 56)
-	rounds_plus.pressed.connect(_change_objective_rounds.bind(1))
-	objective_rounds_row.add_child(rounds_plus)
-	objective_rounds_row.add_child(_label(_t("map.objective.rounds_to_survive"), 17, Color("718896")))
+	objective_rounds_field = VBoxContainer.new()
+	objective_options.add_child(objective_rounds_field)
+	objective_rounds_input = _number_input(objective_rounds_field, "map.objective.rounds_to_survive", 1, 65535)
+	objective_rounds_input.value_changed.connect(func(_value: float) -> void: _update_objective_view())
+	objective_exits_field = VBoxContainer.new()
+	objective_options.add_child(objective_exits_field)
+	objective_exits_field.add_child(_label(_t("map.objective.exit_tiles"), 17, Color("a9bdc9")))
+	objective_exits_button = _button("", 0, 56)
+	objective_exits_button.pressed.connect(_begin_objective_area)
+	objective_exits_field.add_child(objective_exits_button)
+	objective_name_field = VBoxContainer.new()
+	objective_options.add_child(objective_name_field)
+	objective_name_field.add_child(_label(_t("map.objective.name"), 17, Color("a9bdc9")))
+	objective_name_input = LineEdit.new()
+	objective_name_input.custom_minimum_size.y = 56
+	objective_name_input.max_length = 160
+	objective_name_input.text_changed.connect(func(_value: String) -> void: _update_objective_view())
+	objective_name_field.add_child(objective_name_input)
+	objective_edit_feedback = _label("", 19, Color("ffca63"))
+	objective_edit_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(objective_edit_feedback)
 
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 12)
 	column.add_child(actions)
-	objective_primary_button = _button(_t("map.apply"), 420, 62)
+	objective_edit_button = _button(_t("map.objective.edit_here"), 240, 62)
+	objective_edit_button.pressed.connect(_edit_current_objective)
+	actions.add_child(objective_edit_button)
+	objective_primary_button = _button(_t("map.apply"), 350, 62)
 	objective_primary_button.add_theme_font_size_override("font_size", 15)
 	objective_primary_button.pressed.connect(_apply_objective_action)
 	actions.add_child(objective_primary_button)
-	var close := _button(_t("map.close"), 220, 62)
-	close.pressed.connect(_close_objectives)
-	actions.add_child(close)
+	objective_close_button = _button(_t("map.close"), 180, 62)
+	objective_close_button.pressed.connect(_cancel_objective_action)
+	actions.add_child(objective_close_button)
 
 
 func _build_forces_overlay() -> void:
@@ -5726,15 +7351,20 @@ func _build_forces_overlay() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	forces_layer.add_child(shade)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(390, 105)
-	panel.size = Vector2(1140, 870)
+	panel.position = Vector2(390, 60)
+	panel.size = Vector2(1140, 960)
 	panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color("ffca63"))
 	)
 	forces_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
-	panel.add_child(column)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	panel.add_child(scroll)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
 	column.add_child(_label(_t("map.forces.heading"), 24, Color("ffca63")))
 	var explanation := _label(
 		_t("map.forces.help"),
@@ -5747,7 +7377,15 @@ func _build_forces_overlay() -> void:
 	forces_candidate_label.custom_minimum_size.y = 80
 	forces_candidate_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	column.add_child(forces_candidate_label)
-	var navigation := HBoxContainer.new()
+	forces_candidate_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	forces_inventory_button = _button(_t("inventory.open"), 0, 54)
+	forces_inventory_button.pressed.connect(_open_force_inventory)
+	column.add_child(forces_inventory_button)
+	forces_growth_button = _button(_t("army.growth.open"), 0, 54)
+	forces_growth_button.pressed.connect(_open_force_growth)
+	column.add_child(forces_growth_button)
+	var navigation := BoxContainer.new()
+	navigation.set_meta("mobile_wrap_actions", true)
 	navigation.add_theme_constant_override("separation", 12)
 	column.add_child(navigation)
 	forces_first_button = _button(_t("map.forces.previous"), 330, 52)
@@ -5756,49 +7394,60 @@ func _build_forces_overlay() -> void:
 	var next := _button(_t("map.forces.next"), 330, 52)
 	next.pressed.connect(_cycle_force_candidate.bind(1))
 	navigation.add_child(next)
+	forces_levels_button = _button(_t("map.forces.levels_open"), 0, 54)
+	forces_levels_button.pressed.connect(_toggle_force_levels)
+	column.add_child(forces_levels_button)
+	forces_levels_form = VBoxContainer.new()
+	forces_levels_form.add_theme_constant_override("separation", 8)
+	forces_levels_form.hide()
+	column.add_child(forces_levels_form)
+	var levels_help := _label(_t("map.forces.levels_help"), 17, Color("a9bdc9"))
+	levels_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	forces_levels_form.add_child(levels_help)
+	var level_fields := GridContainer.new()
+	level_fields.columns = 2
+	level_fields.set_meta("mobile_fit_columns", true)
+	level_fields.add_theme_constant_override("h_separation", 18)
+	forces_levels_form.add_child(level_fields)
+	var labels := {
+		"enemyLevel": "map.forces.levels_battle",
+		"enemyLevel2P": "map.forces.levels_battle_2p",
+		"level": "map.forces.levels_placement",
+		"level2P": "map.forces.levels_placement_2p",
+	}
+	for field: String in labels:
+		var group := VBoxContainer.new()
+		level_fields.add_child(group)
+		var input := _number_input(group, labels[field], 1 if field == "enemyLevel" else 0, 99)
+		forces_level_inputs[field] = input
+		input.value_changed.connect(func(_value: float): _refresh_force_level_preview())
+	forces_levels_preview = _label("", 17, Color("dcebf0"))
+	forces_levels_preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	forces_levels_form.add_child(forces_levels_preview)
+	forces_apply_levels_button = _button(_t("map.forces.levels_apply"), 0, 54)
+	forces_apply_levels_button.pressed.connect(_apply_force_levels)
+	forces_levels_form.add_child(forces_apply_levels_button)
 	forces_mode_button = _button(_t("map.forces.mode.opening"), 1014, 56)
 	forces_mode_button.pressed.connect(_cycle_force_mode)
 	column.add_child(forces_mode_button)
-	var round_row := HBoxContainer.new()
-	round_row.add_theme_constant_override("separation", 10)
-	column.add_child(round_row)
-	var round_minus := _button("−", 110, 52)
-	round_minus.pressed.connect(_change_force_round.bind(-1))
-	round_row.add_child(round_minus)
-	forces_round_label = _label(_t("map.forces.round", {"round": 2}), 21, Color("f2f7f9"))
-	forces_round_label.custom_minimum_size = Vector2(260, 52)
-	forces_round_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	forces_round_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	round_row.add_child(forces_round_label)
-	var round_plus := _button("+", 110, 52)
-	round_plus.pressed.connect(_change_force_round.bind(1))
-	round_row.add_child(round_plus)
-	round_row.add_child(_label(_t("map.forces.first_arrival"), 16, Color("718896")))
-	forces_repeat_row = HBoxContainer.new()
-	forces_repeat_row.add_theme_constant_override("separation", 8)
-	column.add_child(forces_repeat_row)
-	var every_minus := _button("−", 70, 50)
-	every_minus.pressed.connect(_change_force_every.bind(-1))
-	forces_repeat_row.add_child(every_minus)
-	forces_every_label = _label(_t("map.forces.every", {"every": 2}), 17, Color("f2f7f9"))
-	forces_every_label.custom_minimum_size = Vector2(220, 50)
-	forces_every_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	forces_every_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	forces_repeat_row.add_child(forces_every_label)
-	var every_plus := _button("+", 70, 50)
-	every_plus.pressed.connect(_change_force_every.bind(1))
-	forces_repeat_row.add_child(every_plus)
-	var times_minus := _button("−", 70, 50)
-	times_minus.pressed.connect(_change_force_times.bind(-1))
-	forces_repeat_row.add_child(times_minus)
-	forces_times_label = _label(_t("map.forces.waves_total", {"times": 2}), 17, Color("f2f7f9"))
-	forces_times_label.custom_minimum_size = Vector2(210, 50)
-	forces_times_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	forces_times_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	forces_repeat_row.add_child(forces_times_label)
-	var times_plus := _button("+", 70, 50)
-	times_plus.pressed.connect(_change_force_times.bind(1))
-	forces_repeat_row.add_child(times_plus)
+	forces_arrival_fields = VBoxContainer.new()
+	forces_arrival_fields.add_theme_constant_override("separation", 10)
+	column.add_child(forces_arrival_fields)
+	forces_round_input = _number_input(forces_arrival_fields, "map.forces.first_arrival", 2, 4095)
+	forces_repeat_row = BoxContainer.new()
+	forces_repeat_row.set_meta("mobile_wrap_actions", true)
+	forces_repeat_row.add_theme_constant_override("separation", 12)
+	forces_arrival_fields.add_child(forces_repeat_row)
+	var interval_field := VBoxContainer.new()
+	interval_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	forces_repeat_row.add_child(interval_field)
+	forces_every_input = _number_input(interval_field, "map.forces.repeat_interval", 1, 4095)
+	var waves_field := VBoxContainer.new()
+	waves_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	forces_repeat_row.add_child(waves_field)
+	forces_times_input = _number_input(waves_field, "map.forces.total_waves", 2, 64)
+	for input: SpinBox in [forces_round_input, forces_every_input, forces_times_input]:
+		input.value_changed.connect(func(_value: float) -> void: _update_forces_view())
 	forces_behavior_button = _button(_t("map.forces.behavior.hold"), 1014, 54)
 	forces_behavior_button.pressed.connect(_cycle_force_behavior)
 	column.add_child(forces_behavior_button)
@@ -5817,7 +7466,8 @@ func _build_forces_overlay() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.y = 48
 	column.add_child(note)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 12)
 	column.add_child(actions)
 	forces_apply_button = _button(_t("map.forces.apply"), 430, 58)
@@ -5913,6 +7563,7 @@ func _build_resize_overlay() -> void:
 	resize_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	resize_layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	resize_layer.visible = false
+	resize_layer.z_index = 33
 	add_child(resize_layer)
 	var shade := ColorRect.new()
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -5928,7 +7579,12 @@ func _build_resize_overlay() -> void:
 	resize_layer.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 18)
-	panel.add_child(column)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
 	column.add_child(_label(_t("map.resize.heading"), 24, Color("69d9ff")))
 	var explanation := _label(
 		_t("map.resize.help"),
@@ -5938,46 +7594,20 @@ func _build_resize_overlay() -> void:
 	explanation.custom_minimum_size.y = 70
 	column.add_child(explanation)
 
-	var dimensions := HBoxContainer.new()
+	var dimensions := BoxContainer.new()
+	dimensions.set_meta("mobile_wrap_actions", true)
 	dimensions.add_theme_constant_override("separation", 22)
 	column.add_child(dimensions)
 	var width_column := VBoxContainer.new()
-	width_column.add_theme_constant_override("separation", 8)
 	dimensions.add_child(width_column)
-	width_column.add_child(_label(_t("map.resize.width"), 16, Color("718896")))
-	var width_row := HBoxContainer.new()
-	width_row.add_theme_constant_override("separation", 8)
-	width_column.add_child(width_row)
-	resize_first_button = _button("−", 92, 64)
-	resize_first_button.pressed.connect(_change_resize_width.bind(-1))
-	width_row.add_child(resize_first_button)
-	resize_width_label = _label("1", 28, Color("f2f7f9"))
-	resize_width_label.custom_minimum_size = Vector2(112, 64)
-	resize_width_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	resize_width_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	width_row.add_child(resize_width_label)
-	var width_plus := _button("+", 92, 64)
-	width_plus.pressed.connect(_change_resize_width.bind(1))
-	width_row.add_child(width_plus)
-
+	resize_width_input = _number_input(width_column, "map.resize.width", 1, 256)
 	var height_column := VBoxContainer.new()
-	height_column.add_theme_constant_override("separation", 8)
 	dimensions.add_child(height_column)
-	height_column.add_child(_label(_t("map.resize.height"), 16, Color("718896")))
-	var height_row := HBoxContainer.new()
-	height_row.add_theme_constant_override("separation", 8)
-	height_column.add_child(height_row)
-	var height_minus := _button("−", 92, 64)
-	height_minus.pressed.connect(_change_resize_height.bind(-1))
-	height_row.add_child(height_minus)
-	resize_height_label = _label("1", 28, Color("f2f7f9"))
-	resize_height_label.custom_minimum_size = Vector2(112, 64)
-	resize_height_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	resize_height_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	height_row.add_child(resize_height_label)
-	var height_plus := _button("+", 92, 64)
-	height_plus.pressed.connect(_change_resize_height.bind(1))
-	height_row.add_child(height_plus)
+	resize_height_input = _number_input(height_column, "map.resize.height", 1, 256)
+	for input: SpinBox in [resize_width_input, resize_height_input]:
+		input.select_all_on_focus = true
+		input.update_on_text_changed = true
+		input.value_changed.connect(func(_value: float) -> void: _update_resize_preview())
 
 	resize_fill_label = _label(_t("map.resize.new_cells_short"), 17, Color("69d9ff"))
 	column.add_child(resize_fill_label)
@@ -5985,7 +7615,8 @@ func _build_resize_overlay() -> void:
 	resize_preview_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	resize_preview_label.custom_minimum_size.y = 180
 	column.add_child(resize_preview_label)
-	var actions := HBoxContainer.new()
+	var actions := BoxContainer.new()
+	actions.set_meta("mobile_wrap_actions", true)
 	actions.add_theme_constant_override("separation", 12)
 	column.add_child(actions)
 	resize_apply_button = _button(_t("map.resize.apply"), 300, 64)
@@ -6154,9 +7785,15 @@ func _build_visibility_overlay() -> void:
 	var radius_plus := _button("+", 100, 60)
 	radius_plus.pressed.connect(_change_visibility_radius.bind(1))
 	radius_row.add_child(radius_plus)
-	var paint := _button(_t("map.visibility.paint"), 880, 68)
+	var paint_row := HBoxContainer.new()
+	paint_row.add_theme_constant_override("separation", 12)
+	column.add_child(paint_row)
+	var paint := _button(_t("map.visibility.paint"), 434, 68)
 	paint.pressed.connect(_begin_visibility_paint)
-	column.add_child(paint)
+	paint_row.add_child(paint)
+	var rectangle := _button(_t("map.visibility.rectangle"), 434, 68)
+	rectangle.pressed.connect(_begin_visibility_paint.bind(true))
+	paint_row.add_child(rectangle)
 	var clear := _button(_t("map.visibility.clear"), 880, 62)
 	clear.pressed.connect(_clear_visibility)
 	column.add_child(clear)
@@ -6170,24 +7807,20 @@ func _t(message_id: String, values: Dictionary = {}) -> String:
 
 
 func _terrain_label(terrain_id: String) -> String:
-	var known := [
-		"grass", "forest", "mountain", "water", "road", "bridge", "sand",
-		"ruins", "farmland", "snow", "swamp", "hills", "bamboo", "paved",
-	]
-	return (
-		_t("map.terrain." + terrain_id)
-		if known.has(terrain_id)
-		else terrain_id.replace("_", " ").to_upper()
-	)
+	if TERRAIN_PALETTE.has(terrain_id):
+		return _t("map.terrain." + terrain_id)
+	var landmark := _landmark_definition_for_source(terrain_id)
+	return terrain_id.replace("_", " ").to_upper() if landmark.is_empty() else _t(str(landmark.label_key))
 
 
 func _tool_label(tool: String, compact := false) -> String:
+	if LANDMARKS.has(tool):
+		return _t(str(LANDMARKS[tool].label_key))
 	var known := [
 		"brush", "fill", "rectangle", "add_unit", "unit", "move",
-		"remove_unit", "deployment", "ownership", "scaling", "talk",
+		"remove_unit", "deployment", "ownership", "scaling", "talk", "hidden_item",
 		"visibility",
-		"surroundings", "landmark_house", "landmark_grove", "landmark_remove",
-		"patrol",
+		"surroundings", "landmark_remove", "patrol",
 	]
 	if not known.has(tool):
 		return tool.replace("_", " ").to_upper()
@@ -6216,13 +7849,6 @@ func _field_label(field: String) -> String:
 		"surroundings": "map.field.surroundings",
 		"projectincomplete": "map.error.project_incomplete",
 	}.get(normalized, "map.field.battle_setup"))
-
-
-func _landmark_kind_label(kind: String) -> String:
-	return _t(
-		"map.landmark.ancient_grove" if kind == "ancient_grove"
-		else "map.landmark.village_house"
-	)
 
 
 func _presentation_label(field: String, value: String) -> String:
@@ -6289,6 +7915,52 @@ func _label(value: String, size: int, colour: Color) -> Label:
 	return label
 
 
+func _map_tile_button(tile_size: int) -> Button:
+	var button := _button("", tile_size, tile_size)
+	# Toolbar margins consume almost all of a small tile on a larger map.
+	# Keep the terrain artwork readable in both the board and its apron.
+	for state: String in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var style: StyleBox = button.get_theme_stylebox(state).duplicate()
+		style.content_margin_left = 2
+		style.content_margin_right = 2
+		style.content_margin_top = 2
+		style.content_margin_bottom = 2
+		button.add_theme_stylebox_override(state, style)
+	return button
+
+
+func _number_input(parent: VBoxContainer, label_key: String, minimum: int, maximum: int) -> SpinBox:
+	var label := _t(label_key)
+	parent.add_child(_label(label, 17, Color("a9bdc9")))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	parent.add_child(row)
+	var minus := _button("−", 80, 56)
+	row.add_child(minus)
+	var input := SpinBox.new()
+	input.min_value = minimum
+	input.max_value = maximum
+	input.step = 1
+	input.custom_minimum_size = Vector2(150, 56)
+	input.tooltip_text = label
+	var text := input.get_line_edit()
+	text.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	text.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	text.add_theme_font_size_override("font_size", 21)
+	row.add_child(input)
+	var plus := _button("+", 80, 56)
+	row.add_child(plus)
+	minus.pressed.connect(func() -> void:
+		input.apply()
+		input.value -= 1
+	)
+	plus.pressed.connect(func() -> void:
+		input.apply()
+		input.value += 1
+	)
+	return input
+
+
 func _button(value: String, width: int, height: int) -> Button:
 	var button := Button.new()
 	button.text = value
@@ -6317,3 +7989,162 @@ func _panel(fill: Color, radius: int, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 10
 	style.content_margin_bottom = 10
 	return style
+
+
+func _fit_mobile_canvas() -> void:
+	load("res://scripts/mobile_layout.gd").fit_canvas(self)
+	if OS.has_feature("android"):
+		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+
+
+func _input(event: InputEvent) -> void:
+	if _mobile_pan_input(event): return
+	if objective_area_painting: return
+	# The brush consumes real touch events itself. Ignore their synthesized
+	# mouse events on the board so a stroke cannot also trigger a button click.
+	if not mobile_pan_mode and active_tool == "brush" and event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and grid != null and _touch_cell_at(event.position) >= 0:
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventScreenTouch and event.pressed and touch_brush_pointer >= 0 and event.index != touch_brush_pointer:
+		_cancel_touch_brush()
+		get_viewport().set_input_as_handled()
+		return
+	if mobile_pan_mode or active_tool != "brush" or grid == null or not grid.is_visible_in_tree(): return
+	if event is InputEventScreenTouch and event.pressed and touch_brush_pointer < 0:
+		for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
+			if layer != null and layer.visible: return
+		if _touch_cell_at(event.position) < 0: return
+	elif touch_brush_pointer < 0: return
+	_terrain_touch(event)
+
+
+func _terrain_touch(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if touch_brush_pointer >= 0: return
+			touch_brush_pointer = event.index
+			touch_brush_terrain = _current_map().get("terrain", []).duplicate()
+			_touch_brush_at(event.position)
+		elif event.index == touch_brush_pointer:
+			var changed := touch_brush_terrain
+			var last := touch_brush_last
+			_cancel_touch_brush()
+			if last >= 0 and not event.canceled:
+				_apply_terrain(changed, last, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
+		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag and event.index == touch_brush_pointer:
+		_touch_brush_at(event.position)
+		get_viewport().set_input_as_handled()
+
+
+func _touch_brush_at(position: Vector2) -> void:
+	var child := _touch_board_cell(position)
+	if child == null: return
+	var index := int(child.get_meta("terrain_index"))
+	if index < 0 or index >= touch_brush_terrain.size(): return
+	if selected_terrain == "paved_castle_door":
+		if touch_brush_last >= 0: return
+		var width := int(_current_map().get("width", 0))
+		var footprint := _doorway_stamp(index, width, touch_brush_terrain)
+		if not footprint.ok:
+			_set_status(_t(str(footprint.error)), true)
+			return
+		for cell_index: int in footprint.cells: touch_brush_terrain[cell_index] = selected_terrain
+		for cell: Node in grid.get_children():
+			if cell is Control and footprint.cells.has(int(cell.get_meta("terrain_index", -1))):
+				cell.self_modulate = Color("69d9ff")
+	else:
+		touch_brush_terrain[index] = selected_terrain
+		child.self_modulate = Color("69d9ff")
+	touch_brush_last = index
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		_unhandled_input(cancel)
+
+
+func _touch_cell_at(position: Vector2) -> int:
+	var cell := _touch_board_cell(position)
+	return int(cell.get_meta("terrain_index")) if cell != null else -1
+
+
+func _touch_board_cell(position: Vector2) -> Control:
+	if mobile_board_scroll == null or not mobile_board_scroll.is_visible_in_tree(): return null
+	if not mobile_board_scroll.get_global_rect().has_point(position): return null
+	for scroll_bar: ScrollBar in [mobile_board_scroll.get_h_scroll_bar(), mobile_board_scroll.get_v_scroll_bar()]:
+		if scroll_bar.is_visible_in_tree() and scroll_bar.get_global_rect().has_point(position): return null
+	for child: Node in grid.get_children():
+		if child is Control and child.has_meta("terrain_index") and child.get_global_rect().has_point(position):
+			return child
+	return null
+
+
+func _cancel_touch_brush() -> void:
+	touch_brush_pointer = -1
+	touch_brush_terrain = []
+	touch_brush_last = -1
+	for cell: Node in grid.get_children():
+		if cell is Control and cell.has_meta("terrain_index"):
+			cell.self_modulate = Color.WHITE
+
+
+func _mobile_set_pan(enabled: bool) -> void:
+	_cancel_touch_brush()
+	mobile_pan_pointer = -1
+	mobile_pan_mode = enabled
+	_update_mobile_pan_filters()
+	if not enabled and mobile_map_zoom < 1.0:
+		mobile_map_zoom = 1.0
+		_refresh_grid()
+
+
+func _mobile_zoom_map(factor: float) -> void:
+	_cancel_touch_brush()
+	mobile_map_zoom = clampf(mobile_map_zoom * factor, 0.4, 3.0)
+	if mobile_map_zoom < 1.0:
+		mobile_pan_mode = true
+		if mobile_pan_button != null: mobile_pan_button.set_pressed_no_signal(true)
+	_refresh_grid()
+
+
+func _mobile_overview() -> void:
+	_cancel_touch_brush()
+	mobile_map_zoom = 0.4
+	mobile_pan_mode = true
+	if mobile_pan_button != null: mobile_pan_button.set_pressed_no_signal(true)
+	_refresh_grid()
+
+
+func _update_mobile_pan_filters() -> void:
+	if grid == null: return
+	for cell: Node in grid.get_children():
+		if cell is BaseButton:
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE if mobile_pan_mode else Control.MOUSE_FILTER_STOP
+
+
+func _mobile_pan_input(event: InputEvent) -> bool:
+	if not mobile_pan_mode or mobile_board_scroll == null or not mobile_board_scroll.is_visible_in_tree(): return false
+	for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
+		if layer != null and layer.visible:
+			mobile_pan_pointer = -1
+			return false
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and mobile_board_scroll.get_global_rect().has_point(event.position):
+		get_viewport().set_input_as_handled()
+		return true
+	if event is InputEventScreenTouch:
+		if event.pressed and mobile_pan_pointer < 0 and mobile_board_scroll.get_global_rect().has_point(event.position):
+			mobile_pan_pointer = event.index
+		elif not event.pressed and event.index == mobile_pan_pointer:
+			mobile_pan_pointer = -1
+		else: return false
+	elif event is InputEventScreenDrag and event.index == mobile_pan_pointer:
+		var factor := mobile_board_scroll.get_global_transform().get_scale()
+		mobile_board_scroll.scroll_horizontal -= roundi(event.relative.x / maxf(factor.x, 0.1))
+		mobile_board_scroll.scroll_vertical -= roundi(event.relative.y / maxf(factor.y, 0.1))
+	else: return false
+	get_viewport().set_input_as_handled()
+	return true

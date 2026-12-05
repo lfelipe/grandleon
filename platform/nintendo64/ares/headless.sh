@@ -5,7 +5,8 @@
 #
 # Starts a virtual display, boots one ROM in ares, waits for the ROM's
 # "RESULT" line on the ISViewer channel, captures a screenshot of the ares
-# window, and exits 0 only if the result was a pass. run-ares.sh invokes this
+# window, and exits 0 only if the result was a pass (124 at the verdict deadline).
+# run-ares.sh invokes this
 # under `timeout`, and every wait below is bounded, so it cannot hang either
 # way.
 #
@@ -124,6 +125,7 @@ mkdir -p "${saves}"
 #                              process finds.
 input_sequence="${ARES_INPUT_SEQUENCE:-}"
 input_settings=(--setting "Input/Driver=None")
+export ARES_NATIVE_SHOTS_DIR=""
 if [ -n "${input_sequence}" ]; then
     # The review driver presses an ordinary external keyboard.  The ROM is the
     # production artifact, with no autopilot or capture-only input compiled in.
@@ -139,9 +141,29 @@ if [ -n "${input_sequence}" ]; then
         --setting "VirtualPad1/A..South=0x1/0/89"
         --setting "VirtualPad1/B..East=0x1/0/90"
         --setting "VirtualPad1/X..West=0x1/0/88"
+        --setting "VirtualPad1/R-Bumper=0x1/0/96"
         --setting "VirtualPad1/R-Trigger=0x1/0/95"
         --setting "VirtualPad1/Start=0x1/0/15"
     )
+    if [ "${ARES_SECOND_CONTROLLER:-0}" = 1 ]; then
+        input_settings+=(
+            --setting "Nintendo64/Input/Controller.Port.2=Gamepad"
+            --setting "VirtualPad2/Pad.Up=0x1/0/57"
+            --setting "VirtualPad2/Pad.Down=0x1/0/53"
+            --setting "VirtualPad2/Pad.Left=0x1/0/35"
+            --setting "VirtualPad2/Pad.Right=0x1/0/38"
+            --setting "VirtualPad2/A..South=0x1/0/40"
+            --setting "VirtualPad2/X..West=0x1/0/41"
+            --setting "VirtualPad2/Start=0x1/0/54"
+        )
+    fi
+    if [[ "${input_sequence}" =~ (^|,)[[:space:]]*native-shot: ]]; then
+        ARES_NATIVE_SHOTS_DIR="$(mktemp -d /tmp/ares-screenshots.XXXXXX)"
+        input_settings+=(
+            --setting "Hotkey/CaptureScreenshot=0x1/0/12"
+            --setting "Paths/Screenshots=${ARES_NATIVE_SHOTS_DIR}/"
+        )
+    fi
 fi
 
 # A clocked silent sink is useful for real-time external video capture.
@@ -171,10 +193,23 @@ if [ -n "${input_sequence}" ]; then
     input_pid=$!
 fi
 
+finish_input() {
+    if [ -z "${input_pid}" ]; then return 0; fi
+    if wait "${input_pid}"; then
+        printf '0\n' > "${out}/input-sequence.status"
+    else
+        printf '%s\n' "$?" > "${out}/input-sequence.status"
+        echo "error: external controller sequence failed." >&2
+        cat "${out}/input-sequence.log" >&2 || true
+        return 1
+    fi
+}
+
 # Wait for the ROM's verdict. The banner line marks boot, the RESULT line
 # marks completion; both timestamps go to stdout for the wrapper to report.
 booted=0
 result=0
+emulator_failed=0
 elapsed=0
 # The screenshot trail: an autopilot ROM prints "CHECKPOINT <name>" and then
 # holds the frame; each new line gets one photograph. Cleared per run so the
@@ -192,6 +227,7 @@ if [ -n "${ARES_SCREENSHOT_AFTER:-}" ]; then
         || echo "warning: screenshot capture failed." >&2
     kill "${ares_pid}" 2>/dev/null || true
     wait "${ares_pid}" 2>/dev/null || true
+    finish_input || exit 1
     kill "${xvfb_pid}" 2>/dev/null || true
     echo "screenshot-only run complete"
     exit 0
@@ -214,9 +250,13 @@ while [ "${elapsed}" -lt "${deadline}" ]; do
         # says it does: the checkpoint the ROM just printed is a state the
         # check asserts, so the scene is named in the run's own vocabulary and
         # cannot slide when the emulator has a slow day.
-        if [ -n "${film_after}" ] && [ "${checkpoint_name}" = "${film_after}" ]; then
+        # Several checkpoints can arrive between polls. The requested film
+        # marker must not disappear just because a later marker was printed
+        # before the latest trail screenshot was taken.
+        if [ -n "${film_after}" ] && awk -v requested="${film_after}" \
+            '$1 == "CHECKPOINT" && $2 == requested { found=1 } END { exit !found }' "${log}"; then
             mkdir -p "${film}"
-            echo "Filming from ${checkpoint_name} for ${film_seconds}s" \
+            echo "Filming after ${film_after} (latest: ${checkpoint_name}) for ${film_seconds}s" \
                 "with ${film_grabbers} grabbers"
             film_end=$(( $(date +%s) + film_seconds ))
             # One `import` costs about fifty milliseconds, nearly all of it
@@ -258,6 +298,7 @@ while [ "${elapsed}" -lt "${deadline}" ]; do
     fi
     if ! kill -0 "${ares_pid}" 2>/dev/null; then
         echo "error: ares exited before the ROM reported." >&2
+        emulator_failed=1
         break
     fi
     sleep "${poll_seconds}"
@@ -286,15 +327,12 @@ fi
 
 kill "${ares_pid}" 2>/dev/null || true
 wait "${ares_pid}" 2>/dev/null || true
-[ -z "${input_pid}" ] || wait "${input_pid}" || {
-    echo "error: external controller sequence failed." >&2
-    cat "${out}/input-sequence.log" >&2 || true
-    exit 1
-}
+finish_input || exit 1
 kill "${xvfb_pid}" 2>/dev/null || true
 
+if [ "${emulator_failed}" -ne 0 ]; then exit 1; fi
 if [ "${result}" -eq 0 ]; then
     echo "error: no RESULT line within ${deadline}s." >&2
-    exit 1
+    exit 124
 fi
 grep -q "RESULT PASS" "${log}"

@@ -1,0 +1,661 @@
+{
+  "schemaVersion": "1.5.0",
+  "sourceLanguage": "en",
+  "packageId": "39d568ff-c3d6-4d92-9950-26ec9e0a59df",
+  "gameId": "grandleon.greywater_beacon",
+  "title": "The Greywater Beacon",
+  "contentRevision": "0.1.0",
+  "themeId": "temperate",
+  "characterStyleId": "medieval",
+  "defaultTurnOrder": "sideBlocks",
+  "characterLoss": "recoverable",
+  "weaponTypes": [
+    {
+      "id": "blade",
+      "name": "Blade"
+    },
+    {
+      "id": "focus",
+      "name": "Focus"
+    }
+  ],
+  "itemTypes": [],
+  "classes": [
+    {
+      "id": "young_guardian",
+      "name": "Young Guardian",
+      "baseStats": {
+        "health": 13,
+        "movement": 4,
+        "strength": 5,
+        "defense": 3,
+        "resistance": 2,
+        "actionPoints": 2
+      },
+      "allowedWeaponTypeIds": [
+        "blade"
+      ]
+    },
+    {
+      "id": "young_adept",
+      "name": "Young Adept",
+      "baseStats": {
+        "health": 11,
+        "movement": 4,
+        "strength": 3,
+        "defense": 2,
+        "resistance": 4,
+        "magic": 5,
+        "actionPoints": 2
+      },
+      "allowedWeaponTypeIds": [
+        "focus"
+      ]
+    },
+    {
+      "id": "road_raider",
+      "name": "Road Raider",
+      "baseStats": {
+        "health": 7,
+        "movement": 3,
+        "strength": 3,
+        "defense": 1,
+        "resistance": 1,
+        "actionPoints": 2
+      },
+      "allowedWeaponTypeIds": [
+        "blade"
+      ]
+    }
+  ],
+  "weapons": [
+    {
+      "id": "traveller_blade",
+      "name": "Traveller's Blade",
+      "weaponTypeId": "blade",
+      "power": 1,
+      "minimumRange": 1,
+      "maximumRange": 1,
+      "accuracy": 100
+    },
+    {
+      "id": "apprentice_focus",
+      "name": "Apprentice Focus",
+      "weaponTypeId": "focus",
+      "power": 1,
+      "minimumRange": 1,
+      "maximumRange": 2,
+      "accuracy": 100
+    },
+    {
+      "id": "raider_blade",
+      "name": "Raider Blade",
+      "weaponTypeId": "blade",
+      "power": 1,
+      "minimumRange": 1,
+      "maximumRange": 1,
+      "accuracy": 100
+    }
+  ],
+  "items": [
+    {
+      "id": "shore_tonic",
+      "name": "Shore Tonic",
+      "stackLimit": 3,
+      "kind": "restore",
+      "power": 5
+    },
+    {
+      "id": "lamp_oil",
+      "name": "Spare Lamp Oil",
+      "stackLimit": 1
+    }
+  ],
+  "factions": [
+    {
+      "id": "travellers",
+      "name": "Travellers"
+    },
+    {
+      "id": "raiders",
+      "name": "Road Raiders"
+    }
+  ],
+  "abilities": [],
+  "unitTypes": [
+    {
+      "id": "first_hero",
+      "name": "Beacon Keeper",
+      "classId": "young_guardian",
+      "factionId": "travellers",
+      "carryCapacity": 5,
+      "startingWeaponIds": [
+        "traveller_blade"
+      ],
+      "characterFigureId": "first"
+    },
+    {
+      "id": "second_hero",
+      "name": "Lantern Keeper",
+      "classId": "young_adept",
+      "factionId": "travellers",
+      "carryCapacity": 5,
+      "startingWeaponIds": [
+        "apprentice_focus"
+      ],
+      "characterFigureId": "second"
+    },
+    {
+      "id": "raider",
+      "name": "Toll Guard",
+      "classId": "road_raider",
+      "factionId": "raiders",
+      "carryCapacity": 5,
+      "startingWeaponIds": [
+        "raider_blade"
+      ],
+      "characterFigureId": "first",
+      "dropGold": 3
+    }
+  ],
+  "maps": [
+    {
+      "id": "greywater_crossing",
+      "name": "Greywater Crossing",
+      "width": 7,
+      "height": 6,
+      "terrain": [
+        "grass", "forest", "forest", "water", "forest", "grass", "grass",
+        "grass", "grass", "forest", "water", "grass", "grass", "grass",
+        "grass", "road", "road", "bridge", "road", "road", "grass",
+        "grass", "grass", "forest", "water", "grass", "grass", "grass",
+        "grass", "road", "road", "bridge", "road", "road", "grass",
+        "forest", "grass", "grass", "water", "grass", "grass", "forest"
+      ],
+      "surroundings": {
+        "mode": "continue",
+        "depth": 3
+      }
+    },
+    {
+      "id": "beacon_yard",
+      "name": "Beacon Yard",
+      "width": 7,
+      "height": 5,
+      "terrain": [
+        "grass", "forest", "grass", "grass", "forest", "grass", "grass",
+        "grass", "grass", "grass", "grass", "grass", "forest", "grass",
+        "grass", "road", "road", "road", "road", "road", "grass",
+        "grass", "grass", "sand", "grass", "grass", "grass", "grass",
+        "grass", "road", "road", "road", "road", "road", "grass"
+      ],
+      "surroundings": {
+        "mode": "continue",
+        "depth": 3
+      }
+    }
+  ],
+  "objectives": [
+    {
+      "id": "clear_crossing",
+      "name": "Clear the crossing",
+      "kind": "defeatAllOpponents",
+      "side": "first"
+    },
+    {
+      "id": "open_beacon",
+      "name": "Defeat the beacon guard",
+      "kind": "defeatTarget",
+      "side": "first",
+      "targetPlacementId": "beacon_guard"
+    }
+  ],
+  "dialogues": [
+    {
+      "id": "crossing_orders",
+      "name": "Two Ways Across",
+      "cast": [
+        {
+          "speaker": "Mara",
+          "unitTypeId": "first_hero"
+        },
+        {
+          "speaker": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Mara",
+          "text": "Take the road and cross the bridge. Forest steps cost more, and we cannot walk through deep water."
+        },
+        {
+          "speaker": "Fen",
+          "text": "Move within reach, then use your remaining action to attack. Check the forecast for a counter."
+        }
+      ]
+    },
+    {
+      "id": "crossing_coop",
+      "name": "The Lower Bridge",
+      "cast": [
+        {
+          "speaker": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Fen",
+          "text": "Player two leads my crew. I will take the lower bridge while Mara takes the upper one."
+        }
+      ]
+    },
+    {
+      "id": "market_orders",
+      "name": "Supplies for the Beacon",
+      "cast": [
+        {
+          "speaker": "Mara",
+          "unitTypeId": "first_hero"
+        },
+        {
+          "speaker": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Mara",
+          "text": "We earned enough at the crossing for a tonic. It costs three gold. Choose whose pack will carry it."
+        },
+        {
+          "speaker": "Fen",
+          "text": "In a two-player game, each player chooses Ready, even if they buy nothing."
+        }
+      ]
+    },
+    {
+      "id": "yard_orders",
+      "name": "A Glint in the Sand",
+      "cast": [
+        {
+          "speaker": "Mara",
+          "unitTypeId": "first_hero"
+        },
+        {
+          "speaker": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Fen",
+          "text": "There is a glint in the sand beside the road. End a move there if you want to recover the spare lamp oil."
+        },
+        {
+          "speaker": "Mara",
+          "text": "The beacon guard is the only opponent we need to defeat. Recover the oil first if we want to take it home."
+        }
+      ]
+    },
+    {
+      "id": "oil_recovered",
+      "name": "A Spare Lamp",
+      "cast": [
+        {
+          "speaker": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Fen",
+          "text": "The beacon is lit and we brought back the spare oil. The lower pier can keep its own lamp tonight."
+        }
+      ]
+    },
+    {
+      "id": "light_only",
+      "name": "A Light Above the Water",
+      "cast": [
+        {
+          "speaker": "Mara",
+          "unitTypeId": "first_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Mara",
+          "text": "The beacon is lit. The river crews can find the pier again."
+        }
+      ]
+    },
+    {
+      "id": "retreat",
+      "name": "Back to Greywater",
+      "cast": [
+        {
+          "speaker": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Fen",
+          "text": "Fall back to the landing. The river crews will have to wait for another tide."
+        }
+      ]
+    }
+  ],
+  "campaigns": [
+    {
+      "id": "greywater",
+      "name": "The Greywater Beacon",
+      "playerMode": "choice",
+      "inventoryMode": "carried",
+      "roster": [
+        {
+          "id": "mara",
+          "name": "Mara",
+          "unitTypeId": "first_hero"
+        },
+        {
+          "id": "fen",
+          "name": "Fen",
+          "unitTypeId": "second_hero"
+        }
+      ],
+      "flow": {
+        "contractVersion": "1.0.0",
+        "entryNodeId": "crossing",
+        "nodes": [
+          {
+            "id": "crossing",
+            "name": "Greywater Crossing",
+            "kind": "encounter",
+            "mapId": "greywater_crossing",
+            "placements": [
+              {
+                "id": "mara",
+                "memberId": "mara",
+                "unitTypeId": "first_hero",
+                "side": "first",
+                "x": 1,
+                "y": 2
+              },
+              {
+                "id": "fen",
+                "memberId": "fen",
+                "unitTypeId": "second_hero",
+                "side": "first",
+                "x": 1,
+                "y": 3,
+                "player": 2,
+                "twoPlayerPosition": {
+                  "x": 1,
+                  "y": 4
+                }
+              },
+              {
+                "id": "bridge_guard",
+                "name": "Upper Bridge Guard",
+                "unitTypeId": "raider",
+                "side": "second",
+                "x": 5,
+                "y": 2,
+                "behavior": "hold"
+              },
+              {
+                "id": "lower_guard",
+                "name": "Lower Bridge Guard",
+                "unitTypeId": "raider",
+                "side": "second",
+                "x": 5,
+                "y": 4,
+                "behavior": "hold",
+                "minimumPlayers": 2
+              }
+            ],
+            "objectiveIds": [
+              "clear_crossing"
+            ],
+            "moments": [
+              {
+                "id": "first_crossing_orders",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "crossing_orders"
+              },
+              {
+                "id": "second_crew_orders",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "crossing_coop",
+                "minimumPlayers": 2
+              }
+            ],
+            "transitions": [
+              {
+                "id": "crossing_won",
+                "targetNodeId": "market",
+                "priority": 0,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "clear_crossing",
+                  "result": "victory"
+                }
+              },
+              {
+                "id": "crossing_lost",
+                "targetNodeId": "withdraw",
+                "priority": 1,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "clear_crossing",
+                  "result": "defeat"
+                }
+              }
+            ]
+          },
+          {
+            "id": "market",
+            "name": "Greywater Trader",
+            "kind": "story",
+            "dialogueIds": [
+              "market_orders"
+            ],
+            "transitions": [
+              {
+                "id": "market_next",
+                "targetNodeId": "yard",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "yard",
+            "name": "Beacon Yard",
+            "kind": "encounter",
+            "mapId": "beacon_yard",
+            "shop": {
+              "offers": [
+                {
+                  "id": "trader_tonic",
+                  "itemId": "shore_tonic",
+                  "price": 3,
+                  "stock": 1
+                }
+              ]
+            },
+            "placements": [
+              {
+                "id": "mara",
+                "memberId": "mara",
+                "unitTypeId": "first_hero",
+                "side": "first",
+                "x": 1,
+                "y": 2
+              },
+              {
+                "id": "fen",
+                "memberId": "fen",
+                "unitTypeId": "second_hero",
+                "side": "first",
+                "x": 1,
+                "y": 3,
+                "player": 2,
+                "twoPlayerPosition": {
+                  "x": 1,
+                  "y": 4
+                }
+              },
+              {
+                "id": "beacon_guard",
+                "name": "Beacon Guard",
+                "unitTypeId": "raider",
+                "side": "second",
+                "x": 5,
+                "y": 2,
+                "behavior": "hold"
+              },
+              {
+                "id": "yard_guard",
+                "name": "Yard Watch",
+                "unitTypeId": "raider",
+                "side": "second",
+                "x": 5,
+                "y": 4,
+                "behavior": "hold",
+                "minimumPlayers": 2
+              }
+            ],
+            "hiddenItems": [
+              {
+                "flagId": "found_lamp_oil",
+                "itemId": "lamp_oil",
+                "x": 2,
+                "y": 3,
+                "glint": true
+              }
+            ],
+            "objectiveIds": [
+              "open_beacon"
+            ],
+            "moments": [
+              {
+                "id": "lights_and_glint",
+                "when": {
+                  "kind": "stageOpens"
+                },
+                "dialogueId": "yard_orders"
+              }
+            ],
+            "transitions": [
+              {
+                "id": "lit_with_oil",
+                "targetNodeId": "extra_light",
+                "priority": 0,
+                "when": {
+                  "kind": "all",
+                  "conditions": [
+                    {
+                      "kind": "objectiveResult",
+                      "objectiveId": "open_beacon",
+                      "result": "victory"
+                    },
+                    {
+                      "kind": "worldFlagEquals",
+                      "flagId": "found_lamp_oil",
+                      "value": true
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "lit",
+                "targetNodeId": "beacon_lit",
+                "priority": 1,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "open_beacon",
+                  "result": "victory"
+                }
+              },
+              {
+                "id": "yard_lost",
+                "targetNodeId": "withdraw",
+                "priority": 2,
+                "when": {
+                  "kind": "objectiveResult",
+                  "objectiveId": "open_beacon",
+                  "result": "defeat"
+                }
+              }
+            ]
+          },
+          {
+            "id": "extra_light",
+            "name": "A Spare Lamp",
+            "kind": "story",
+            "dialogueIds": [
+              "oil_recovered"
+            ],
+            "transitions": [
+              {
+                "id": "extra_light_next",
+                "targetNodeId": "complete",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "beacon_lit",
+            "name": "A Light Above the Water",
+            "kind": "story",
+            "dialogueIds": [
+              "light_only"
+            ],
+            "transitions": [
+              {
+                "id": "beacon_lit_next",
+                "targetNodeId": "complete",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "withdraw",
+            "name": "Back to Greywater",
+            "kind": "story",
+            "dialogueIds": [
+              "retreat"
+            ],
+            "transitions": [
+              {
+                "id": "withdraw_next",
+                "targetNodeId": "defeated",
+                "priority": 0
+              }
+            ]
+          },
+          {
+            "id": "complete",
+            "name": "Greywater Beacon Lit",
+            "kind": "terminal",
+            "transitions": []
+          },
+          {
+            "id": "defeated",
+            "name": "The Beacon Goes Dark",
+            "kind": "terminal",
+            "transitions": []
+          }
+        ]
+      }
+    }
+  ],
+  "notes": "A two-battle teaching campaign prototype for solo and local co-op. The visible cache is optional in either mode."
+}

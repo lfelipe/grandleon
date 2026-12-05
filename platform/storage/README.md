@@ -72,18 +72,20 @@ the payloads in the same order. Big-endian because the console is and the host
 suite is not, and a field whose byte order is a property of whoever wrote it is
 a save that only round-trips on one machine.
 
-Two decisions in it are worth stating rather than inferring:
+The shared slot store handles three recovery cases.
 
-- **A window that does not parse is an empty device, not a broken one.** A
-  cartridge nobody has saved to holds whatever it holds: all zeroes, all ones,
-  a previous game's save. Every one of those has to read as "no slots" rather
-  than as a directory, or the first save menu a player sees is built out of
-  noise. `was_formatted()` is how a caller tells the two apart when it cares.
-- **The body is written before the header.** A device that dies between them
-  leaves a header describing the image that *was* there, whose checksum then
-  fails. The failure mode is an empty card rather than a plausible wrong one.
-  It is the same argument the filesystem adapter's rename makes, made with the
-  only ordering a cartridge has.
+- **Blank and damaged windows are separate states.** First-use windows can
+  contain any bytes without a recognized slot signature. A recognizable
+  signature with an invalid directory sets `damaged()`. Reads, writes and
+  erases then return `StorageError::damaged` and preserve the original bytes.
+- **An interrupted write can leave a damaged image.** The store stages the body
+  and header before commit. The platform controls the physical write order. On
+  a fresh mount, a recognizable image that fails its checksum is preserved for
+  recovery. Version 1 stores a single generation.
+- **A failed rollback retires the mount.** After a failed write or erase, the
+  store tries to restore the previous slots. A confirmed rollback permits a
+  retry. If both operations fail, reads and writes require a fresh mount of the
+  device so they use the actual media contents.
 
 The device runs on a host, against `VectorByteWindow`, through the same
 `the_slot_contract` and `the_budget_contract` the other two pass. It runs at a
@@ -127,11 +129,12 @@ not a contract:
 - overwriting a save with a smaller one never fails for space, because the
   budget is measured over what the device holds *after* the write.
 
-`FilesystemSlotStorage` keeps the last of those the hard way: it writes
-`<slot>.gls.tmp` and renames it over `<slot>.gls`. A save written directly into
-its final file leaves a truncated save behind if the process dies mid-write, and
-the player finds out the next time they load. The rename means the slot holds
-the old save or the new one and never half of each.
+`FilesystemSlotStorage` writes and closes a private staging file, then publishes
+it with a same-directory rename. If the application terminates during a write,
+readers get the prior save or the complete published replacement. A first save
+becomes visible at publication. A Linux interruption probe verified both cases
+with accented paths. Power-loss durability remains filesystem-dependent because
+the writer relies on the operating system's write cache.
 
 ## The budget
 
