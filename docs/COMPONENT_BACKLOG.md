@@ -885,6 +885,8 @@ The rebuilt APK installed on the native ARM64 16 KiB Cuttlefish guest and preser
 
 The exact rebuilt Linux download hosted the exact rebuilt Windows download under Wine in the LAN recovery replay. The guest reclaimed player two while the battle was paused. Its first action during the pause left the journal unchanged. After Resume, one guest Wait was appended. Report SHA-256 `b456a3b43083be918e107149d91a96e5b1fced8f350e2227bd8c323308406717`. In the Microsoft Windows guest, the separate Creator and standalone route reached the authored battle and hit the 90-second reply deadline. The checker accepts a longer per-transition wait for a retry on a slow guest. The full route passed with a 240-second budget on the exact Linux download. Native Windows, WSL 2 and native ARM64 checks remain open for these packages. [Desktop acceptance](../platform/godot/scripts/check-pc-acceptance.py)
 
+The exact Windows ZIP also passed the WASAPI mixer and virtual Intel HDA playback checks on Microsoft Windows Server 2025 under KVM. The first run confirmed the mixer ratios and clean exit. Its last audible onset was 50 ms outside the ideal schedule, beyond the check's 40 ms tolerance. The warm retry met the same timing check and exited zero. At the virtual output, quarter-volume peak ratios were 0.2495 for music and 0.2519 for effects. The muted interval peaked at one 16-bit count over 550 ms. Report SHA-256 `78f088bba7a227f0ea90a3714c01cd25ccd3ab4f83c1ae1429012c552c09b5fe`. Captured PCM SHA-256 `0bf59629401a240d4c87de6edf44adc127ca693367f6f8aa07ca7cde94e9319b`.
+
 ## Studies with decision checks
 
 These studies produce an experiment, data and a recommendation. Values below are proposed comparison thresholds for experiments and can be revised with a recorded reason.
