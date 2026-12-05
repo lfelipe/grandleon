@@ -20,6 +20,36 @@ supply the current README captures.
 phone/tablet LAN samples at each graphics setting. These use the two-player
 opening with eight units; they are separate from the one-player comparison.
 
+### Console capture timing
+
+For a hardware timing run, record lossless progressive video with one sample
+per console retrace. Keep the same video mode, capture path and crop for the
+reference and trial. Include a stationary interval and a little movement on
+both sides of each timed phase. Choose a crop that contains the scrolling
+board and excludes unrelated animated graphics. Record the console and image
+details with the capture. [Physical device checklist](../../release/0.6.0/README.md#physical-device-acceptance)
+
+Run the analyzer with FFmpeg and ffprobe installed. Use the reported video
+mode's retrace rate. Replace the example ranges with zero-based capture frame
+numbers from your recording. The end frame is exclusive. `--steady` checks
+that the same crop stays pixel-identical in the stationary interval.
+
+```sh
+python3 tools/renderer_comparison/console_capture_timing.py three-courts.mkv \
+  --rate 60000/1001 --crop 40 32 560 408 --steady 30 90 \
+  --window horizontal 140 760 --window transition 760 810 \
+  --window vertical 810 1300 > three-courts-timing.json
+```
+
+Keep the source video and JSON together. The JSON identifies the video and
+reports the longest complete hold and the hold distribution for each phase.
+The analyzer checks recorded timestamps for missing samples and measures
+changes in the decoded pixels. Identical images within the crop form one hold,
+including when the game submits the same image twice. Capture converters can
+also duplicate an image while supplying evenly spaced timestamps. Use a known
+one-sample-per-retrace capture path for original-console timing.
+[FFmpeg frame hashes](https://ffmpeg.org/ffmpeg-formats.html#framehash)
+
 ### Godot desktop graphics measurements
 
 Run the profiling script against an imported Godot app with the native

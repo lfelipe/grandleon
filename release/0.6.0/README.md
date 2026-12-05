@@ -160,6 +160,11 @@ controller models and the save media for each console. [Console setup](../../doc
 | Save capacity and recovery | With disposable test saves, record what happens at full capacity. Check card replacement and reinsertion during checkpoint and settings writes on PS1, and interrupted cartridge SRAM writes on N64. Record whether the last valid checkpoint loads or the player reports damage and refuses to replace the data. |
 | PlayStation replacement sectors | With the disposable Market Ford card images, buy the tonic on the normal and remapped cards, then cold-resume. Keep a raw card dump after the remapped run and record the changed frames. [Spare-sector fixture](../../docs/COMPONENT_BACKLOG.md#ps1-card-spare-sectors) |
 
+For a dense-board video capture, record the scaler or capture adapter and the
+video mode. Keep the raw clip with the per-phase hold report. The console
+capture analyzer measures complete visible holds from a lossless recording.
+[Capture timing procedure](../../tools/renderer_comparison/README.md#console-capture-timing)
+
 With a timed input adapter, replay 21 horizontal steps and then 18 vertical
 steps in Three Courts. Test one- and two-retrace presses, with 14 retraces from
 one press to the start of the next. Start at offsets of zero through three
