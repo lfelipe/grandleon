@@ -89,6 +89,10 @@ fi
 display_address=
 packet_types=${GRANDLEON_MEASURE_PS1_PACKET_TYPES:-0}
 ordered_packets=${GRANDLEON_MEASURE_PS1_ORDERED_PACKETS:-0}
+measure_args=()
+if [[ $ordered_packets == 1 ]]; then
+    measure_args+=(--ordered-packets)
+fi
 presented_frames=${GRANDLEON_MEASURE_PS1_PRESENTED_FRAMES:-0}
 draw_buffer_address=
 if [[ $presented_frames == 1 ]]; then
@@ -186,7 +190,8 @@ if [[ $presented_frames == 1 ]]; then
     compgen -G "$output/presented-*.bin" > /dev/null
 fi
 if [[ -n $image_id ]]; then
-    python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" > "$output/castle-metrics.json"
+    python3 "$script_dir/castle_metrics.py" measure "$output" "$build" "$scene" "$image_id" \
+        "${measure_args[@]}" > "$output/castle-metrics.json"
     if [[ -n $baseline ]]; then
         status=0
         python3 "$script_dir/castle_metrics.py" compare "$baseline" "$output/castle-metrics.json" \

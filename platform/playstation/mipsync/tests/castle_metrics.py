@@ -208,7 +208,31 @@ def read_packet_types(path, phases):
     }
 
 
-def measure(capture, build, scene, emulator):
+def read_ordered_packets(capture, phases):
+    streams = {phase: {} for phase in PHASES}
+    ordinals = {}
+    for path in sorted(capture.glob("ot-*-*.bin")):
+        match = re.fullmatch(r"ot-(0|[1-9][0-9]*)-(0|[1-9][0-9]*)\.bin", path.name)
+        require(match is not None, f"invalid ordered DMA capture name: {path.name}")
+        update, ordinal = int(match[1]), int(match[2])
+        phase = next((tag for tag, stats in phases.items()
+                      if stats["window"][0] <= update < stats["window"][1]), None)
+        require(phase is not None, f"ordered DMA capture lies outside the timing windows: {path.name}")
+        data = path.read_bytes()
+        offset = 0
+        while offset < len(data):
+            words = data[offset]
+            offset += 1 + 4 * words
+            require(words > 0 and offset <= len(data), f"invalid ordered DMA packet: {path.name}")
+        streams[phase][f"{update}-{ordinal}"] = hashlib.sha256(data).hexdigest()
+        ordinals.setdefault(update, set()).add(ordinal)
+    require(all(streams.values()), "ordered DMA captures need submissions in each timing window")
+    require(all(max(indexes) == len(indexes) - 1 for indexes in ordinals.values()),
+            "ordered DMA capture is missing a submission at an update")
+    return streams
+
+
+def measure(capture, build, scene, emulator, *, ordered_packets=False):
     source = json.loads(scene.read_text())
     players = source["local_players"]
     require((source["width"], source["height"]) == (32, 24) and players in (1, 2),
@@ -275,6 +299,8 @@ def measure(capture, build, scene, emulator):
     packet_types = capture / "packet-types.csv"
     if packet_types.is_file():
         result["packet_profile"] = read_packet_types(packet_types, result["phases"])
+    if ordered_packets:
+        result["ordered_packets"] = read_ordered_packets(capture, result["phases"])
     if any(capture.glob("presented-*.bin")):
         result["presented_frames"] = read_presented_frames(capture, result["phases"])
     return result
@@ -389,6 +415,17 @@ def compare(baseline, candidate, *, target_phase=None):
     }
     if presented:
         result["presented_frames"] = presented
+    if "ordered_packets" in baseline or "ordered_packets" in candidate:
+        result["ordered_packets"] = {}
+        for phase in PHASES:
+            old, new = (report.get("ordered_packets", {}).get(phase, {}) for report in (baseline, candidate))
+            shared = old.keys() & new.keys()
+            changed = sorted([int(part) for part in draw.split("-")]
+                             for draw in shared if old[draw] != new[draw])
+            result["ordered_packets"][phase] = {
+                "baseline_draws": len(old), "candidate_draws": len(new), "matched_draws": len(shared),
+                "byte_identical_draws": len(shared) - len(changed), "changed_draws": changed,
+            }
     if target_phase is not None:
         result["target"] = {"phase": target_phase, "minimum_gain_percent": int(TARGET_GAIN * 100)}
     return result
@@ -402,13 +439,15 @@ def main():
     report.add_argument("build", type=Path)
     report.add_argument("scene", type=Path)
     report.add_argument("image_id")
+    report.add_argument("--ordered-packets", action="store_true", help="record ordered DMA capture hashes")
     comparison = commands.add_parser("compare")
     comparison.add_argument("baseline", type=Path)
     comparison.add_argument("candidate", type=Path)
     comparison.add_argument("--target-phase", choices=PHASES,
                             help="require 10%% higher cadence, matching stills and matching shared frames if both sampled")
     args = parser.parse_args()
-    result = (measure(args.capture, args.build, args.scene, args.image_id) if args.action == "measure"
+    result = (measure(args.capture, args.build, args.scene, args.image_id,
+                      ordered_packets=args.ordered_packets) if args.action == "measure"
               else compare(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text()),
                            target_phase=args.target_phase))
     print(json.dumps(result, indent=2))

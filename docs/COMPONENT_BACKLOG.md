@@ -1741,6 +1741,8 @@ A separate relink selected the checked or direct face loop once per visibility b
 
 The regular castle replay now captures ordered commands on request. Using the field-kit disc, the option reproduced all 448 packet streams from the earlier instrumentation, all six stills and both display traces. It also wrote the opcode counts when both options were enabled. The local `verified-ordered-probe.json` has SHA-256 `36bf8677e90785d1792a02c4a6c67aed285c9037a9a656e563386b8c1f4ebf9a`. [Capture option](../platform/playstation/mipsync/README.md#build-and-prove-the-playable-slice)
 
+The timing report now verifies and hashes each captured command stream. Its comparison counts captures by phase and reports byte differences at shared game updates and submission indices. Both regular field-kit replays matched the hashes of all 448 stored streams and the draw counts in the parallel opcode reports. The 19 host checks exercised shifted submissions, changed command order, truncated packets and missing indices. The local `verified-ordered-metrics.json` has SHA-256 `74e60f4c194b1c6ecb587cf4ca8b66bc29824853134223e6f32ad6376ba977ac`. [Timing comparison](../platform/playstation/mipsync/tests/castle_metrics.py)
+
 #### PlayStation packed visibility indices
 
 The Three Courts trial stored each face's three resolved position indices in one word when the immutable visibility topology was built. A flag marked faces with an invalid corner. Oversized meshes and exhausted pools used the existing lookup. GCC and Clang with UndefinedBehaviorSanitizer matched 2,048 generated topology cases per compiler, including 50,480 packed faces, invalid corners and aliases, the 1,024-position boundary, pool exhaustion and reuse after a reset.

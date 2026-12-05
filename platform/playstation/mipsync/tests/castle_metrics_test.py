@@ -8,7 +8,7 @@ import unittest
 
 from castle_metrics import (
     CPU_HZ, DISPLAY_OBSERVER, LEGACY_DISPLAY_OBSERVER, PHASES, RETRACE_CYCLES, SCHEMA, STILLS,
-    compare, read_packet_types, read_presented_frames, read_renderer_cycles, read_timing,
+    compare, read_ordered_packets, read_packet_types, read_presented_frames, read_renderer_cycles, read_timing,
 )
 
 
@@ -117,6 +117,43 @@ class CastleMetricsTest(unittest.TestCase):
         self.write_csv("packet-types.csv", header, [sample])
         with self.assertRaisesRegex(ValueError, "missing phase"):
             read_packet_types(self.capture / "packet-types.csv", self.baseline["phases"])
+
+    def test_ordered_packet_comparison_matches_update_and_submission(self):
+        original = b"\x01\x01\x02\x03\x24\x01\x04\x05\x06\x30"
+        for draw in ("20-0", "150-0", "150-1", "280-0"):
+            (self.capture / f"ot-{draw}.bin").write_bytes(original)
+        self.baseline["ordered_packets"] = read_ordered_packets(self.capture, self.baseline["phases"])
+        candidate = self.report()
+        (self.capture / "ot-150-1.bin").write_bytes(original[5:] + original[:5])
+        (self.capture / "ot-151-0.bin").write_bytes(original)
+        candidate["ordered_packets"] = read_ordered_packets(self.capture, candidate["phases"])
+        result = compare(self.baseline, candidate)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["ordered_packets"]["horizontal"], {
+            "baseline_draws": 2, "candidate_draws": 3, "matched_draws": 2,
+            "byte_identical_draws": 1, "changed_draws": [[150, 1]],
+        })
+        del candidate["ordered_packets"]
+        self.assertEqual(compare(self.baseline, candidate)["ordered_packets"]["horizontal"]["matched_draws"], 0)
+
+    def test_ordered_packets_reject_invalid_streams_and_incomplete_ordinals(self):
+        packet = b"\x01\x01\x02\x03\x24"
+        for update in (20, 150, 280):
+            (self.capture / f"ot-{update}-0.bin").write_bytes(packet)
+        broken = self.capture / "ot-150-1.bin"
+        for payload in (b"\0", packet[:-1]):
+            with self.subTest(payload=payload):
+                broken.write_bytes(payload)
+                with self.assertRaisesRegex(ValueError, "invalid ordered DMA packet"):
+                    read_ordered_packets(self.capture, self.baseline["phases"])
+        broken.unlink()
+        (self.capture / "ot-150-2.bin").write_bytes(packet)
+        with self.assertRaisesRegex(ValueError, "missing a submission"):
+            read_ordered_packets(self.capture, self.baseline["phases"])
+        (self.capture / "ot-150-2.bin").unlink()
+        (self.capture / "ot-149-0.bin").write_bytes(packet)
+        with self.assertRaisesRegex(ValueError, "outside the timing windows"):
+            read_ordered_packets(self.capture, self.baseline["phases"])
 
     def test_presented_frames_check_scrolling_at_shared_updates(self):
         frames = {phase: start for phase, start, _ in self.windows}

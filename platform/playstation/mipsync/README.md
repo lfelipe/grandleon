@@ -212,8 +212,11 @@ Set `GRANDLEON_MEASURE_PS1_ORDERED_PACKETS=1` to capture the command bytes
 in submission order during the same three windows. Match files by game
 update and zero-based submission index in `ot-UPDATE-INDEX.bin`. Each
 nonempty packet contains a one-byte word count followed by its GP0 words
-in little-endian order. Check unused packet padding when a byte comparison
-reports a difference. This option can run alongside the opcode counts.
+in little-endian order. The timing report hashes each stream. Its comparison
+counts shared and byte-identical submissions by phase and lists changed pairs
+as `[update, index]`. Check whether a reported difference comes from unused
+packet padding or a different scene state at that update. This option can run
+alongside the opcode counts.
 
 The combat probe boots the CUE through the pinned BIOS-style PCSX-Redux
 interpreter, injects controller edges only at the public update boundary and
