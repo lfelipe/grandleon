@@ -22,3 +22,4 @@
 0022-Write-packed-GPU-commands-for-cached-flat-triangles.patch
 0023-Recover-PlayStation-camera-coordinates-only-for-clipping.patch
 0024-Reduce-PlayStation-visibility-and-packet-costs.patch
+0025-Read-scalar-PlayStation-projection-values-through-CPU-registers.patch

@@ -1,0 +1,90 @@
+From 741c18f53b8b0396b6e98dce12917c54dfbe85e8 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Sat, 5 Dec 2026 10:35:10 -0800
+Subject: [PATCH] Read scalar PlayStation projection values through CPU
+ registers
+
+---
+ templates/ps1/starter/runtime/render.c | 38 ++++++++++++++------------
+ 1 file changed, 21 insertions(+), 17 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index 7579697..b0e85a2 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -1510,25 +1510,24 @@ static inline ps1_outcode_planes visibility_outcode_planes(int near_z) {
+     };
+ }
+ 
+-static uint8_t __attribute__((noinline)) camera_outcode(
+-        const VECTOR* p, const ps1_outcode_planes* planes) {
+-    const int32_t z = p->vz;
++static inline __attribute__((always_inline)) uint8_t camera_outcode_coordinates(
++        int32_t vx, int32_t vy, int32_t z, const ps1_outcode_planes* planes) {
+     const unsigned depth_code = (z < planes->near_z ? 1 : 0) |
+         (z > planes->far_z ? PS1_STATIC_OUTCODE_FAR : 0);
+     if (planes->native_width &&
+-        (uint32_t)p->vx + 1048575u <= 2097150u &&
+-        (uint32_t)p->vy + 1048575u <= 2097150u &&
++        (uint32_t)vx + 1048575u <= 2097150u &&
++        (uint32_t)vy + 1048575u <= 2097150u &&
+         (uint32_t)z + 1048575u <= 2097150u) {
+-        const int32_t x = planes->focal * p->vx;
+-        const int32_t y = planes->focal * p->vy;
++        const int32_t x = planes->focal * vx;
++        const int32_t y = planes->focal * vy;
+         return depth_code |
+             (x < planes->left * z ? 4 : 0) |
+             (x > planes->right * z ? 8 : 0) |
+             (y < planes->top * z ? 16 : 0) |
+             (y > planes->bottom * z ? 32 : 0);
+     }
+-    const int64_t x = (int64_t)planes->focal * p->vx;
+-    const int64_t y = (int64_t)planes->focal * p->vy;
++    const int64_t x = (int64_t)planes->focal * vx;
++    const int64_t y = (int64_t)planes->focal * vy;
+     /* The planes retain two pixels for GTE rounding and seam expansion. */
+     return depth_code |
+         (x < (int64_t)planes->left * z ? 4 : 0) |
+@@ -1537,6 +1536,11 @@ static uint8_t __attribute__((noinline)) camera_outcode(
+         (y > (int64_t)planes->bottom * z ? 32 : 0);
+ }
+ 
++static uint8_t __attribute__((noinline)) camera_outcode(
++        const VECTOR* p, const ps1_outcode_planes* planes) {
++    return camera_outcode_coordinates(p->vx, p->vy, p->vz, planes);
++}
++
+ static void update_fog_solid_distance(void) {
+     const int span = s_fog_end_z - s_fog_start_z;
+     /* Keep the authored fade range unchanged. Texture removal happens half a
+@@ -3532,18 +3536,18 @@ static void __attribute__((noinline)) recover_camera_position(const SVECTOR* ver
+ 
+ static void cache_world_vertex_scalar(const ps1_mesh* mesh, ps1_static_projection* projected, uint8_t* clip_codes_by_vertex,
+                                       unsigned index, const ps1_outcode_planes* planes) {
+-    int32_t xy, z;
+-    VECTOR camera;
++    int32_t xy, z, vx, vy, vz;
+     gte_ldv0(&mesh->verts[index]);
+     gte_rtps();
+-    gte_stsxy(&projected[index].screen);
+-    /* Let the MFC2 load complete before storing the halfword. */
+-    __asm__ volatile("mfc2 %0,$19\nnop\n" : "=r"(z));
++    /* Read the same FIFO and MAC registers directly. Leave a load-delay
++     * slot after the final MFC2 before the CPU can consume its result. */
++    __asm__ volatile(
++        "mfc2 %0,$14\nmfc2 %1,$19\nmfc2 %2,$25\nmfc2 %3,$26\nmfc2 %4,$27\nnop\n"
++        : "=&r"(xy), "=&r"(z), "=&r"(vx), "=&r"(vy), "=&r"(vz));
++    projected[index].screen = xy;
+     projected[index].depth = (uint16_t)z;
+-    gte_stlvnl(&camera);
+-    xy = projected[index].screen;
+     const int sx = (int16_t)xy, sy = (int16_t)(xy >> 16);
+-    clip_codes_by_vertex[index] = camera_outcode(&camera, planes) |
++    clip_codes_by_vertex[index] = camera_outcode_coordinates(vx, vy, vz, planes) |
+         (ps1_projection_vertex_needs_clip(xy, z, planes->near_z, INT32_MAX, planes->focal)
+             ? PS1_STATIC_PROJECTION_WINDING_UNSAFE : 0) |
+         (sx < -1020 || sx > 1019 || sy < -1020 || sy > 1019
+-- 
+2.53.0
+
