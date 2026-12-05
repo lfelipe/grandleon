@@ -1445,7 +1445,7 @@ The seven-stage normal Steel and Cedar export left at least 53,000 bytes of RAM 
 
 The installed sealed Linux builder reproduced the Three Courts and Steel and Cedar BINs, CUEs, and export receipts byte for byte while offline. The audit covered 649 components, including 637 Debian packages and 12 license paths. The builder archive has SHA-256 `b2e9731ec48b6eec5b451e15f9be996b18a9a64468dba144a72da1287bd9e27b`. The installed-export readback report has SHA-256 `3199b071c7febf6e8dc5693305f526c8a4026a4288850ccf2d19adbd68416e0c`. [Builder audit](../platform/godot/scripts/audit-console-builder-payload.py)
 
-The direct Gate Village probe now checks the display policy during a full sweep and a controller skip. Both co-op PCSX-Redux runs retained battle hash `0e8d345a2eba7181`, used early presentation during the overview and used the standard path throughout the final observation window. [Stage overview probe](../platform/playstation/mipsync/tests/run-stage-overview-probe.sh)
+The direct Gate Village probe now checks the display policy during a full sweep and a controller skip. The four PCSX-Redux runs retained battle hashes `73477462475d205e` solo and `0e8d345a2eba7181` in co-op. All four used early presentation during the overview and the standard path throughout the final observation window. [Stage overview probe](../platform/playstation/mipsync/tests/run-stage-overview-probe.sh)
 
 ### Mipsync renderer rebase
 
