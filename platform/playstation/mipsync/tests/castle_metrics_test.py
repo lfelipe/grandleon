@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 from castle_metrics import (
-    CPU_HZ, PHASES, RETRACE_CYCLES, SCHEMA, STILLS, compare, read_packet_types, read_renderer_cycles, read_timing,
+    CPU_HZ, DISPLAY_OBSERVER, LEGACY_DISPLAY_OBSERVER, PHASES, RETRACE_CYCLES, SCHEMA, STILLS,
+    compare, read_packet_types, read_renderer_cycles, read_timing,
 )
 
 
@@ -35,7 +36,7 @@ class CastleMetricsTest(unittest.TestCase):
         self.write_trace()
         return {
             "schema": SCHEMA, "players": 2, "cpu_hz": CPU_HZ,
-            "observer": "PutDispEnv execution, emulated CPU cycles", "scene_sha256": "scene",
+            "observer": DISPLAY_OBSERVER, "scene_sha256": "scene",
             "probe_sha256": "probe", "emulator_image_id": "image",
             "identities": {"game.bin": "disc"},
             "stills": dict.fromkeys(STILLS, "frame"),
@@ -152,6 +153,7 @@ class CastleMetricsTest(unittest.TestCase):
         self.assertEqual(comparison["failures"], ["vertical: entry hold grew by at least two nominal retraces"])
 
     def test_previous_reports_can_still_be_compared(self):
+        self.baseline["observer"] = LEGACY_DISPLAY_OBSERVER
         for phase in self.baseline["phases"].values():
             del phase["holds_at_least_four_retraces"]
             del phase["longest_hold_updates"]

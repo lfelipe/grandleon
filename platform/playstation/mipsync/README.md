@@ -155,8 +155,8 @@ GRANDLEON_PS1_CASTLE_BASELINE=/tmp/empty-reference-capture/castle-metrics.json \
 ```
 
 The reports record the exact disc, scene, emulator image and checkpoint
-framebuffers, along with display submissions at `PutDispEnv`, committed RAM,
-texture VRAM and the native packet watermark. The indexed `scroll-swaps.csv`
+framebuffers, along with display flips, committed RAM, texture VRAM and the
+native packet watermark. The indexed `scroll-swaps.csv`
 trace brackets the room and both scrolling windows with outside samples. A
 comparison flags a cadence loss above 3% or a hold about two 60 Hz retraces
 longer, either when entering a window or within it. One extra nominal retrace

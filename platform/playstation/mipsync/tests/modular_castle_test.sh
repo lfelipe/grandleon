@@ -89,7 +89,7 @@ fi
 display_address=
 packet_types=${GRANDLEON_MEASURE_PS1_PACKET_TYPES:-0}
 if [[ ${GRANDLEON_MEASURE_PS1_SWAPS:-0} == 1 || $packet_types == 1 || -n $baseline || -n $renderer_symbols ]]; then
-    display_address=$(symbol '^PutDispEnv$')
+    display_address=$(symbol '^grandleon_display_flip$' || symbol '^PutDispEnv$')
 fi
 submit_address=
 packet_arena=

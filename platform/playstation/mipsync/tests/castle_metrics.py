@@ -17,6 +17,8 @@ TEXTURE_CAPACITY = 704 * 512 * 2
 PHASES = ("room", "horizontal", "vertical")
 STILLS = ("closed", "entry", "far-corner")
 SCHEMA = "grandleon.ps1-castle-metrics.v1"
+DISPLAY_OBSERVER = "PlayStation display flip, emulated CPU cycles"
+LEGACY_DISPLAY_OBSERVER = "PutDispEnv execution, emulated CPU cycles"
 RATE_TOLERANCE = Fraction(3, 100)
 TARGET_GAIN = Fraction(1, 10)
 
@@ -215,7 +217,7 @@ def measure(capture, build, scene, emulator):
         frames[name] = digest(still)
     result = {
         "schema": SCHEMA, "players": players, "cpu_hz": CPU_HZ,
-        "observer": "PutDispEnv execution, emulated CPU cycles",
+        "observer": DISPLAY_OBSERVER,
         "scene_sha256": scene_hash, "probe_sha256": digest(Path(__file__).with_name("modular_castle_probe.lua")),
         "emulator_image_id": emulator, "identities": identities, "stills": frames,
         "trace_sha256": digest(capture / "scroll-swaps.csv"),
@@ -244,7 +246,9 @@ def compare(baseline, candidate, *, target_phase=None):
         require(target_phase in PHASES, "unknown target phase")
         require(all(set(report["stills"]) == set(STILLS) for report in (baseline, candidate)),
                 "target comparison needs all three checkpoint stills")
-    for field in ("schema", "players", "cpu_hz", "observer", "scene_sha256", "probe_sha256", "emulator_image_id"):
+    require(all(report["observer"] in (DISPLAY_OBSERVER, LEGACY_DISPLAY_OBSERVER)
+                for report in (baseline, candidate)), "unknown display observer")
+    for field in ("schema", "players", "cpu_hz", "scene_sha256", "probe_sha256", "emulator_image_id"):
         require(baseline[field] == candidate[field], f"comparison needs a matched {field}")
     require(candidate["schema"] == SCHEMA and candidate["cpu_hz"] == CPU_HZ, "unknown timing report schema")
     validate_memory(baseline["memory"])

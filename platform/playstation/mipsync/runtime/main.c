@@ -38,9 +38,12 @@ static DRAWENV s_draw[2];
 static uint32_t s_ordering_table[1][ORDERING_TABLE_LENGTH];
 static __attribute__((aligned(4))) char grandleon_packet_arena[PACKET_BYTES_PER_FRAME];
 static char* s_next_packet;
-static int s_buffer;
+static volatile int s_buffer;
+static int s_draw_buffer;
 static uint16_t s_gpu_ready_tick;
-static int s_frame_pending, s_last_present_vblank;
+static volatile int s_frame_pending, s_last_present_vblank;
+static volatile int s_pending_overview, s_image_tick;
+static volatile unsigned s_overview_presentations, s_overview_latest_hold;
 static uint8_t s_pad_buffers[2][34];
 static volatile uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
 /* A campaign stage loads a fresh executable while the pads can still be held. */
@@ -93,6 +96,35 @@ static void sample_pad_events(void) {
         s_pad_events[back][1] = pressed[1];
         ++s_pad_event_count;
     }
+}
+
+/* The callback may flip a finished overview image without changing the GPU
+ * draw environment. The main loop owns that environment and the DMA list. */
+__attribute__((used, noipa))
+void grandleon_display_flip(unsigned front, int overview) {
+    if (overview) {
+        GPU_GP1 = 0x05000000u | ((front * SCREEN_HEIGHT) << 10);
+    } else {
+        PutDispEnv(&s_display[front]);
+    }
+}
+
+static void sample_pad_and_present_overview(void) {
+    sample_pad_events();
+    if (!s_frame_pending || !s_pending_overview) return;
+
+    const int now = VSync(-1);
+    const int held = now - s_last_present_vblank;
+    const int recovering = held == 1 && s_overview_latest_hold > 2 && now - s_image_tick <= 3;
+    if (held < 2 && !recovering) return;
+
+    const unsigned front = (unsigned)s_buffer ^ 1u;
+    grandleon_display_flip(front, 1);
+    s_buffer = (int)front;
+    s_last_present_vblank = now;
+    s_overview_latest_hold = (unsigned)held;
+    ++s_overview_presentations;
+    s_frame_pending = 0;
 }
 
 static void take_pad_events(uint16_t pressed[2]) {
@@ -678,15 +710,24 @@ static void update_water_texture(uint32_t frame) {
 static void update_water_texture(uint32_t frame) { (void)frame; }
 #endif
 
-static void present(void) {
-    /* Finish the back image now; expose it only on its display deadline. */
+static void present(int snapshot_tick, int overview) {
+    /* The previous overview can flip while this frame's packets are built.
+     * Wait for it before touching the back buffer or publishing a new image. */
+    while (s_frame_pending) VSync(0);
+    const int back = s_buffer;
+    if (s_draw_buffer != back) {
+        PutDrawEnv(&s_draw[back]);
+        s_draw_buffer = back;
+    }
     ps1_render_submit(
-        s_ordering_table[0], s_draw[s_buffer].clip.x,
-        s_draw[s_buffer].clip.y, SCREEN_WIDTH, SCREEN_HEIGHT, 0
+        s_ordering_table[0], s_draw[back].clip.x,
+        s_draw[back].clip.y, SCREEN_WIDTH, SCREEN_HEIGHT, 0
     );
     DrawSync(0);
     s_gpu_ready_tick = (uint16_t)TIMER_VALUE(1);
     s_next_packet = grandleon_packet_arena;
+    s_image_tick = snapshot_tick;
+    s_pending_overview = overview;
     s_frame_pending = 1;
 }
 
@@ -717,7 +758,7 @@ int main(void) {
     InitPAD(s_pad_buffers[0], 34, s_pad_buffers[1], 34);
     StartPAD();
     ChangeClearPAD(0);
-    VSyncCallback(sample_pad_events);
+    VSyncCallback(sample_pad_and_present_overview);
     grandleon_game_log_boot(PACKET_BYTES_PER_FRAME);
     TIMER_CTRL(1) = 0x0100;
     TIMER_VALUE(1) = 0;
@@ -734,33 +775,43 @@ int main(void) {
     s_last_present_vblank = next_update_vblank - 1;
     fps_window_start = (uint32_t)s_last_present_vblank;
 
+    unsigned observed_overview_presentations = 0;
     for (;;) {
         int current_vblank = VSync(-1);
         int fresh_vblank = 0;
         if (current_vblank < next_update_vblank ||
-            (s_frame_pending && current_vblank - s_last_present_vblank >= 2)) {
+            (s_frame_pending && !s_pending_overview && current_vblank - s_last_present_vblank >= 2)) {
             VSync(0);
             current_vblank = VSync(-1);
             fresh_vblank = 1;
         }
-        if (fresh_vblank && s_frame_pending &&
+        int held_vblanks = 0;
+        const unsigned overview_presentations = s_overview_presentations;
+        if (overview_presentations != observed_overview_presentations) {
+            fps_frames += overview_presentations - observed_overview_presentations;
+            observed_overview_presentations = overview_presentations;
+            held_vblanks = (int)s_overview_latest_hold;
+        }
+        if (fresh_vblank && s_frame_pending && !s_pending_overview &&
             current_vblank - s_last_present_vblank >= 2) {
-            const int held_vblanks = current_vblank - s_last_present_vblank;
+            held_vblanks = current_vblank - s_last_present_vblank;
             s_buffer ^= 1;
-            PutDispEnv(&s_display[s_buffer]);
+            grandleon_display_flip((unsigned)s_buffer, 0);
             PutDrawEnv(&s_draw[s_buffer]);
+            s_draw_buffer = s_buffer;
             SetDispMask(1);
             s_frame_pending = 0;
             s_last_present_vblank = current_vblank;
+            s_overview_latest_hold = 0;
             ++fps_frames;
-            if (frame >= 60) {
-                if (held_vblanks > 2) {
-                    missed_vblanks += (uint32_t)(held_vblanks - 2);
-                    if (!first_missed_frame) first_missed_frame = frame;
-                    last_missed_frame = frame;
-                }
-                if (held_vblanks > maximum_elapsed) maximum_elapsed = held_vblanks;
+        }
+        if (held_vblanks && frame >= 60) {
+            if (held_vblanks > 2) {
+                missed_vblanks += (uint32_t)(held_vblanks - 2);
+                if (!first_missed_frame) first_missed_frame = frame;
+                last_missed_frame = frame;
             }
+            if (held_vblanks > maximum_elapsed) maximum_elapsed = held_vblanks;
         }
         ++next_update_vblank;
         const uint16_t frame_start = (uint16_t)TIMER_VALUE(1);
@@ -769,10 +820,9 @@ int main(void) {
         uint16_t ready_ticks;
         uint16_t pressed[2] = {0, 0};
         int deferred;
-        /* Catch up elapsed game ticks before building the next image. A
-         * late image must not queue another already-obsolete game state. */
-        const int render_due = !s_frame_pending &&
-            next_update_vblank > current_vblank;
+        const int was_pending = s_frame_pending;
+        const int allow_overlap = was_pending && s_pending_overview &&
+            current_vblank > s_last_present_vblank;
         last_vblank = current_vblank;
         if ((uint32_t)current_vblank - fps_window_start >= 60u) {
             const uint32_t elapsed_vblanks =
@@ -787,6 +837,12 @@ int main(void) {
         take_pad_events(pressed);
         deferred = grandleon_runtime_update(pressed[0], pressed[1]);
         grandleon_audio_update();
+
+        /* Catch up elapsed ticks before building. Once the camera sweep
+         * ends, drain any pending image before making an interactive frame. */
+        const int overview = grandleon_game_overview_active();
+        const int render_due = (!was_pending || (overview && allow_overlap)) &&
+            next_update_vblank > current_vblank;
 
         if (deferred) {
             const uint16_t mutation_ticks =
@@ -822,7 +878,7 @@ int main(void) {
             goto report_metrics;
         }
 
-        if (!render_due || s_frame_pending) {
+        if (!render_due || (!overview && s_frame_pending)) {
             ++frame;
             if (frame > 60) {
                 ++measured_frames;
@@ -844,7 +900,7 @@ int main(void) {
             grandleon_packet_arena + PACKET_BYTES_PER_FRAME
         );
         render_ticks = (uint16_t)((uint16_t)TIMER_VALUE(1) - render_start);
-        present();
+        present(current_vblank, overview);
         ready_ticks = (uint16_t)(s_gpu_ready_tick - frame_start);
         ++frame;
         if (frame > 60) {

@@ -4747,6 +4747,10 @@ extern "C" int grandleon_game_combat_view_active(void) {
     return (s_result_frames || s_camera_return_frames) && s_result_close_combat;
 }
 
+extern "C" int grandleon_game_overview_active(void) {
+    return s_campaign_mode == CampaignMode::battle && s_stage_overview.active();
+}
+
 extern "C" int grandleon_game_static_packets_stable(void) {
 #ifdef GRANDLEON_MIPSYNC_SIGHT
     return 0;
