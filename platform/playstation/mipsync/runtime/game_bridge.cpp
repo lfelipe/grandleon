@@ -325,6 +325,7 @@ unsigned s_camera_settle_frames{};
 bool s_scroll_scenery_active{};
 constexpr unsigned baked_pan_linger_ticks = 16;
 unsigned s_baked_pan_ticks{};
+bool s_baked_camera_handoff{};
 struct SceneryView final {
     int x{}, z{};
     unsigned page{};
@@ -1817,6 +1818,9 @@ void tick_camera() {
         }
     }
     const bool snap = s_reduced_motion || opening || s_overview_snap_home || distant_cursor;
+    const bool baked_handoff = s_baked_camera_handoff && distant_cursor &&
+        !s_reduced_motion && !opening && !s_overview_snap_home;
+    s_baked_camera_handoff = false;
     s_overview_snap_home = false;
     const std::int32_t previous_camera_x = camera->position[0];
     const std::int32_t previous_camera_y = camera->position[1];
@@ -1851,7 +1855,7 @@ void tick_camera() {
         (camera->position[2] - desired_trailing) / 65536;
     // Keep the baked ground across short gaps in a pan. Stages without a
     // bake retain the existing transition for their reduced castle shapes.
-    const bool scroll_scenery = g_grandleon_has_scroll_scenery && !snap &&
+    const bool scroll_scenery = g_grandleon_has_scroll_scenery && (!snap || baked_handoff) &&
         !close_combat && (GRANDLEON_SCROLL_FLOOR_INDEX != UINT32_MAX
             ? s_baked_pan_ticks != 0 : s_camera_settle_frames < 4U);
     s_scroll_scenery_active = scroll_scenery;
@@ -3285,6 +3289,7 @@ bool start_encounter() {
     std::fill_n(s_unit_facing_left, std::size(s_unit_facing_left), false);
     std::fill_n(s_visibility_revealed, std::size(s_visibility_revealed), false);
     s_baked_pan_ticks = 0;
+    s_baked_camera_handoff = false;
     s_horizontal_pan_input = false;
     s_scroll_plane_stable = false;
     s_board_camera_focus = {};
@@ -5548,6 +5553,15 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         pressed = player_two;
     }
     if (pressed == 0) return 0;
+    if (GRANDLEON_SCROLL_FLOOR_INDEX != UINT32_MAX &&
+        s_local_players > 1U && !s_reduced_motion &&
+        input_player != s_focus_player && s_mode == InputMode::browse &&
+        (player_one == 0 || player_two == 0) &&
+        !s_selected && (pressed & ~pad_directions) == 0U) {
+        // Keep baked ground active as the camera moves between seats.
+        s_baked_pan_ticks = baked_pan_linger_ticks;
+        s_baked_camera_handoff = true;
+    }
     s_focus_player = input_player;
     s_cursor = s_player_cursors[input_player];
     sim::EncounterSnapshot snapshot = s_snapshot;
