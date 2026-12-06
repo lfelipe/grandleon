@@ -84,6 +84,8 @@ namespace tac = grandleon::tactics;
 namespace view = grandleon::view;
 namespace gp = grandleon::nintendo64::pyrite;
 
+extern "C" void __real_joypad_poll();
+
 namespace {
 
 constexpr std::int16_t kCell = 52;
@@ -5049,20 +5051,87 @@ bool confirm_shell_choice() {
 }
 
 constexpr int kStickDeadzone = 32;
-std::array<bool, 2> pad_waiting_for_neutral{};
+constexpr unsigned kPadEventCapacity = 16;
+using PadEdges = std::array<std::uint16_t, 2>;
+struct PadSample {
+    joypad_inputs_t inputs{};
+    bool connected{};
+    bool waiting_for_neutral{};
+};
 
-void refresh_pad_readiness() {
+std::array<PadSample, 2> sampled_pads{}, frame_pads{};
+std::array<PadEdges, kPadEventCapacity> pad_events{};
+unsigned pad_event_front{}, pad_event_count{};
+unsigned sampled_player_count = 1U;
+std::uint32_t pad_context_generation{}, previous_pad_scan_generation{};
+PadEdges frame_pad_edges{};
+std::array<bool, 2> pad_waiting_for_neutral{};
+bool vi_polls_joypads{};
+
+void sample_joypad_edges() {
+    // libdragon starts a Joybus read at VI and exposes the last completed read.
+    const bool same_context = previous_pad_scan_generation == pad_context_generation;
+    previous_pad_scan_generation = pad_context_generation;
+    __real_joypad_poll();
+    PadEdges edges{};
     for (const auto port : {JOYPAD_PORT_1, JOYPAD_PORT_2}) {
-        auto& waiting = pad_waiting_for_neutral[port];
-        if (!joypad_is_connected(port)) {
-            waiting = true;
-        } else if (waiting) {
-            const auto input = joypad_get_inputs(port);
-            if (input.btn.raw == 0 && std::abs(input.stick_x) < kStickDeadzone &&
-                std::abs(input.stick_y) < kStickDeadzone) {
-                waiting = false;
+        auto& sample = sampled_pads[port];
+        sample.connected = joypad_is_connected(port);
+        if (!sample.connected) {
+            if (!sample.waiting_for_neutral) {
+                for (unsigned i = 0; i < pad_event_count; ++i) {
+                    pad_events[(pad_event_front + i) % kPadEventCapacity][port] = 0;
+                }
             }
+            sample.inputs = {};
+            sample.waiting_for_neutral = true;
+            continue;
         }
+        sample.inputs = joypad_get_inputs(port);
+        if (sample.waiting_for_neutral) {
+            sample.waiting_for_neutral = sample.inputs.btn.raw != 0 ||
+                std::abs(sample.inputs.stick_x) >= kStickDeadzone ||
+                std::abs(sample.inputs.stick_y) >= kStickDeadzone;
+        } else if (same_context && static_cast<unsigned>(port) < sampled_player_count) {
+            edges[port] = joypad_get_buttons_pressed(port).raw;
+        }
+    }
+    if ((edges[0] || edges[1]) && pad_event_count < kPadEventCapacity) {
+        pad_events[(pad_event_front + pad_event_count) % kPadEventCapacity] = edges;
+        ++pad_event_count;
+    }
+}
+
+void start_joypad_sampling() {
+    disable_interrupts();
+    sample_joypad_edges();
+    register_VI_handler(sample_joypad_edges);
+    vi_polls_joypads = true;
+    enable_interrupts();
+}
+
+void discard_pad_edges() {
+    disable_interrupts();
+    pad_event_count = 0;
+    ++pad_context_generation;
+    enable_interrupts();
+}
+
+void refresh_pad_readiness(unsigned players) {
+    disable_interrupts();
+    sampled_player_count = players;
+    frame_pads = sampled_pads;
+    frame_pad_edges = {};
+    while (pad_event_count != 0U) {
+        frame_pad_edges = pad_events[pad_event_front];
+        pad_event_front = (pad_event_front + 1) % kPadEventCapacity;
+        --pad_event_count;
+        if (players < 2U) frame_pad_edges[1] = 0;
+        if (frame_pad_edges[0] || frame_pad_edges[1]) break;
+    }
+    enable_interrupts();
+    for (unsigned port = 0; port < frame_pads.size(); ++port) {
+        pad_waiting_for_neutral[port] = frame_pads[port].waiting_for_neutral;
     }
 }
 
@@ -5073,8 +5142,8 @@ joypad_buttons_t directional_input(joypad_port_t port, unsigned seat) {
         previous_direction[seat] = 0;
         return {};
     }
-    joypad_buttons_t pressed = joypad_get_buttons_pressed(port);
-    const joypad_inputs_t input = joypad_get_inputs(port);
+    joypad_buttons_t pressed = joypad_buttons_t{.raw = frame_pad_edges[port]};
+    const joypad_inputs_t input = frame_pads[port].inputs;
     const int x = input.stick_x;
     const int y = input.stick_y;
     const int direction = std::abs(x) < kStickDeadzone && std::abs(y) < kStickDeadzone ? 0
@@ -5091,8 +5160,8 @@ joypad_buttons_t directional_input(joypad_port_t port, unsigned seat) {
 }
 
 bool combat_fast_forward_held(unsigned players) {
-    return (!pad_waiting_for_neutral[JOYPAD_PORT_1] && joypad_get_buttons(JOYPAD_PORT_1).r) ||
-        (players == 2U && !pad_waiting_for_neutral[JOYPAD_PORT_2] && joypad_get_buttons(JOYPAD_PORT_2).r);
+    return (!pad_waiting_for_neutral[JOYPAD_PORT_1] && frame_pads[JOYPAD_PORT_1].inputs.btn.r) ||
+        (players == 2U && !pad_waiting_for_neutral[JOYPAD_PORT_2] && frame_pads[JOYPAD_PORT_2].inputs.btn.r);
 }
 
 void update_shell_input() {
@@ -5100,7 +5169,7 @@ void update_shell_input() {
         return;
     }
     const joypad_buttons_t pressed = directional_input(JOYPAD_PORT_1, 0U);
-    shell.second_connected = joypad_is_connected(JOYPAD_PORT_2);
+    shell.second_connected = frame_pads[JOYPAD_PORT_2].connected;
     const bool physical = pressed.a || pressed.start || pressed.d_up ||
         pressed.d_down || pressed.d_left || pressed.d_right || pressed.b ||
         pressed.c_up;
@@ -10121,11 +10190,53 @@ void draw_shell() {
     rdpq_mode_pop();
 }
 
+struct PadInputContext {
+    ShellPhase shell_phase;
+    unsigned stage;
+    BattleUiPhase battle_phase;
+    unsigned menu_owner;
+    bool deploying;
+    bool scouting;
+    bool overview;
+    bool combat_view;
+    bool story;
+    bool conversation;
+    bool area_feedback;
+
+    bool operator==(const PadInputContext&) const = default;
+};
+
+PadInputContext pad_input_context() {
+    const bool in_battle = shell.phase == ShellPhase::battle;
+    return {
+        shell.phase, shell.stage_index, battle_ui.phase,
+        battle_ui.phase == BattleUiPhase::board ? 0U : battle_ui.player,
+        in_battle && board.game.snapshot().deploying, board.scouting,
+        stage_overview.active(), combat.active, battle_moment.active,
+        conversation_menu.active(), frame_count < board.area_feedback_until,
+    };
+}
+
+struct PadInputContextGuard {
+    const PadInputContext previous = pad_input_context();
+
+    ~PadInputContextGuard() {
+        if (pad_input_context() != previous) discard_pad_edges();
+    }
+};
+
 }  // namespace
+
+extern "C" void __wrap_joypad_poll() {
+    // Grandleon snapshots the same libdragon driver at each retrace.
+    if (!vi_polls_joypads) __real_joypad_poll();
+}
 
 namespace P64::GlobalScript::C47524E444C454F4 {
 
 void onGameInit() {
+    start_joypad_sampling();
+    refresh_pad_readiness(1U);
     load_runtime_board();
     board.cartridge.emplace();
     board.saves.emplace(*board.cartridge, gp::CartridgeStorage::budget());
@@ -10142,7 +10253,7 @@ void onGameInit() {
         campaign.definition.player_mode == pr::LocalPlayerMode::choice;
     shell.allow_two = campaign.definition.player_mode == pr::LocalPlayerMode::two ||
         campaign.definition.player_mode == pr::LocalPlayerMode::choice;
-    shell.second_connected = joypad_is_connected(JOYPAD_PORT_2);
+    shell.second_connected = frame_pads[JOYPAD_PORT_2].connected;
     assert(shell.allow_one || shell.allow_two);
     // A connected second pad advertises the option; it must not silently turn
     // a choice campaign into co-op. Keep the normal launch on 1P unless the
@@ -10192,7 +10303,15 @@ void update_formation_terrain() {
 
 void onSceneUpdate() {
     board_timing_begin_update();
-    refresh_pad_readiness();
+    // Edges captured for an earlier menu or presentation cannot act in the view
+    // opened by this update.
+    const PadInputContextGuard pad_context;
+    const bool opening = shell.phase == ShellPhase::battle &&
+        (!camera_configured || stage_overview.active());
+    const bool two_active = opening || (shell.local_players == 2U &&
+        (shell.phase == ShellPhase::battle || shell.phase == ShellPhase::shop ||
+         shell.phase == ShellPhase::supplies));
+    refresh_pad_readiness(two_active ? 2U : 1U);
     update_dialogue_plate();
     update_music();
     if (shell.phase != ShellPhase::battle) {
@@ -10227,7 +10346,7 @@ void onSceneUpdate() {
         bool skipped = false;
         for (const auto port : {JOYPAD_PORT_1, JOYPAD_PORT_2}) {
             if (pad_waiting_for_neutral[port]) continue;
-            const auto pressed = joypad_get_buttons_pressed(port);
+            const auto pressed = joypad_buttons_t{.raw = frame_pad_edges[port]};
             skipped = skipped || pressed.a || pressed.b || pressed.start;
         }
         if (skipped) stage_overview.finish();

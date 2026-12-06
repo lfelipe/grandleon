@@ -57,7 +57,7 @@ $(BUILD_DIR)/grandleon-libs-ready: $(GRANDLEON_LIBS)
 	@mkdir -p $(dir $@)
 	@touch $@
 $(BUILD_DIR)/$(ROM_NAME).elf: $(BUILD_DIR)/grandleon-libs-ready
-LDFLAGS += --start-group $(GRANDLEON_LIBS) --end-group
+LDFLAGS += --wrap=joypad_poll --start-group $(GRANDLEON_LIBS) --end-group
 
 filesystem/game.gpk: assets/game.gpk
 	@mkdir -p $(dir $@)
