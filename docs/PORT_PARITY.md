@@ -36,18 +36,20 @@ Godot supports deliberate restorative use at full HP and previews the spent item
 | 13 | PS1 lacked skip and fast-forward for combat close-ups. | Fixed. Compare normal, accelerated, and skipped presentations for the same outcome and restored tactical view. |
 | 14 | PS1 previewed only four units and displayed one impact from a multi-target ability. | Fixed. Aim at an empty center with several units in range and check the previews, individual impacts, and final HP. |
 | 15 | N64 and PS1 ignored the authored conversation backdrop. | Fixed. Check a console-sized image from a compatible art pack, the authored color fallback, and return to the board. |
-| 16 | The densest console boards still miss the 30 FPS target. | **Open.** PS1 Three Courts passes room reveal, both scroll axes and the RAM and packet limits in both player modes. N64 Twin Gate passes the full campaign but slows on the settled board. Measure each scene again after reducing its render cost. |
+| 16 | Dense console scenes can miss the 30 FPS target. | **Open.** Three Courts passes the memory and packet checks in both player modes. The current PS1 Twin Gate export reaches 28.85 FPS solo and 28.19 FPS in co-op in PCSX-Redux, and 25.59 and 25.43 FPS in SwanStation. On 4 MiB ares, a diagnostic Twin Gate ROM held two retraces across all 240 settled intervals after terrain culling. Original-hardware timing is pending on both consoles. [PlayStation export](COMPONENT_BACKLOG.md#playstation-texture-coordinate-saturation) · [Nintendo 64 trial](COMPONENT_BACKLOG.md#study-03-command-block-trial) |
+| 17 | Simultaneous direction presses moved only the second cursor on the published PS1 disc. | Fixed in current source. The rebuilt PS1 player moved both cursors in one update on the deployment and battle boards. The published N64 ROM passed the battle check in 4 MiB ares, and a separate fixture passed in deployment. [Controller replays](COMPONENT_BACKLOG.md#controller-reconnection-verification) |
 
 ## Verification
 
-- Godot passed the native attack-targeting, inventory, LAN recovery, localization, and board-outcome checks. The native extension also builds for Windows and both Android ABIs.
-- The N64 ares runs used 4 MiB. They exercised area forecasts and impacts, a corrupt Continue slot, failed battle-entry and reward writes, and a transient SRAM write that produced the same saved bytes after retry. The Steel and Cedar route completed all five battles. Twin Gate's settled frame interval averaged 40.2 ms, close to 39.8 ms in the previous run.
-- PlayStation PCSX-Redux runs verified normal and accelerated close-up audio, skip, inherited and older explicit settings, authored story portraits and the backdrop, and six-target previews and impacts. All seven Steel and Cedar stage executables passed the disc and memory checks. The two-player Three Courts run averaged 20.4 FPS horizontally and 23.8 FPS vertically in its scroll windows. This build committed 2,095,428 of 2,097,152 bytes of main RAM and used 38,860 of 57,344 packet bytes at peak.
-- Native console hardware and Android device play remain unverified for this pass.
+- The published Linux and Windows downloads passed Creator export and standalone play. The published Android APK preserved a two-player save through upgrade in both an x86-64 emulator and a 16 KiB ARM64 guest. Both recovered the updated journal after a touch command and cold launch. [Desktop downloads](COMPONENT_BACKLOG.md#current-source-desktop-download-readback) · [Android download](COMPONENT_BACKLOG.md#current-source-android-download)
+- Steel and Cedar reached both endings in both player modes on both console emulators. The published PlayStation disc repeated all four routes and cold-resumed each ending. The published Nintendo 64 ROM repeated both detour finales and cold-resumed the main-route endings from earlier saves in 4 MiB ares. The published Market Ford images recovered complete purchase checkpoints and preserved sampled interrupted writes. [Campaign replays](COMPONENT_BACKLOG.md#steel-and-cedar-controller-replays) · [Final field kit](COMPONENT_BACKLOG.md#field-kit-and-release-downloads-after-the-scalar-projection-patch) · [Console save trials](COMPONENT_BACKLOG.md#published-market-ford-interruption-checks)
+- Original-console and physical Android checks remain open. [Physical-device acceptance](../release/0.6.0/README.md#physical-device-acceptance)
 
 See the [Nintendo 64 release audit](../platform/nintendo64/pyrite/PARITY.md) and the [console renderer guide](CONSOLE_RENDERER.md) for platform budgets and performance probes.
 
 ## Graphics follow-up
+
+The graphics rounds below record the measurements from each round. Current performance and acceptance are tracked in the component backlog. [Current priorities](COMPONENT_BACKLOG.md#current-priorities)
 
 | ID | Scope | Improvement |
 | --- | --- | --- |
