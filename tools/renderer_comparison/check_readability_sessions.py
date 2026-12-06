@@ -3,10 +3,12 @@
 
 import argparse
 from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
 from pathlib import Path
+import subprocess
 from zipfile import BadZipFile, ZipFile
 
 
@@ -25,9 +27,8 @@ ANSWER_FIELDS = {
 }
 
 
-def read_kit(path):
-    with ZipFile(path) as archive:
-        index = archive.read("captures.js").decode("utf-8").strip()
+def read_kit(archive):
+    index = archive.read("captures.js").decode("utf-8").strip()
     prefix = "const study = "
     if not index.startswith(prefix) or not index.endswith(";"):
         raise ValueError("unexpected observer kit capture index")
@@ -93,23 +94,51 @@ def check_session(path, players):
     return session
 
 
+def check_motion_marks(session, archive, duration_by_clip):
+    for response in session["responses"]:
+        marks = response["presentation"]["marks_ms"]
+        if not marks:
+            continue
+
+        clip = response["capture"]["file"]
+        if clip not in duration_by_clip:
+            try:
+                output = subprocess.check_output(
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                     "-of", "csv=p=0", "pipe:0"],
+                    input=archive.read(clip),
+                )
+                seconds = Decimal(output.decode("ascii").strip())
+                if not seconds.is_finite() or seconds <= 0:
+                    raise ValueError("expected a positive clip duration")
+                duration_by_clip[clip] = math.ceil(seconds * 1000)
+            except (InvalidOperation, OSError, subprocess.CalledProcessError, ValueError) as error:
+                raise ValueError(f"could not read clip duration for {clip}: {error}") from error
+        if marks[-1] > duration_by_clip[clip]:
+            raise ValueError(f"impact mark falls after the end of {clip}")
+
+
 def summarize(kit, paths):
-    players = read_kit(kit)
     sessions = []
     participants = {}
     coverage = defaultdict(Counter)
-    for path in paths:
-        try:
-            session = check_session(path, players)
-            participant = session["participant"].strip().casefold()
-            if participant in participants:
-                raise ValueError(f"participant code already used in {participants[participant]}")
-        except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
-            raise ValueError(f"{path}: {error}") from error
-        participants[participant] = path
-        setup = (session["study"], session["platform"], session["display"].strip())
-        coverage[setup][GROUPS[int(session["group"])]] += 1
-        sessions.append(session)
+    duration_by_clip = {}
+    with ZipFile(kit) as archive:
+        players = read_kit(archive)
+        for path in paths:
+            try:
+                session = check_session(path, players)
+                participant = session["participant"].strip().casefold()
+                if participant in participants:
+                    raise ValueError(f"participant code already used in {participants[participant]}")
+                if session["study"] == "motion":
+                    check_motion_marks(session, archive, duration_by_clip)
+            except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+                raise ValueError(f"{path}: {error}") from error
+            participants[participant] = path
+            setup = (session["study"], session["platform"], session["display"].strip())
+            coverage[setup][GROUPS[int(session["group"])]] += 1
+            sessions.append(session)
 
     with kit.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
