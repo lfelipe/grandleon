@@ -20,21 +20,23 @@ resampling, so we retired the VI divot and default RDP patch from
 [PR #360](https://github.com/HailToDodongo/pyrite64/pull/360) after the 4 MiB
 [Bell Orchard and Twin Gate comparison](../../docs/COMPONENT_BACKLOG.md#pyrite64-filter-patch-trial).
 
-The current Mipsync pin includes PRs
+The current Mipsync pin `1915d394` includes PRs
 [#1](https://github.com/KasaBranca/Mipsync/pull/1) and
-[#2](https://github.com/KasaBranca/Mipsync/pull/2). Patch `0001` matches the
-texture-compression change in [PR #3](https://github.com/KasaBranca/Mipsync/pull/3),
-which merged after the pin. Patches `0002` through `0010` merged in
+[#2](https://github.com/KasaBranca/Mipsync/pull/2), plus the texture
+compression commit from [PR #3](https://github.com/KasaBranca/Mipsync/pull/3).
+The published 0.6 builder used `58dfc4db` with patches `0001` through `0025`.
+The current checkout uses `0002` through `0026`. Applying those 25 patches
+to `1915d394` produces the same source tree as applying all 26 to `58dfc4db`.
+
+Patches `0002` through `0010` merged in
 [Mipsync PR #10](https://github.com/KasaBranca/Mipsync/pull/10) and patches
 `0011` through `0016` merged in the stacked
 [Mipsync PR #11](https://github.com/KasaBranca/Mipsync/pull/11). The rebase
-preserves upstream's closed-form rotation and authored depth bias. The release
-builder carries patches `0001` through `0025` on `58dfc4db`. The current
-checkout also carries `0026`. The merged revision was checked with `0017`
-through `0026`, with `0018` refreshed for the upstream ordering-table
-offset. The earlier cadence failures cleared. The repeat revealed a
-longer co-op room hold in PCSX-Redux and a longer co-op Twin Gate hold
-in SwanStation, so the current checkout keeps the release pin.
+preserves upstream's closed-form rotation and authored depth bias. The
+merged revision was checked with `0017` through `0026`. Patch `0018` was
+refreshed for the upstream ordering-table offset. That build had a longer
+co-op room hold in PCSX-Redux and a longer co-op Twin Gate hold in
+SwanStation. Qualification of the merged renderer remains open.
 [Pin comparison](../../docs/COMPONENT_BACKLOG.md#mipsync-renderer-rebase)
 
 Patch `0011` lets campaign exports reuse
