@@ -2023,6 +2023,8 @@ A cheaper model uses the side plane facing each mesh’s center. With conservati
 
 The Three Courts trial reports were first compared with the merged-pin disc. The corrected comparison uses the current renderer’s disc `c78f9638f013e3e9f242c642009ea9811fd3f3f249cf285bafe0bbf260f372ed`. It includes the grey tint, six-plane and one-plane trials. The local `three-courts-current-pin-comparisons.json` has SHA-256 `ef619a735a659cf128f594356511cad7e924a091ac779402b1905f2e574cbefc`.
 
+The one-plane trial brought solo visibility at Twin Gate update 183 back to 29.84 ms. Co-op took 33.98 ms against the control’s 31.15 ms. PCSX-Redux opening cadence fell from 28.85 to 28.59 FPS solo and from 28.19 to 27.80 FPS in co-op. SwanStation’s co-op maximum grew from three retraces to four. The trial matched 312 shared Twin Gate framebuffers and all four resulting cards, plus 383 Three Courts GPU streams and all 12 checkpoint images. Its Three Courts horizontal hold grew by one retrace in both emulators in solo. Keep the current visibility path. The local `verified-side-preclip-current-controls.json` has SHA-256 `9807bb464009f75a87488fd60cd134e56b0742b673aac489a1f5cffd88ac7a46`.
+
 Grandleon moved its Mipsync pin to the texture-compression commit `1915d394` and dropped the duplicate patch `0001`. Staging the remaining 25 patches produces the same engine tree `606c2c89d624d855c9febac2175c8aab036f023f`. The normal offline Three Courts export matched the pre-change BIN, CUE, stage executable, campaign package and link budgets. Its builder receipt has SHA-256 `51b0a6350a7682c1b024c9cf6c26e56808a68c00e7cbe27501bfb800e9a2e891`. [Mipsync PR #3](https://github.com/KasaBranca/Mipsync/pull/3)
 
 ### STUDY-03 command-block trial
