@@ -123,6 +123,19 @@ func read_launch(entry: Dictionary) -> Dictionary:
 		if checked.ok: return _failure("invalid_package")
 	return checked
 
+func remove_entry(id: String) -> Dictionary:
+	if not id.is_valid_hex_number(false) or id.length() != 64: return _failure("invalid_package")
+	var folder := root.path_join(id)
+	if not DirAccess.dir_exists_absolute(folder):
+		_listing_cache.erase(id)
+		return {"ok": true}
+	for file_name: String in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file_name))
+	if DirAccess.remove_absolute(folder) != OK:
+		return _failure("storage_error")
+	_listing_cache.erase(id)
+	return {"ok": true}
+
 func _failure(code: String) -> Dictionary:
 	return {"ok": false, "error": code, "code": code}
 

@@ -166,7 +166,7 @@ func is_unseen(index: int) -> bool:
 
 
 func cell_is_visible(cell: Vector2i) -> bool:
-	if uses_native_sight() and not Rect2i(0, 0, width, height).has_point(cell):
+	if width <= 0 or height <= 0 or not Rect2i(0, 0, width, height).has_point(cell):
 		return false
 	return visibility_at(cell.y * width + cell.x) > (0.5 if uses_native_sight() else 0.01)
 

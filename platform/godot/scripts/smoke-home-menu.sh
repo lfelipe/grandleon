@@ -57,6 +57,20 @@ XDG_CACHE_HOME="${state_dir}/cache" \
     timeout 180s "${godot_binary}" --headless --path "${stage_dir}" \
     --script "${repo_root}/platform/godot/tests/included_games_test.gd"
 
+player_fixes_output="$({
+    XDG_DATA_HOME="${state_dir}/data" \
+    XDG_CONFIG_HOME="${state_dir}/config" \
+    XDG_CACHE_HOME="${state_dir}/cache" \
+        timeout 180s "${godot_binary}" --headless --path "${stage_dir}" \
+        --script "${repo_root}/platform/godot/tests/player_workflow_fixes_test.gd"
+} 2>&1)"
+printf '%s\n' "${player_fixes_output}"
+if ! grep -Fq 'PLAYER_WORKFLOW_FIXES_PASS' <<<"${player_fixes_output}" || \
+    grep -Fq 'SCRIPT ERROR' <<<"${player_fixes_output}"; then
+    printf 'player workflow regression suite failed\n' >&2
+    exit 1
+fi
+
 output="$({
     XDG_DATA_HOME="${state_dir}/data" \
     XDG_CONFIG_HOME="${state_dir}/config" \

@@ -6,13 +6,18 @@ var drawn_cells: Array[Vector2i] = []
 var drawn_categories := {}
 
 func _process(_delta: float) -> void:
+	if player == null or player.board == null or not player.board.is_visible_in_tree():
+		if not drawn_cells.is_empty(): queue_redraw()
+		return
+	if player.board.snapshot.get("ground_items", []).is_empty() and drawn_cells.is_empty():
+		return
 	queue_redraw()
 
 func _draw() -> void:
 	drawn_cells.clear()
 	drawn_categories.clear()
 	if player == null or player.board == null or not player.board.is_visible_in_tree(): return
-	if player.battle_visual_visibility.is_empty() or not player.combat_board_snapshots.is_empty(): return
+	if (player.battle_visual_visibility.is_empty() and not player.snapshot.has("player_sight")) or not player.combat_board_snapshots.is_empty(): return
 	if player._dialogue_visible() or player._stage_overview_active(): return
 	var view := get_viewport_rect().grow(18)
 	var piles := {}

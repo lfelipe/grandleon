@@ -2334,11 +2334,17 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
         row["carried_inventory"] = owned;
         if (!unit.weapon_condition.empty()) {
             gd::Array entries;
+            bool marked_equipped = false;
             for (const auto& carried : sim::carried_entries(unit)) {
                 const auto& stack = carried.stack;
                 auto entry = stack_dictionary(stack);
                 entry["usable"] = stack.category == core::ContentCategory::item ||
                     std::find(unit.weapon_ids.begin(), unit.weapon_ids.end(), stack.content_id) != unit.weapon_ids.end();
+                const bool is_equipped = !marked_equipped &&
+                    stack.category == core::ContentCategory::weapon &&
+                    !unit.weapon_ids.empty() && unit.weapon_ids.front() == stack.content_id;
+                entry["equipped"] = is_equipped;
+                if (is_equipped) marked_equipped = true;
                 if (carried.copy_selector != 0) entry["weapon_copy_id"] = signed_id(carried.copy_selector);
                 if (carried.condition.copy_id != 0) entry["uses"] = carried.condition.uses;
                 entries.push_back(entry);

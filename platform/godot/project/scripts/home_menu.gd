@@ -53,6 +53,9 @@ var mobile_settings_back: Button
 var local_campaigns
 var open_campaign_button: Button
 var campaign_file_dialog: FileDialog
+var _audio_save_timer: Timer
+var _audio_preview_ready := false
+var _fullscreen_requested := false
 
 
 func _ready() -> void:
@@ -61,6 +64,8 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	PCNavigation.set_ui_button_bridge(false)
 	_parse_arguments()
+	if _fullscreen_requested and DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	if _should_open_game_directly():
 		call_deferred("_open_game_directly")
 		return
@@ -90,6 +95,7 @@ func _ready() -> void:
 		catalog.entries_ready.connect(_receive_catalog_entries)
 	_build_interface()
 	_build_player_choice()
+	_audio_preview_ready = true
 	# Let Android draw Home before constructing the hidden campaign browser.
 	if not OS.has_feature("android") or home_smoke or DisplayServer.get_name() == "headless":
 		_build_browser()
@@ -110,13 +116,29 @@ func _process(_delta: float) -> void:
 		get_tree().quit()
 
 
+func _has_open_option_popup() -> bool:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is OptionButton and focused.get_popup().visible:
+		return true
+	if language_select != null and language_select.get_popup().visible:
+		return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
+	if _has_open_option_popup():
+		return
 	if lan_lobby != null:
+		var focused_in_lobby := get_viewport().gui_get_focus_owner()
+		if focused_in_lobby is LineEdit:
+			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+				focused_in_lobby.release_focus()
+				get_viewport().set_input_as_handled()
+			return
 		if (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE) or (event is InputEventJoypadButton and event.pressed and controls.matches("cancel", event.button_index)):
 			_close_lan_lobby()
 			get_viewport().set_input_as_handled()
 			return
-		if get_viewport().gui_get_focus_owner() is LineEdit: return
 	if mobile_settings != null and mobile_settings.visible:
 		if (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE) or (event is InputEventJoypadButton and event.pressed and controls.matches("cancel", event.button_index)):
 			get_viewport().set_input_as_handled()
@@ -136,6 +158,8 @@ func _input(event: InputEvent) -> void:
 			_cancel_player_choice()
 			return
 	if browser != null and browser.visible:
+		if browser.has_method("has_open_dialog") and browser.has_open_dialog():
+			return
 		if (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE) or (
 			event is InputEventJoypadButton and event.pressed
 			and controls.matches("cancel", event.button_index)
@@ -163,6 +187,8 @@ func _parse_arguments() -> void:
 	for argument: String in OS.get_cmdline_user_args():
 		if argument == "--player-only":
 			creator_enabled = false
+		elif argument == "--fullscreen":
+			_fullscreen_requested = true
 		elif argument.begins_with("--package="):
 			default_package_path = argument.trim_prefix("--package=")
 		elif argument.begins_with("--campaign="):
@@ -238,8 +264,8 @@ func _build_interface() -> void:
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	identity.add_child(words)
-	words.add_child(_label(_t("app.name"), 48, Color("f2f7f9")))
-	words.add_child(_label(_t("home.tagline"), 22, Color("8ba5b3")))
+	words.add_child(_label(_home_title_text(), 48, Color("f2f7f9")))
+	words.add_child(_label(_home_tagline_text(), 22, Color("8ba5b3")))
 	var language_column := VBoxContainer.new()
 	language_column.custom_minimum_size.x = 300
 	language_column.add_theme_constant_override("separation", 6)
@@ -259,7 +285,9 @@ func _build_interface() -> void:
 			language_select.select(at)
 	language_select.item_selected.connect(_select_language)
 	language_column.add_child(language_select)
-	language_column.add_child(RenderQuality.make_selector(54))
+	var quality_select := RenderQuality.make_selector(54)
+	quality_select.add_theme_font_size_override("font_size", 17)
+	language_column.add_child(quality_select)
 	for category: String in ["music", "sound_effects"]:
 		var row := HBoxContainer.new()
 		var label := _label("", 15, Color("8ba5b3"))
@@ -273,10 +301,13 @@ func _build_interface() -> void:
 		label.text = _t("player.settings." + category, {"value": "%d%%" % roundi(slider.value * 100)})
 		slider.value_changed.connect(func(value: float):
 			if category == "music": PCAudio.set_music_level(value)
-			else: PCAudio.set_effects_level(value)
+			else:
+				PCAudio.set_effects_level(value)
+				if _audio_preview_ready: PCAudio.play_cue("ui_focus")
 			label.text = _t("player.settings." + category, {"value": "%d%%" % roundi(value * 100)})
-			_save_audio_settings()
+			_schedule_audio_save()
 		)
+		slider.drag_ended.connect(func(_changed: bool): _save_audio_settings())
 		row.add_child(slider)
 		language_column.add_child(row)
 
@@ -319,10 +350,22 @@ func _build_interface() -> void:
 	column.add_child(hint)
 
 
+func _schedule_audio_save() -> void:
+	if _audio_save_timer == null or not is_instance_valid(_audio_save_timer):
+		_audio_save_timer = Timer.new()
+		_audio_save_timer.one_shot = true
+		_audio_save_timer.wait_time = 0.3
+		_audio_save_timer.timeout.connect(_save_audio_settings)
+		add_child(_audio_save_timer)
+	_audio_save_timer.start()
+
+
 func _save_audio_settings() -> void:
+	if _audio_save_timer != null and is_instance_valid(_audio_save_timer):
+		_audio_save_timer.stop()
 	var store = PresentationSettings.new()
 	var saved: Dictionary = store.load_settings(GRAPHICS_PROFILES)
-	store.save_settings(
+	var ok: bool = store.save_settings(
 		String(saved.get("graphics_profile", "voxel-sprites")),
 		bool(saved.get("camera_impulse", true)), float(saved.get("text_scale", 1.0)),
 		GRAPHICS_PROFILES, PCAudio.effects_level(), String(saved.get("stick_mode", "deliberate")),
@@ -330,6 +373,34 @@ func _save_audio_settings() -> void:
 		bool(saved.get("show_fps", false)), bool(saved.get("battle_closeups_set", false)),
 		String(saved.get("game_language", "")), PCAudio.music_level()
 	)
+	if not ok and status_label != null and not store.warning().is_empty():
+		_set_status(store.warning(), true)
+
+
+func _inspect_default_package() -> Dictionary:
+	if not FileAccess.file_exists(default_package_path):
+		return {}
+	var bytes := FileAccess.get_file_as_bytes(default_package_path)
+	var inspector: RefCounted = ClassDB.instantiate("GrandleonSession")
+	if bytes.is_empty() or inspector == null or not inspector.has_method("inspect_campaign"):
+		return {}
+	var info: Dictionary = inspector.inspect_campaign(bytes, default_campaign)
+	return info if info.get("ok", false) else {}
+
+
+func _home_title_text() -> String:
+	if not creator_enabled and included_games.is_empty():
+		var info := _inspect_default_package()
+		var game_title := str(info.get("title", "")).strip_edges()
+		if not game_title.is_empty():
+			return game_title
+	return _t("app.name")
+
+
+func _home_tagline_text() -> String:
+	if not creator_enabled:
+		return _t("home.play.heading")
+	return _t("home.tagline")
 
 
 func _build_player_choice() -> void:
@@ -393,7 +464,14 @@ func _refresh_games(focus_key: Array = []) -> void:
 		included.pressed.connect(_play_included.bind(game))
 		_add_game_button(included, ["included", game.path, game.campaign])
 	if included_games.is_empty() and FileAccess.file_exists(default_package_path):
-		var included := _button(_t("home.included.default_title"))
+		var default_label := _t("home.included.default_title")
+		var info := _inspect_default_package()
+		var bundled_title := str(info.get("title", "")).strip_edges()
+		if not bundled_title.is_empty():
+			var mode_str := str(info.get("playerMode", "one"))
+			var mode_caption := _t("home.included.label." + mode_str) if mode_str in ["one", "two", "choice"] else ""
+			default_label = ("%s\n%s" % [bundled_title.to_upper(), mode_caption.to_upper()]) if not mode_caption.is_empty() else bundled_title.to_upper()
+		var included := _button(default_label)
 		included.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		included.pressed.connect(_play_default_included)
 		_add_game_button(included, ["default"])
@@ -403,6 +481,7 @@ func _refresh_games(focus_key: Array = []) -> void:
 	if local_campaigns != null:
 		for entry: Dictionary in local_campaigns.entries():
 			var local := _button(str(entry.title) + "\n" + _t("home.import_game.installed"))
+			local.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			local.pressed.connect(_play_local.bind(entry))
 			_add_game_button(local, ["local", entry.id])
 	_catalog_rows = VBoxContainer.new()
@@ -469,6 +548,7 @@ func _add_catalog_games() -> void:
 	for index in range(start, mini(start + INSTALLED_PAGE_SIZE, _catalog_games.size())):
 		var entry := _catalog_games[index]
 		var installed := _button(str(entry.get("title", "")) + "\n" + _t("catalog.installed_label"))
+		installed.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		installed.pressed.connect(_play_catalog.bind(entry))
 		_add_game_button(installed, ["catalog", entry.key], _catalog_rows)
 	if pages == 1:
@@ -567,9 +647,13 @@ func _play_included(game: Dictionary) -> void:
 	if bytes.is_empty():
 		_set_status(_t("home.error.included_open"), true)
 		return
-	_launch_package_for_mode(
-		bytes, str(game.campaign), str(game.playerMode), false
-	)
+	var mode := str(game.playerMode)
+	if default_players != 0 and mode == "choice":
+		_stage_package(bytes, str(game.campaign), false, default_players)
+	else:
+		_launch_package_for_mode(
+			bytes, str(game.campaign), mode, false
+		)
 
 
 func _play_default_included() -> void:
@@ -753,6 +837,7 @@ func _rebuild_localized_interface() -> void:
 	player_choice_game_focus = []
 	_build_interface()
 	_build_player_choice()
+	_audio_preview_ready = true
 	_build_browser()
 	_refresh_games()
 	_restore_game_focus([])
@@ -764,7 +849,13 @@ func _t(message_id: String, values: Dictionary = {}) -> String:
 
 func _activate_focus() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
-	if focused is BaseButton and not focused.disabled:
+	if not (focused is BaseButton) or focused.disabled:
+		return
+	if focused is OptionButton:
+		focused.show_popup()
+	elif focused is CheckButton or focused.toggle_mode:
+		focused.button_pressed = not focused.button_pressed
+	else:
 		focused.emit_signal("pressed")
 
 
@@ -1023,8 +1114,8 @@ func _build_mobile_interface() -> void:
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(words)
-	words.add_child(_label(_t("app.name"), 54, Color("f2f7f9")))
-	words.add_child(_label(_t("home.tagline"), 38, Color("8ba5b3")))
+	words.add_child(_label(_home_title_text(), 54, Color("f2f7f9")))
+	words.add_child(_label(_home_tagline_text(), 38, Color("8ba5b3")))
 	mobile_settings_button = _button(_t("player.session.settings"))
 	mobile_settings_button.custom_minimum_size = Vector2(260, 126)
 	mobile_settings_button.pressed.connect(_show_mobile_settings.bind(true))
@@ -1077,10 +1168,13 @@ func _build_mobile_interface() -> void:
 		label.text = _t("player.settings." + category, {"value": "%d%%" % roundi(slider.value * 100)})
 		slider.value_changed.connect(func(value: float):
 			if category == "music": PCAudio.set_music_level(value)
-			else: PCAudio.set_effects_level(value)
+			else:
+				PCAudio.set_effects_level(value)
+				if _audio_preview_ready: PCAudio.play_cue("ui_focus")
 			label.text = _t("player.settings." + category, {"value": "%d%%" % roundi(value * 100)})
-			_save_audio_settings()
+			_schedule_audio_save()
 		)
+		slider.drag_ended.connect(func(_changed: bool): _save_audio_settings())
 		row.add_child(slider)
 	mobile_settings_back = _button(_t("player.session.back"))
 	mobile_settings_back.pressed.connect(_show_mobile_settings.bind(false))
@@ -1111,7 +1205,7 @@ func _build_mobile_interface() -> void:
 		create.pressed.connect(_open_editor)
 		actions.add_child(create)
 	var quit := _button(_t("home.exit"))
-	quit.pressed.connect(get_tree().quit)
+	quit.pressed.connect(PCAudio.request_quit)
 	actions.add_child(quit)
 	for button: Control in actions.get_children(): button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_label = _label(_t("home.mobile_hint"), 38, Color("8ba5b3"))
@@ -1123,6 +1217,8 @@ func _show_mobile_settings(open: bool) -> void:
 	mobile_settings_open = open
 	if mobile_settings == null: return
 	mobile_settings.visible = open
+	if home_frame != null:
+		home_frame.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if open else Control.FOCUS_BEHAVIOR_INHERITED
 	if open:
 		mobile_settings.move_to_front()
 		mobile_settings_back.grab_focus()
@@ -1140,11 +1236,18 @@ func _host_lan() -> void:
 	var campaign := pending_campaign
 	var scope := pending_save_scope
 	_clear_player_choice()
-	LANSession.host(bytes, campaign, campaign.replace("_", " ").capitalize(), scope)
+	var ok := LANSession.host(bytes, campaign, campaign.replace("_", " ").capitalize(), scope)
+	if not ok:
+		_set_status(_t(LANSession.status_key if not LANSession.status_key.is_empty() else "lan.host_failed"), true)
+		return
 	_show_lan_lobby()
 
 func _show_lan_lobby() -> void:
 	if lan_lobby != null: return
+	if home_frame != null:
+		home_frame.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	if browser != null:
+		browser.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	lan_lobby = load("res://scripts/network/lan_lobby.gd").new()
 	add_child(lan_lobby)
 	lan_lobby.configure(LANSession, _close_lan_lobby)
@@ -1154,6 +1257,10 @@ func _close_lan_lobby() -> void:
 	if lan_lobby != null:
 		lan_lobby.queue_free()
 		lan_lobby = null
+	if home_frame != null:
+		home_frame.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if browser != null:
+		browser.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	if first_button != null: first_button.grab_focus()
 
 func _lan_game_ready() -> void:

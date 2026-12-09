@@ -4,8 +4,13 @@ extends OptionButton
 
 func _ready() -> void:
 	RenderQuality.changed.connect(_refresh)
+	Localization.language_changed.connect(_on_language_changed)
 	item_selected.connect(_selected)
 	get_popup().about_to_popup.connect(_fit_touch_rows)
+	_refresh()
+
+
+func _on_language_changed(_language: String) -> void:
 	_refresh()
 
 

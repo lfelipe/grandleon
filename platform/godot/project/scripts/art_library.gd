@@ -31,16 +31,20 @@ const DEFAULT_TEAM_COLOURS := {
 	"amber": Color("bc8325"),
 	"bone": Color("9e9886"),
 }
-const TEAM_TEXTURE_CACHE_LIMIT := 24
+const TEAM_TEXTURE_CACHE_LIMIT := 96
 const STYLE_NAMES := [
 	"medieval", "scifi", "mythical", "nature", "sengoku", "undead",
 	"pirates"
 ]
 
+static var _shared_team_textures: Dictionary = {}
+static var _shared_team_texture_order: Array[String] = []
+
 var _manifest: Dictionary = {}
 var _textures: Dictionary = {}
 var _team_textures: Dictionary = {}
 var _team_texture_order: Array[String] = []
+var _directional_cache: Dictionary = {}
 var _team_colours: Dictionary = DEFAULT_TEAM_COLOURS.duplicate()
 var _mask_to_variant: Array = []
 var _character_assets: Dictionary = {}
@@ -106,6 +110,11 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var cache_key := "%s|%s|%s" % [
 		path, mask_path, colour.to_html(false),
 	]
+	if _shared_team_textures.has(cache_key):
+		_shared_team_texture_order.erase(cache_key)
+		_shared_team_texture_order.append(cache_key)
+		_team_textures[cache_key] = _shared_team_textures[cache_key]
+		return _shared_team_textures[cache_key]
 	if _team_textures.has(cache_key):
 		_team_texture_order.erase(cache_key)
 		_team_texture_order.append(cache_key)
@@ -124,8 +133,12 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	if recoloured == null:
 		return source
 	var result := ImageTexture.create_from_image(recoloured)
-	while _team_texture_order.size() >= TEAM_TEXTURE_CACHE_LIMIT:
-		_team_textures.erase(_team_texture_order.pop_front())
+	while _shared_team_texture_order.size() >= TEAM_TEXTURE_CACHE_LIMIT:
+		var evicted: String = _shared_team_texture_order.pop_front()
+		_shared_team_textures.erase(evicted)
+		_team_textures.erase(evicted)
+	_shared_team_textures[cache_key] = result
+	_shared_team_texture_order.append(cache_key)
 	_team_textures[cache_key] = result
 	_team_texture_order.append(cache_key)
 	return result
@@ -200,6 +213,8 @@ func character_frame(
 func configure_profile(config: Dictionary) -> void:
 	_character_sprite_overrides.clear()
 	_character_sprite_entries.clear()
+	_directional_cache.clear()
+	_textures.clear()
 	_team_textures.clear()
 	_team_texture_order.clear()
 	_team_colours = DEFAULT_TEAM_COLOURS.duplicate()
@@ -312,11 +327,15 @@ func _directional_character_override(
 	var frames_value: Variant = sequence.get("frames", [])
 	if not frames_value is Array or frames_value.is_empty():
 		return {}
-	var result := directional.duplicate(true)
+	var cache_key := "%s|%s|%s" % [str(directional.get("path", "")), heading, state]
+	if _directional_cache.has(cache_key):
+		return _directional_cache[cache_key]
+	var result := directional.duplicate(false)
 	result["sequences"] = {
 		"idle": heading_sequences.get("idle", sequence),
 		"move": heading_sequences.get("move", sequence),
 	}
+	_directional_cache[cache_key] = result
 	return result
 
 

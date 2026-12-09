@@ -46,14 +46,19 @@ func _outcome(event: Dictionary, translate: Callable) -> Dictionary:
 		"unit_damaged":
 			var hp_lost := int(event.get("hp_lost", event.get("amount", 0)))
 			if hp_lost == 0:
-				return {}
+				return {"text": "0", "colour": Color("d9e9f1")}
 			return {"text": "−%d" % hp_lost, "colour": Color("ffb47e")}
 		"unit_restored":
 			return {"text": "+%d" % int(event.get("amount", 0)), "colour": Color("94f5b3")}
 		"attack_missed":
-			return {"text": String(translate.call("player.cinematic.miss")), "colour": Color("d9e9f1")}
+			var miss := String(translate.call("player.cinematic.miss")) if translate.is_valid() else "MISS"
+			return {"text": miss, "colour": Color("d9e9f1")}
 		"unit_endured":
-			return {"text": String(translate.call("player.combat.endured")), "colour": Color("ffe18d")}
+			var endured := String(translate.call("player.combat.endured")) if translate.is_valid() else "ENDURED"
+			return {"text": endured, "colour": Color("ffe18d")}
+		"unit_defeated":
+			var defeated := String(translate.call("player.cinematic.defeated")) if translate.is_valid() else "DEFEATED"
+			return {"text": defeated, "colour": Color("ff6b7b")}
 	return {}
 
 
@@ -86,10 +91,12 @@ func _draw() -> void:
 		var line := int(stacks.get(cell, 0))
 		stacks[cell] = line + 1
 		var progress := clampf(float(now - int(label.started)) / LIFE_MSEC, 0.0, 1.0)
+		var pop := 1.0 if _reduced_motion else (1.0 + 0.18 * sin(minf(1.0, progress * 5.0) * PI))
+		var draw_size := roundi(float(font_size) * pop)
 		var rise := 0.0 if _reduced_motion else 20.0 * (1.0 - (1.0 - progress) ** 2)
 		var alpha := 1.0 if _reduced_motion else 1.0 - smoothstep(0.72, 1.0, progress)
 		var text := String(label.text)
-		var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_size).x
 		at.x = clampf(at.x - text_width * 0.5, 5.0, maxf(5.0, size.x - text_width - 5.0))
 		var line_height := font_size + 3
 		var room := mini(int(stack_sizes[cell]) - 1, maxi(0, floori((size.y - font_size - 10.0) / line_height)))
@@ -97,5 +104,5 @@ func _draw() -> void:
 			continue
 		var baseline := clampf(at.y - rise, font_size + 5.0 + room * line_height, maxf(font_size + 5.0, size.y - 5.0))
 		at.y = baseline - line * line_height
-		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 4, Color(0.035, 0.055, 0.08, alpha))
-		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(label.colour, alpha))
+		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_size, 4, Color(0.035, 0.055, 0.08, alpha))
+		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_size, Color(label.colour, alpha))

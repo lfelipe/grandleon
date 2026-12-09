@@ -357,6 +357,9 @@ func _start_next() -> void:
 
 
 func _begin_exit() -> void:
+	var beats := _beats()
+	if not beats.is_empty():
+		_beat_index = clampi(_beat_index, 0, beats.size() - 1)
 	_phase = PHASE_EXITING
 	_transition_elapsed = 0.0
 	_elapsed = _beat_duration()
@@ -373,7 +376,8 @@ func _complete_exchange() -> void:
 	_current.clear()
 	_beat_index = 0
 	_elapsed = 0.0
-	_fast_forward = false
+	if not continue_queue:
+		_fast_forward = false
 	_phase = PHASE_IDLE
 	_transition_elapsed = 0.0
 	_focus_points.clear()
@@ -614,8 +618,9 @@ func _update_labels() -> void:
 	var caption_width := viewport_size.x * 0.30
 	var left_x: float = render_state.left_ground.x - caption_width * 0.5
 	var right_x: float = render_state.right_ground.x - caption_width * 0.5
-	_headline.position = Vector2(viewport_size.x * 0.25, 35)
-	_headline.size = Vector2(viewport_size.x * 0.5, 58)
+	var bar_height := maxf(46.0, viewport_size.y * 0.065)
+	_headline.position = Vector2(viewport_size.x * 0.20, bar_height + 8.0)
+	_headline.size = Vector2(viewport_size.x * 0.60, 58)
 	_headline.text = (
 		_text("player.cinematic.counterattack") if bool(beat.get("counter", false))
 		else _text("player.cinematic.restore") if bool(beat.get("restored", false))
@@ -636,9 +641,12 @@ func _update_labels() -> void:
 		for label: Label in [_actor_name, _target_name]:
 			label.position.y = controls_top - name_height - 16
 			label.size.y = name_height
-	var result_x := left_x if String(render_state.target_slot) == "left" else right_x
-	_result.position = Vector2(result_x, viewport_size.y * 0.24)
-	_result.size = Vector2(caption_width, 80)
+	var result_width := minf(viewport_size.x * 0.44, caption_width * 1.45)
+	var target_ground_x: float = render_state.left_ground.x if String(render_state.target_slot) == "left" else render_state.right_ground.x
+	var result_x := clampf(target_ground_x - result_width * 0.5, 24.0, maxf(24.0, viewport_size.x - result_width - 24.0))
+	_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_result.position = Vector2(result_x, viewport_size.y * 0.22)
+	_result.size = Vector2(result_width, 110)
 	var progress := _progress()
 	_result.visible = progress >= 0.52
 	if bool(beat.get("restored", false)):
@@ -855,9 +863,17 @@ func _draw_floor(size: Vector2, target: Dictionary) -> void:
 
 
 func _draw_capture_backdrop(size: Vector2) -> void:
-	var destination := Rect2(Vector2.ZERO, size)
 	for texture: Texture2D in _capture_backdrop_layers:
-		draw_texture_rect(texture, destination, false)
+		if texture == null:
+			continue
+		var tex_size := texture.get_size()
+		if tex_size.x <= 0.0 or tex_size.y <= 0.0 or size.x <= 0.0 or size.y <= 0.0:
+			draw_texture_rect(texture, Rect2(Vector2.ZERO, size), false)
+			continue
+		var scale_factor := maxf(size.x / tex_size.x, size.y / tex_size.y)
+		var drawn_size := tex_size * scale_factor
+		var offset := (size - drawn_size) * 0.5
+		draw_texture_rect(texture, Rect2(offset, drawn_size), false)
 
 
 func _draw_capture_floor_strip(size: Vector2) -> void:
@@ -899,6 +915,7 @@ func _draw_actor(
 	is_actor: bool, struck: bool, defeated: bool
 ) -> void:
 	var state := "idle"
+	var state_elapsed := 0.0
 	if is_actor and progress >= 0.12 and progress < 0.66:
 		state = (
 			"ability"
@@ -906,9 +923,15 @@ func _draw_actor(
 				or String(_current.plan.get("action", "")) == "ability"
 			else "attack"
 		)
+		state_elapsed = maxf(0.0, (progress - 0.12) * _beat_duration())
 	elif struck and progress >= 0.52:
-		state = "defeat" if defeated and progress >= 0.76 else "hurt"
-	var info := art.character_frame(unit, state, progress * _beat_duration())
+		if defeated and progress >= 0.76:
+			state = "defeat"
+			state_elapsed = maxf(0.0, (progress - 0.76) * _beat_duration())
+		else:
+			state = "hurt"
+			state_elapsed = maxf(0.0, (progress - 0.52) * _beat_duration())
+	var info := art.character_frame(unit, state, state_elapsed)
 	var texture := art.character_frame_texture(info)
 	if texture == null:
 		return

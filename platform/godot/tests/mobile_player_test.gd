@@ -107,6 +107,8 @@ func _run() -> void:
 	board.zoom_view(14.0 / 8.4)
 	var destination := _pick_cell(board, Vector2i(4, 1), board.screen_position_for_cell(Vector2i(4, 1)))
 	tap(destination)
+	expect(Vector2i(player.seats[0].cursor) == Vector2i(4, 1) and player.route_readouts[0].x > 0, "first tap previews the legal movement route")
+	tap(destination)
 	deadline = Time.get_ticks_msec() + 10000
 	while (player.pending_requests.size() > 0 or not player.action_popups[0].get("open", false)) and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -144,8 +146,9 @@ func _run() -> void:
 	before = player.next_request_id
 	player._mobile_action("confirm")
 	expect(player.next_request_id == before, "completed actor cannot repeat its attack")
-	player._mobile_back()
-	expect(player.selected_units[0] == 0, "Back releases the completed actor")
+	if player.selected_units[0] != 0:
+		player._mobile_back()
+	expect(player.selected_units[0] == 0, "completed actor is released after acting")
 	var ally_id := 0
 	for ally: Dictionary in player.snapshot.units:
 		if player._unit_owned_by_seat(ally, 0) and ally.get("on_board", false) and not ally.get("has_acted", false):

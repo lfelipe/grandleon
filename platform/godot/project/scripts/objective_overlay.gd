@@ -49,7 +49,7 @@ func _draw() -> void:
 	drawn_targets.clear()
 	drawn_merchant = false
 	if player == null or player.board == null or not player.board.is_visible_in_tree(): return
-	if player.battle_visual_visibility.is_empty() or player.snapshot.get("outcome") != "ongoing": return
+	if (player.battle_visual_visibility.is_empty() and not player.snapshot.has("player_sight")) or player.snapshot.get("outcome") != "ongoing": return
 	if player._dialogue_visible() or player._stage_overview_active() or not player.combat_board_snapshots.is_empty(): return
 	var board = player.board
 	var view := get_viewport_rect().grow(16)

@@ -124,6 +124,12 @@ var _camera_focus_current := Vector3(0, 0.15, 0)
 var _camera_focus_target := Vector3(0, 0.15, 0)
 var _camera_shake_until := 0
 var _camera_shake_strength := 0.0
+var _camera_shake_offset := Vector3.ZERO
+var _units_by_id: Dictionary = {}
+var _unit_sprite_frame_cache: Dictionary = {}
+var _sight_unseen_material: StandardMaterial3D
+var _sight_shroud_material: StandardMaterial3D
+var _scenery_geometries_cache: Dictionary = {}
 var _combat_camera_active := false
 var _combat_camera_progress := 0.0
 var _combat_camera_start_transform := Transform3D.IDENTITY
@@ -383,11 +389,15 @@ func update_snapshot(value: Dictionary) -> void:
 			_configure_visual_visibility()
 	var now_msec := Time.get_ticks_msec()
 	_health_trails.observe(value.get("units", []), now_msec)
+	_units_by_id.clear()
 	var present: Dictionary = {}
 	for unit: Dictionary in snapshot.get("units", []):
-		if not unit.get("on_board", false):
-			continue
 		var id := int(unit.id)
+		_units_by_id[id] = unit
+		if not unit.get("on_board", false):
+			if _unit_nodes.has(id):
+				_update_health_bar(unit)
+			continue
 		present[id] = true
 		var destination := Vector2(int(unit.x), int(unit.y))
 		var previous: Vector2 = _unit_authoritative_positions.get(id, destination)
@@ -413,7 +423,8 @@ func update_snapshot(value: Dictionary) -> void:
 	for id: Variant in _unit_nodes.keys():
 		if not present.has(id):
 			var remove_after := int(_unit_animation_lock_until.get(id, 0))
-			if remove_after > now_msec and not _visibility.uses_native_sight():
+			var unit_cell := _cell_from_world((_unit_nodes[id] as Node3D).position).round()
+			if remove_after > now_msec and (not _visibility.uses_native_sight() or outcome_cell_is_visible(Vector2i(unit_cell))):
 				_pending_unit_removal[id] = remove_after
 			else:
 				_remove_unit(int(id))
@@ -476,6 +487,11 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 			"unit_endured":
 				_flash_unit(unit_id, Color("ffca63"), now + 420)
 				_spawn_impact(unit_id, Color("ffca63"), 520)
+
+
+func set_seats_without_focus(value: Array) -> void:
+	seats = value.duplicate(true)
+	_rebuild_cursors()
 
 
 func set_seats(value: Array) -> void:
@@ -621,15 +637,26 @@ func cell_at(screen_position: Vector2) -> Vector2i:
 		return Vector2i(-1, -1)
 	var ray_origin := _camera.project_ray_origin(local)
 	var ray_direction := _camera.project_ray_normal(local)
-	var hit: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ray_origin, ray_direction)
+	var hit: Variant = Plane(Vector3.UP, 0.24).intersects_ray(ray_origin, ray_direction)
+	if hit == null:
+		hit = Plane(Vector3.UP, 0.0).intersects_ray(ray_origin, ray_direction)
 	if hit == null:
 		return Vector2i(-1, -1)
 	var point: Vector3 = hit
+	var w := int(snapshot.width)
+	var h := int(snapshot.height)
 	var cell := Vector2i(
-		floori(point.x + float(snapshot.width) * 0.5),
-		floori(point.z + float(snapshot.height) * 0.5)
+		floori(point.x + float(w) * 0.5),
+		floori(point.z + float(h) * 0.5)
 	)
-	if cell.x < 0 or cell.y < 0 or cell.x >= int(snapshot.width) or cell.y >= int(snapshot.height):
+	if cell.x >= 0 and cell.y >= 0 and cell.x < w and cell.y < h:
+		var refined_hit: Variant = Plane(Vector3.UP, _surface_height(cell.x, cell.y)).intersects_ray(ray_origin, ray_direction)
+		if refined_hit != null:
+			var rp: Vector3 = refined_hit
+			var refined := Vector2i(floori(rp.x + float(w) * 0.5), floori(rp.z + float(h) * 0.5))
+			if refined.x >= 0 and refined.y >= 0 and refined.x < w and refined.y < h:
+				cell = refined
+	if cell.x < 0 or cell.y < 0 or cell.x >= w or cell.y >= h:
 		return Vector2i(-1, -1)
 	return cell
 
@@ -667,7 +694,7 @@ func unit_cell_at(screen_position: Vector2) -> Vector2i:
 		if _unit_sprites.has(id):
 			var sprite: Sprite3D = _unit_sprites[id]
 			centre = sprite.global_position
-			half_size = Vector2(sprite.get_aabb().size.x, sprite.get_aabb().size.y) * 0.5
+			half_size = Vector2(sprite.get_aabb().size.x * 0.58, sprite.get_aabb().size.y) * 0.5
 			half_size *= Vector2(sprite.global_basis.get_scale().x, sprite.global_basis.get_scale().y)
 		if _camera.is_position_behind(centre):
 			continue
@@ -693,6 +720,8 @@ func screen_position_for_cell(cell: Vector2i) -> Vector2:
 		return global_position + size * 0.5
 	var at := _cell_position(cell.x, cell.y)
 	at.y = _surface_height(cell.x, cell.y) + 1.15
+	if _camera.is_position_behind(at):
+		return Vector2.INF
 	return global_position + _camera.unproject_position(at)
 
 
@@ -711,12 +740,17 @@ func screen_position_for_objective_unit(id: int) -> Vector2:
 	return global_position + _camera.unproject_position(at)
 
 func screen_position_for_glint(cell: Vector2i) -> Vector2:
+	if _camera == null or snapshot.is_empty():
+		return Vector2.INF
 	var at := _cell_position(cell.x, cell.y)
 	at.y = _surface_height(cell.x, cell.y) + 0.16
+	if _camera.is_position_behind(at):
+		return Vector2.INF
 	return global_position + _camera.unproject_position(at)
 
 func screen_position_for_outcome(cell: Vector2i) -> Vector2:
-	return screen_position_for_cell(cell) - Vector2(0, 12)
+	var point := screen_position_for_cell(cell)
+	return point - Vector2(0, 12) if point.is_finite() else Vector2.INF
 
 func outcome_cell_is_visible(cell: Vector2i) -> bool:
 	return _cell_is_valid(cell) and _visibility.visibility_at(cell.y * int(snapshot.width) + cell.x) >= 0.5
@@ -743,9 +777,13 @@ func begin_combat_focus(actor_cell: Vector2i, target_cell: Vector2i) -> bool:
 	_combat_camera_start_transform = _camera.transform
 	_combat_camera_start_size = _camera.size
 	var pair_direction := pair_axis / pair_distance
-	# This perpendicular guarantees actor → target projects left → right. It is
-	# independent of map orientation and works equally at corners and edges.
+	# Pick the perpendicular side closest to the current tactical camera view
+	# so the camera glides in cleanly instead of whipping ~180 degrees around.
 	var view_forward := Vector3(pair_direction.z, 0.0, -pair_direction.x)
+	var current_forward := -_combat_camera_start_transform.basis.z
+	current_forward.y = 0.0
+	if current_forward.length_squared() > 0.0001 and view_forward.dot(current_forward) < 0.0:
+		view_forward = -view_forward
 	var midpoint := (actor_at + target_at) * 0.5
 	midpoint.y = maxf(actor_at.y, target_at.y) + 0.22
 	var aspect := 16.0 / 9.0
@@ -784,6 +822,8 @@ func set_combat_focus_progress(value: float) -> void:
 func end_combat_focus() -> void:
 	if not _combat_camera_active or _camera == null:
 		return
+	var actor_id := _combat_camera_actor_id
+	var target_id := _combat_camera_target_id
 	_camera.transform = _combat_camera_start_transform
 	_camera.size = _combat_camera_start_size
 	_camera_base_position = _camera.position
@@ -791,6 +831,9 @@ func end_combat_focus() -> void:
 	_combat_camera_progress = 0.0
 	_combat_camera_actor_id = 0
 	_combat_camera_target_id = 0
+	if actor_id != 0 and target_id != 0:
+		_face_unit_toward(actor_id, target_id)
+		_face_unit_toward(target_id, actor_id)
 
 
 func combat_focus_state() -> Dictionary:
@@ -820,12 +863,13 @@ func tactical_focus_for_cell(
 	var height := float(snapshot.get("height", 0))
 	if width <= 0.0 or height <= 0.0:
 		return Vector3(0, _camera_focus_current.y, 0)
-	# Keep small boards centred. Larger maps retain readable unit scale and pan
-	# only as far as necessary to bring their outer rows and columns on screen.
-	var visible_width := maxf(1.0, camera_size * aspect * 0.82)
-	var visible_height := maxf(1.0, camera_size * 0.90)
-	var horizontal_travel := maxf(0.0, (width - visible_width) * 0.5)
-	var vertical_travel := maxf(0.0, (height - visible_height) * 0.5)
+	# Account for diagonal isometric framing so outer corners remain reachable
+	# on larger maps while small boards stay cleanly centered and bounded.
+	var diag_scale := 0.72 if (width >= 10.0 or height >= 8.0) else 0.82
+	var visible_width := maxf(1.0, camera_size * aspect * diag_scale)
+	var visible_height := maxf(1.0, camera_size * (0.72 if (width >= 10.0 or height >= 8.0) else 0.90))
+	var horizontal_travel := clampf((width - visible_width) * 0.5, 0.0, width * 0.5)
+	var vertical_travel := clampf((height - visible_height) * 0.5, 0.0, height * 0.5)
 	var cell_position := _cell_position(cell.x, cell.y)
 	return Vector3(
 		clampf(cell_position.x, -horizontal_travel, horizontal_travel),
@@ -835,10 +879,21 @@ func tactical_focus_for_cell(
 
 
 func _clamp_view_focus(point: Vector3) -> Vector3:
+	var width := float(snapshot.get("width", 0))
+	var height := float(snapshot.get("height", 0))
 	var aspect := float(_viewport.size.x) / maxf(1.0, float(_viewport.size.y)) if _viewport != null else 16.0 / 9.0
-	var travel_x := maxf(0.0, (float(snapshot.get("width", 0)) - _camera.size * aspect * 0.82) * 0.5)
-	var travel_z := maxf(0.0, (float(snapshot.get("height", 0)) - _camera.size * 0.90) * 0.5)
+	var diag_scale := 0.72 if (width >= 10.0 or height >= 8.0) else 0.82
+	var travel_x := clampf((width - _camera.size * aspect * diag_scale) * 0.5, 0.0, width * 0.5)
+	var travel_z := clampf((height - _camera.size * (0.72 if (width >= 10.0 or height >= 8.0) else 0.90)) * 0.5, 0.0, height * 0.5)
 	return Vector3(clampf(point.x, -travel_x, travel_x), _camera_focus_target.y, clampf(point.z, -travel_z, travel_z))
+
+
+func rotate_view(quarter_turns: int) -> void:
+	if _camera == null or _combat_camera_active or stage_overview_active() or snapshot.is_empty():
+		return
+	var angle := float(quarter_turns) * PI * 0.5
+	_camera_tactical_offset = _camera_tactical_offset.rotated(Vector3.UP, angle)
+	_update_tactical_camera(0)
 
 
 func pan_view(screen_delta: Vector2) -> void:
@@ -875,7 +930,10 @@ func begin_stage_overview(home: Vector2i) -> void:
 	_overview_to = tactical_focus_for_cell(home, _camera.size, aspect)
 	_overview_from = tactical_focus_for_cell(far_cell, _camera.size, aspect)
 	_overview_elapsed = 0.0
-	_overview_duration = 4.0 if width > 12 or height > 9 else (2.5 if width > 8 or height > 6 else 1.5)
+	if _overview_from.distance_squared_to(_overview_to) < 0.04:
+		_overview_duration = 0.0
+	else:
+		_overview_duration = 4.0 if width > 12 or height > 9 else (2.5 if width > 8 or height > 6 else 1.5)
 	_camera_focus_current = _overview_from
 	_camera_focus_target = _overview_to
 	_update_tactical_camera(0)
@@ -990,6 +1048,8 @@ func _process(delta: float) -> void:
 			sprite.rotation.z = float(gait.sway) if moving else 0.0
 			if now_msec < int(_unit_flash_until.get(id, 0)):
 				sprite.modulate = _unit_flash_colours.get(id, Color.WHITE)
+			elif not unit.is_empty() and bool(unit.get("has_acted", false)) and bool(unit.get("on_board", false)):
+				sprite.modulate = Color(0.68, 0.72, 0.76)
 			else:
 				sprite.modulate = Color.WHITE
 	# Follow the rendered unit, not its already-accepted destination. The keep
@@ -1031,6 +1091,7 @@ func _rebuild_terrain() -> void:
 	if snapshot.is_empty() or terrain.is_empty() or _terrain_root == null:
 		return
 	_scenery_occluders.clear()
+	_scenery_geometries_cache.clear()
 	_watch_ruin_topology.clear()
 	_occlusion_elapsed = 0.0
 	_ambient_props.clear()
@@ -1273,6 +1334,8 @@ func _update_castle_unit_presentation() -> void:
 			sprite.modulate = tint
 			sprite.no_depth_test = foreground
 			sprite.render_priority = 2 if foreground else 0
+		elif _unit_nodes.has(id):
+			(_unit_nodes[id] as Node3D).visible = alpha > 0.01
 		if _health_sprites.has(id):
 			var health: Sprite3D = _health_sprites[id]
 			var health_tint := health.modulate
@@ -1317,16 +1380,16 @@ func _configure_visual_visibility() -> void:
 	var width := int(snapshot.get("width", 0))
 	_modular_castle_roof_count = 0
 	for index: int in _visibility.hidden_cells():
+		var x := index % width
+		var y := index / width
+		if _visibility.uses_native_sight():
+			_build_sight_cover(x, y, index, null)
+			continue
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color(0.025, 0.045, 0.065, 0.82)
 		material.roughness = 1.0
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var x := index % width
-		var y := index / width
-		if _visibility.uses_native_sight():
-			_build_sight_cover(x, y, index, material)
-			continue
 		var modular_roof := _castle_roof == null and _terrain_feature_at(x, y) in ["castle_floor", "castle_dais"]
 		if modular_roof:
 			material.albedo_color = Color("aaa191")
@@ -1342,22 +1405,38 @@ func _configure_visual_visibility() -> void:
 		_visibility_cover_materials[index] = material
 
 
-func _build_sight_cover(x: int, y: int, index: int, material: StandardMaterial3D) -> void:
+func _shared_sight_material(unseen: bool) -> StandardMaterial3D:
+	if unseen:
+		if _sight_unseen_material == null:
+			_sight_unseen_material = StandardMaterial3D.new()
+			_sight_unseen_material.albedo_color = Color("182130")
+			_sight_unseen_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_sight_unseen_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			_sight_unseen_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		return _sight_unseen_material
+	if _sight_shroud_material == null:
+		_sight_shroud_material = StandardMaterial3D.new()
+		_sight_shroud_material.albedo_color = Color(Color("182130"), 0.58)
+		_sight_shroud_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_sight_shroud_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_sight_shroud_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _sight_shroud_material
+
+
+func _build_sight_cover(x: int, y: int, index: int, _material: StandardMaterial3D) -> void:
 	var unseen := _visibility.is_unseen(index)
-	material.albedo_color = Color(Color("182130"), 1.0 - _visibility.visibility_at(index))
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED if unseen else BaseMaterial3D.TRANSPARENCY_ALPHA
+	var shared := _shared_sight_material(unseen)
 	var at := _cell_position(x, y)
 	var cover: MeshInstance3D
 	if not unseen and _uses_natural_terrain() and _natural_ground != null and _river_crossing_axis(x, y) == 0:
 		cover = MeshInstance3D.new()
 		cover.mesh = _natural_ground.mesh_for(Vector2i(x, y))
 		cover.position = at + Vector3(0, 0.012, 0)
-		cover.material_override = material
+		cover.material_override = shared
 		_visibility_cover_root.add_child(cover)
 	else:
 		at.y = _surface_height(x, y) + 0.04
-		cover = _box(_visibility_cover_root, at, Vector3(1.0, 0.035, 1.0), material)
+		cover = _box(_visibility_cover_root, at, Vector3(1.0, 0.035, 1.0), shared)
 	cover.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cover.set_meta("visual_visibility_cell", index)
 
@@ -1954,12 +2033,16 @@ func _scenery_blocks_rays(prop: Node3D, rays: Array) -> bool:
 
 
 func _scenery_geometries(prop: Node3D) -> Array[GeometryInstance3D]:
+	var key := prop.get_instance_id()
+	if _scenery_geometries_cache.has(key):
+		return _scenery_geometries_cache[key]
 	var result: Array[GeometryInstance3D] = []
 	for child in prop.get_children():
 		if child is MeshInstance3D or child is MultiMeshInstance3D:
 			result.append(child)
 		if child is Node3D:
 			result.append_array(_scenery_geometries(child))
+	_scenery_geometries_cache[key] = result
 	return result
 
 
@@ -2346,15 +2429,20 @@ func _apply_sprite_frame(
 		elapsed = float(Locomotion.pose(
 			stride_distance, animation_config
 		).animation_time)
-	var info := art.character_frame(
-		unit, state, elapsed, String(_unit_sprite_headings.get(id, ""))
-	)
-	sprite.texture = art.character_frame_texture(info)
-	sprite.hframes = int(info.columns)
-	sprite.vframes = int(info.rows)
-	sprite.frame = int(info.frame)
-	_unit_sprite_native_right[id] = bool(info.get("faces_right", true))
-	_unit_sprite_directional[id] = bool(info.get("directional_flip", true))
+	var heading := String(_unit_sprite_headings.get(id, ""))
+	var info := art.character_frame(unit, state, elapsed, heading)
+	var frame_sig := "%s|%d|%s|%s|%d" % [
+		String(info.get("path", "")), int(info.frame), heading,
+		String(info.get("team_colour", "")), int(sprite.flip_h)
+	]
+	if _unit_sprite_frame_cache.get(id, "") != frame_sig:
+		_unit_sprite_frame_cache[id] = frame_sig
+		sprite.texture = art.character_frame_texture(info)
+		sprite.hframes = int(info.columns)
+		sprite.vframes = int(info.rows)
+		sprite.frame = int(info.frame)
+		_unit_sprite_native_right[id] = bool(info.get("faces_right", true))
+		_unit_sprite_directional[id] = bool(info.get("directional_flip", true))
 	var cell_size: Vector2i = info.cell_size
 	var pivot := PresentationFacing.pivot_for_flip(
 		Vector2(info.pivot), sprite.flip_h
@@ -2852,6 +2940,8 @@ func _face_unit_in_direction(id: int, direction: Vector3, turn_weight: float) ->
 
 
 func _unit_by_id(id: int) -> Dictionary:
+	if _units_by_id.has(id):
+		return _units_by_id[id]
 	for unit: Dictionary in snapshot.get("units", []):
 		if int(unit.get("id", 0)) == id:
 			return unit
@@ -2872,7 +2962,7 @@ func _spawn_combat_effect(
 		return
 	var origin: Vector3 = _unit_nodes[actor_id].position + Vector3(0, 0.72, 0)
 	var destination: Vector3 = _unit_nodes[target_id].position + Vector3(0, 0.72, 0)
-	if not outcome_cell_is_visible(Vector2i(_cell_from_world(origin).round())) or not outcome_cell_is_visible(Vector2i(_cell_from_world(destination).round())):
+	if not outcome_cell_is_visible(Vector2i(_cell_from_world(origin).round())) and not outcome_cell_is_visible(Vector2i(_cell_from_world(destination).round())):
 		return
 	var distance := origin.distance_to(destination)
 	var kind := "slash"
@@ -3174,12 +3264,16 @@ func _update_camera_shake(now_msec: int) -> void:
 	if _combat_camera_active:
 		return
 	if now_msec < _camera_shake_until:
-		var offset := Vector3(
+		_camera_shake_offset = Vector3(
 			sin(_pulse * 77.0), sin(_pulse * 61.0 + 0.8), sin(_pulse * 71.0 + 1.6)
 		) * _camera_shake_strength
-		_camera.position = _camera_base_position + offset
+		_camera.position = _camera_base_position + _camera_shake_offset
+	elif _camera_shake_offset.length_squared() > 0.000001:
+		_camera_shake_offset = _camera_shake_offset.lerp(Vector3.ZERO, 0.28)
+		_camera.position = _camera_base_position + _camera_shake_offset
+		_camera_shake_strength = 0.0
 	else:
-		_camera.position = _camera.position.lerp(_camera_base_position, 0.28)
+		_camera_shake_offset = Vector3.ZERO
 		_camera_shake_strength = 0.0
 
 
@@ -3194,6 +3288,7 @@ func _remove_unit(id: int) -> void:
 	_pending_motion_records.erase(id)
 	_unit_stride_distances.erase(id)
 	_unit_sprites.erase(id)
+	_unit_sprite_frame_cache.erase(id)
 	_unit_sprite_facing_right.erase(id)
 	_unit_sprite_native_right.erase(id)
 	_unit_sprite_directional.erase(id)

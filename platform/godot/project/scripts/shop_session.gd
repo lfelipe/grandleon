@@ -84,11 +84,13 @@ func observe(event: Dictionary) -> void:
 				token = Crypto.new().generate_random_bytes(16).hex_encode()
 			company = next.duplicate(true)
 			_auto_ready_empty_armies()
+			if active(): publish()
 			if not inflight.is_empty() and inflight.has("successful"):
 				pending[int(inflight.player) - 1] = false
+				if active(): publish()
 				events.append({"type":"shop_result", "player":int(inflight.player), "request":int(inflight.request), "token":str(inflight.token), "successful":bool(inflight.successful)})
 				inflight.clear()
-			if active(): publish(); _finish_if_ready()
+			if active(): _finish_if_ready()
 		"management_committed":
 			if not inflight.is_empty(): inflight.successful = bool(event.get("successful", false))
 		"battle_begins", "campaign_ended": reset()
@@ -98,6 +100,11 @@ func pump() -> void:
 	if native.buy_shop_offer(int(next.member), int(next.offer), int(next.player)):
 		inflight = next
 		queue.pop_front()
+	else:
+		queue.pop_front()
+		pending[int(next.player) - 1] = false
+		publish()
+		events.append({"type":"shop_result", "player":int(next.player), "request":int(next.request), "token":str(next.token), "successful":false})
 func drain() -> Array:
 	var result := events
 	events = []

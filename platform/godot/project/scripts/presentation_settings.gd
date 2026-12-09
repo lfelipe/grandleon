@@ -105,7 +105,12 @@ func save_settings(
 		document["battleCloseups"] = battle_closeups
 	file.store_string(JSON.stringify(document, "  ", true) + "\n")
 	file.flush()
+	var write_error := file.get_error()
 	file.close()
+	if write_error != OK:
+		DirAccess.remove_absolute(temporary)
+		_warning = "DISPLAY SETTINGS WERE NOT SAVED"
+		return false
 
 	var previous := storage_path + ".previous"
 	if FileAccess.file_exists(previous):

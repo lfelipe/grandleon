@@ -41,9 +41,9 @@ static func build(
 				or not before_units.has(target_id)
 			):
 				return {}
-			# A self-use already has a clear board effect. Duplicating that unit
-			# into both sides of a two-character close stage would be misleading.
-			if kind == "unit_restored" and actor_id == target_id:
+			# A self-use or self-damage already has a clear board effect. Duplicating
+			# that unit into both sides of a two-character close stage is misleading.
+			if actor_id == target_id:
 				passthrough.append(event.duplicate(true))
 				continue
 			var counter := false

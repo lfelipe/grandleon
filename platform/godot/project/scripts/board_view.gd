@@ -147,6 +147,11 @@ func update_snapshot(value: Dictionary) -> void:
 			_unit_stride_distances.erase(id)
 			_unit_facing_right.erase(id)
 			_unit_headings.erase(id)
+			_event_flash_until.erase(id)
+			_event_flash_colours.erase(id)
+			_unit_animation_states.erase(id)
+			_unit_animation_started.erase(id)
+			_unit_animation_until.erase(id)
 	queue_redraw()
 
 
@@ -166,8 +171,24 @@ func _animated_position(id: int, now_msec: int) -> Vector2:
 	return Vector2(sampled.position)
 
 
+func set_seats_without_focus(value: Array) -> void:
+	seats = value
+	queue_redraw()
+
+
 func set_seats(value: Array) -> void:
 	seats = value
+	if not snapshot.is_empty() and is_inside_tree():
+		var dimensions := Vector2(snapshot.width, snapshot.height) * tile_size
+		var board_area := get_viewport_rect().size - Vector2(32.0, 32.0)
+		if dimensions.x > board_area.x or dimensions.y > board_area.y:
+			for seat: Dictionary in seats:
+				if seat.get("active", false):
+					var c := Vector2(seat.get("cursor", Vector2i.ZERO)) + Vector2(0.5, 0.5)
+					var target_pan := (Vector2(snapshot.width, snapshot.height) * 0.5 - c) * tile_size
+					_mobile_pan = target_pan
+					_fit_board()
+					break
 	queue_redraw()
 
 
@@ -257,7 +278,7 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 		elif kind == "unit_defeated":
 			_set_unit_animation(unit_id, "defeat", 900)
 			_event_flash_until[unit_id] = now + 420
-			_event_flash_colours[unit_id] = Color("ffca63")
+			_event_flash_colours[unit_id] = Color("ff524f")
 		elif kind == "unit_endured":
 			_event_flash_until[unit_id] = now + 420
 			_event_flash_colours[unit_id] = Color("ffca63")
@@ -505,7 +526,7 @@ func _fit_board() -> void:
 
 	var travel := Vector2(maxf(0, (dimensions.x - board_area.x) * 0.5), maxf(0, (dimensions.y - board_area.y) * 0.5))
 	_mobile_pan = _mobile_pan.clamp(-travel, travel)
-	if _mobile_view_active:
+	if dimensions.x > board_area.x or dimensions.y > board_area.y or _mobile_view_active:
 		origin += (board_area - dimensions).min(Vector2.ZERO) * 0.5 + _mobile_pan
 
 
@@ -886,7 +907,15 @@ func _draw_target_glyph(at: Vector2, style: String, tint: Color) -> void:
 
 func _draw_units() -> void:
 	var now := Time.get_ticks_msec()
-	for unit: Dictionary in snapshot.get("units", []):
+	var sorted_units: Array = snapshot.get("units", []).duplicate()
+	sorted_units.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ay := int(a.get("y", 0))
+		var by := int(b.get("y", 0))
+		if ay != by:
+			return ay < by
+		return int(a.get("x", 0)) < int(b.get("x", 0))
+	)
+	for unit: Dictionary in sorted_units:
 		var id := int(unit.id)
 		var on_board := bool(unit.get("on_board", false))
 		var state := _unit_animation_state(id, now)
@@ -1089,11 +1118,17 @@ func _draw_cursor_dot(rect: Rect2, seat: int) -> void:
 		draw_circle(at, radius, CURSOR_COLOURS[seat])
 
 
+var _panel_style_cache: Dictionary = {}
+
 func _panel_style(colour: Color, radius: int) -> StyleBoxFlat:
+	var key := "%s|%d" % [colour.to_html(true), radius]
+	if _panel_style_cache.has(key):
+		return _panel_style_cache[key]
 	var style := StyleBoxFlat.new()
 	style.bg_color = colour
 	style.corner_radius_top_left = radius
 	style.corner_radius_top_right = radius
 	style.corner_radius_bottom_left = radius
 	style.corner_radius_bottom_right = radius
+	_panel_style_cache[key] = style
 	return style
