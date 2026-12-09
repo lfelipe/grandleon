@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const HISTORY_LIMIT := 64
 const TURN_ORDERS := [
 	{
@@ -43,7 +44,11 @@ var battle_closeups_toggle: CheckButton
 var end_statistics_toggle: CheckButton
 var battle_retry_toggle: CheckButton
 var revision_label: Label
+var revision_input: LineEdit
 var battle_list: VBoxContainer
+var battle_selects: Dictionary = {}
+var unsaved_dialog: Dictionary = {}
+var pending_nav_destination := ""
 var status_label: Label
 var save_button: Button
 var undo_button: Button
@@ -57,13 +62,37 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "settings", _navigate_to)
+	unsaved_dialog = CreatorShell.create_unsaved_dialog(
+		self,
+		func() -> void:
+			if _save():
+				_complete_pending_navigation(),
+		func() -> void:
+			dirty = false
+			_complete_pending_navigation(),
+		func() -> void:
+			pending_nav_destination = ""
+	)
 	_load_project()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
-		_back_to_projects()
+		if not unsaved_dialog.is_empty() and unsaved_dialog.layer.visible:
+			unsaved_dialog.layer.visible = false
+			pending_nav_destination = ""
+		else:
+			_back_to_projects()
 		if viewport != null: viewport.set_input_as_handled()
 
 
@@ -231,9 +260,17 @@ func _bump_revision(part: String) -> void:
 		_:
 			patch += 1
 	var revision := "%d.%d.%d" % [major, minor, patch]
+	_apply_revision(revision)
+
+
+func _apply_revision(revision: String) -> void:
+	var clean := revision.strip_edges()
+	if clean.is_empty():
+		_set_status(_t("settings.error.revision"), true)
+		return
 	var candidate := project.duplicate(true)
-	candidate["contentRevision"] = revision
-	_accept_candidate(candidate, _t("settings.status.revision", {"revision": revision}))
+	candidate["contentRevision"] = clean
+	_accept_candidate(candidate, _t("settings.status.revision", {"revision": clean}))
 
 
 func _change_battle_turn_order(
@@ -270,9 +307,8 @@ func _change_battle_turn_order(
 
 
 func _refresh_battles() -> void:
-	for child: Node in battle_list.get_children():
-		child.queue_free()
-	var battle_count := 0
+	var desired_keys: Array[String] = []
+	var desired_rows: Array[Dictionary] = []
 	var campaigns_value: Variant = project.get("campaigns", [])
 	if campaigns_value is Array:
 		for campaign_index in campaigns_value.size():
@@ -290,16 +326,39 @@ func _refresh_battles() -> void:
 				var node_value: Variant = nodes_value[node_index]
 				if not node_value is Dictionary or str(node_value.get("kind", "")) != "encounter":
 					continue
-				battle_count += 1
-				_add_battle_row(campaign, node_value, campaign_index, node_index)
-	if battle_count == 0:
+				var row_key := "%d:%d:%s" % [campaign_index, node_index, str(node_value.get("id", ""))]
+				desired_keys.append(row_key)
+				desired_rows.append({
+					"key": row_key,
+					"campaign": campaign,
+					"node": node_value,
+					"campaign_index": campaign_index,
+					"node_index": node_index,
+				})
+	if desired_keys.size() == battle_selects.size() and not desired_keys.is_empty():
+		var same := true
+		for key: String in desired_keys:
+			if not battle_selects.has(key) or not is_instance_valid(battle_selects[key]):
+				same = false
+				break
+		if same:
+			for entry: Dictionary in desired_rows:
+				var existing_select: OptionButton = battle_selects[entry.key]
+				_select_metadata(existing_select, str(entry.node.get("turnOrder", "")))
+			return
+	battle_selects.clear()
+	for child: Node in battle_list.get_children():
+		child.queue_free()
+	for entry: Dictionary in desired_rows:
+		_add_battle_row(entry.campaign, entry.node, int(entry.campaign_index), int(entry.node_index), str(entry.key))
+	if desired_rows.is_empty():
 		var empty := _label(_t("settings.battle.empty"), 17, Color("a9bdc9"))
 		empty.custom_minimum_size.y = 56
 		battle_list.add_child(empty)
 
 
 func _add_battle_row(
-	campaign: Dictionary, node: Dictionary, campaign_index: int, node_index: int
+	campaign: Dictionary, node: Dictionary, campaign_index: int, node_index: int, row_key := ""
 ) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 18)
@@ -329,6 +388,8 @@ func _add_battle_row(
 		_change_battle_turn_order.bind(select, campaign_index, node_index)
 	)
 	row.add_child(select)
+	if not row_key.is_empty():
+		battle_selects[row_key] = select
 
 
 func _accept_candidate(candidate: Dictionary, message: String) -> bool:
@@ -396,12 +457,29 @@ func _save() -> bool:
 	return true
 
 
+func _navigate_to(destination_id: String) -> void:
+	if dirty and not unsaved_dialog.is_empty():
+		pending_nav_destination = destination_id
+		unsaved_dialog.layer.visible = true
+		unsaved_dialog.save_button.call_deferred("grab_focus")
+		return
+	CreatorShell.open_destination(self, destination_id, "res://game_settings.tscn")
+
+
+func _complete_pending_navigation() -> void:
+	var dest := pending_nav_destination
+	pending_nav_destination = ""
+	if not dest.is_empty():
+		CreatorShell.open_destination(self, dest, "res://game_settings.tscn")
+
+
 func _back_to_projects() -> void:
 	if dirty and Time.get_ticks_msec() > discard_armed_until:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("settings.error.unsaved_changes"), true)
 		return
-	CreatorContext.clear()
+	CreatorContext.hub_action = ""
+	CreatorContext.hub_return_scene = ""
 	get_tree().change_scene_to_file("res://creator.tscn")
 
 
@@ -420,9 +498,17 @@ func _build_interface() -> void:
 	margin.add_theme_constant_override("margin_top", 46)
 	margin.add_theme_constant_override("margin_bottom", 42)
 	add_child(margin)
+	var page_scroll := ScrollContainer.new()
+	page_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page_scroll.follow_focus = true
+	page_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(page_scroll)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 12)
-	margin.add_child(column)
+	page_scroll.add_child(column)
 	title_label = _label(_t("settings.heading"), 22, Color("69d9ff"))
 	column.add_child(title_label)
 	var heading := _label(_t("settings.title"), 38, Color("f2f7f9"))
@@ -545,7 +631,7 @@ func _build_interface() -> void:
 	battle_retry_toggle.toggled.connect(_toggle_battle_retry)
 	statistics_column.add_child(battle_retry_toggle)
 	var statistics_help := _help_label()
-	statistics_help.text = _t("settings.end_statistics_help")
+	statistics_help.text = _t("settings.end_statistics_help") + " Battle retry lets players restart a defeated battle from its opening formation or continue along the defeat route."
 	statistics_column.add_child(statistics_help)
 
 	column.add_child(_label(_t("settings.battle_turn_order"), 15, Color("69d9ff")))

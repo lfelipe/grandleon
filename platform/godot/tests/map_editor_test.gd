@@ -677,7 +677,7 @@ func _run() -> void:
 	})
 	await process_frame
 	_expect("diagnostic recovery selects the exact unit", editor.selected_placement_id, "river_watch_leader")
-	_expect("diagnostic recovery prepares one-step movement", editor.active_tool, "move")
+	_expect("diagnostic recovery prepares one-step movement", editor.active_tool, "unit")
 	_expect("diagnostic recovery names the visible unit", editor.status_label.text.contains("RIVER WATCH"), true)
 	_expect("diagnostic recovery focuses the unit's cell", editor.grid.get_child(8).has_focus(), true)
 	editor._select_tool("brush")

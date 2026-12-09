@@ -188,6 +188,8 @@ func collect_assets(asset_root: String, stop_at_first_file := false) -> Dictiona
 		directories.sort()
 		for index in range(directories.size() - 1, -1, -1):
 			var child_directory := str(directories[index])
+			if _is_ignored_os_metadata(child_directory):
+				continue
 			if directory.is_link(child_directory):
 				return _failure("asset_path_invalid", "Project archives cannot follow asset links.")
 			var child_relative := child_directory
@@ -200,7 +202,10 @@ func collect_assets(asset_root: String, stop_at_first_file := false) -> Dictiona
 				return _failure("archive_duplicate_path", "Project assets have names that differ only by case.")
 			names[folded] = true
 			pending.append(child_relative)
-		var files := directory.get_files()
+		var files: Array[String] = []
+		for raw_file: String in directory.get_files():
+			if not _is_ignored_os_metadata(raw_file):
+				files.append(raw_file)
 		if stop_at_first_file and not files.is_empty():
 			return {"ok": true, "found": true}
 		files.sort()
@@ -266,6 +271,17 @@ func _register_archive_path(path: String, spellings: Dictionary) -> bool:
 		var end := entry.trim_suffix("/").rfind("/")
 		entry = entry.substr(0, end + 1) if end >= 0 else ""
 	return true
+
+
+func _is_ignored_os_metadata(entry_name: String) -> bool:
+	var lowered := entry_name.to_lower()
+	return (
+		lowered == ".ds_store"
+		or lowered == "thumbs.db"
+		or lowered == "desktop.ini"
+		or lowered == "__macosx"
+		or lowered.begins_with("._")
+	)
 
 
 func _valid_portable_component(component: String) -> bool:
@@ -417,6 +433,11 @@ func _validate_stored_zip(path: String) -> Dictionary:
 			or name_size == 0
 			or name_size > MAXIMUM_PATH_BYTES
 		):
+			if method != 0:
+				return _failure(
+					"archive_compression_unsupported",
+					"The archive uses compressed ZIP entries. Re-export from Grandleon or repack with Store (uncompressed) ZIP mode."
+				)
 			return _failure("archive_compression_unsupported", "The archive uses unsupported ZIP features.")
 		var name_bytes := bytes.slice(cursor + 46, cursor + 46 + name_size)
 		var archive_path := name_bytes.get_string_from_utf8()

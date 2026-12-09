@@ -3,6 +3,8 @@ extends Control
 
 const SceneryStyle = preload("res://scripts/scenery_style.gd")
 const ArtLibrary = preload("res://scripts/art_library.gd")
+const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const InventoryEditor = preload("res://scripts/creator/inventory_editor.gd")
@@ -115,6 +117,13 @@ var hidden_item_move: Button
 var hidden_item_cell := Vector2i.ZERO
 var moving_hidden_item := ""
 var rectangle_anchor := -1
+var desktop_map_zoom := 1.0
+var mouse_brush_active := false
+var mouse_brush_terrain: Array = []
+var mouse_brush_last := -1
+var show_tactical_ranges := false
+var range_overlay_button: Button
+var toolbar_redo_button: Button
 var inventory_editor: Control
 var placement_inventory_button: Button
 var forces_inventory_button: Button
@@ -359,11 +368,33 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	preview_players = clampi(CreatorContext.map_preview_players, 1, 2)
+	art.configure_profile(GraphicsProfiles.new().profile(""))
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "map", _navigate_to)
 	_load_project()
 
 
+func _navigate_to(destination_id: String) -> void:
+	if dirty and not _save():
+		return
+	_remember_battle_selection()
+	CreatorShell.open_destination(self, destination_id, "res://map_editor.tscn")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+		"tools": {
+			KEY_B: func(): _select_tool("brush"),
+			KEY_F: func(): _select_tool("fill"),
+			KEY_R: func(): _select_tool("rectangle"),
+		},
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		if inventory_editor != null and inventory_editor.visible:
@@ -421,6 +452,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			rectangle_anchor = -1
 			_refresh_grid(anchor)
 			_set_status(_t("map.visibility.rectangle_ready"), false)
+		elif active_tool == "rectangle" and rectangle_anchor >= 0:
+			var anchor := rectangle_anchor
+			rectangle_anchor = -1
+			_refresh_grid(anchor)
+			_set_status("RECTANGLE CANCELLED", false)
+		elif active_tool == "add_unit" and not pending_placement.is_empty():
+			pending_placement = {}
+			active_tool = "unit"
+			_update_tool_selection()
+			_set_status("FINISHED PLACING UNITS", false)
 		else:
 			_request_projects()
 		if viewport != null: viewport.set_input_as_handled()
@@ -495,7 +536,7 @@ func _apply_diagnostic_focus(diagnostic: Dictionary) -> void:
 			if str(compiler.stable_source_id(prefix + str(placement.get("id", "")))) != object_id:
 				continue
 			selected_placement_id = str(placement.get("id", ""))
-			active_tool = "move"
+			active_tool = "unit"
 			if focus_index < 0:
 				var placement_x := int(placement.get("x", -1))
 				var placement_y := int(placement.get("y", -1))
@@ -1041,6 +1082,9 @@ func _refresh_grid(focus_index := -1) -> void:
 	var patrol_cells: Array[int] = []
 	var objective_targets_by_cell: Dictionary = {}
 	var exit_names_by_cell: Dictionary = {}
+	var entry_names_by_cell: Dictionary = {}
+	var tactical_move_cells: Dictionary = {}
+	var tactical_attack_cells: Dictionary = {}
 	var discoveries_by_cell: Dictionary = {}
 	var encounter := _current_encounter()
 	if not encounter.is_empty():
@@ -1069,12 +1113,17 @@ func _refresh_grid(focus_index := -1) -> void:
 				continue
 			for tile: Dictionary in area.tiles:
 				var cell_index := int(tile.y) * width + int(tile.x)
-				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
-				exit_names_by_cell[cell_index].append(str(area.name))
+				if not entry_names_by_cell.has(cell_index): entry_names_by_cell[cell_index] = []
+				entry_names_by_cell[cell_index].append(str(area.name))
 		if objective_area_painting:
+			var target_dict := entry_names_by_cell if painting_entry_area else exit_names_by_cell
 			for cell_index: int in objective_area_cells:
-				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
-				exit_names_by_cell[cell_index].append(entry_area_name.text if painting_entry_area else _objective_form_name())
+				if not target_dict.has(cell_index): target_dict[cell_index] = []
+				target_dict[cell_index].append(entry_area_name.text if painting_entry_area else _objective_form_name())
+		if show_tactical_ranges:
+			var ranges := _compute_selected_unit_ranges(node, width, height)
+			tactical_move_cells = ranges.move
+			tactical_attack_cells = ranges.attack
 		for placement_value: Variant in node.get("placements", []):
 			if not placement_value is Dictionary:
 				continue
@@ -1092,7 +1141,7 @@ func _refresh_grid(focus_index := -1) -> void:
 			placements_by_cell[placement_cell].append(placement)
 	grid.columns = outer_width
 	var tile_size := clampi(
-		floori(minf(830.0 / outer_width, 620.0 / outer_height)), 34, 96
+		floori(minf(830.0 / outer_width, 620.0 / outer_height) * desktop_map_zoom), 34, 144
 	)
 	if OS.has_feature("android"):
 		tile_size = roundi(maxf(48 * load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport()) / maxf(scale.x, 0.1), 96) * mobile_map_zoom)
@@ -1173,7 +1222,19 @@ func _refresh_grid(focus_index := -1) -> void:
 				exit_badge.position = Vector2(tile_size * 0.70, tile_size * 0.56)
 				exit_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				cell.add_child(exit_badge)
-				cell.tooltip_text += "\n" + ", ".join(exit_names_by_cell[index])
+				cell.tooltip_text += "\nExit: " + ", ".join(exit_names_by_cell[index])
+			if entry_names_by_cell.has(index):
+				var entry_badge := _label("⇢", clampi(tile_size / 3, 12, 25), Color("69d9ff"))
+				entry_badge.position = Vector2(2, tile_size * 0.56)
+				entry_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(entry_badge)
+				cell.tooltip_text += "\nEntry area: " + ", ".join(entry_names_by_cell[index])
+			if show_tactical_ranges and (tactical_move_cells.has(index) or tactical_attack_cells.has(index)):
+				var range_tint := ColorRect.new()
+				range_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				range_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				range_tint.color = Color(0.25, 0.78, 1.0, 0.28) if tactical_move_cells.has(index) else Color(1.0, 0.35, 0.38, 0.28)
+				cell.add_child(range_tint)
 			if discoveries_by_cell.has(index):
 				var discovery: Dictionary = discoveries_by_cell[index]
 				var marker := _label("✦", clampi(tile_size / 3, 12, 26), Color("ffe085"))
@@ -1910,19 +1971,24 @@ func _add_unit_at(index: int, width: int) -> void:
 		battle_only
 	)
 	if not added.ok:
-		_set_status(_t("map.error.add_refused", {"detail": _diagnostic_code(added)}), true)
+		_set_status(_t("map.error.add_refused", {"detail": _diagnostic_detail(added)}), true)
 		_focus_cell(index)
 		return
 	_push_undo(source)
 	source = added.source
 	redo_stack.clear()
 	dirty = true
-	pending_placement = {}
-	active_tool = "unit"
+	var keep_stamping := str(pending_placement.get("member_id", "")).is_empty()
+	if not keep_stamping:
+		pending_placement = {}
+		active_tool = "unit"
 	_read_source()
 	_refresh_maps_after_edit(index)
 	_update_tool_selection()
-	_set_status(_t("map.status.character_added", {"name": display_name.to_upper()}), false)
+	var added_msg := _t("map.status.character_added", {"name": display_name.to_upper()})
+	if keep_stamping:
+		added_msg += "  ·  Click another tile to place another (Esc to finish)"
+	_set_status(added_msg, false)
 
 
 func _remove_unit_at(index: int, width: int) -> void:
@@ -3551,12 +3617,12 @@ func _refresh_objective_targets() -> void:
 		if source_key.is_empty() or seen.has(source_key):
 			continue
 		seen.append(source_key)
+		var display_label := str(member_names.get(source_key, _placement_display_name(placement)))
+		if member_id.is_empty():
+			display_label = "%s (%d, %d)" % [display_label, int(placement.get("x", 0)), int(placement.get("y", 0))]
 		objective_targets.append({
 			"id": source_key,
-			"name": str(member_names.get(
-				source_key,
-				_placement_display_name(placement)
-			)),
+			"name": display_label,
 			"side": str(placement.get("side", "second")),
 		})
 	objective_target_index = clampi(
@@ -4098,10 +4164,20 @@ func _toggle_force_scaling() -> void:
 	source = updated.source
 	redo_stack.clear()
 	dirty = true
+	var saved_mode := force_mode
+	var saved_behavior := force_behavior
+	var saved_round := int(forces_round_input.value)
+	var saved_every := int(forces_every_input.value)
+	var saved_times := int(forces_times_input.value)
 	_read_source()
 	_refresh_maps_after_edit(0)
 	_collect_force_candidates(selected_id)
 	_load_force_draft()
+	force_mode = saved_mode
+	force_behavior = saved_behavior
+	forces_round_input.set_value_no_signal(saved_round)
+	forces_every_input.set_value_no_signal(saved_every)
+	forces_times_input.set_value_no_signal(saved_times)
 	_update_forces_view()
 	_set_status(
 		_t("map.status.unsaved_detail", {"detail": _t(
@@ -4183,12 +4259,26 @@ func _force_edit() -> Dictionary:
 	return {}
 
 
-func _accept_force_edit(edit: Dictionary, message: String) -> void:
+func _accept_force_edit(
+	edit: Dictionary,
+	message: String,
+	preserve_levels := false,
+	preserve_schedule := false
+) -> void:
 	var candidate_source := JSON.stringify(_integer_numbers(edit.project), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
 	if not CampaignReadiness.allows_draft_opening(checked):
 		_set_status(_t("map.error.force_schedule_refused", {"detail": _diagnostic_detail(checked)}), true)
 		return
+	var saved_levels := {}
+	if preserve_levels:
+		for field: String in forces_level_inputs:
+			saved_levels[field] = forces_level_inputs[field].value
+	var saved_mode := force_mode
+	var saved_behavior := force_behavior
+	var saved_round := forces_round_input.value
+	var saved_every := forces_every_input.value
+	var saved_times := forces_times_input.value
 	if candidate_source != source:
 		_push_undo(source)
 		source = candidate_source
@@ -4198,6 +4288,16 @@ func _accept_force_edit(edit: Dictionary, message: String) -> void:
 		_refresh_maps_after_edit(-1)
 	_collect_force_candidates(str(edit.placement.id))
 	_load_force_draft()
+	if preserve_levels:
+		for field: String in saved_levels:
+			if forces_level_inputs.has(field):
+				forces_level_inputs[field].set_value_no_signal(float(saved_levels[field]))
+	if preserve_schedule:
+		force_mode = saved_mode
+		force_behavior = saved_behavior
+		forces_round_input.value = saved_round
+		forces_every_input.value = saved_every
+		forces_times_input.value = saved_times
 	_update_forces_view()
 	_set_status(_t("map.status.unsaved_detail", {"detail": message}) if checked.ok else _diagnostic_detail(checked), not checked.ok)
 
@@ -4219,7 +4319,7 @@ func _apply_force_schedule() -> void:
 			forces_times_input.apply()
 			placement.arrival.every = int(forces_every_input.value)
 			placement.arrival.times = int(forces_times_input.value)
-	_accept_force_edit(edit, _t("map.forces.updated_opening" if force_mode == "opening" else "map.forces.updated_wave"))
+	_accept_force_edit(edit, _t("map.forces.updated_opening" if force_mode == "opening" else "map.forces.updated_wave"), true, false)
 
 
 func _toggle_force_levels() -> void:
@@ -4241,7 +4341,7 @@ func _apply_force_levels() -> void:
 			target.erase(field)
 		else:
 			target[field] = level
-	_accept_force_edit(edit, _t("map.forces.levels_updated"))
+	_accept_force_edit(edit, _t("map.forces.levels_updated"), false, true)
 
 
 func _refresh_force_level_preview() -> void:
@@ -4578,7 +4678,7 @@ func _close_surroundings() -> void:
 
 
 func _cycle_surroundings_mode() -> void:
-	var modes := ["continue", "fill", "blend"]
+	var modes := ["continue", "fill", "blend", "solid", "manual"]
 	var current := modes.find(surroundings_mode)
 	surroundings_mode = modes[(current + 1) % modes.size()] if current >= 0 else modes[0]
 	_update_surroundings_view()
@@ -5200,7 +5300,7 @@ func _play_draft() -> void:
 		return
 	var compiled: Dictionary = compiler.compile_source_json(str(preview.source))
 	if not compiled.ok:
-		_set_status(_t("map.error.not_playable", {"detail": _diagnostic_code(compiled)}), true)
+		_set_status(_t("map.error.not_playable", {"detail": _diagnostic_detail(compiled)}), true)
 		return
 	if dirty and not _save():
 		return
@@ -5327,6 +5427,8 @@ func _update_actions() -> void:
 	save_button.disabled = not dirty
 	undo_button.disabled = undo_stack.is_empty()
 	redo_button.disabled = redo_stack.is_empty()
+	if toolbar_redo_button != null:
+		toolbar_redo_button.disabled = redo_stack.is_empty()
 	play_button.disabled = maps.is_empty()
 	delete_map_button.disabled = maps.is_empty()
 
@@ -5360,10 +5462,14 @@ func _build_interface() -> void:
 	save_button = _button(_t("map.save"), 150, 58)
 	save_button.pressed.connect(_save)
 	toolbar.add_child(save_button)
-	undo_button = _button(_t("map.undo"), 130, 58)
+	undo_button = _button(_t("map.undo"), 120, 58)
 	undo_button.pressed.connect(_undo)
 	toolbar.add_child(undo_button)
-	play_button = _button(_t("map.test_battle"), 240, 58)
+	if not OS.has_feature("android"):
+		toolbar_redo_button = _button("REDO", 110, 58)
+		toolbar_redo_button.pressed.connect(_redo)
+		toolbar.add_child(toolbar_redo_button)
+	play_button = _button(_t("map.test_battle"), 220, 58)
 	play_button.tooltip_text = _t("map.test_battle_tooltip")
 	play_button.pressed.connect(_play_draft)
 	toolbar.add_child(play_button)
@@ -5571,7 +5677,28 @@ func _build_interface() -> void:
 		map_controls.add_child(overview)
 		board_title.text = _t("map.mobile.paint_hint")
 		board_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	board_column.add_child(board_title)
+	else:
+		var desktop_controls := HBoxContainer.new()
+		desktop_controls.add_theme_constant_override("separation", 8)
+		board_column.add_child(desktop_controls)
+		desktop_controls.add_child(board_title)
+		var spacer := Control.new()
+		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		desktop_controls.add_child(spacer)
+		range_overlay_button = _button("RANGES", 110, 34)
+		range_overlay_button.toggle_mode = true
+		range_overlay_button.tooltip_text = "Show movement and attack reach for the selected unit (or first ally)."
+		range_overlay_button.toggled.connect(func(on: bool) -> void:
+			show_tactical_ranges = on
+			_refresh_grid()
+		)
+		desktop_controls.add_child(range_overlay_button)
+		for zitem: Dictionary in [{"text": "−", "factor": 0.8}, {"text": "+", "factor": 1.25}, {"text": "FIT", "factor": 0.0}]:
+			var zbtn := _button(zitem.text, 56 if zitem.text != "FIT" else 70, 34)
+			zbtn.pressed.connect(_desktop_zoom_map.bind(float(zitem.factor)))
+			desktop_controls.add_child(zbtn)
+	if OS.has_feature("android"):
+		board_column.add_child(board_title)
 	target_budget_label = _label(_t("map.targets.checking"), 15, Color("a9bdc9"))
 	target_budget_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	target_budget_label.custom_minimum_size.y = 24
@@ -6666,6 +6793,12 @@ func _build_more_overlay() -> void:
 	new_map_button.pressed.connect(_more_new_map)
 	column.add_child(new_map_button)
 	more_first_button = new_map_button
+	var blank_map_button := _button("NEW STANDALONE MAP", 680, 64)
+	blank_map_button.pressed.connect(func() -> void:
+		more_layer.visible = false
+		_create_map()
+	)
+	column.add_child(blank_map_button)
 	var army_button := _button(_t("map.more.army"), 680, 70)
 	army_button.pressed.connect(_more_army)
 	column.add_child(army_button)
@@ -6974,6 +7107,7 @@ func _build_placement_overlay() -> void:
 	placement_layer = Control.new()
 	placement_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	placement_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	placement_layer.z_index = 40
 	placement_layer.visible = false
 	add_child(placement_layer)
 	var shade := ColorRect.new()
@@ -7163,7 +7297,7 @@ func _select_entry_area(index: int) -> void:
 	for placement: Dictionary in node.get("placements", []):
 		if placement.has("memberId") or placement.has("arrival") or placement.has("talk") or other_waves.has(placement.id):
 			continue
-		var item := entry_area_waves.add_item(_placement_display_name(placement))
+		var item := entry_area_waves.add_item("%s (%d, %d)" % [_placement_display_name(placement), int(placement.get("x", 0)), int(placement.get("y", 0))])
 		entry_area_waves.set_item_metadata(item, placement.id)
 		if placement.id in area.get("wavePlacementIds", []): entry_area_waves.select(item, false)
 
@@ -7631,6 +7765,7 @@ func _build_surroundings_overlay() -> void:
 	surroundings_layer = Control.new()
 	surroundings_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	surroundings_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	surroundings_layer.z_index = 40
 	surroundings_layer.visible = false
 	add_child(surroundings_layer)
 	var shade := ColorRect.new()
@@ -7905,6 +8040,61 @@ func _delete_reason(reason: String) -> String:
 func _set_status(message: String, failure: bool) -> void:
 	status_label.text = message
 	status_label.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+	if failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
+
+
+func _desktop_zoom_map(factor: float) -> void:
+	if factor <= 0.0:
+		desktop_map_zoom = 1.0
+	else:
+		desktop_map_zoom = clampf(desktop_map_zoom * factor, 0.5, 2.5)
+	_refresh_grid()
+
+
+func _compute_selected_unit_ranges(node: Dictionary, width: int, height: int) -> Dictionary:
+	var move_cells := {}
+	var attack_cells := {}
+	var target: Dictionary = {}
+	for p: Variant in node.get("placements", []):
+		if not p is Dictionary or not _placement_visible_in_preview(p):
+			continue
+		if not selected_placement_id.is_empty() and str(p.get("id", "")) == selected_placement_id:
+			target = p
+			break
+		if target.is_empty() and str(p.get("side", "")) == "first":
+			target = p
+	if target.is_empty():
+		return {"move": move_cells, "attack": attack_cells}
+	var unit_type_id := str(target.get("unitTypeId", ""))
+	var move_range := 4
+	var min_atk := 1
+	var max_atk := 1
+	for ut: Variant in project.get("unitTypes", []):
+		if not ut is Dictionary or str(ut.get("id", "")) != unit_type_id:
+			continue
+		var class_id := str(ut.get("classId", ""))
+		for cls: Variant in project.get("classes", []):
+			if cls is Dictionary and str(cls.get("id", "")) == class_id:
+				move_range = int(cls.get("baseStats", {}).get("movement", 4))
+				break
+		var weapons: Array = ut.get("startingWeaponIds", [])
+		if not weapons.is_empty():
+			for w: Variant in project.get("weapons", []):
+				if w is Dictionary and str(w.get("id", "")) == str(weapons[0]):
+					min_atk = int(w.get("minimumRange", 1))
+					max_atk = int(w.get("maximumRange", 1))
+					break
+		break
+	var origin := _placement_preview_position(target)
+	for ty in height:
+		for tx in width:
+			var dist := absi(tx - origin.x) + absi(ty - origin.y)
+			if dist > 0 and dist <= move_range:
+				move_cells[ty * width + tx] = true
+			elif dist > move_range and dist <= move_range + max_atk and dist >= min_atk:
+				attack_cells[ty * width + tx] = true
+	return {"move": move_cells, "attack": attack_cells}
 
 
 func _label(value: String, size: int, colour: Color) -> Label:
@@ -7997,9 +8187,49 @@ func _fit_mobile_canvas() -> void:
 		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
 
 
+func _any_modal_visible() -> bool:
+	for layer: Control in [dependency_layer, talk_layer, conversation_editor, hidden_item_layer, inventory_editor, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
+		if layer != null and layer.visible:
+			return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
 	if _mobile_pan_input(event): return
 	if objective_area_painting: return
+	# Desktop Ctrl+Wheel zoom and click-drag brush painting.
+	if not OS.has_feature("android") and grid != null and grid.is_visible_in_tree() and not _any_modal_visible():
+		if event is InputEventMouseButton and event.ctrl_pressed and event.pressed and mobile_board_scroll != null and mobile_board_scroll.get_global_rect().has_point(event.position):
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_desktop_zoom_map(1.15)
+				get_viewport().set_input_as_handled()
+				return
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_desktop_zoom_map(0.87)
+				get_viewport().set_input_as_handled()
+				return
+		if active_tool == "brush" and selected_terrain != "paved_castle_door":
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+				if event.pressed and _touch_cell_at(event.position) >= 0:
+					mouse_brush_active = true
+					mouse_brush_terrain = _current_map().get("terrain", []).duplicate()
+					mouse_brush_last = -1
+				elif not event.pressed and mouse_brush_active:
+					var painted_last := mouse_brush_last
+					var painted_terrain := mouse_brush_terrain
+					mouse_brush_active = false
+					mouse_brush_terrain = []
+					mouse_brush_last = -1
+					if painted_last >= 0:
+						_apply_terrain(painted_terrain, painted_last, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
+			elif event is InputEventMouseMotion and mouse_brush_active and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+				var cell := _touch_board_cell(event.position)
+				if cell != null:
+					var idx := int(cell.get_meta("terrain_index", -1))
+					if idx >= 0 and idx < mouse_brush_terrain.size() and idx != mouse_brush_last:
+						mouse_brush_terrain[idx] = selected_terrain
+						cell.self_modulate = Color("69d9ff")
+						mouse_brush_last = idx
 	# The brush consumes real touch events itself. Ignore their synthesized
 	# mouse events on the board so a stroke cannot also trigger a button click.
 	if not mobile_pan_mode and active_tool == "brush" and event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and grid != null and _touch_cell_at(event.position) >= 0:
@@ -8011,8 +8241,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if mobile_pan_mode or active_tool != "brush" or grid == null or not grid.is_visible_in_tree(): return
 	if event is InputEventScreenTouch and event.pressed and touch_brush_pointer < 0:
-		for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
-			if layer != null and layer.visible: return
+		if _any_modal_visible(): return
 		if _touch_cell_at(event.position) < 0: return
 	elif touch_brush_pointer < 0: return
 	_terrain_touch(event)
@@ -8128,10 +8357,9 @@ func _update_mobile_pan_filters() -> void:
 
 func _mobile_pan_input(event: InputEvent) -> bool:
 	if not mobile_pan_mode or mobile_board_scroll == null or not mobile_board_scroll.is_visible_in_tree(): return false
-	for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
-		if layer != null and layer.visible:
-			mobile_pan_pointer = -1
-			return false
+	if _any_modal_visible():
+		mobile_pan_pointer = -1
+		return false
 	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and mobile_board_scroll.get_global_rect().has_point(event.position):
 		get_viewport().set_input_as_handled()
 		return true

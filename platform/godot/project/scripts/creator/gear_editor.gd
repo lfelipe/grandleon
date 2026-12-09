@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
 )
@@ -97,10 +98,27 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "gear", _navigate_to)
 	_load_project()
 
 
+func _navigate_to(destination_id: String) -> void:
+	if not _commit_form(true):
+		return
+	if dirty and not _save():
+		return
+	CreatorShell.open_destination(self, destination_id, "res://gear_editor.tscn")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		if dependency_layer != null and dependency_layer.visible:
@@ -212,11 +230,17 @@ func _refresh_assets(preferred_id: String) -> void:
 	for value: Variant in _collection():
 		if not value is Dictionary:
 			continue
-		var searchable := "%s %s %s %s" % [
+		var family_name := ""
+		if active_kind == "weapon":
+			family_name = _record_name(project.get("weaponTypes", []), str(value.get("weaponTypeId", "")))
+		elif active_kind == "item":
+			family_name = _record_name(project.get("itemTypes", []), str(value.get("itemTypeId", "")))
+		var searchable := "%s %s %s %s %s" % [
 			str(value.get("name", "")),
 			str(value.get("id", "")),
 			str(value.get("kind", "")),
 			str(value.get("damageType", "")),
+			family_name,
 		]
 		if not query.is_empty() and not searchable.to_lower().contains(query):
 			continue
@@ -544,7 +568,10 @@ func _commit_form(record_history: bool) -> bool:
 	collection[asset_index] = asset
 	var candidate := project.duplicate(true)
 	candidate[_collection_key()] = collection
-	return _accept_project(candidate, record_history, _t("gear.status.changes_ready"))
+	var accepted := _accept_project(candidate, record_history, _t("gear.status.changes_ready"))
+	if accepted and asset_select != null and asset_select.selected >= 0:
+		asset_select.set_item_text(asset_select.selected, str(asset.get("name", active_asset_id)))
+	return accepted
 
 
 func _set_optional_id(asset: Dictionary, key: String, value: String) -> void:
@@ -568,7 +595,7 @@ func _accept_project(candidate: Dictionary, record_history: bool, message: Strin
 	for diagnostic: Dictionary in checked.get("diagnostics", []):
 		if str(diagnostic.get("phase", "")) == "source":
 			_set_status(_t("gear.error.invalid_change", {
-				"detail": _diagnostic_detail(checked),
+				"detail": _diagnostic_detail({"diagnostics": [diagnostic]}),
 			}), true)
 			return false
 	if record_history:
@@ -724,11 +751,15 @@ func _refresh_dependency_review() -> Dictionary:
 			continue
 		var section := _dependency_section_label(str(value.get("section", "Project")))
 		var owner := _dependency_owner_name(value)
-		lines.append(
+		var label := str(value.get("label", ""))
+		var line := (
 			_t("gear.delete.use", {"section": section, "owner": owner})
 			if not owner.is_empty()
 			else _t("gear.delete.use_generic", {"section": section})
 		)
+		if not label.is_empty():
+			line += " — " + label
+		lines.append(line)
 	dependency_uses.text = (
 		"\n\n".join(lines)
 		if not lines.is_empty()
@@ -957,6 +988,20 @@ func _dependency_owner_name(use: Dictionary) -> String:
 		var found := _record_name(project.get(collection_key, []), owner_id)
 		if not found.is_empty():
 			return found
+	if owner_kind == "roster_member":
+		for campaign_value: Variant in project.get("campaigns", []):
+			if not campaign_value is Dictionary:
+				continue
+			var found := _record_name(campaign_value.get("roster", []), owner_id)
+			if not found.is_empty():
+				return found
+			var flow_value: Variant = campaign_value.get("flow", {})
+			if flow_value is Dictionary:
+				for node_value: Variant in flow_value.get("nodes", []):
+					if node_value is Dictionary:
+						var recruit := _record_name(node_value.get("recruits", []), owner_id)
+						if not recruit.is_empty():
+							return recruit
 	if owner_kind == "battle" or owner_kind == "campaign_node":
 		for campaign_value: Variant in project.get("campaigns", []):
 			if not campaign_value is Dictionary:
@@ -1031,13 +1076,17 @@ func _refresh_combat_design(_index: int = 0) -> void:
 	advantage_toggle_button.disabled = (
 		advantage_family_select.item_count == 0 or advantage_target_select.item_count == 0
 	)
-	advantage_summary_label.text = _advantage_summary()
+	var summary := _advantage_summary()
+	var role_rules: Dictionary = project.get("roleMatchups", {})
+	if role_rules.get("enabled", true) and int(role_rules.get("damage", 0)) > 0 and not role_rules.get("pairs", []).is_empty():
+		summary = "WARNING: Role Matchups are enabled in Army Editor and currently override weapon-family matchups.\n" + summary
+	advantage_summary_label.text = summary
 
 	var attacker_id := _selected_metadata(matchup_attacker_select)
 	var defender_id := _selected_metadata(matchup_defender_select)
 	_populate_named_records(matchup_attacker_select, project.get("unitTypes", []), attacker_id)
 	_populate_named_records(matchup_defender_select, project.get("unitTypes", []), defender_id)
-	if matchup_defender_select.item_count > 1 and matchup_defender_select.selected == 0:
+	if defender_id.is_empty() and matchup_defender_select.item_count > 1 and matchup_defender_select.selected == 0:
 		matchup_defender_select.select(1)
 	_update_matchup_preview()
 
@@ -1902,6 +1951,8 @@ func _preview_grid(size: int, cell_size: int) -> GridContainer:
 func _set_status(message: String, failure: bool) -> void:
 	status_label.text = message
 	status_label.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+	if failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
 
 
 func _t(message_id: String, values: Dictionary = {}) -> String:

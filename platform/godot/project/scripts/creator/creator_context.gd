@@ -15,6 +15,8 @@ var army_action := ""
 var force_growth_target: Dictionary = {}
 var guided_workflow := false
 var hub_action := ""
+var hub_return_scene := ""
+var shop_return_scene := ""
 var map_action := ""
 var map_preview_players := 1
 var diagnostic_focus: Dictionary = {}
@@ -35,6 +37,8 @@ func open_project(value: String) -> void:
 	force_growth_target = {}
 	guided_workflow = false
 	hub_action = ""
+	hub_return_scene = ""
+	shop_return_scene = ""
 	map_action = ""
 	map_preview_players = 1
 	diagnostic_focus = {}
@@ -113,6 +117,8 @@ func clear() -> void:
 	force_growth_target = {}
 	guided_workflow = false
 	hub_action = ""
+	hub_return_scene = ""
+	shop_return_scene = ""
 	map_action = ""
 	map_preview_players = 1
 	diagnostic_focus = {}

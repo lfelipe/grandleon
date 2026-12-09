@@ -87,6 +87,59 @@ static func route_graph(campaign: Dictionary) -> Dictionary:
 	return {"nodes": nodes, "reached": reached}
 
 
+static func release_warnings(project: Dictionary, campaign: Dictionary, has_custom_assets := false) -> Array[Dictionary]:
+	var warnings: Array[Dictionary] = []
+	if bool(project.get("invulnerableForTesting", false)):
+		warnings.append({
+			"code": "invulnerable_for_testing",
+			"screen": "settings",
+			"message": "Testing invulnerability is turned on in Game Settings. Turn it off before sharing a finished game.",
+		})
+	if has_custom_assets:
+		warnings.append({
+			"code": "unsupported_player_assets",
+			"screen": "export",
+			"message": "Project contains files in assets/. Playable, PC, and Console exports require built-in artwork and sound.",
+		})
+	if not campaign.is_empty():
+		var graph := route_graph(campaign)
+		var reached: Dictionary = graph.reached
+		var has_terminal := false
+		for id: String in reached:
+			var node: Dictionary = reached[id]
+			if str(node.get("kind", "")) == "terminal":
+				has_terminal = true
+				break
+		if not reached.is_empty() and not has_terminal:
+			warnings.append({
+				"code": "no_reachable_ending",
+				"screen": "campaign",
+				"message": "No ending can be reached from this campaign's starting step. Connect a battle or story outcome to an ending.",
+			})
+	return warnings
+
+
+static func playstation_diagnostics(compiler: RefCounted, source: String, project: Dictionary, campaign_id: String) -> Array[Dictionary]:
+	var issues: Array[Dictionary] = []
+	if compiler == null or not compiler.has_method("target_budget_report"):
+		return issues
+	var report: Dictionary = compiler.target_budget_report(source)
+	if not bool(report.get("ok", false)):
+		return issues
+	var psx: Variant = report.get("playstation", {})
+	if not psx is Dictionary:
+		return issues
+	if bool(psx.get("exceeded", false)):
+		var summary := str(psx.get("summary", "PlayStation hardware limits exceeded."))
+		issues.append({
+			"ok": false,
+			"code": "playstation_budget_limit",
+			"campaign_id": campaign_id,
+			"message": "PlayStation limit: %s" % summary,
+		})
+	return issues
+
+
 static func nintendo64_limits(project: Dictionary, campaign_id: String) -> Dictionary:
 	var issues := nintendo64_diagnostics(project, campaign_id)
 	return {"ok": true} if issues.is_empty() else issues[0]

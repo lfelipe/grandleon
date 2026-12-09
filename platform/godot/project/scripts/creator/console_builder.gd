@@ -249,6 +249,8 @@ func start(target: String, project_id: String, campaign_id := "") -> Dictionary:
 		"output_root": output_root,
 		"game_id": game_id,
 		"campaign": campaign_id,
+		"multi_campaign": staged_campaigns.size() > 1,
+		"started_msec": Time.get_ticks_msec(),
 		"private_markers": [
 			library.root_path,
 			builders_root,
@@ -291,7 +293,8 @@ func poll() -> Dictionary:
 	if not busy() or _thread == null:
 		return {"ok": true, "running": false, "idle": true}
 	if _thread.is_alive():
-		return {"ok": true, "running": true, "target": active_target()}
+		var elapsed := int((Time.get_ticks_msec() - int(_active.get("started_msec", Time.get_ticks_msec()))) / 1000)
+		return {"ok": true, "running": true, "target": active_target(), "elapsed_seconds": elapsed}
 	var worker: Variant = _thread.wait_to_finish()
 	_thread = null
 	var active := _active.duplicate(true)
@@ -444,8 +447,11 @@ func _finish(active: Dictionary) -> Dictionary:
 	if not _write_text(result_path, JSON.stringify(safe_result, "  ", true) + "\n"):
 		_remove_tree(str(active.request_root))
 		return _failure("write_failed", "The verified console build report could not be written.")
+	var stem := _safe_stem(str(active.game_id))
+	if bool(active.get("multi_campaign", false)) and not str(active.get("campaign", "")).is_empty():
+		stem += "-" + _safe_stem(str(active.campaign))
 	var destination := _unique_destination(
-		"%s-%s" % [_safe_stem(str(active.game_id)), str(active.target)]
+		"%s-%s" % [stem, str(active.target)]
 	)
 	if DirAccess.rename_absolute(output_root, destination) != OK:
 		_remove_tree(str(active.request_root))

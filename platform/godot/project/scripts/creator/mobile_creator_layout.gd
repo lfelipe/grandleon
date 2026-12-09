@@ -213,7 +213,9 @@ static func _original(node: Node, key: String, value: Variant) -> Variant:
 
 
 static func keyboard_pan_delta(field: Rect2, keyboard_top: float, padding: float) -> float:
-	return maxf(0, field.end.y - keyboard_top + padding)
+	var raw := maxf(0.0, field.end.y - keyboard_top + padding)
+	var max_keep_top := maxf(0.0, field.position.y - padding)
+	return minf(raw, max_keep_top)
 
 
 func _process(_delta: float) -> void:

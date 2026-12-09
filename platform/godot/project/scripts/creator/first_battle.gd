@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const CampaignEditor = preload("res://scripts/creator/campaign_editor.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
@@ -37,6 +38,7 @@ var next_battle_button: Button
 var shop_button: Button
 var story_button: Button
 var projects_button: Button
+var fix_review_button: Button
 var story_layer: Control
 var story_choices_column: VBoxContainer
 var story_choice_buttons: Array[Button] = []
@@ -46,6 +48,9 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	CreatorContext.guided_workflow = true
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "guide", func(dest: String) -> void:
+		CreatorShell.open_destination(self, dest, "res://first_battle.tscn")
+	)
 	_fit_mobile_canvas()
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	_load_project()
@@ -227,11 +232,30 @@ func _open_translations() -> void:
 
 func _open_export() -> void:
 	CreatorContext.hub_action = "export"
+	CreatorContext.hub_return_scene = "res://first_battle.tscn"
 	get_tree().change_scene_to_file("res://creator.tscn")
 
 func _open_projects() -> void:
-	CreatorContext.clear()
+	CreatorContext.hub_action = ""
+	CreatorContext.hub_return_scene = ""
 	get_tree().change_scene_to_file("res://creator.tscn")
+
+func _open_review() -> void:
+	CreatorContext.hub_action = "review"
+	CreatorContext.guided_workflow = false
+	get_tree().change_scene_to_file("res://campaign_editor.tscn")
+
+func _first_diagnostic_detail(compiled: Dictionary) -> String:
+	var diagnostics: Variant = compiled.get("diagnostics", [])
+	if diagnostics is Array and not diagnostics.is_empty() and diagnostics[0] is Dictionary:
+		var first: Dictionary = diagnostics[0]
+		var msg := str(first.get("message", first.get("detail", ""))).strip_edges()
+		if not msg.is_empty():
+			return msg
+		var code := str(first.get("code", "")).strip_edges()
+		if not code.is_empty():
+			return code.replace("_", " ")
+	return ""
 
 func _play_battle(players: int) -> void:
 	if (players == 1 and solo_button.disabled) or (players == 2 and coop_button.disabled): return
@@ -244,11 +268,17 @@ func _play_battle(players: int) -> void:
 	builder.free()
 	if not bool(preview.get("ok", false)):
 		_set_status(str(preview.get("message", _t("first_battle.test_error"))), true)
+		if fix_review_button != null: fix_review_button.visible = true
 		return
 	var compiled: Dictionary = compiler.compile_source_json(str(preview.source))
 	if not bool(compiled.get("ok", false)):
-		_set_status(_t("first_battle.test_error"), true)
+		var detail := _first_diagnostic_detail(compiled)
+		var msg := _t("first_battle.test_error")
+		if not detail.is_empty(): msg += "\n" + detail
+		_set_status(msg, true)
+		if fix_review_button != null: fix_review_button.visible = true
 		return
+	if fix_review_button != null: fix_review_button.visible = false
 	LaunchContext.stage_package(compiled.package, str(campaign.get("id", "")), true, players,
 		"res://first_battle.tscn", str(encounter.get("name", "")))
 	get_tree().change_scene_to_file("res://main.tscn")
@@ -261,8 +291,13 @@ func _play_campaign(players: int) -> void:
 	# session, keeping installed-game saves separate.
 	var compiled: Dictionary = compiler.compile_source_json(source)
 	if not bool(compiled.get("ok", false)):
-		_set_status(_t("first_battle.adventure_error"), true)
+		var detail := _first_diagnostic_detail(compiled)
+		var msg := _t("first_battle.adventure_error")
+		if not detail.is_empty(): msg += "\n" + detail
+		_set_status(msg, true)
+		if fix_review_button != null: fix_review_button.visible = true
 		return
+	if fix_review_button != null: fix_review_button.visible = false
 	LaunchContext.stage_package(compiled.package, str(campaign.id), true, players,
 		"res://first_battle.tscn", _t("campaign.test.whole_campaign"))
 	get_tree().change_scene_to_file("res://main.tscn")
@@ -348,6 +383,8 @@ func _build_interface() -> void:
 	projects_button = _button(tools_row, "first_battle.projects", _open_projects)
 	status_label = _label("", 18)
 	column.add_child(status_label)
+	fix_review_button = _button(column, "campaign.review.button", _open_review)
+	fix_review_button.visible = false
 	story_layer = Control.new()
 	story_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	story_layer.z_index = 40
@@ -439,6 +476,8 @@ func _label(value: String, font_size: int) -> Label:
 func _set_status(value: String, failure := false) -> void:
 	status_label.text = value
 	status_label.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+	if failure and not value.strip_edges().is_empty():
+		CreatorShell.show_toast(self, value, true)
 
 func _t(key: String, values: Dictionary = {}) -> String:
 	return Localization.text(key, values)

@@ -186,7 +186,9 @@ func _label(value: String, size: int = 18) -> Label:
 
 
 func _floor(stat: Dictionary) -> int:
-	return 1 if stat.key == "movement" else int(stat.minimum)
+	if stat.key == "movement":
+		return 0 if int(baselines.get("movement", 1)) == 0 else 1
+	return int(stat.minimum)
 
 
 func _name(key: String) -> String:

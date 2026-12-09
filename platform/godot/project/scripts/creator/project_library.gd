@@ -110,6 +110,30 @@ func duplicate_project(project_id: String) -> Dictionary:
 	return _copy_project_source(project_id, loaded.source, copy_title)
 
 
+func delete_project(project_id: String) -> Dictionary:
+	if not _valid_project_id(project_id):
+		return _failure("invalid_project_id", "That project identifier is not valid.")
+	var target := _project_path(project_id)
+	if not DirAccess.dir_exists_absolute(target):
+		return _failure("project_not_found", "That project is no longer in the library.")
+	_remove_tree(target)
+	if DirAccess.dir_exists_absolute(target):
+		return _failure("delete_failed", "The project directory could not be removed.")
+	return {"ok": true, "id": project_id}
+
+
+func dismiss_migration_backup(project_id: String) -> Dictionary:
+	if not _valid_project_id(project_id):
+		return _failure("invalid_project_id", "That project identifier is not valid.")
+	var recovery_dir := _project_path(project_id).path_join(RECOVERY_DIRECTORY)
+	if not DirAccess.dir_exists_absolute(recovery_dir):
+		return {"ok": true, "removed": false}
+	_remove_tree(recovery_dir)
+	if DirAccess.dir_exists_absolute(recovery_dir):
+		return _failure("delete_failed", "The migration recovery copy could not be removed.")
+	return {"ok": true, "removed": true}
+
+
 func recover_project_copy(project_id: String) -> Dictionary:
 	var inspected := inspect_source(project_id)
 	if inspected.get("code") != "project_unreadable" or not inspected.recovery.get("backup_available", false):
@@ -640,7 +664,7 @@ func _integer_numbers(value: Variant) -> Variant:
 	return value
 
 
-func list_projects() -> Array[Dictionary]:
+func list_projects(sort_mode := "recent") -> Array[Dictionary]:
 	var projects: Array[Dictionary] = []
 	if not DirAccess.dir_exists_absolute(root_path):
 		return projects
@@ -649,6 +673,7 @@ func list_projects() -> Array[Dictionary]:
 	for project_id in directories:
 		if not _valid_project_id(project_id):
 			continue
+		var modified_at := _project_modified_time(project_id)
 		var inspected := inspect_source(project_id)
 		if inspected.ok:
 			var notice: Dictionary = _project_listing_notice(
@@ -658,6 +683,7 @@ func list_projects() -> Array[Dictionary]:
 				"id": project_id,
 				"title": str(inspected.project.get("title", "Untitled Game")),
 				"game_id": str(inspected.project.get("gameId", "")),
+				"modified_at": modified_at,
 				"readable": true,
 				"project": inspected.project,
 				"migration": inspected.migration,
@@ -670,6 +696,7 @@ func list_projects() -> Array[Dictionary]:
 				"id": project_id,
 				"title": "Unreadable project",
 				"game_id": "",
+				"modified_at": modified_at,
 				"readable": false,
 				"project": {},
 				"migration": inspected.get("migration", _migration_details()),
@@ -678,7 +705,33 @@ func list_projects() -> Array[Dictionary]:
 				"notice": "CANNOT OPEN  /  %s" % inspected.message,
 				"notice_kind": "failure",
 			})
+	if sort_mode == "name":
+		projects.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ta := str(a.get("title", "")).to_lower()
+			var tb := str(b.get("title", "")).to_lower()
+			if ta != tb:
+				return ta < tb
+			return str(a.get("id", "")) < str(b.get("id", ""))
+		)
+	elif sort_mode == "recent":
+		projects.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ma := int(a.get("modified_at", 0))
+			var mb := int(b.get("modified_at", 0))
+			if ma != mb:
+				return ma > mb
+			return str(a.get("id", "")) < str(b.get("id", ""))
+		)
 	return projects
+
+
+func _project_modified_time(project_id: String) -> int:
+	var primary := _project_path(project_id).path_join(PROJECT_FILE)
+	if FileAccess.file_exists(primary):
+		return int(FileAccess.get_modified_time(primary))
+	var previous := _project_path(project_id).path_join(PREVIOUS_FILE)
+	if FileAccess.file_exists(previous):
+		return int(FileAccess.get_modified_time(previous))
+	return 0
 
 
 func _project_listing_notice(migration: Dictionary, recovery: Dictionary) -> Dictionary:

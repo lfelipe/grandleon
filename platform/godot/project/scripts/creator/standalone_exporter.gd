@@ -40,18 +40,29 @@ const EXCLUDED_FILES := [
 	"project/army_editor.tscn",
 	"project/gear_editor.tscn",
 	"project/game_settings.tscn",
+	"project/shop_editor.tscn",
 	"project/translations_editor.tscn",
+	"project/scripts/creator/battle_goals.gd",
+	"project/scripts/creator/campaign_roster.gd",
+	"project/scripts/creator/conversation_editor.gd",
 	"project/scripts/creator/creator_screen.gd",
+	"project/scripts/creator/creator_shell.gd",
 	"project/scripts/creator/first_battle.gd",
 	"project/scripts/creator/campaign_editor.gd",
 	"project/scripts/creator/document_transfer.gd",
+	"project/scripts/creator/inventory_editor.gd",
 	"project/scripts/creator/mobile_creator_layout.gd",
 	"project/scripts/creator/local_campaigns.gd",
 	"project/scripts/creator/portable_campaign_exporter.gd",
+	"project/scripts/creator/project_content_dependency_index.gd",
 	"project/scripts/creator/campaign_readiness.gd",
 	"project/scripts/creator/console_builder.gd",
 	"project/scripts/creator/console-builder-wsl.sh",
 	"project/scripts/creator/map_editor.gd",
+	"project/scripts/creator/role_matchups_editor.gd",
+	"project/scripts/creator/shop_editor.gd",
+	"project/scripts/creator/stage_events.gd",
+	"project/scripts/creator/starting_stats_editor.gd",
 	"project/scripts/creator/story_editor.gd",
 	"project/scripts/creator/army_editor.gd",
 	"project/scripts/creator/gear_editor.gd",
@@ -187,7 +198,10 @@ func export_player(project_id: String, campaign_id := "") -> Dictionary:
 	var game_id := str(project.get("gameId", "game"))
 	var package_id := str(project.get("packageId", project_id))
 	var platform_suffix := "-windows" if OS.has_feature("windows") else "-linux"
-	var stem := _safe_stem(game_id) + platform_suffix
+	var stem := _safe_stem(game_id)
+	if campaigns.size() > 1 and not campaign_id.is_empty():
+		stem += "-" + _safe_stem(campaign_id)
+	stem += platform_suffix
 	if DirAccess.make_dir_recursive_absolute(export_root) != OK:
 		return _failure(
 			"export_directory_failed",
