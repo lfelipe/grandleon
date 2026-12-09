@@ -36,16 +36,14 @@ included_dir="${stage_dir}/content/included"
 cmake -E remove_directory "${included_dir}"
 cmake -E make_directory "${included_dir}"
 "${build_dir}/grandleon_content_compile" \
-    "${repo_root}/games/tarnholt/source/project.json" \
-    "${included_dir}/tarnholt.gpk"
-"${build_dir}/grandleon_content_compile" \
-    "${repo_root}/games/emberbound/source/project.json" \
-    "${included_dir}/emberbound.gpk"
+    "${repo_root}/games/steel_and_cedar/source/project.json" \
+    "${included_dir}/steel_and_cedar.gpk"
+state_dir="$(mktemp -d "${build_dir}/presentation-settings-smoke-state.XXXXXX")"
 cleanup() {
+    cmake -E remove_directory "${state_dir}"
     cmake -E remove_directory "${included_dir}"
 }
 trap cleanup EXIT
-state_dir="${build_dir}/presentation-settings-smoke-state"
 mkdir -p "${state_dir}/data" "${state_dir}/config" "${state_dir}/cache"
 XDG_DATA_HOME="${state_dir}/data" \
 XDG_CONFIG_HOME="${state_dir}/config" \

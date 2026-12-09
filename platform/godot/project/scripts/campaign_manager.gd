@@ -111,8 +111,6 @@ func present(company: Dictionary) -> void:
 	visible = true
 	if keep_actions:
 		_focus_first_action()
-	elif same_node:
-		_focus_selected_roster()
 	else:
 		_focus_primary_action()
 

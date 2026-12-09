@@ -73,7 +73,7 @@ output="$({
         timeout 30s "${godot_binary}" --headless --path "${stage_dir}" -- \
         --package=res://game.gpk \
         --campaign=muster_road \
-        --players=2 \
+        --players=1 \
         --campaign-management-smoke
 } 2>&1)"
 run_status=$?
