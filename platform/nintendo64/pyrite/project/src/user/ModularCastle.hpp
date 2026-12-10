@@ -2,6 +2,7 @@
 #pragma once
 #include <libdragon.h>
 #include <t3d/t3d.h>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -27,6 +28,7 @@ private:
     std::vector<Instance> instances_;
     std::vector<Bounds> bounds_;
     mutable std::vector<std::uint8_t> visible_;
+    std::array<std::array<rspq_block_t*, 2>, 7> model_blocks_{};
     T3DVertPacked* vertices_{};
     T3DMat4FP* matrices_{};
     std::size_t matrix_capacity_{};

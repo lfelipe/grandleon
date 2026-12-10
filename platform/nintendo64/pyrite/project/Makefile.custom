@@ -7,7 +7,7 @@ ifndef GRANDLEON_N64_BUILD
 $(error GRANDLEON_N64_BUILD must point at the cross-compiled Grandleon build)
 endif
 
-N64_CXXFLAGS += -std=gnu++20 -fno-exceptions -O3 -Isrc -Isrc/user \
+N64_CXXFLAGS += -std=gnu++20 -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -O3 -Isrc -Isrc/user \
 	-I$(GRANDLEON_REPO)/engine/core/include \
 	-I$(GRANDLEON_REPO)/engine/campaign/include \
 	-I$(GRANDLEON_REPO)/engine/campaign_runtime/include \
@@ -62,6 +62,12 @@ LDFLAGS += --wrap=joypad_poll --start-group $(GRANDLEON_LIBS) --end-group
 filesystem/game.gpk: assets/game.gpk
 	@mkdir -p $(dir $@)
 	$(N64_BINDIR)/mkasset -c 1 -w 256 -o $(dir $@) "$<"
+filesystem/settlement_art.bin: assets/settlement_art.bin
+	@mkdir -p $(dir $@)
+	cp "$<" "$@"
+filesystem/stone_keep_art.bin: assets/stone_keep_art.bin
+	@mkdir -p $(dir $@)
+	cp "$<" "$@"
 
 filesystem/material_atlas.sprite: assets/material_atlas.png
 	@mkdir -p $(dir $@)
@@ -114,6 +120,8 @@ filesystem/unit_%.sprite: assets/unit_%.png
 
 GRANDLEON_DFS_INPUTS := \
 	filesystem/game.gpk \
+	filesystem/settlement_art.bin \
+	filesystem/stone_keep_art.bin \
 	filesystem/material_atlas.sprite \
 	filesystem/soft_shadow.sprite \
 	filesystem/surface_detail.sprite \

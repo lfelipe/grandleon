@@ -74,9 +74,10 @@ void BoardShadows::draw() const {
     if (count_ == 0U) return;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, false);
+        rdpq_mode_antialias(AA_NONE);
         rdpq_mode_tlut(TLUT_NONE);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_alphacompare(2);

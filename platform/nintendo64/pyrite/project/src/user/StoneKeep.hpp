@@ -4,6 +4,7 @@
 #include <t3d/t3d.h>
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace grandleon::nintendo64::pyrite {
 class StoneKeep final {
@@ -19,6 +20,9 @@ private:
     void draw_geometry(bool upper, bool textured) const;
     void release_commands();
     std::array<rspq_block_t*, 4> geometry_{};
+    std::vector<std::uint8_t> indices_;
+    std::array<std::int16_t, 4> pennant_x_{};
+    std::array<std::int16_t, 4> pennant_z_{};
     T3DVertPacked* vertices_{};
     sprite_t* masonry_{};
     bool active_{};

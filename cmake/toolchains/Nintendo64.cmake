@@ -60,6 +60,7 @@ set(GRANDLEON_N64_FLAGS
 )
 string(APPEND GRANDLEON_N64_FLAGS " -falign-functions=32")
 string(APPEND GRANDLEON_N64_FLAGS " -ffunction-sections -fdata-sections")
+string(APPEND GRANDLEON_N64_FLAGS " -fno-unwind-tables -fno-asynchronous-unwind-tables")
 string(APPEND GRANDLEON_N64_FLAGS " -ffast-math -ftrapping-math -fno-associative-math")
 string(APPEND GRANDLEON_N64_FLAGS " -ftrivial-auto-var-init=pattern")
 string(APPEND GRANDLEON_N64_FLAGS " -DN64 -O2 -g")

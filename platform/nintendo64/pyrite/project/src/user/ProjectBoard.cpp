@@ -934,6 +934,7 @@ const char* ui(console::Message message) {
 void ui_flat() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(false, false);
+        rdpq_mode_antialias(AA_NONE);
         rdpq_mode_dithering(DITHER_NONE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
@@ -946,7 +947,8 @@ void ui_gradient_rect(int x, int y, int width, int height, color_t top, color_t 
     if (width <= 0 || height <= 0) return;
     rdpq_mode_begin();
         rdpq_mode_zbuf(false, false);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_antialias(AA_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_alphacompare(0);
@@ -4137,6 +4139,9 @@ void load_runtime_board() {
     assert(board.ground && board.apron &&
         board.trees && board.landmark && board.units && board.cursor);
     board.has_expansion_pak = get_memory_size() >= 8 * 1024 * 1024;
+    // Enable N64 Video Interface divot filter alongside coverage AA + dedither
+    // (configured in scene.json filter=4) to eliminate 1px triangle speckles.
+    vi_set_divot(true);
     board.terrain = sprite_load("rom:/material_atlas.sprite");
     board.surface_detail = sprite_load("rom:/surface_detail.sprite");
     board.tree_detail = sprite_load("rom:/tree_detail.sprite");
@@ -5491,15 +5496,16 @@ void begin_flowing_water(sprite_t* image) {
     // reuses the same TMEM swatch mirrored & cross-scrolling for live ripples.
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
+        rdpq_mode_antialias(AA_REDUCED);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER2(
             (TEX0, TEX1, PRIM, TEX1), (0, 0, 0, 1),
             (COMBINED, 0, SHADE, 0),  (0, 0, 0, 1)
         ));
         rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
+        rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     const int glint_wave = combat.reduced_motion ? 0
         : view::ambient_wave_q12(frame_count / 2U, 41U) * 18 / 4096;
@@ -5633,10 +5639,11 @@ void draw_environment() {
     update_apron_visibility();
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_antialias(AA_REDUCED);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
+        rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_SHADED | T3D_FLAG_DEPTH
@@ -5662,12 +5669,13 @@ void draw_environment() {
 void draw_board_cells() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
+        rdpq_mode_antialias(AA_REDUCED);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
+        rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH));
     t3d_state_set_vertex_fx(T3D_VERTEX_FX_NONE, 0, 0);
@@ -5694,12 +5702,13 @@ void use_surface_detail(sprite_t* swatch = nullptr) {
     sprite_t* active = swatch ? swatch : board.surface_detail;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
+        rdpq_mode_antialias(AA_REDUCED);
         rdpq_mode_tlut(TLUT_NONE);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
+        rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     rdpq_texparms_t parms{};
     parms.s.repeats = REPEAT_INFINITE;
@@ -5812,10 +5821,11 @@ void draw_visual_visibility() {
     if (board.visibility_vertex_count == 0U) return;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_antialias(AA_REDUCED);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
+        rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_SHADED | T3D_FLAG_DEPTH
@@ -5894,9 +5904,10 @@ void draw_trees(int active_lights = 1) {
 void draw_units() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
+        rdpq_mode_antialias(AA_NONE);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(0);
@@ -6027,7 +6038,8 @@ void draw_units() {
 void draw_cursor() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, false);
-        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_antialias(AA_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_fog(0);
@@ -8385,7 +8397,7 @@ void draw_combat_stage_2d() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(false, false);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_SQUARE_INVSQUARE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
@@ -9897,7 +9909,7 @@ void draw_title_shell() {
     if (board.combat_backdrop != nullptr) {
         rdpq_mode_begin();
             rdpq_mode_zbuf(false, false);
-            rdpq_mode_dithering(DITHER_SQUARE_INVSQUARE);
+            rdpq_mode_dithering(DITHER_SQUARE_NONE);
             rdpq_mode_combiner(RDPQ_COMBINER_TEX);
             rdpq_mode_alphacompare(1);
             rdpq_mode_blender(0);
@@ -9993,7 +10005,7 @@ void draw_dialogue_plate(sprite_t* plate) {
     rdpq_mode_begin();
         rdpq_mode_zbuf(false, false);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_SQUARE_INVSQUARE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(0);
@@ -10744,6 +10756,29 @@ int apply_board_lighting() {
     }
     t3d_light_set_ambient(ambient);
     t3d_light_set_directional(0, sun, dir);
+    // Hardware RDP Z-depth atmospheric perspective: crisp foreground & focus,
+    // soft biome mist receding across distant hills, trees, and castle walls.
+    color_t fog_color{188, 198, 184, 255};
+    if (board.ambient_style == gp::BoardParticles::AmbientStyle::forest) {
+        fog_color = {138, 168, 166, 255};
+    } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::watch) {
+        fog_color = {188, 152, 128, 255};
+    } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::keep) {
+        fog_color = {144, 158, 184, 255};
+    }
+    const float dx_cam = current_camera.eye_x - current_camera.target_x;
+    const float dy_cam = current_camera.eye_y - current_camera.target_y;
+    const float dz_cam = current_camera.eye_z - current_camera.target_z;
+    const float cam_dist = std::sqrt(dx_cam * dx_cam + dy_cam * dy_cam + dz_cam * dz_cam);
+    const float render_scale = P64::Renderer::getRenderScale();
+    const bool enable_fog = !stage_overview.active() && !board.game.sight() && dz_cam > 2.0F;
+    rdpq_set_fog_color(fog_color);
+    if (enable_fog) {
+        t3d_fog_set_range((cam_dist + 1.4F) * render_scale, (cam_dist + 12.5F) * render_scale);
+    } else {
+        t3d_fog_set_range(90.0F * render_scale, 100.0F * render_scale);
+    }
+    t3d_fog_set_enabled(true);
     // Keep at most the 2 closest flickering point lights to the camera focus
     // so N64 RSP vertex transforms stay locked at 30 FPS even on beacon-rich maps.
     const float focus_x = current_camera.target_x * P64::Renderer::getRenderScale();
@@ -10798,11 +10833,11 @@ void onScenePreDraw3D() {
     draw_board_cells();
     if (board.game.sight()) draw_visual_visibility();
     // Keep the floor continuous and bring detail back in as the camera descends.
-    if (overview_blend < 36045) return;
+    if (overview_blend < 36045) { t3d_fog_set_enabled(false); return; }
     if (active_lights > 1) t3d_light_set_count(1);
     draw_terrain_forms();
     draw_landmark();
-    if (overview_blend < 45875) return;
+    if (overview_blend < 45875) { t3d_fog_set_enabled(false); return; }
     if (active_lights > 1) t3d_light_set_count(active_lights);
     const auto& hidden = board.content->visual_visibility.hidden_cells;
     const bool keep_revealed = !hidden.empty() && board.visibility_revealed[hidden.front()];
@@ -10826,6 +10861,7 @@ void onScenePreDraw3D() {
         current_camera.target_x, current_camera.target_y, current_camera.target_z,
         current_camera.ortho, P64::Renderer::getRenderScale());
     if (!board.game.sight()) draw_visual_visibility();
+    t3d_fog_set_enabled(false);
     board.shadows.draw();
     if (!stage_overview.active()) draw_cursor();
     if (overview_blend >= 55705) {
@@ -11203,6 +11239,7 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
 
 void draw_biome_horizon_haze() {
     if (combat.active) return;
+    // Subtle 18px atmospheric top-edge glow complements hardware RDP Z-depth fog.
     color_t tint{246, 232, 194, 255};
     if (board.ambient_style == gp::BoardParticles::AmbientStyle::forest) {
         tint = {196, 224, 222, 255};
@@ -11212,7 +11249,7 @@ void draw_biome_horizon_haze() {
         tint = {184, 204, 228, 255};
     }
     rdpq_mode_push();
-    ui_gradient_rect(0, 0, 320, 42, {tint.r, tint.g, tint.b, 38}, {tint.r, tint.g, tint.b, 0});
+    ui_gradient_rect(0, 0, 320, 18, {tint.r, tint.g, tint.b, 20}, {tint.r, tint.g, tint.b, 0});
     rdpq_mode_pop();
 }
 

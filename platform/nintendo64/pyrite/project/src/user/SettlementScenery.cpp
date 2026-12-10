@@ -70,6 +70,11 @@ bool SettlementScenery::finish() {
     if (page_vertices && !allocate_page()) return false;
     if (required && !masonry_) masonry_ = sprite_load("rom:/castle_masonry.sprite");
     if (required && !masonry_) return false;
+    const int art_fp = required ? dfs_open("/settlement_art.bin") : -1;
+    if (required && art_fp < 0) return false;
+    const std::size_t indices_base = settlement_art::vertex_count * sizeof(settlement_art::Vertex);
+    std::array<settlement_art::Vertex, T3D_VERTEX_CACHE_SIZE> src_verts{};
+    std::vector<std::uint8_t> src_idx;
     std::size_t next = 0;
     std::array<float, T3D_VERTEX_CACHE_SIZE> pnx{}, pny{}, pnz{};
     for (const auto& instance : instances_) {
@@ -79,15 +84,30 @@ bool SettlementScenery::finish() {
             const auto& part = settlement_art::batches[batch.source];
             auto* vertices = vertex_pages_[batch.page] + batch.first / 2U;
             const std::size_t vcount = std::min<std::size_t>(part.count, T3D_VERTEX_CACHE_SIZE);
+            dfs_seek(art_fp, static_cast<int>(part.first * sizeof(settlement_art::Vertex)), SEEK_SET);
+            if (dfs_read(src_verts.data(), sizeof(settlement_art::Vertex), vcount, art_fp) !=
+                static_cast<int>(vcount * sizeof(settlement_art::Vertex))) {
+                dfs_close(art_fp);
+                return false;
+            }
+            src_idx.resize(part.index_count);
+            if (part.index_count) {
+                dfs_seek(art_fp, static_cast<int>(indices_base + part.index_first), SEEK_SET);
+                if (dfs_read(src_idx.data(), 1, part.index_count, art_fp) !=
+                    static_cast<int>(part.index_count)) {
+                    dfs_close(art_fp);
+                    return false;
+                }
+            }
             for (std::size_t i = 0; i < vcount; ++i) { pnx[i] = pny[i] = pnz[i] = 0.0F; }
             for (std::size_t i = 0; i + 2U < part.index_count; i += 3U) {
-                const auto ia = settlement_art::indices[part.index_first + i];
-                const auto ib = settlement_art::indices[part.index_first + i + 1U];
-                const auto ic = settlement_art::indices[part.index_first + i + 2U];
+                const auto ia = src_idx[i];
+                const auto ib = src_idx[i + 1U];
+                const auto ic = src_idx[i + 2U];
                 if (ia >= vcount || ib >= vcount || ic >= vcount) continue;
-                const auto& a = settlement_art::vertices[part.first + ia];
-                const auto& b = settlement_art::vertices[part.first + ib];
-                const auto& c = settlement_art::vertices[part.first + ic];
+                const auto& a = src_verts[ia];
+                const auto& b = src_verts[ib];
+                const auto& c = src_verts[ic];
                 const float ux = static_cast<float>(b.x - a.x), uy = static_cast<float>(b.y - a.y), uz = static_cast<float>(b.z - a.z);
                 const float vx = static_cast<float>(c.x - a.x), vy = static_cast<float>(c.y - a.y), vz = static_cast<float>(c.z - a.z);
                 const float cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
@@ -98,7 +118,7 @@ bool SettlementScenery::finish() {
                 }
             }
             for (std::size_t i=0; i<part.count; ++i) {
-                const auto& source = settlement_art::vertices[part.first+i];
+                const auto& source = src_verts[i];
                 auto* pos = t3d_vertbuffer_get_pos(vertices, static_cast<int>(i));
                 pos[0]=instance.x+source.x; pos[1]=instance.y+source.y; pos[2]=instance.z+source.z;
                 for (int axis = 0; axis < 3; ++axis) {
@@ -114,7 +134,7 @@ bool SettlementScenery::finish() {
                 const float flen = std::sqrt(fx * fx + fy * fy + fz * fz);
                 if (flen > 0.001F) { fx /= flen; fy /= flen; fz /= flen; }
                 else { fx = 0.0F; fy = 1.0F; fz = 0.0F; }
-                fx *= 0.40F; fy = 0.60F + fy * 0.40F; fz *= 0.40F;
+                fx *= 0.78F; fy = 0.25F + fy * 0.75F; fz *= 0.78F;
                 const float blen = std::max(0.001F, std::sqrt(fx * fx + fy * fy + fz * fz));
                 const fm_vec3_t n = {{fx / blen, fy / blen, fz / blen}};
                 const auto normal = t3d_vert_pack_normal(&n);
@@ -159,14 +179,24 @@ bool SettlementScenery::finish() {
             if (offsets[source] == absent) continue;
             const auto& part = settlement_art::batches[source];
             auto* target = indices_ + offsets[source];
+            src_idx.resize(part.index_count);
+            if (part.index_count) {
+                dfs_seek(art_fp, static_cast<int>(indices_base + part.index_first), SEEK_SET);
+                if (dfs_read(src_idx.data(), 1, part.index_count, art_fp) !=
+                    static_cast<int>(part.index_count)) {
+                    dfs_close(art_fp);
+                    return false;
+                }
+            }
             for (unsigned i = 0; i < part.index_count; ++i) {
-                const auto index = settlement_art::indices[part.index_first + i];
-                if (index >= part.count) return false;
+                const auto index = src_idx[i];
+                if (index >= part.count) { dfs_close(art_fp); return false; }
                 target[i] = static_cast<std::int16_t>(index | (i && i % 3U == 0U ? 0x8000U : 0U));
             }
             if (part.index_count) t3d_indexbuffer_convert(target, part.index_count);
         }
     }
+    if (art_fp >= 0) dfs_close(art_fp);
     if (required) {
         debugf("GRANDLEON_N64_SETTLEMENT_BUFFER pages=%lu vertex_bytes=%lu index_bytes=%lu\n",
                static_cast<unsigned long>(vertex_pages_.size()),
@@ -248,13 +278,14 @@ void SettlementScenery::draw() const {
         if (textured && !has_pass_[0]) continue;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true,true);
+            rdpq_mode_antialias(AA_REDUCED);
             rdpq_mode_tlut(TLUT_NONE);
             rdpq_mode_combiner(textured ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_SHADE);
             rdpq_mode_filter(FILTER_BILINEAR);
-            rdpq_mode_dithering(DITHER_BAYER_NONE);
+            rdpq_mode_dithering(DITHER_SQUARE_NONE);
             rdpq_mode_blender(0);
             rdpq_mode_alphacompare(0);
-            rdpq_mode_fog(0);
+            rdpq_mode_fog(RDPQ_FOG_STANDARD);
         rdpq_mode_end();
         if (textured) {
             rdpq_texparms_t repeat{};

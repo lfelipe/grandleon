@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import struct
 
 
 def load_keep(repo: Path, target: str) -> list[dict]:
@@ -132,7 +133,7 @@ def keep_vertex_tint(point: tuple[float, float, float]) -> tuple[int, int, int]:
                  for shadow, sun in zip((184, 196, 220), (340, 314, 275)))
 
 
-def write_n64_header(repo: Path, output: Path, enabled: bool = True) -> None:
+def write_n64_header(repo: Path, output: Path, enabled: bool = True, binary_output: Path | None = None) -> None:
     vertices, indices, descriptors = [], [], []
     for part in load_keep(repo, "n64") if enabled else []:
         points, faces, uvs = textured_part_mesh(part, 12)
@@ -158,15 +159,28 @@ def write_n64_header(repo: Path, output: Path, enabled: bool = True) -> None:
                             part["upper"], part["masonry"], part["grounded"]))
         indices.extend(index for face in faces for index in face)
     lines = ["// Generated from the real Godot stone keep. Do not edit.",
-             "#pragma once", "#include <array>", "#include <cstdint>",
+             "#pragma once", "#include <array>", "#include <cstddef>", "#include <cstdint>",
              "namespace grandleon::nintendo64::pyrite::castle_art {",
-             "struct Vertex { std::int16_t x, y, z, u, v; std::uint32_t colour; };",
+             "struct Vertex { std::int16_t x, y, z, u, v, pad; std::uint32_t colour; };",
+             "static_assert(sizeof(Vertex) == 16U);",
              "struct Part { std::uint16_t first; std::uint8_t count; std::uint16_t index_first, index_count; bool upper, masonry, grounded; };",
-             f"inline constexpr std::array<Vertex, {len(vertices)}> vertices = {{{{"]
-    lines += ["    {" + ",".join(str(value) for value in vertex[:-1]) + f",0x{vertex[-1]:08x}U" + "}," for vertex in vertices]
-    lines += ["}};", f"inline constexpr std::array<std::uint8_t, {len(indices)}> indices = {{{{"]
-    lines += ["    " + ",".join(str(value) for value in indices[start:start + 48]) + "," for start in range(0, len(indices), 48)]
-    lines += ["}};", f"inline constexpr std::array<Part, {len(descriptors)}> parts = {{{{"]
+             f"inline constexpr std::size_t vertex_count = {len(vertices)}U;",
+             f"inline constexpr std::size_t index_count = {len(indices)}U;"]
+    if binary_output is not None:
+        blob = bytearray()
+        for v in vertices:
+            blob.extend(struct.pack(">hhhhhHI", v[0], v[1], v[2], v[3], v[4], 0, v[5]))
+        blob.extend(bytes(indices))
+        binary_output.write_bytes(blob)
+        lines.append("inline constexpr bool vertices_in_dfs = true;")
+    else:
+        lines.append("inline constexpr bool vertices_in_dfs = false;")
+        lines.append(f"inline constexpr std::array<Vertex, {len(vertices)}> vertices = {{{{")
+        lines += ["    {" + ",".join(str(value) for value in vertex[:-1]) + f",0,0x{vertex[-1]:08x}U" + "}," for vertex in vertices]
+        lines += ["}};", f"inline constexpr std::array<std::uint8_t, {len(indices)}> indices = {{{{"]
+        lines += ["    " + ",".join(str(value) for value in indices[start:start + 48]) + "," for start in range(0, len(indices), 48)]
+        lines += ["}};"]
+    lines.append(f"inline constexpr std::array<Part, {len(descriptors)}> parts = {{{{")
     lines += ["    {" + ",".join(str(value).lower() if isinstance(value, bool) else str(value) for value in part) + "}," for part in descriptors]
     lines += ["}};", "}", ""]
     output.write_text("\n".join(lines))

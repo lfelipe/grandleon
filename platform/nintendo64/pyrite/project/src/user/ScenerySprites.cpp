@@ -97,13 +97,15 @@ void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, floa
     }
     rdpq_mode_begin();
         rdpq_mode_zbuf(true,true);
+        rdpq_mode_antialias(AA_NONE);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_mipmap(MIPMAP_NONE, 0);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
+        rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     // The base shadow is already painted into the vertices. Keep the roof's
     // original brightness instead of applying the board's ambient light again.
