@@ -453,7 +453,8 @@ def tim_words(
     if font_palette:
         if depth_bits != 4:
             raise ValueError("font palette requires 4-bit texture storage")
-        colours = ((255, 255, 255),) * 15
+        # Entry 1: pure white foreground; Entry 2: dark slate 1px drop shadow.
+        colours = ((255, 255, 255), (24, 30, 42)) + ((255, 255, 255),) * 13
         palette_image = Image.new("P", (1, 1))
         palette_image.putpalette([255, 255, 255] * 256)
         palette_size = 16
@@ -479,22 +480,45 @@ def tim_words(
         alpha_flattened() if alpha_flattened is not None else alpha.getdata()
     )
     pixels = bytearray()
-    for row in range(rgba.height):
-        start = row * rgba.width
-        row_indices = []
-        for column in range(rgba.width):
-            offset = start + column
-            row_indices.append(
-                0 if cutout and source_alpha[offset] < 40
-                else min(source_indices[offset], palette_size - 2) + 1
-            )
-        texels_per_word = 16 // depth_bits
-        row_indices.extend([0] * (-len(row_indices) % texels_per_word))
-        if depth_bits == 4:
+    if font_palette:
+        grid = [
+            0 if source_alpha[offset] < 40 else 1
+            for offset in range(rgba.width * rgba.height)
+        ]
+        # Bake a 1px bottom-right shadow (index 2) into unoccupied pixels inside
+        # each 8x12 cell while keeping column 7 strictly blank for +7 advance.
+        for cell_y in range(0, rgba.height, 12):
+            for cell_x in range(0, rgba.width, 8):
+                for ly in range(11):
+                    for lx in range(6):
+                        src = (cell_y + ly) * rgba.width + (cell_x + lx)
+                        dst = (cell_y + ly + 1) * rgba.width + (cell_x + lx + 1)
+                        if grid[src] == 1 and grid[dst] == 0:
+                            grid[dst] = 2
+        for row in range(rgba.height):
+            start = row * rgba.width
+            row_indices = grid[start:start + rgba.width]
+            texels_per_word = 16 // depth_bits
+            row_indices.extend([0] * (-len(row_indices) % texels_per_word))
             pixels.extend(row_indices[i] | (row_indices[i + 1] << 4)
                           for i in range(0, len(row_indices), 2))
-        else:
-            pixels.extend(row_indices)
+    else:
+        for row in range(rgba.height):
+            start = row * rgba.width
+            row_indices = []
+            for column in range(rgba.width):
+                offset = start + column
+                row_indices.append(
+                    0 if cutout and source_alpha[offset] < 40
+                    else min(source_indices[offset], palette_size - 2) + 1
+                )
+            texels_per_word = 16 // depth_bits
+            row_indices.extend([0] * (-len(row_indices) % texels_per_word))
+            if depth_bits == 4:
+                pixels.extend(row_indices[i] | (row_indices[i + 1] << 4)
+                              for i in range(0, len(row_indices), 2))
+            else:
+                pixels.extend(row_indices)
     palette = [0, *(opaque_psx_pixel(*colour) for colour in colours)]
     mode = 0 if depth_bits == 4 else 1
     data = bytearray(struct.pack("<II", 0x10, mode | (8 if include_palette else 0)))
@@ -1122,17 +1146,22 @@ def write_textures(
         placements[index] = placements[owner]
 
     dialogue_indices = [0] * len(BACKDROP_NAMES)
-    for backdrop, plate in authored_plates(backdrop_root, dialogue_backdrops, (96, 72)):
+    for backdrop, plate in authored_plates(backdrop_root, dialogue_backdrops, (128, 96)):
         if len(textures) >= 255 or len(material_palettes) >= 16:
             break
+        placed_plate = plate
         try:
-            position = packer.place(plate.width, plate.height, 4)
+            position = packer.place(placed_plate.width, placed_plate.height, 4)
         except ValueError:
-            continue
+            placed_plate = plate.resize((96, 72), Image.Resampling.LANCZOS)
+            try:
+                position = packer.place(placed_plate.width, placed_plate.height, 4)
+            except ValueError:
+                continue
         index = len(textures)
         placements[index] = position
         material_palettes[index] = len(material_palettes)
-        textures.append((f"dialogue_plate_{backdrop}", plate, False, 0, 0))
+        textures.append((f"dialogue_plate_{backdrop}", placed_plate, False, 0, 0))
         dialogue_indices[backdrop] = index + 1
 
     surface_start = len(textures)
@@ -1199,6 +1228,9 @@ def write_textures(
     unpacked_texture_bytes = 0
     unpack_buffer_words = 0
     texture_storage = []
+    # First pass builds raw TIM words for every texture; second pass selects
+    # zero-run encoding for cutouts (including houses/grove when net RAM drops).
+    built_tims: list[tuple[str, Image.Image, bool, list[int], bytes]] = []
     for index, (name, image, cutout, x, y) in enumerate(textures):
         is_backdrop = index + 1 in backdrop_indices
         is_baked = index >= baked_start
@@ -1229,7 +1261,32 @@ def write_textures(
             palette_column=TEXTURE_X if index == masonry_index else CLUT_X,
         )
         raw = struct.pack(f"<{len(words)}I", *words)
-        packed = encode_zero_runs(raw) if name.startswith(("unit_", "speaker_")) or name == "compact_ui_font" else raw
+        built_tims.append((name, image, cutout, words, raw))
+
+    base_unpack_words = 0
+    for name, _image, _cutout, words, raw in built_tims:
+        if name.startswith(("unit_", "speaker_")) or name == "compact_ui_font":
+            packed = encode_zero_runs(raw)
+            if len(packed) + (-len(packed) % 4) < len(raw):
+                base_unpack_words = max(base_unpack_words, len(words))
+    scenery_savings = 0
+    scenery_unpack_words = base_unpack_words
+    for name, _image, _cutout, words, raw in built_tims:
+        if name.startswith("scenery_house_") or name == "scenery_grove":
+            packed = encode_zero_runs(raw)
+            padded_len = len(packed) + (-len(packed) % 4)
+            if padded_len < len(raw):
+                scenery_savings += len(raw) - padded_len
+                scenery_unpack_words = max(scenery_unpack_words, len(words))
+    compress_scenery = scenery_savings > (scenery_unpack_words - base_unpack_words) * 4
+
+    for index, (name, image, cutout, words, raw) in enumerate(built_tims):
+        compressible = (
+            name.startswith(("unit_", "speaker_"))
+            or name == "compact_ui_font"
+            or (compress_scenery and (name.startswith("scenery_house_") or name == "scenery_grove"))
+        )
+        packed = encode_zero_runs(raw) if compressible else raw
         encoded_bytes = 0
         stored_words = words
         if len(packed) + (-len(packed) % 4) < len(raw):
@@ -1530,6 +1587,9 @@ def append_terrain_form(
     height_percent = 90 + int((roll >> 25) % 21)
     first_vertex = len(vertices)
     vertex_lighting = []
+    # Use hardware Gouraud vertex tints (SVECTOR.pad) on normal-sized scenes
+    # for smooth base-to-tip AO at 0 extra mesh RAM; fold flat on huge arenas.
+    gouraud_forms = len(vertices) < 1200
 
     def vertex(x: int, y: int, z: int) -> int:
         if kind != 2:
@@ -1540,8 +1600,9 @@ def append_terrain_form(
             y = floor + 1 + (y - floor - 1) * height_percent // 100
         index = len(vertices)
         height = (y - floor) / (108 if kind == 2 else 66)
-        vertex_lighting.append(raised_tint(height - (x - cx) / 480))
-        vertices.append((x, y, z, 0))
+        tint_rgb = raised_tint(height - (x - cx) / 480)
+        vertex_lighting.append(tint_rgb)
+        vertices.append((x, y, z, pack_vertex_tint(tint_rgb) if gouraud_forms else 0))
         uvs.append((((x - cx + z - cz) // 4 + 16) % 32,
                     ((y - floor + z - cz) // 4) % 32))
         return index
@@ -1550,13 +1611,14 @@ def append_terrain_form(
              material: int | None = None) -> None:
         if material is None:
             material = -2 if kind in (0, 2, 6, 10, 11) else -3
-        # Many small forms can share a viewport. Fold the vertex paint into
-        # their flat face colours to retain the small GPU packet format.
-        corners = (vertex_lighting[a - first_vertex], vertex_lighting[b - first_vertex],
-                   vertex_lighting[c - first_vertex])
-        painted = tuple(min(255, (value * sum(tints) + 384) // 768)
-                        for value, tints in zip(face_colour, zip(*corners)))
-        triangles.append((a, b, c, materials[material], 255, *painted))
+        if gouraud_forms:
+            triangles.append((a, b, c, materials[material], 255, *face_colour))
+        else:
+            corners = (vertex_lighting[a - first_vertex], vertex_lighting[b - first_vertex],
+                       vertex_lighting[c - first_vertex])
+            painted = tuple(min(255, (value * sum(tints) + 384) // 768)
+                            for value, tints in zip(face_colour, zip(*corners)))
+            triangles.append((a, b, c, materials[material], 255, *painted))
 
     def pyramid(
         x: int, z: int, radius_x: int, radius_z: int, height: int,
@@ -2618,6 +2680,54 @@ def select_terrain_form_cells(
     return selected
 
 
+def compute_tile_light(
+    terrain: list[int],
+    width: int,
+    height: int,
+    terrain_ids: list | None = None,
+) -> list[int]:
+    """Bake per-cell unit shading (200=neutral, <200 cool shade, >200 warm glow)."""
+    count = width * height
+    if count <= 0:
+        return [200]
+    ids = [int(value) for value in terrain_ids] if terrain_ids and len(terrain_ids) == count else []
+    beacon_ids = {content_id("paved_signal_beacon"), content_id("road_signal_beacon")}
+    tall_ids = {
+        content_id("mountain_castle_wall"),
+        content_id("mountain_watchtower"),
+        content_id("mountain_town_wall"),
+        content_id("mountain_village_house"),
+        content_id("mountain_ancient_grove"),
+    }
+    lights = [200] * count
+    for y in range(height):
+        for x in range(width):
+            index = y * width + x
+            kind = int(terrain[index]) if index < len(terrain) else 9
+            if kind in (2, 6):  # forest canopy, deep swamp
+                lights[index] -= 32
+            elif kind in (8, 11):  # ruins, bamboo thicket
+                lights[index] -= 18
+            elif kind in (4, 5):  # bright sand, snow
+                lights[index] += 10
+            if ids and ids[index] in beacon_ids:
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        dist = abs(dx) + abs(dy)
+                        if dist > 2:
+                            continue
+                        nx, ny = x + dx, y + dy
+                        if 0 <= nx < width and 0 <= ny < height:
+                            lights[ny * width + nx] += 52 if dist == 0 else (28 if dist == 1 else 14)
+            casts_shadow = kind in (2, 3) or (ids and ids[index] in tall_ids)
+            if casts_shadow:
+                for dx, dy, drop in ((1, 0, 16), (0, 1, 16), (1, 1, 22)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < width and 0 <= ny < height:
+                        lights[ny * width + nx] -= drop
+    return [max(120, min(255, value)) for value in lights]
+
+
 CAMERA_VIEW_TILES_X = 8
 CAMERA_VIEW_TILES_Y = 6
 CAMERA_WIDE_TILES = (CAMERA_VIEW_TILES_X + 2, CAMERA_VIEW_TILES_Y + 2)
@@ -2940,6 +3050,12 @@ def write_scene(
         f"const unsigned int g_grandleon_camera_wide_available = {int(wide_camera)}u;",
         f"const unsigned int g_grandleon_ui_texture_index = {ui_texture_index}u;",
         "const uint8_t g_grandleon_overview_runs[] = {" + ",".join(map(str, map_runs)) + "};",
+        "const uint8_t g_grandleon_tile_light[] = {" + ",".join(
+            str(value) for value in compute_tile_light(
+                document["terrain"], width, height, document.get("terrain_ids"),
+            )
+        ) + "};",
+        "const unsigned int g_grandleon_tile_light_count = sizeof(g_grandleon_tile_light);",
         "ps1_entity* grandleon_scene_mutable_entity(unsigned int index) {",
         "    return index < g_ps1_scene.entity_count ? &k_ps1_entities[index] : 0;",
         "}", ""))
@@ -2963,6 +3079,8 @@ extern "C" {
 #endif
 extern const uint64_t g_grandleon_unit_ids[];
 extern const uint8_t g_grandleon_overview_runs[];
+extern const uint8_t g_grandleon_tile_light[];
+extern const unsigned int g_grandleon_tile_light_count;
 extern const uint64_t g_grandleon_speaker_unit_type_ids[];
 extern const unsigned int g_grandleon_speaker_texture_indices[];
 extern const unsigned int g_grandleon_speaker_count;

@@ -679,6 +679,8 @@ static void setup_display(void) {
     SetDefDrawEnv(&s_draw[1], 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
     setRGB0(&s_draw[0], g_ps1_scene.fog_r, g_ps1_scene.fog_g, g_ps1_scene.fog_b);
     setRGB0(&s_draw[1], g_ps1_scene.fog_r, g_ps1_scene.fog_g, g_ps1_scene.fog_b);
+    s_draw[0].dtd = 1;
+    s_draw[1].dtd = 1;
     s_draw[0].isbg = 1;
     s_draw[1].isbg = 1;
     ClearOTagR(s_ordering_table[0], ORDERING_TABLE_LENGTH);
@@ -690,6 +692,7 @@ static void setup_display(void) {
 
 #if GRANDLEON_WATER_TEXTURE_INDEX
 static uint32_t s_water_words[512];
+static uint16_t s_water_clut[16];
 static unsigned s_water_phase = 32u;
 static void update_water_texture(uint32_t frame) {
     TIM_IMAGE tim;
@@ -703,6 +706,27 @@ static void update_water_texture(uint32_t frame) {
     /* Called after retirement of the preceding command arena. Keep the
      * staging words alive until upload completes, then flush sampled texels. */
     LoadImage(tim.prect, s_water_words);
+    /* Shimmer the brightest 4bpp water-crest CLUT entries (32 bytes, zero
+     * packet-cache invalidation) for sunlit river ripples. */
+    if (tim.crect && tim.caddr && tim.crect->w == 16 && tim.crect->h == 1) {
+        const uint16_t* src_clut = (const uint16_t*)tim.caddr;
+        static const int8_t wave[8] = {0, 1, 2, 1, 0, -1, -1, 0};
+        const int delta = wave[phase & 7u];
+        for (unsigned c = 0; c < 16u; ++c) {
+            uint16_t entry = src_clut[c];
+            if (c >= 11u && entry != 0u && delta != 0) {
+                int r = (int)(entry & 31u) + delta;
+                int g = (int)((entry >> 5u) & 31u) + delta;
+                int b = (int)((entry >> 10u) & 31u) + (delta > 0 ? delta : 0);
+                if (r < 1) r = 1; else if (r > 31) r = 31;
+                if (g < 1) g = 1; else if (g > 31) g = 31;
+                if (b < 1) b = 1; else if (b > 31) b = 31;
+                entry = (uint16_t)((entry & 0x8000u) | ((uint16_t)b << 10u) | ((uint16_t)g << 5u) | (uint16_t)r);
+            }
+            s_water_clut[c] = entry;
+        }
+        LoadImage(tim.crect, (const uint32_t*)s_water_clut);
+    }
     DrawSync(0);
     DR_TPAGE flush;
     setlen(&flush, 1);
@@ -720,7 +744,13 @@ static void present(int snapshot_tick, int overview) {
      * Wait for it before touching the back buffer or publishing a new image. */
     while (s_frame_pending) VSync(0);
     const int back = s_buffer;
-    if (s_draw_buffer != back) {
+    int8_t shake_x = 0, shake_y = 0;
+    grandleon_game_screen_shake(&shake_x, &shake_y);
+    const int16_t target_ofs_x = (int16_t)(s_draw[back].clip.x + shake_x);
+    const int16_t target_ofs_y = (int16_t)(s_draw[back].clip.y + shake_y);
+    if (s_draw_buffer != back || s_draw[back].ofs[0] != target_ofs_x || s_draw[back].ofs[1] != target_ofs_y) {
+        s_draw[back].ofs[0] = target_ofs_x;
+        s_draw[back].ofs[1] = target_ofs_y;
         PutDrawEnv(&s_draw[back]);
         s_draw_buffer = back;
     }

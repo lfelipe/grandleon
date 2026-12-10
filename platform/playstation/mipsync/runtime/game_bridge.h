@@ -10,6 +10,7 @@ int grandleon_game_world_packets_stable(void);
 int grandleon_platform_fast_held(unsigned players);
 int grandleon_game_static_packets_stable(void);
 int grandleon_game_combat_view_active(void);
+void grandleon_game_screen_shake(int8_t* ox, int8_t* oy);
 int grandleon_game_overview_active(void);
 int grandleon_game_scroll_display(void);
 void grandleon_world_packet_cache_capture(uint32_t* ot, char** next_packet);
@@ -238,6 +239,7 @@ typedef struct grandleon_ui_state {
     uint16_t legal_tile_count;
     uint8_t route_cost, item_preview;
     uint8_t wear_kind;
+    int8_t combat_pan_x;
     uint16_t weapon_uses, counter_uses;
 } grandleon_ui_state;
 

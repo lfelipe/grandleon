@@ -103,14 +103,16 @@ def test_accented_font_uses_complete_cells_and_dedicated_four_bit_clut() -> None
     data = struct.pack(f"<{len(words)}I", *words)
     assert struct.unpack_from('<II', data) == (0x10, 8)
     assert struct.unpack_from('<IHHHH', data, 8) == (44, SCENE.CLUT_X, SCENE.CLUT_Y - 3, 16, 1)
-    assert struct.unpack_from('<16H', data, 20) == (0,) + (0x7fff,) * 15
+    shadow_pixel = SCENE.opaque_psx_pixel(24, 30, 42)
+    assert struct.unpack_from('<16H', data, 20) == (0, 0x7fff, shadow_pixel) + (0x7fff,) * 13
     assert struct.unpack_from('<IHHHH', data, 52) == (4620, 320, 0, 16, 144)
     texels = [value for byte in data[64:] for value in (byte & 15, byte >> 4)]
-    assert set(texels) == {0, 1}
+    assert set(texels) == {0, 1, 2}
     alpha = atlas.getchannel('A')
     flattened = getattr(alpha, 'get_flattened_data', None)
     alpha_values = flattened() if flattened is not None else alpha.getdata()
-    assert sum(value != 0 for value in texels) == sum(value != 0 for value in alpha_values)
+    assert sum(value == 1 for value in texels) == sum(value != 0 for value in alpha_values)
+    assert sum(value == 2 for value in texels) > 0
     assert len(data) == 4672
 
 
@@ -574,6 +576,16 @@ def test_themed_houses_and_grove_keep_distinct_texture_bindings() -> None:
             body = re.search(r"k_scenery_house_%d_tim\[\] = \{(.*?)\};" % drawing, emitted, re.S).group(1)
             words = [int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", body)]
             payload = struct.pack(f"<{len(words)}I", *words)
+            entry_match = re.search(
+                r"\{\s*k_scenery_house_%d_tim\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*(\d+)\s*\}"
+                % drawing,
+                emitted,
+            )
+            if entry_match and int(entry_match.group(2)) > 0:
+                payload = SCENE.decode_zero_runs(
+                    payload[:int(entry_match.group(2))],
+                    int(entry_match.group(1)) * 4,
+                )
             assert struct.unpack_from('<II', payload) == (0x10, 9)
             length, x, y, width, height = struct.unpack_from('<IHHHH', payload, 8)
             assert (length, x, width, height) == (524, SCENE.CLUT_X, 256, 1)

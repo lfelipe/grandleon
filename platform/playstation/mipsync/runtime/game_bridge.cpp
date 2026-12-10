@@ -285,6 +285,7 @@ bool s_unit_on_board[64]{};
 bool s_unit_visible[64]{};
 bool s_unit_facing_left[64]{};
 bool s_unit_acted[64]{};
+std::int8_t s_combat_pan_x{};
 bool s_visibility_revealed[GRANDLEON_VISIBILITY_FLAGS]{};
 std::array<std::uint8_t, maximum_board_cells> s_area_mask{};
 BoardMotion s_motion{};
@@ -1748,6 +1749,7 @@ void tick_camera() {
     const int cursor_x = camera_tile.x * 2 + 1 - s_map_width;
     const int cursor_z = s_map_height - camera_tile.y * 2 - 1;
     bool distant_cursor = false;
+    s_combat_pan_x = 0;
     if (s_result_frames && s_result_close_combat) {
         const sim::Position a = s_combat_attacker_position;
         const sim::Position b = s_combat_target_position;
@@ -1768,6 +1770,7 @@ void tick_camera() {
             const int weight = std::clamp(std::min(phase + 16, 24 - phase), 0, 16);
             focus_x += (counter ? -2560 : 2560) * weight;
             fov -= weight * 16384;
+            s_combat_pan_x = static_cast<std::int8_t>((counter ? 1 : -1) * (weight * 6 / 16));
         }
     } else {
         int x = clamp_camera_focus(cursor_x, s_map_width, half_x);
@@ -1925,9 +1928,31 @@ void tick_camera() {
         unit->rotation[2] = 0;
         const bool walking = s_motion.active && id == s_motion.unit;
         const bool dim = !acting && !walking && s_unit_acted[index];
-        unit->color_r = dim ? 178 : 255;
-        unit->color_g = dim ? 190 : 255;
-        unit->color_b = dim ? 202 : 255;
+        int tr = dim ? 178 : 255;
+        int tg = dim ? 190 : 255;
+        int tb = dim ? 202 : 255;
+        if (!close_combat && g_grandleon_tile_light_count > 0u && s_map_width > 0 && s_map_height > 0) {
+            const int tx = std::clamp((static_cast<int>(unit_x) + static_cast<int>(s_map_width)) / 2, 0, static_cast<int>(s_map_width) - 1);
+            const int ty = std::clamp((static_cast<int>(s_map_height) - static_cast<int>(unit_z)) / 2, 0, static_cast<int>(s_map_height) - 1);
+            const unsigned cell = static_cast<unsigned>(ty * s_map_width + tx);
+            if (cell < g_grandleon_tile_light_count) {
+                const int light = static_cast<int>(g_grandleon_tile_light[cell]);
+                if (light < 200) {
+                    const int shade = 200 - light;
+                    tr = (tr * (256 - shade)) >> 8;
+                    tg = (tg * (256 - shade * 7 / 8)) >> 8;
+                    tb = (tb * (256 - shade * 5 / 8)) >> 8;
+                } else if (light > 200) {
+                    const int warmth = light - 200;
+                    tr = std::min(255, tr + warmth / 2);
+                    tg = std::min(255, tg + warmth / 4);
+                    tb = std::max(0, tb - warmth / 4);
+                }
+            }
+        }
+        unit->color_r = static_cast<uint8_t>(std::clamp(tr, 0, 255));
+        unit->color_g = static_cast<uint8_t>(std::clamp(tg, 0, 255));
+        unit->color_b = static_cast<uint8_t>(std::clamp(tb, 0, 255));
         if (!walking) {
             const auto pose = falling && fall >= 0 ? unit_pose_hurt : combat_pose_for(id);
             apply_unit_art(index, *unit, pose, close_combat ? id == s_combat_target
@@ -3886,6 +3911,7 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
     output->close_combat = s_close_combat_enabled ? 1 : 0;
     output->combat_view_active = (s_result_frames || s_camera_return_frames) &&
         s_result_close_combat ? 1 : 0;
+    output->combat_pan_x = output->combat_view_active ? s_combat_pan_x : 0;
     output->cursor_on_left = s_cursor.x < s_map_width / 2 ? 1 : 0;
     output->camera_settled = s_camera_settle_frames >= 8 ? 1 : 0;
     output->campaign_menu_index = static_cast<std::uint8_t>(s_campaign_menu_index);
@@ -4762,6 +4788,21 @@ extern "C" void grandleon_game_set_fps(uint16_t fps) {
 
 extern "C" int grandleon_game_combat_view_active(void) {
     return (s_result_frames || s_camera_return_frames) && s_result_close_combat;
+}
+
+extern "C" void grandleon_game_screen_shake(int8_t* ox, int8_t* oy) {
+    *ox = 0;
+    *oy = 0;
+    if (s_reduced_motion || !s_result_frames || !s_result_close_combat) return;
+    const int elapsed = s_result_duration - s_result_frames;
+    const bool counter = result_counter_beat(elapsed);
+    const int age = elapsed - result_impact(counter);
+    if (age < 0 || age >= 5) return;
+    const bool missed = counter ? s_counter_missed : s_last_result_missed;
+    if (missed) return;
+    const int mag = (5 - age) > 2 ? 2 : 1;
+    *ox = static_cast<int8_t>((age & 1) ? mag : -mag);
+    *oy = static_cast<int8_t>((age & 2) ? 1 : -1);
 }
 
 extern "C" int grandleon_game_overview_active(void) {

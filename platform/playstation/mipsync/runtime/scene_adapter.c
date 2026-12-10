@@ -59,13 +59,51 @@ static void draw_box(
     );
 }
 
+static void emit_abr_tpage(
+    uint32_t* ot, char** next, const char* end, int depth, int abr, int dtd
+) {
+    DR_TPAGE* state;
+    if ((const char*)(*next + sizeof(DR_TPAGE)) > end) return;
+    state = (DR_TPAGE*)*next;
+    setDrawTPage(state, 1, dtd, getTPage(0, abr, 0, 0));
+    addPrim(ot + depth, state);
+    *next = (char*)(state + 1);
+}
+
+static void draw_gradient_quad(
+    uint32_t* ot, char** next, const char* end,
+    int x0, int y0, int x1, int y1,
+    uint8_t tr, uint8_t tg, uint8_t tb,
+    uint8_t br, uint8_t bg, uint8_t bb,
+    int depth, int semi_trans, int abr
+) {
+    POLY_G4* quad;
+    if ((const char*)(*next + sizeof(POLY_G4) + (semi_trans ? sizeof(DR_TPAGE) : 0u)) > end) return;
+    quad = (POLY_G4*)*next;
+    setPolyG4(quad);
+    setXY4(quad, x0, y0, x1, y0, x0, y1, x1, y1);
+    setRGB0(quad, tr, tg, tb);
+    setRGB1(quad, tr, tg, tb);
+    setRGB2(quad, br, bg, bb);
+    setRGB3(quad, br, bg, bb);
+    if (semi_trans) setSemiTrans(quad, 1);
+    addPrim(ot + depth, quad);
+    *next = (char*)(quad + 1);
+    /* OT buckets execute LIFO: emit DR_TPAGE after quad so it runs first. */
+    if (semi_trans) emit_abr_tpage(ot, next, end, depth, abr, 1);
+}
+
 static void draw_panel(
     uint32_t* ordering_table, char** next_packet, const char* packet_end,
     int x, int y, int width, int height
 ) {
-    draw_box_depth(
+    /* Translucent PS1 hardware ABR=0 Gouraud slate glass behind crisp opaque
+     * gold/bronze borders. */
+    draw_gradient_quad(
         ordering_table, next_packet, packet_end,
-        x, y, width, height, 14, 23, 38, 3
+        x, y, x + width, y + height,
+        24, 38, 58, 10, 18, 32,
+        3, 1, 0
     );
     draw_box(ordering_table, next_packet, packet_end, x, y, width, 2, 181, 149, 86);
     draw_box(ordering_table, next_packet, packet_end, x, y + height - 1, width, 1, 113, 94, 62);
@@ -232,6 +270,9 @@ static void draw_portrait(uint32_t* ot, char** next, const char* end,
     // GPU page state and must not split earlier/later text in the same list.
     addPrim(ot + 2, portrait);
     *next = (char*)(portrait + 1);
+    /* Subtle dark framed portrait backdrop in OT[3] beneath the portrait. */
+    draw_box_depth(ot, next, end, x - 2, y - 2, 52, 68, 10, 17, 28, 3);
+    draw_box_depth(ot, next, end, x - 2, y - 2, 52, 1, 181, 149, 86, 3);
 }
 
 static void panel_position(int width, int height, int bottom, int* x, int* y) {
@@ -314,11 +355,14 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
     const unsigned count = range == ABILITY_AREA ? state->area_tile_count :
         range == THREAT_RANGE ? state->threat_tile_count : state->movement_tile_count;
     const int half_extent = range == THREAT_RANGE ? 56320 : 65536;
+    const uint32_t rgb = range == ABILITY_AREA ? (state->forecast_heals ? 0x99f4a4 : 0xdb9cff) :
+        range == THREAT_RANGE ? 0xf97763 : state->local_player == 2 ? 0x48dcff : 0xffe130;
+    const int fill_abr = (range == THREAT_RANGE) ? 0 : 1;
+    int emitted_fill = 0;
     for (unsigned tile = 0; tile < count; ++tile) {
         int32_t wx, wy, wz, depth;
         const unsigned edges = range == ABILITY_AREA ? grandleon_game_area_tile(tile, &wx, &wy, &wz) :
             range == THREAT_RANGE ? grandleon_game_threat_edges(tile) : grandleon_game_movement_edges(tile);
-        if (!edges) continue;
         int16_t sx[4], sy[4];
         static const int offsets[4][2] = {{-1,-1},{1,-1},{-1,1},{1,1}};
         unsigned visible = 0;
@@ -330,8 +374,23 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
                 visible |= 1U << corner;
             }
         }
-        const uint32_t rgb = range == ABILITY_AREA ? (state->forecast_heals ? 0x99f4a4 : 0xdb9cff) :
-            range == THREAT_RANGE ? 0xf97763 : state->local_player == 2 ? 0x48dcff : 0xffe130;
+        /* Emit a soft semi-transparent PS1 hardware ABR tile wash on the ground
+         * when packet reserve permits, turning wireframes into glowing zones. */
+        if (visible == 0xFU && (end - *next) >= 2240 + (int)(sizeof(POLY_F4) + sizeof(DR_TPAGE))) {
+            POLY_F4* fill = (POLY_F4*)*next;
+            setPolyF4(fill);
+            setXY4(fill, sx[0], sy[0], sx[1], sy[1], sx[2], sy[2], sx[3], sy[3]);
+            const uint8_t fr = (uint8_t)((rgb >> 16) & 0xFFu);
+            const uint8_t fg = (uint8_t)((rgb >> 8) & 0xFFu);
+            const uint8_t fb = (uint8_t)(rgb & 0xFFu);
+            if (fill_abr == 1) setRGB0(fill, fr >> 2, fg >> 2, fb >> 2);
+            else setRGB0(fill, fr >> 1, fg >> 1, fb >> 1);
+            setSemiTrans(fill, 1);
+            addPrim(ot + 4, fill);
+            *next = (char*)(fill + 1);
+            emitted_fill = 1;
+        }
+        if (!edges) continue;
         uint32_t* depth_bucket = ot + (range == ABILITY_AREA ? 4 : 3);
         static const unsigned order[4] = {0,1,3,2};
         for (unsigned edge = 0; edge < 4; ++edge) {
@@ -339,9 +398,10 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
             const unsigned a = order[edge], b = order[(edge + 1) & 3];
             const unsigned pair = (1U << a) | (1U << b);
             if ((visible & pair) == pair &&
-                !draw_board_edge(depth_bucket, next, end, sx[a], sy[a], sx[b], sy[b], rgb)) return;
+                !draw_board_edge(depth_bucket, next, end, sx[a], sy[a], sx[b], sy[b], rgb)) break;
         }
     }
+    if (emitted_fill) emit_abr_tpage(ot, next, end, 4, fill_abr, 0);
 }
 
 static void draw_arrow(uint32_t* bucket, char** next, const char* end,
@@ -551,9 +611,27 @@ static void draw_close_fighters(uint32_t* ot, char** next, const char* end,
     }
 }
 
+static void draw_additive_flare(uint32_t* ot, char** next, const char* end,
+                                int x, int y, int rx, int ry,
+                                uint8_t r, uint8_t g, uint8_t b, int depth) {
+    if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) > end) return;
+    POLY_G4* flare = (POLY_G4*)*next;
+    setPolyG4(flare);
+    setXY4(flare, x, y - ry, x + rx, y, x - rx, y, x, y + ry);
+    setRGB0(flare, r, g, b);
+    setRGB1(flare, r >> 2, g >> 2, b >> 2);
+    setRGB2(flare, r >> 2, g >> 2, b >> 2);
+    setRGB3(flare, r, g, b);
+    setSemiTrans(flare, 1);
+    addPrim(ot + depth, flare);
+    *next = (char*)(flare + 1);
+    emit_abr_tpage(ot, next, end, depth, 1, 1);
+}
+
 static void draw_heal_cross(uint32_t* ot, char** next, const char* end, int x, int y) {
     draw_box_depth(ot, next, end, x - 3, y - 1, 7, 3, 113, 217, 149, 4);
     draw_box_depth(ot, next, end, x - 1, y - 3, 3, 7, 169, 247, 177, 4);
+    draw_additive_flare(ot, next, end, x, y, 8, 8, 96, 210, 128, 4);
 }
 
 static void draw_projectile(uint32_t* ot, char** next, const char* end,
@@ -570,6 +648,7 @@ static void draw_projectile(uint32_t* ot, char** next, const char* end,
         const int dx = (x - sx) * 3;
         const int dy = (y + 8 - sy) * 3 + (2 * progress - 10) * 10;
         draw_arrow(ot + 4, next, end, px, py, dx, dy, 8, 255, 215, 125);
+        draw_additive_flare(ot, next, end, px, py, 5, 4, 180, 140, 64, 4);
     }
     else if (impact->projectile == GRANDLEON_PROJECTILE_HEAL)
         draw_heal_cross(ot, next, end, px, py);
@@ -580,6 +659,7 @@ static void draw_projectile(uint32_t* ot, char** next, const char* end,
         draw_board_edge(ot + 4, next, end, px, py, tx, ty, 0xa381dc);
         draw_box_depth(ot, next, end, px - 3, py - 1, 7, 3, 182, 136, 254, 4);
         draw_box_depth(ot, next, end, px - 1, py - 3, 3, 7, 225, 202, 255, 4);
+        draw_additive_flare(ot, next, end, px, py, 9, 9, 148, 112, 232, 4);
     }
 }
 
@@ -637,6 +717,9 @@ static void draw_battle_impact(uint32_t* ot, char** next, const char* end,
         if (!reduced_motion && age < 6) {
             if (impact.amount > 0) draw_heal_cross(ot, next, end, x + 5 + age, y + 8 - age);
             else {
+                const int bloom = 10 + age * 2;
+                const uint8_t bright = (uint8_t)(220 - age * 28);
+                draw_additive_flare(ot, next, end, x, y + 6, bloom, bloom, bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright / 2), 4);
                 draw_box_depth(ot, next, end, x - 4 - age, y + 8, 5, 1, 255, 223, 150, 4);
                 draw_box_depth(ot, next, end, x + 4 + age, y + 3, 2, 3, 255, 242, 197, 4);
             }
@@ -907,10 +990,12 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         if (texture && *next_packet + sizeof(POLY_FT4) <= packet_end) {
             const int u = ps1_texture_u_offset(texture);
             const int v = ps1_texture_v_offset(texture);
+            const int pw = ps1_texture_width(texture) > 1 ? ps1_texture_width(texture) - 1 : 95;
+            const int ph = ps1_texture_height(texture) > 1 ? ps1_texture_height(texture) - 1 : 71;
             POLY_FT4* plate = (POLY_FT4*)*next_packet;
             setPolyFT4(plate);
             setXY4(plate, 0, 0, 320, 0, 0, 240, 320, 240);
-            setUV4(plate, u, v, u + 95, v, u, v + 71, u + 95, v + 71);
+            setUV4(plate, u, v, u + pw, v, u, v + ph, u + pw, v + ph);
             setRGB0(plate, 128, 128, 128);
             setShadeTex(plate, 1);
             plate->tpage = ps1_texture_tpage(texture);
@@ -921,18 +1006,23 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         }
     }
 #endif
+    int has_combat_plate = 0;
     if ((state.combat_view_active || state.mode == GRANDLEON_UI_TITLE || state.mode == GRANDLEON_UI_SHOP) && g_grandleon_combat_plate_indices[0]) {
+        const int pan = state.combat_view_active ? (int)state.combat_pan_x : 0;
+        const int origin = state.combat_view_active ? -8 : 0;
+        const int stride = state.combat_view_active ? 84 : 80;
         unsigned int strip;
         for (strip = 0; strip < 4; ++strip) {
             const unsigned int texture = g_grandleon_combat_plate_indices[strip];
+            const int x0 = origin + (int)strip * stride + pan;
+            const int x1 = origin + (int)(strip + 1) * stride + pan;
             POLY_FT4* plate;
             int u = ps1_texture_u_offset(texture);
             int v = ps1_texture_v_offset(texture);
             if ((const char*)(*next_packet + sizeof(POLY_FT4)) > packet_end) break;
             plate = (POLY_FT4*)*next_packet;
             setPolyFT4(plate);
-            setXY4(plate, strip * 80, 0, (strip + 1) * 80, 0,
-                   strip * 80, 240, (strip + 1) * 80, 240);
+            setXY4(plate, x0, 0, x1, 0, x0, 240, x1, 240);
             setUV4(plate, u, v, u + 79, v, u, v + 239, u + 79, v + 239);
             setRGB0(plate, 128, 128, 128);
             setShadeTex(plate, 1);
@@ -941,6 +1031,26 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             addPrim(ordering_table + PS1_RENDER_OT_LEN - 1, plate);
             *next_packet = (char*)(plate + 1);
         }
+        has_combat_plate = 1;
+    }
+    /* Hardware-dithered Gouraud sky/horizon gradient behind the 3D board,
+     * fading smoothly into g_ps1_scene.fog_r/g/b so horizon edges stay seamless. */
+    if (!has_combat_plate && !has_dialogue_plate && state.mode != GRANDLEON_UI_TITLE) {
+        const uint8_t fr = g_ps1_scene.fog_r;
+        const uint8_t fg = g_ps1_scene.fog_g;
+        const uint8_t fb = g_ps1_scene.fog_b;
+        const uint8_t zr = (uint8_t)(fr * 2u / 5u);
+        const uint8_t zg = (uint8_t)(fg * 3u / 5u);
+        const uint8_t zb = (uint8_t)(fb < 200u ? (fb * 4u / 5u + 24u) : fb);
+        const uint8_t mr = (uint8_t)((fr * 4u + 36u) / 5u);
+        const uint8_t mg = (uint8_t)((fg * 4u + 30u) / 5u);
+        const uint8_t mb = (uint8_t)((fb * 4u + 24u) / 5u);
+        draw_gradient_quad(ordering_table, next_packet, packet_end,
+                           0, 52, 320, 116, mr, mg, mb, fr, fg, fb,
+                           PS1_RENDER_OT_LEN - 1, 0, 0);
+        draw_gradient_quad(ordering_table, next_packet, packet_end,
+                           0, 0, 320, 52, zr, zg, zb, mr, mg, mb,
+                           PS1_RENDER_OT_LEN - 1, 0, 0);
     }
 
     if (state.initiative) {
