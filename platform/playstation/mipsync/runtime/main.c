@@ -746,8 +746,9 @@ static void present(int snapshot_tick, int overview) {
     const int back = s_buffer;
     int8_t shake_x = 0, shake_y = 0;
     grandleon_game_screen_shake(&shake_x, &shake_y);
-    const int16_t target_ofs_x = (int16_t)(s_draw[back].clip.x + shake_x);
-    const int16_t target_ofs_y = (int16_t)(s_draw[back].clip.y + shake_y);
+    /* In PSn00bSDK, DRAWENV.ofs is relative to DRAWENV.clip (PutDrawEnv adds clip.x/y). */
+    const int16_t target_ofs_x = (int16_t)shake_x;
+    const int16_t target_ofs_y = (int16_t)shake_y;
     if (s_draw_buffer != back || s_draw[back].ofs[0] != target_ofs_x || s_draw[back].ofs[1] != target_ofs_y) {
         s_draw[back].ofs[0] = target_ofs_x;
         s_draw[back].ofs[1] = target_ofs_y;
