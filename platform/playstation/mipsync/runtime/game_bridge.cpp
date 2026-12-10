@@ -3536,6 +3536,42 @@ extern "C" int grandleon_game_battle_impact(grandleon_battle_impact* output) {
     return receiver_drawn;
 }
 
+extern "C" unsigned grandleon_game_board_units(grandleon_board_unit_marker* out, unsigned capacity) {
+    if (!out || capacity == 0U || !s_created || !*s_created) return 0U;
+    unsigned count = 0U;
+    for (unsigned i = 0U; i < g_grandleon_unit_count && count < capacity; ++i) {
+        const auto* entity = grandleon_scene_mutable_entity(g_grandleon_unit_entity_indices[i]);
+        if (!entity || !entity->mesh_enabled) continue;
+        const auto* unit = find_unit(s_snapshot, g_grandleon_unit_ids[i]);
+        if (!unit || !sim::on_board(*unit) || unit->health <= 0 || !unit_visible(*unit, s_snapshot.width)) continue;
+        // Anchor the ground shadow at terrain height under the unit's current XZ
+        // so it stays glued to the floor while the unit hops or lunges.
+        const int gx = std::clamp(
+            static_cast<int>((entity->position[0] / 65536 + s_map_width) / 2),
+            0, std::max(0, s_map_width - 1)
+        );
+        const int gy = std::clamp(
+            static_cast<int>((s_map_height - entity->position[2] / 65536) / 2),
+            0, std::max(0, s_map_height - 1)
+        );
+        const int32_t floor_y = terrain_surface(
+            sim::Position{static_cast<std::int16_t>(gx), static_cast<std::int16_t>(gy)}, s_map_width
+        );
+        auto& marker = out[count++];
+        marker.foot[0] = entity->position[0];
+        marker.foot[1] = floor_y + 2048;
+        marker.foot[2] = entity->position[2];
+        marker.head[0] = entity->position[0];
+        marker.head[1] = entity->position[1] + entity->scale[1] + 6144;
+        marker.head[2] = entity->position[2];
+        marker.health = unit->health;
+        marker.maximum = unit->maximum_health;
+        marker.team = unit->side != sim::Side::first ? 2U : (unit->local_player == 2 ? 1U : 0U);
+        marker.acted = (unit->side == s_snapshot.active_side && unit->has_acted) ? 1U : 0U;
+    }
+    return count;
+}
+
 extern "C" uint8_t grandleon_game_movement_edges(uint16_t index) {
     return index < s_movement_edges.size() ? s_movement_edges[index] : 0;
 }

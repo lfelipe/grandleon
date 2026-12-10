@@ -263,6 +263,17 @@ typedef struct grandleon_battle_impact {
     uint8_t missed, projectile;
 } grandleon_battle_impact;
 
+typedef struct grandleon_board_unit_marker {
+    int32_t foot[3];
+    int32_t head[3];
+    int16_t health;
+    int16_t maximum;
+    uint8_t team; /* 0=P1, 1=P2, 2=enemy */
+    uint8_t acted;
+} grandleon_board_unit_marker;
+
+unsigned grandleon_game_board_units(grandleon_board_unit_marker* out, unsigned capacity);
+
 enum grandleon_action_kind {
     GRANDLEON_ACTION_ATTACK = 0,
     GRANDLEON_ACTION_ABILITY,

@@ -132,7 +132,7 @@ TERRAIN_FORM_STYLES = (
 # deliberately shallow: they must read as a landscape without hiding units or
 # turning an authored tactical tile into an apparent cliff.
 TERRAIN_RELIEF_HEIGHTS = (
-    -5, 0, 7, 26, 6, 10, -3, 17, 10, 3, 6, 9, 3,
+    -6, 0, 8, 28, 6, 11, -3, 19, 11, 3, 6, 10, 4,
 )
 
 
@@ -603,29 +603,9 @@ def fitted_cutout(image: Image.Image, side: int = 64, registration=None) -> Imag
     crop = colour.convert("RGBA")
     crop.putalpha(crop_alpha)
     result = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    # Ground the billboard without spending another entity, mesh or texture.
-    # A separate ground-plane shadow made combat miss the 30 fps frame gate;
-    # this deliberately coarse, dithered cue is part of the existing cutout.
-    shadow = ImageDraw.Draw(result)
-    shadow_left = side * 3 // 16
-    shadow_right = side - shadow_left - 1
-    shadow_top = side - max(4, side // 9)
-    shadow_bottom = side - 2
-    shadow.ellipse(
-        (shadow_left, shadow_top, shadow_right, shadow_bottom),
-        fill=(20, 23, 26, 255),
-    )
-    # Knock alternating pixels from the perimeter so the hard PS1 cutout
-    # reads as a soft contact shadow after texture filtering.
-    pixels = result.load()
-    assert pixels is not None
-    for y in range(shadow_top, shadow_bottom + 1):
-        for x in range(shadow_left, shadow_right + 1):
-            if pixels[x, y][3] and (
-                x <= shadow_left + 1 or x >= shadow_right - 1
-                or y == shadow_top or y == shadow_bottom
-            ) and (x + y) % 2:
-                pixels[x, y] = (0, 0, 0, 0)
+    # Grounding comes from true ground-plane ABR=2 subtractive shadows rendered
+    # at terrain height in scene_adapter.c, keeping sprite silhouettes clean even
+    # during mid-air hops and attack lunges.
     placement = (round(side / 2 - (centre - bounds[0]) * scale), side - crop.height)
     # A one-pixel silhouette survives affine nearest-neighbour sampling much
     # better than the soft alpha fringe in the high-resolution source art.
@@ -972,25 +952,39 @@ def write_textures(
     # every viewing distance, without adding an entity or another polygon.
     # Face colours supply bark, foliage and stone hues. Neutral detail avoids
     # multiplying two coloured surfaces and muddying those authored colours.
-    for material, base in ((-1, (235, 235, 235)), (-2, (235, 235, 235)),
-                           (-3, (235, 235, 235))):
+    for material, base in ((-1, (226, 224, 220)), (-2, (222, 228, 218)),
+                           (-3, (226, 226, 224))):
         swatch = Image.new("RGBA", (32, 32), (*base, 255))
         pixels = swatch.load()
         for y in range(32):
             for x in range(32):
                 roll = hash_cell(x, y, 0x505331 + material)
-                grain = (roll % 19) - 9
+                grain = (roll % 23) - 11
                 if material == -1:
-                    grain += -24 if (x + y // 9) % 9 == 0 else 0
+                    # Deep vertical fissured bark ridges and warm sunlit ribs.
+                    col = (x + y // 8) % 6
+                    grain += -42 if col == 0 else (-20 if col == 5 else (22 if col in (2, 3) else 0))
                 elif material == -2:
-                    # Stagger rounded foliage clusters and light their upper edges.
+                    # Crisp overlapping sunlit leaf tufts over deep shadowed pockets.
                     leaf_x = (x + (y // 8 & 1) * 4) % 8 - 4
                     leaf_y = y % 8 - 4
                     radius = 2 * leaf_x * leaf_x + leaf_y * leaf_y
-                    grain += (17 if leaf_y < 0 else 7) if radius < 23 else -12
+                    if radius < 14:
+                        grain += 30 if leaf_y < 0 else 12
+                    elif radius < 23:
+                        grain += 14 if leaf_y < 0 else -6
+                    else:
+                        grain -= 38
                 else:
-                    grain += -23 if y % 11 == 0 or (x + y // 11 * 7) % 17 == 0 else 0
-                pixels[x, y] = tuple(max(0, min(255, c + grain)) for c in base) + (255,)
+                    # Beveled ashlar stone / heavy timber joints.
+                    row_seam = (y % 8) == 0
+                    row_bevel = (y % 8) == 1
+                    col_seam = ((x + (y // 8) * 7) % 16) == 0
+                    if row_seam or col_seam:
+                        grain -= 52
+                    elif row_bevel:
+                        grain += 22
+                pixels[x, y] = tuple(max(96, min(255, c + grain)) for c in base) + (255,)
         textures.append((f"form_material_{-material}", swatch, False, 0, 0))
         terrain_indices[material] = len(textures)
 
@@ -3325,10 +3319,36 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
             kind = "grove_cutout"
         house_instances.append((x, y, kind, size))
     settlement_instances = house_instances
+    beacon_ids = {content_id("paved_signal_beacon"), content_id("road_signal_beacon")}
+    beacon_cells = [
+        (index % width, index // width)
+        for index, raw_id in enumerate(document["terrain_ids"])
+        if int(raw_id) in beacon_ids
+    ] if document.get("terrain_ids") else []
     def painted_corner(x: int, y: int) -> tuple[int, int, int]:
-        return ground_tint(tuple(terrain[max(0, min(cy, height - 1)) * width +
-                                         max(0, min(cx, width - 1))]
-                                 for cy in (y - 1, y) for cx in (x - 1, x)))
+        neighbours = tuple(terrain[max(0, min(cy, height - 1)) * width +
+                                   max(0, min(cx, width - 1))]
+                           for cy in (y - 1, y) for cx in (x - 1, x))
+        r, g, b = ground_tint(neighbours)
+        # Sculpt cliff/bank contact AO and warm hearth glow around signal beacons
+        # in the free SVECTOR.pad hardware Gouraud channel (0 extra RAM/VRAM).
+        heights = tuple(TERRAIN_RELIEF_HEIGHTS[k] for k in neighbours)
+        relief_span = max(heights) - min(heights)
+        if relief_span >= 12:
+            ao = min(28, (relief_span - 8) * 3 // 2)
+            r = max(140, r - ao)
+            g = max(144, g - ao * 7 // 8)
+            b = max(150, b - ao * 5 // 8)
+        for bx, by in beacon_cells:
+            dx = x - (bx + 0.5)
+            dy = y - (by + 0.5)
+            d2 = dx * dx + dy * dy
+            if d2 < 9.0:
+                warm = (1.0 - d2 / 9.0)
+                r = min(255, round(r + 36 * warm))
+                g = min(255, round(g + 16 * warm))
+                b = max(130, round(b - 18 * warm))
+        return (r, g, b)
 
     corner_colours = {} if allied_sight else {
         (x, y): painted_corner(x, y)
@@ -3350,7 +3370,7 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         # Broad shadows still read at four texels per cell on wide maps.
         # A spatial page avoids a unique UV seam at every ground patch.
         spatial = not (has_well or detailed_paving) and spatial_side >= (4 if width >= 24 else 8)
-        tile_side = spatial_side if spatial else 16 if has_well else 12 if width * height <= 384 else 8
+        tile_side = spatial_side if spatial else 16 if (has_well or width * height <= 320) else 12 if width * height <= 384 else 8
         tiles = bake_tiles(repo, width, height, kind_at, document["terrain_ids"], content_id, theme, tile_side)
         board_atlas = (width * tile_side, height * tile_side) if spatial else None
         surface_pages, surface_patches = bake_surface_patches(

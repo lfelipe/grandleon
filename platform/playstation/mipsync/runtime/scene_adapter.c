@@ -358,7 +358,6 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
     const uint32_t rgb = range == ABILITY_AREA ? (state->forecast_heals ? 0x99f4a4 : 0xdb9cff) :
         range == THREAT_RANGE ? 0xf97763 : state->local_player == 2 ? 0x48dcff : 0xffe130;
     const int fill_abr = (range == THREAT_RANGE) ? 0 : 1;
-    int emitted_fill = 0;
     for (unsigned tile = 0; tile < count; ++tile) {
         int32_t wx, wy, wz, depth;
         const unsigned edges = range == ABILITY_AREA ? grandleon_game_area_tile(tile, &wx, &wy, &wz) :
@@ -374,9 +373,16 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
                 visible |= 1U << corner;
             }
         }
-        /* Emit a soft semi-transparent PS1 hardware ABR tile wash on the ground
-         * when packet reserve permits, turning wireframes into glowing zones. */
+        /* Emit a soft semi-transparent PS1 hardware ABR tile wash directly on the
+         * ground plane (behind units and trees, in front of terrain) so fighters
+         * stand ON TOP of highlighted tactical zones like Final Fantasy Tactics. */
         if (visible == 0xFU && (end - *next) >= 2240 + (int)(sizeof(POLY_F4) + sizeof(DR_TPAGE))) {
+            int32_t center_depth = depth;
+            int16_t cx, cy;
+            (void)ps1_render_project_world(wx, wy, wz, &cx, &cy, &center_depth);
+            int wash_otz = (int)(center_depth >> 3) + 2;
+            if (wash_otz < 8) wash_otz = 8;
+            if (wash_otz >= PS1_RENDER_OT_LEN - 2) wash_otz = PS1_RENDER_OT_LEN - 2;
             POLY_F4* fill = (POLY_F4*)*next;
             setPolyF4(fill);
             setXY4(fill, sx[0], sy[0], sx[1], sy[1], sx[2], sy[2], sx[3], sy[3]);
@@ -386,9 +392,9 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
             if (fill_abr == 1) setRGB0(fill, fr >> 2, fg >> 2, fb >> 2);
             else setRGB0(fill, fr >> 1, fg >> 1, fb >> 1);
             setSemiTrans(fill, 1);
-            addPrim(ot + 4, fill);
+            addPrim(ot + wash_otz, fill);
             *next = (char*)(fill + 1);
-            emitted_fill = 1;
+            emit_abr_tpage(ot, next, end, wash_otz, fill_abr, 1);
         }
         if (!edges) continue;
         uint32_t* depth_bucket = ot + (range == ABILITY_AREA ? 4 : 3);
@@ -401,7 +407,6 @@ static void draw_board_range(uint32_t* ot, char** next, const char* end,
                 !draw_board_edge(depth_bucket, next, end, sx[a], sy[a], sx[b], sy[b], rgb)) break;
         }
     }
-    if (emitted_fill) emit_abr_tpage(ot, next, end, 4, fill_abr, 0);
 }
 
 static void draw_arrow(uint32_t* bucket, char** next, const char* end,
@@ -940,11 +945,173 @@ static void draw_inspector(uint32_t* ot, char** next, const char* end,
     }
 }
 
+static void draw_board_unit_overlays(uint32_t* ot, char** next, const char* end,
+                                     const grandleon_ui_state* state) {
+    if (state->combat_view_active || state->mode == GRANDLEON_UI_STAGE_OVERVIEW ||
+        state->mode >= GRANDLEON_UI_TITLE) return;
+    grandleon_board_unit_marker units[24];
+    const unsigned count = grandleon_game_board_units(units, 24U);
+    if (!count) return;
+    /* 1. True ground-plane ABR=2 subtractive contact shadows anchored at terrain
+     * height so shadows stay glued to the ground even when units hop or lunge. */
+    static const int32_t sx_off[4] = {0, 44000, -44000, 0};
+    static const int32_t sz_off[4] = {-34000, 0, 0, 34000};
+    for (unsigned i = 0; i < count; ++i) {
+        if ((end - *next) < 2600) break;
+        int16_t px[4], py[4];
+        int32_t depth = 0, center_depth = 0;
+        int16_t cx, cy;
+        if (!ps1_render_project_world(units[i].foot[0], units[i].foot[1], units[i].foot[2],
+                                      &cx, &cy, &center_depth)) continue;
+        if (cx < -24 || cx > 344 || cy < -24 || cy > 264) continue;
+        unsigned vis = 0U;
+        for (unsigned c = 0; c < 4U; ++c) {
+            if (ps1_render_project_world(units[i].foot[0] + sx_off[c], units[i].foot[1],
+                                         units[i].foot[2] + sz_off[c], &px[c], &py[c], &depth)) {
+                vis |= 1U << c;
+            }
+        }
+        if (vis != 0xFU) continue;
+        int otz = (int)(center_depth >> 3) + 2;
+        if (otz < 8) otz = 8;
+        if (otz >= PS1_RENDER_OT_LEN - 2) otz = PS1_RENDER_OT_LEN - 2;
+        /* Subtractive ABR=2 shadow diamond (Back - Fore): subtracting slightly more
+         * warm red/green than blue leaves a natural cool shadow on textured ground. */
+        if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) <= end) {
+            POLY_G4* sh = (POLY_G4*)*next;
+            setPolyG4(sh);
+            setXY4(sh, px[0], py[0], px[1], py[1], px[2], py[2], px[3], py[3]);
+            setRGB0(sh, 38, 34, 26);
+            setRGB1(sh, 46, 40, 30);
+            setRGB2(sh, 46, 40, 30);
+            setRGB3(sh, 34, 30, 22);
+            setSemiTrans(sh, 1);
+            addPrim(ot + otz, sh);
+            *next = (char*)(sh + 1);
+            emit_abr_tpage(ot, next, end, otz, 2, 1);
+        }
+    }
+    /* 2. Crisp persistent on-board micro HP bars above living visible units. */
+    if (state->mode == GRANDLEON_UI_BROWSE || state->mode == GRANDLEON_UI_MOVE ||
+        state->mode == GRANDLEON_UI_ACTION || state->mode == GRANDLEON_UI_ATTACK ||
+        state->mode == GRANDLEON_UI_ABILITY || state->mode == GRANDLEON_UI_OPPONENT ||
+        state->mode == GRANDLEON_UI_DEPLOYMENT) {
+        for (unsigned i = 0; i < count; ++i) {
+            if ((end - *next) < 2200) break;
+            if (units[i].maximum <= 0) continue;
+            int16_t hx, hy;
+            int32_t hdepth;
+            if (!ps1_render_project_world(units[i].head[0], units[i].head[1], units[i].head[2],
+                                          &hx, &hy, &hdepth)) continue;
+            if (hx < 12 || hx > 308 || hy < 14 || hy > 224) continue;
+            const int bar_x = hx - 8;
+            const int bar_y = hy - 5;
+            int fill = (16 * units[i].health + units[i].maximum - 1) / units[i].maximum;
+            if (fill < 1 && units[i].health > 0) fill = 1;
+            if (fill > 16) fill = 16;
+            uint8_t r = 112, g = 236, b = 128;
+            if (units[i].team == 2U) {
+                r = 242; g = 96; b = 82;
+            } else if (units[i].team == 1U) {
+                r = 78; g = 220; b = 250;
+            } else if (units[i].health * 3 <= units[i].maximum) {
+                r = 255; g = 186; b = 64;
+            }
+            if (units[i].acted) {
+                r = (uint8_t)(r * 3u / 5u);
+                g = (uint8_t)(g * 3u / 5u);
+                b = (uint8_t)(b * 3u / 5u);
+            }
+            /* OT bucket 4 executes LIFO: submit fill first, then track, then frame. */
+            if (fill > 0) draw_box_depth(ot, next, end, bar_x, bar_y, fill, 2, r, g, b, 4);
+            draw_box_depth(ot, next, end, bar_x, bar_y, 16, 2, 34, 46, 58, 4);
+            draw_box_depth(ot, next, end, bar_x - 1, bar_y - 1, 18, 4, 12, 18, 28, 4);
+        }
+    }
+}
+
+static void draw_board_atmosphere(uint32_t* ot, char** next, const char* end,
+                                  const grandleon_ui_state* state) {
+    if (state->combat_view_active || state->mode == GRANDLEON_UI_STAGE_OVERVIEW ||
+        state->mode >= GRANDLEON_UI_TITLE) return;
+    if ((end - *next) < 2800) return;
+    /* Infer biome particle palette from scene fog RGB (zero extra scene bytes). */
+    const uint8_t fr = g_ps1_scene.fog_r;
+    const uint8_t fg = g_ps1_scene.fog_g;
+    const uint8_t fb = g_ps1_scene.fog_b;
+    const int is_watch = (fr > fb + 22);
+    const int is_forest = (!is_watch && fg >= fr && fg >= fb);
+    const int is_keep = (!is_watch && !is_forest && fb > fr + 8);
+    const unsigned tick = state->reduced_motion ? 24u : (unsigned)state->motion_tick;
+    int emitted = 0;
+    for (unsigned i = 0; i < 18U; ++i) {
+        if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) > end) break;
+        const uint32_t seed = (i * 2654435761u) ^ 0x5A17C3D1u;
+        const int base_x = (int)(seed % 320u);
+        const int base_y = 22 + (int)((seed >> 9) % 188u);
+        int x, y;
+        if (is_watch) {
+            /* Slowly rising warm embers */
+            x = (base_x + (int)((tick / 2u + ((seed >> 4) & 31u)) & 15u) - 8) % 320;
+            y = 216 - ((base_y + (int)(tick + (seed >> 16))) % 196);
+        } else if (is_forest) {
+            /* Gently bobbing emerald-gold fireflies */
+            const int phase = (int)((tick + (seed & 63u)) & 63u);
+            const int wave = phase < 32 ? (phase - 16) : (48 - phase);
+            x = (base_x + wave / 2 + 320) % 320;
+            y = base_y + (wave * 3) / 8;
+        } else {
+            /* Drifting sunlit orchard petals / highland dust motes */
+            const int phase = (int)((tick + (seed & 31u)) & 31u);
+            const int sway = phase < 16 ? (phase - 8) : (24 - phase);
+            x = (base_x + (int)(tick / 2u) + sway) % 320;
+            y = 18 + ((base_y + (int)(tick / 3u)) % 198);
+        }
+        uint8_t r = 136, g = 124, b = 88;
+        int rx = 2, ry = 2;
+        if (is_watch) {
+            r = 176; g = (uint8_t)(92 + (i & 1u) * 44u); b = 32;
+            rx = 2; ry = 3;
+        } else if (is_forest) {
+            const int pulse = (int)((tick * 2u + (seed & 63u)) & 63u);
+            const int glow = pulse < 32 ? pulse : (64 - pulse);
+            if (glow < 8) continue;
+            r = (uint8_t)(64 + glow * 3);
+            g = (uint8_t)(96 + glow * 3);
+            b = (uint8_t)(38 + glow);
+            rx = 2; ry = 2;
+        } else if (is_keep) {
+            r = 88; g = 100; b = 120;
+            rx = 2; ry = 2;
+        } else {
+            /* Warm sunlit blossom petals */
+            r = (i & 1u) ? 136 : 120;
+            g = (i & 1u) ? 118 : 102;
+            b = (i & 1u) ? 80 : 68;
+            rx = 2; ry = 1;
+        }
+        /* Soft luminous core + gentle feathered falloff (no horizontal dark band). */
+        POLY_G4* mote = (POLY_G4*)*next;
+        setPolyG4(mote);
+        setXY4(mote, x - rx, y - ry, x + rx, y - ry, x - rx, y + ry, x + rx, y + ry);
+        setRGB0(mote, r, g, b);
+        setRGB1(mote, (uint8_t)(r * 2u / 3u), (uint8_t)(g * 2u / 3u), (uint8_t)(b * 2u / 3u));
+        setRGB2(mote, (uint8_t)(r * 2u / 3u), (uint8_t)(g * 2u / 3u), (uint8_t)(b * 2u / 3u));
+        setRGB3(mote, (uint8_t)(r / 3u), (uint8_t)(g / 3u), (uint8_t)(b / 3u));
+        setSemiTrans(mote, 1);
+        addPrim(ot + 5, mote);
+        *next = (char*)(mote + 1);
+        emitted = 1;
+    }
+    if (emitted) emit_abr_tpage(ot, next, end, 5, 1, 1);
+}
+
 void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* packet_end) {
     grandleon_ui_state state;
     int x, discovery = 0;
     grandleon_world_packet_cache_capture(ordering_table, next_packet);
     grandleon_game_ui_state(&state);
+    draw_board_unit_overlays(ordering_table, next_packet, packet_end, &state);
     const int slide = panel_slide(&state);
     const int panel_bottom = state.initiative ? 211 : 232;
     draw_board_range(ordering_table, next_packet, packet_end, &state, MOVEMENT_RANGE);
@@ -1033,8 +1200,8 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         }
         has_combat_plate = 1;
     }
-    /* Hardware-dithered Gouraud sky/horizon gradient behind the 3D board,
-     * fading smoothly into g_ps1_scene.fog_r/g/b so horizon edges stay seamless. */
+    /* Hardware-dithered Gouraud sky/horizon gradient + subtle distant mountain
+     * ridge silhouettes behind the 3D board, blending seamlessly into fog_r/g/b. */
     if (!has_combat_plate && !has_dialogue_plate && state.mode != GRANDLEON_UI_TITLE) {
         const uint8_t fr = g_ps1_scene.fog_r;
         const uint8_t fg = g_ps1_scene.fog_g;
@@ -1045,12 +1212,37 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         const uint8_t mr = (uint8_t)((fr * 4u + 36u) / 5u);
         const uint8_t mg = (uint8_t)((fg * 4u + 30u) / 5u);
         const uint8_t mb = (uint8_t)((fb * 4u + 24u) / 5u);
+        /* OT is LIFO: emit distant mountain peaks BEFORE sky quads so sky paints
+         * first, then mountain silhouettes rise softly into horizon mist. */
+        static const int16_t peaks[7][3] = {
+            {-16, 46, 86}, {32, 34, 134}, {96, 42, 188}, {152, 30, 248},
+            {208, 44, 294}, {254, 36, 336}, {64, 50, 212}
+        };
+        const uint8_t pr = (uint8_t)((zr + fr * 2u) / 3u);
+        const uint8_t pg = (uint8_t)((zg + fg * 2u) / 3u);
+        const uint8_t pb = (uint8_t)((zb + fb * 2u) / 3u);
+        for (unsigned p = 0; p < 7U; ++p) {
+            if ((const char*)(*next_packet + sizeof(POLY_G3)) > packet_end) break;
+            POLY_G3* ridge = (POLY_G3*)*next_packet;
+            const int x0 = peaks[p][0];
+            const int apex_y = peaks[p][1];
+            const int x1 = peaks[p][2];
+            const int mid_x = (x0 + x1) / 2;
+            setPolyG3(ridge);
+            setXY3(ridge, mid_x, apex_y, x0, 92, x1, 92);
+            setRGB0(ridge, pr, pg, pb);
+            setRGB1(ridge, fr, fg, fb);
+            setRGB2(ridge, fr, fg, fb);
+            addPrim(ordering_table + PS1_RENDER_OT_LEN - 1, ridge);
+            *next_packet = (char*)(ridge + 1);
+        }
         draw_gradient_quad(ordering_table, next_packet, packet_end,
                            0, 52, 320, 116, mr, mg, mb, fr, fg, fb,
                            PS1_RENDER_OT_LEN - 1, 0, 0);
         draw_gradient_quad(ordering_table, next_packet, packet_end,
                            0, 0, 320, 52, zr, zg, zb, mr, mg, mb,
                            PS1_RENDER_OT_LEN - 1, 0, 0);
+        draw_board_atmosphere(ordering_table, next_packet, packet_end, &state);
     }
 
     if (state.initiative) {

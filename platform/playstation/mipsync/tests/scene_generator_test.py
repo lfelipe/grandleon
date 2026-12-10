@@ -116,19 +116,18 @@ def test_accented_font_uses_complete_cells_and_dedicated_four_bit_clut() -> None
     assert len(data) == 4672
 
 
-def test_cutout_keeps_grounding_inside_existing_texture() -> None:
+def test_cutout_keeps_clean_silhouette_with_outline() -> None:
     source = Image.new("RGBA", (8, 20), (0, 0, 0, 0))
     ImageDraw.Draw(source).rectangle((2, 0, 5, 18), fill=(220, 180, 120, 255))
 
     cutout = SCENE.fitted_cutout(source, 64)
 
     assert cutout.size == (64, 64)
-    # The narrow figure leaves the sides of the baked contact oval visible.
-    assert cutout.getpixel((16, 59))[:3] == (20, 23, 26)
-    assert cutout.getpixel((16, 59))[3] == 255
-    # Its perimeter is stippled rather than a second hard-edged platform.
-    edge_alpha = {cutout.getpixel((x, 57))[3] for x in range(12, 52)}
-    assert edge_alpha == {0, 255}
+    # Without the old vertical baked oval, side ground pixels stay transparent
+    # so true ground-plane ABR=2 shadows stay anchored during hops/lunges.
+    assert cutout.getpixel((16, 59))[3] == 0
+    # The narrow figure keeps its opaque 1px silhouette outline around its body.
+    assert cutout.getpixel((32, 32))[3] == 255
 
 
 def test_walk_poses_share_body_scale_and_ground_despite_a_long_weapon() -> None:
@@ -810,7 +809,7 @@ if __name__ == "__main__":
     test_optional_ground_pages_keep_the_standard_texture_bank()
     test_console_font_has_complete_pixel_cells()
     test_accented_font_uses_complete_cells_and_dedicated_four_bit_clut()
-    test_cutout_keeps_grounding_inside_existing_texture()
+    test_cutout_keeps_clean_silhouette_with_outline()
     test_walk_poses_share_body_scale_and_ground_despite_a_long_weapon()
     test_stage_palette_keeps_transparency_and_uses_8bpp_tim()
     test_combat_pose_keeps_idle_scale_and_preserves_weapon_tip()
