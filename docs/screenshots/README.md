@@ -43,14 +43,13 @@ stage build and allow the whole camera sweep to finish.
 - **Nintendo 64.** The [ares runner](../../platform/nintendo64/ares/run-ares.sh) records emulator video using its checkpoint or controller film options. The capture log identifies Gate Village and the completed overview.
 - **PlayStation.** On a Gate Village stage build, run `PSN00BSDK_ROOT=/path/to/sdk platform/playstation/mipsync/tests/run-stage-overview-probe.sh BUILD_DIR NEW_OUTPUT_DIR`. The `full` sequence contains the unskipped view. The log records the map dimensions, one player and matching encounter hashes before and after the sweep.
 
-The 0.6 preview footage selected on 21 November 2026 came from the following
-camera-review recordings. These are the input movie SHA-256 digests, before
-trimming the N64 menu lead-in and encoding for the guides.
+The 0.7 showcase footage regenerated on 10 December 2026 reflects the upgraded
+Godot, Nintendo 64 and PlayStation renderers (`ares` 4 MiB and `PCSX-Redux`).
 
-| Input | SHA-256 |
+| Output | SHA-256 |
 | --- | --- |
-| Nintendo 64 Gate Village | `9e779d3fb7b07c1c646e9b7952fcf0b92c2ac0b4ba1a8a0b5916c572fb0b6c7f` |
-| PlayStation Gate Village | `e57707055eb5318da3b70f8bd6ba2948f4ebdca1593cb37eab28d608532d3405` |
+| Nintendo 64 Gate Village (`gate-village-n64.mp4`) | `fae782751cc9291e98aa3da6119485e87e0e2cba2dce8255da711b07308f94ce` |
+| PlayStation Gate Village (`gate-village-ps1.mp4`) | `50087ef43d00a386292a688c8616be959558cad1d825b57aa54d5d67a5b03557` |
 
 The older [Godot](godot/gameplay.gif), [Nintendo 64](nintendo64-console-renderer.gif)
 and [PlayStation](playstation-console-renderer.gif) clips preserve a matched
