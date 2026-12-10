@@ -23,7 +23,14 @@ public:
         keep,
     };
 
-    bool open(sprite_t* soft_orb);
+    enum class Shape : std::uint8_t {
+        orb = 0,
+        petal = 1,
+        star = 2,
+        wisp = 3,
+    };
+
+    bool open(sprite_t* particle_atlas);
     void configure_ambient(int min_x, int max_x, int min_z, int max_z, AmbientStyle style);
     void clear_effects();
     void add_fire_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
@@ -51,6 +58,7 @@ private:
         float vx{}, vy{}, vz{};
         std::uint8_t r{}, g{}, b{};
         std::uint8_t life{}, max_life{}, radius{};
+        Shape shape{Shape::orb};
     };
     struct Projectile {
         float x0{}, y0{}, z0{};
@@ -86,7 +94,8 @@ private:
 
     std::uint32_t next_rand();
     void push(std::int16_t x, std::int16_t y, std::int16_t z, float radius,
-              std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a);
+              std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a,
+              Shape shape = Shape::orb);
 };
 
 }  // namespace grandleon::nintendo64::pyrite

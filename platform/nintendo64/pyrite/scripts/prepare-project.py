@@ -60,7 +60,7 @@ MAX_BATTLE_DRAWINGS = LIMITS["battleCharacterDrawings"]
 SURFACE_PAGE_WIDTH = 64
 SURFACE_PAGE_HEIGHT = 32
 SURFACE_TILE_SIDE = 32
-SURFACE_PAGE_LIMIT = 60
+SURFACE_PAGE_LIMIT = 115
 
 
 class ProjectError(RuntimeError):
@@ -346,21 +346,21 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
 def draw_tree_detail(path: Path) -> None:
     """Two-band 64x32 RGBA16 foliage & bark swatch using the full 4 KiB TMEM.
 
-    Rows 0..23 hold dappled overlapping leaf clusters; rows 24..31 hold
-    vertical striated bark grain at 2x horizontal texel density within one
-    4 KiB TMEM load.
+    Rows 0..23 hold high-contrast sculpted leaf clusters with sunlit crowns and
+    deep shadowed pockets; rows 24..31 hold fissured vertical bark grain.
     """
     image = Image.new("RGB", (64, 32))
     pixels = image.load()
     clusters = (
-        (6, 5, 5), (15, 4, 6), (25, 6, 5), (36, 5, 6), (47, 4, 5), (57, 6, 6),
-        (4, 12, 5), (12, 11, 6), (21, 12, 6), (31, 11, 5), (41, 12, 6), (52, 11, 6), (60, 12, 5),
-        (7, 19, 5), (16, 18, 6), (26, 19, 5), (37, 18, 6), (48, 19, 5), (58, 18, 6),
+        (6, 5, 6), (15, 4, 6), (25, 6, 6), (36, 5, 6), (47, 4, 6), (57, 6, 6),
+        (3, 12, 6), (12, 11, 6), (21, 12, 6), (31, 11, 6), (41, 12, 6), (52, 11, 6), (60, 12, 6),
+        (7, 19, 6), (16, 18, 6), (26, 19, 6), (37, 18, 6), (48, 19, 6), (58, 18, 6),
     )
     for y in range(24):
         for x in range(64):
             best = 0.0
             highlight = 0.0
+            rim = 0.0
             for cx, cy, r in clusters:
                 dx = ((x - cx + 32) % 64) - 32
                 dy = y - cy
@@ -369,21 +369,171 @@ def draw_tree_detail(path: Path) -> None:
                     w = 1.0 - (d2 / float(r * r))
                     if w > best:
                         best = w
-                        highlight = max(0.0, (-dx * 0.4 - dy * 0.8) / float(r))
-            grain = ((x * 19 + y * 31) % 9) - 4
-            value = round(180 + best * 58 + highlight * 24 + grain)
-            pixels[x, y] = (
-                max(146, min(255, value - 4)),
-                max(152, min(255, value + 4)),
-                max(140, min(255, value - 6)),
-            )
+                        highlight = max(0.0, (-dx * 0.45 - dy * 0.85) / float(r))
+                        rim = max(0.0, (dy * 0.75 + dx * 0.25) / float(r))
+            grain = ((x * 19 + y * 31) % 13) - 6
+            # Deep shadow crevices between tufts, luminous sunlit crowns on top-left
+            value = round(132 + best * 86 + highlight * 42 - rim * 26 + grain)
+            r_c = max(112, min(255, value - 6 + round(highlight * 14)))
+            g_c = max(122, min(255, value + 10 + round(highlight * 8)))
+            b_c = max(106, min(255, value - 14 - round(rim * 8)))
+            pixels[x, y] = (r_c, g_c, b_c)
     for y in range(24, 32):
         for x in range(64):
-            furrow = ((x * 7 + (y // 2) * 3) % 9) - 4
-            ridge = 10 if (x % 6) in (1, 2) else (-8 if (x % 6) == 4 else 0)
-            knot = ((x * 13 + y * 17) % 7) - 3
-            value = max(136, min(252, 208 + furrow * 6 + ridge + knot * 2))
-            pixels[x, y] = (value, max(128, value - 7), max(118, value - 15))
+            furrow = ((x * 7 + (y // 2) * 3) % 11) - 5
+            col = x % 6
+            ridge = 24 if col in (1, 2) else (-28 if col == 4 else (-12 if col == 5 else 4))
+            knot = ((x * 13 + y * 17) % 9) - 4
+            value = max(102, min(248, 196 + furrow * 6 + ridge + knot * 3))
+            pixels[x, y] = (value, max(92, value - 12), max(80, value - 24))
+    image.save(path)
+
+
+def draw_cliff_rock(path: Path) -> None:
+    """Stratified 64x32 RGBA16 cliff-face swatch (full 4 KiB TMEM).
+
+    Rows 0..4: ragged overhanging mossy grass rim.
+    Rows 5..6: recessed dark overhang shadow lip.
+    Rows 7..25: horizontally bedded stone/earth strata with mortar seams & cracks.
+    Rows 26..31: dark earthy rubble base AO blending into lower terrain.
+    """
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    strata_rows = (11, 16, 21, 26)
+    for y in range(32):
+        for x in range(64):
+            # Ragged grass overhang depth varies organically across X
+            fringe = 4 + ((x * 11 + (x // 3) * 7) % 3)
+            grain = ((x * 23 + y * 37) % 15) - 7
+            if y < fringe:
+                # Mossy grass crown overhang (slightly brighter & greener than bare rock)
+                blade = ((x * 7 + y * 13) % 9) - 4
+                shade = 212 + (fringe - y) * 9 + blade * 3
+                pixels[x, y] = (
+                    max(148, min(244, shade - 18)),
+                    max(168, min(255, shade + 14)),
+                    max(134, min(226, shade - 28)),
+                )
+            elif y <= fringe + 1:
+                # Sharp under-lip overhang shadow groove so elevated terraces read clearly
+                val = max(84, min(142, 108 + grain * 2))
+                pixels[x, y] = (val, val - 2, val - 6)
+            else:
+                band = 0
+                for sy in strata_rows:
+                    if y >= sy:
+                        band += 1
+                # Stagger vertical rock joints per horizontal stratum
+                joint_x = (x + band * 11 + (y // 2)) % 16
+                seam_y = any(abs(y - sy) == 0 for sy in strata_rows)
+                bevel_y = any(y == sy + 1 for sy in strata_rows)
+                block_var = (((x + band * 11) // 16) * 19 + band * 29) % 25 - 12
+                base = 188 + block_var + grain
+                if seam_y or joint_x == 0:
+                    base -= 58
+                elif bevel_y or joint_x == 1:
+                    base += 22
+                # Darken base rows 26..31 for grounded contact AO
+                if y >= 26:
+                    base -= (y - 25) * 13
+                r_c = max(72, min(246, base + 6))
+                g_c = max(70, min(242, base))
+                b_c = max(66, min(236, base - 8))
+                pixels[x, y] = (r_c, g_c, b_c)
+    image.save(path)
+
+
+def draw_bridge_wood(path: Path) -> None:
+    """Weathered 64x32 RGBA16 timber plank swatch (full 4 KiB TMEM).
+
+    Horizontal oak planks with woodgrain fibers, recessed seam grooves, and
+    iron bolt heads near plank edges.
+    """
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    for y in range(32):
+        plank = y // 8
+        py = y % 8
+        plank_tone = ((plank * 17) % 15) - 7
+        for x in range(64):
+            fiber = ((x * 5 + y * 29 + (x // 4) * 11) % 13) - 6
+            grain = ((x * 3 + plank * 13) % 11) - 5
+            val = 212 + plank_tone + fiber * 2 + grain
+            # Horizontal seam between planks + sunlit top bevel
+            if py == 0:
+                val -= 68
+            elif py == 1:
+                val += 18
+            elif py == 7:
+                val -= 24
+            # Occasional vertical butt joint staggered per plank
+            joint = (x + plank * 21) % 32
+            if joint == 0:
+                val -= 56
+            # Iron nail/bolt studs near joints
+            if joint in (3, 4, 28, 29) and py in (3, 4):
+                val = 96
+            r_c = max(72, min(255, val + 12))
+            g_c = max(64, min(244, val - 2))
+            b_c = max(52, min(226, val - 20))
+            pixels[x, y] = (r_c, g_c, b_c)
+    image.save(path)
+
+
+def draw_particle_atlas(path: Path) -> None:
+    """Four-quadrant 64x64 I8 particle shape atlas (full 4 KiB TMEM).
+
+    (0..31, 0..31):   Soft radial glow orb (fireflies, halos, bolts, dust).
+    (32..63, 0..31):  Organic leaf / blossom petal silhouette.
+    (0..31, 32..63):  Crisp 4-point diamond sparkle star (water glints, sparks, heals).
+    (32..63, 32..63): Rising tapered flame / ember wisp.
+    """
+    image = Image.new("L", (64, 64), 0)
+    pixels = image.load()
+    for ly in range(32):
+        for lx in range(32):
+            # Keep 1-texel zero border around each 32x32 cell for clean bilinear clamping
+            if lx == 0 or ly == 0 or lx == 31 or ly == 31:
+                continue
+            nx = (lx - 15.5) / 14.0
+            ny = (ly - 15.5) / 14.0
+            # Quadrant (0, 0): soft radial glow orb
+            r2 = nx * nx + ny * ny
+            if r2 < 1.0:
+                orb = (1.0 - r2) ** 1.65
+                pixels[lx, ly] = round(max(0.0, min(1.0, orb)) * 255)
+            # Quadrant (1, 0): diagonal leaf / orchard petal
+            u = (nx * 0.78 + ny * 0.62)
+            v = (-nx * 0.62 + ny * 0.78)
+            # Tapered almond petal curve
+            if abs(u) < 0.92:
+                width = max(0.05, (1.0 - u * u) * 0.56)
+                dv = abs(v - 0.14 * (1.0 - u * u))
+                if dv < width:
+                    edge = 1.0 - (dv / width) ** 2
+                    tip = 1.0 - abs(u) * 0.35
+                    vein = 0.85 + 0.15 * (1.0 - min(1.0, abs(v) * 4.5))
+                    pixels[32 + lx, ly] = round(max(0.0, min(1.0, edge * tip * vein * 1.25)) * 255)
+            # Quadrant (0, 1): 4-point sparkle star
+            dist = (nx * nx + ny * ny) ** 0.5
+            if dist < 1.0:
+                core = max(0.0, 1.0 - dist * 1.85) ** 1.5
+                ax_h = max(0.0, 1.0 - abs(ny) * 5.2) * max(0.0, 1.0 - abs(nx))
+                ax_v = max(0.0, 1.0 - abs(nx) * 5.2) * max(0.0, 1.0 - abs(ny))
+                diag = max(0.0, 1.0 - abs(abs(nx) - abs(ny)) * 4.2) * max(0.0, 1.0 - dist * 1.5) * 0.55
+                star = min(1.0, core + max(ax_h, ax_v) * 0.95 + diag)
+                pixels[lx, 32 + ly] = round(star * 255)
+            # Quadrant (1, 1): rising tapered flame / ember wisp (bright base, curling narrow tip)
+            # ny = -1 is top, ny = +1 is bottom
+            sway = 0.16 * (ny * ny - 0.35)
+            wx = abs(nx - sway)
+            if -0.92 <= ny <= 0.88:
+                t = (ny + 0.92) / 1.80  # 0 at top tip, 1 at bottom base
+                half_w = 0.68 * (t ** 0.72) * ((1.0 - max(0.0, t - 0.65) / 0.35 * 0.65))
+                if half_w > 0.02 and wx < half_w:
+                    body = 1.0 - (wx / half_w) ** 1.7
+                    heat = 0.55 + 0.45 * (1.0 - abs(t - 0.62))
+                    pixels[32 + lx, 32 + ly] = round(max(0.0, min(1.0, body * heat * 1.35)) * 255)
     image.save(path)
 
 
@@ -638,6 +788,12 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 5)
     draw_tree_detail(assets / "tree_detail.png")
     write_asset_config(assets / "tree_detail.png.conf", "tree_detail", 0)
+    draw_cliff_rock(assets / "cliff_rock.png")
+    write_asset_config(assets / "cliff_rock.png.conf", "cliff_rock", 0)
+    draw_bridge_wood(assets / "bridge_wood.png")
+    write_asset_config(assets / "bridge_wood.png.conf", "bridge_wood", 0)
+    draw_particle_atlas(assets / "particle_atlas.png")
+    write_asset_config(assets / "particle_atlas.png.conf", "particle_atlas", 5)
     draw_combat_vfx(assets / "combat_vfx.png")
     write_asset_config(assets / "combat_vfx.png.conf", "combat_vfx", 5)
     castle_source = Path(__file__).resolve().parents[4] / "platform/console_art"

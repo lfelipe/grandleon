@@ -176,7 +176,7 @@ def village_ruts(colour, x, y, well):
 
 @lru_cache(maxsize=8)
 def channel_water(side):
-    """Longitudinal shoals and streaks survive the console's scroll animation."""
+    """Longitudinal shoals, luminous caustics, and foam streaks survive scroll animation."""
     image = Image.new("RGB", (side, side))
     pixels = image.load()
     for y in range(side):
@@ -185,10 +185,12 @@ def channel_water(side):
             across = x / (side - 1)
             outer = min(across / .34, (1 - across) / .22)
             shoal = 1 - smooth(outer)
-            ripples = .07 * (1 + sin(3 * phase + across * 18 + .51 * sin(phase + across * 14)))
-            foam = smooth((shoal - .54) / .39) * smooth((sin(2 * phase + across * 37) - .30) / .70)
-            colour = blended((30, 107, 116), (105, 181, 157), shoal * .84 + ripples)
-            pixels[x, y] = blended(colour, (187, 211, 165), foam * .74)
+            ripples = .11 * (1 + sin(3 * phase + across * 18 + .55 * sin(phase + across * 14)))
+            caustic = smooth((sin(2 * phase - across * 24 + .7 * sin(phase + across * 11)) - .42) / .58)
+            foam = smooth((shoal - .48) / .38) * smooth((sin(2 * phase + across * 37) - .22) / .78)
+            colour = blended((24, 96, 118), (94, 178, 176), min(1.0, shoal * .78 + ripples))
+            colour = blended(colour, (176, 232, 224), caustic * .34)
+            pixels[x, y] = blended(colour, (226, 242, 222), foam * .82)
     return image
 
 

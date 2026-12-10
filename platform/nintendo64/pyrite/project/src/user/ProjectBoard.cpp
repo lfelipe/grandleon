@@ -117,7 +117,7 @@ constexpr std::size_t kReachVerticesPerCell = 20U;
 constexpr std::size_t kCursorVertexCount =
     kMaxCells * (kReachVerticesPerCell + kThreatVerticesPerCell) +
     kCursorVerticesPerPlayer * 2U + std::min<std::size_t>(kMaxCells, 255U) * 8U + 4U;
-constexpr std::size_t kMaxLandmarkVertices = 512U;
+constexpr std::size_t kMaxLandmarkVertices = 1024U;
 
 enum class VisualPose : std::uint8_t {
     idle,
@@ -194,6 +194,9 @@ struct BoardResources final {
     std::vector<GroundBatch> ground_batches{};
     sprite_t* surface_detail{};
     sprite_t* tree_detail{};
+    sprite_t* cliff_rock{};
+    sprite_t* bridge_wood{};
+    sprite_t* particle_atlas{};
     sprite_t* combat_vfx{};
     sprite_t* combat_backdrop{};
     void* combat_backdrop_buffer{};
@@ -1986,16 +1989,19 @@ void append_elevation_face(
     std::uint32_t colour,
     const fm_vec3_t& normal
 ) {
-    assert(board.elevation_vertex_count + 4U <= grandleon_project_max_map_cells * kElevationVerticesPerCell);
+    constexpr std::size_t max_vertices = grandleon_project_max_map_cells * kElevationVerticesPerCell;
+    if (board.elevation_vertex_count + 4U > max_vertices) return;
     const std::uint16_t packed_normal = t3d_vert_pack_normal(&normal);
     const std::size_t first = board.elevation_vertex_count;
     const int rise = std::max(1, static_cast<int>(top) - static_cast<int>(bottom));
-    const std::int16_t v_span = static_cast<std::int16_t>(std::clamp(rise * 2, 6, 31) << 5);
     const bool subtle_step = rise <= 5;
-    const std::uint8_t low_a = subtle_step ? 196U : 158U;
-    const std::uint8_t low_b = subtle_step ? 206U : 170U;
-    const std::uint8_t high_a = subtle_step ? 236U : 224U;
-    const std::uint8_t high_b = subtle_step ? 226U : 210U;
+    // Map cliff height across cliff_rock.sprite: subtle curb steps sample the
+    // mossy overhang & top stone course; taller cliffs reveal full strata + base AO.
+    const std::int16_t v_span = static_cast<std::int16_t>((subtle_step ? 15 : 31) << 5);
+    const std::uint8_t low_a = subtle_step ? 190U : 138U;
+    const std::uint8_t low_b = subtle_step ? 202U : 152U;
+    const std::uint8_t high_a = subtle_step ? 242U : 238U;
+    const std::uint8_t high_b = subtle_step ? 232U : 226U;
     set_vertex(board.elevation, first + 2U, x0, bottom, z0, darken(colour, low_a), 0, v_span, packed_normal);
     set_vertex(board.elevation, first + 0U, x1, bottom, z1, darken(colour, low_b), 31 << 5, v_span, packed_normal);
     set_vertex(board.elevation, first + 1U, x1, top, z1, darken(colour, high_a), 31 << 5, 0, packed_normal);
@@ -2021,8 +2027,12 @@ void build_elevation_vertices() {
     board.elevation_vertex_count = 0;
     const int width = board.content->definition.width;
     const int height = board.content->definition.height;
-    const fm_vec3_t left = {{-1.0F, 0.0F, 0.0F}};
-    const fm_vec3_t front = {{0.0F, 0.60F, 0.80F}};
+    // Emit all 4 outward-wound cliff sides so elevated hills, banks, and terraces
+    // read solidly from every camera yaw and angle.
+    const fm_vec3_t left = {{-0.94F, 0.35F, 0.0F}};
+    const fm_vec3_t right = {{0.94F, 0.35F, 0.0F}};
+    const fm_vec3_t front = {{0.0F, 0.35F, 0.94F}};
+    const fm_vec3_t back = {{0.0F, 0.35F, -0.94F}};
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             const std::size_t index = static_cast<std::size_t>(y * width + x);
@@ -2036,9 +2046,17 @@ void build_elevation_vertices() {
             const std::int16_t left_bottom = lift_at(x - 1, y);
             if (top > left_bottom) {
                 append_elevation_face(
-                    cx - kHalfCell, cz + kHalfCell,
                     cx - kHalfCell, cz - kHalfCell,
+                    cx - kHalfCell, cz + kHalfCell,
                     left_bottom, top, colour, left
+                );
+            }
+            const std::int16_t right_bottom = lift_at(x + 1, y);
+            if (top > right_bottom) {
+                append_elevation_face(
+                    cx + kHalfCell, cz + kHalfCell,
+                    cx + kHalfCell, cz - kHalfCell,
+                    right_bottom, top, colour, right
                 );
             }
             const std::int16_t front_bottom = lift_at(x, y + 1);
@@ -2047,6 +2065,14 @@ void build_elevation_vertices() {
                     cx - kHalfCell, cz + kHalfCell,
                     cx + kHalfCell, cz + kHalfCell,
                     front_bottom, top, colour, front
+                );
+            }
+            const std::int16_t back_bottom = lift_at(x, y - 1);
+            if (top > back_bottom) {
+                append_elevation_face(
+                    cx + kHalfCell, cz - kHalfCell,
+                    cx - kHalfCell, cz - kHalfCell,
+                    back_bottom, top, colour, back
                 );
             }
         }
@@ -2302,7 +2328,7 @@ void append_box(
     std::int16_t half_z,
     std::uint32_t colour
 ) {
-    assert(board.landmark_vertex_count + 8U <= kMaxLandmarkVertices);
+    if (board.landmark_vertex_count + 8U > kMaxLandmarkVertices) return;
     const auto pack_dir = [](float nx, float ny, float nz) {
         const float len = std::max(0.001F, std::sqrt(nx * nx + ny * ny + nz * nz));
         const fm_vec3_t n = {{nx / len, ny / len, nz / len}};
@@ -2349,11 +2375,23 @@ void append_river_bridge(std::size_t index, int axis) {
                    axis == 1 ? half_across : half_along, colour);
     };
     const int top = kBridgeDeckHeight;
-    for (int step = 0; step < 4; ++step)
-        plank(-20 + step * 13, 0, 6, 9, top - 3, 3,
-              pack_rgba(139U + step * 3U, 96U + step * 2U, 52U));
-    for (int side : {-1, 1})
-        plank(0, side * 11, 27, 1, top, 5, pack_rgba(101U, 69U, 38U));
+    // Gently arched 6-plank timber deck spanning the river channel.
+    constexpr std::array<int, 6> arch_offsets{0, 2, 3, 3, 2, 0};
+    for (int step = 0; step < 6; ++step) {
+        const int along = -23 + step * 9;
+        const int arch = arch_offsets[static_cast<std::size_t>(step)];
+        const std::uint8_t shade = static_cast<std::uint8_t>(step * 5);
+        plank(along, 0, 4, 11, top - 3 + arch, 3,
+              pack_rgba(162U + shade, 118U + shade * 2U / 3U, 72U + shade / 3U));
+    }
+    // Side guard rails, corner vertical posts, and wooden pilings anchored into riverbed.
+    for (int side : {-1, 1}) {
+        plank(0, side * 12, 26, 1, top + 5, 3, pack_rgba(138U, 96U, 56U));
+        for (int end : {-1, 1}) {
+            plank(end * 23, side * 12, 2, 2, top - 1, 11, pack_rgba(116U, 78U, 44U));
+            plank(end * 17, side * 10, 2, 2, -7, top + 6, pack_rgba(88U, 62U, 38U));
+        }
+    }
 }
 
 bool visibility_hidden(std::size_t index);
@@ -4145,10 +4183,13 @@ void load_runtime_board() {
     board.terrain = sprite_load("rom:/material_atlas.sprite");
     board.surface_detail = sprite_load("rom:/surface_detail.sprite");
     board.tree_detail = sprite_load("rom:/tree_detail.sprite");
+    board.cliff_rock = sprite_load("rom:/cliff_rock.sprite");
+    board.bridge_wood = sprite_load("rom:/bridge_wood.sprite");
+    board.particle_atlas = sprite_load("rom:/particle_atlas.sprite");
     board.combat_vfx = sprite_load("rom:/combat_vfx.sprite");
     reserve_combat_backdrop();
     assertf(board.shadows.open("rom:/soft_shadow.sprite"), "Soft shadow asset failed");
-    assertf(board.particles.open(board.shadows.sprite()), "Particle arena failed");
+    assertf(board.particles.open(board.particle_atlas), "Particle arena failed");
     board.combat_shadow = board.shadows.sprite();
     char path[64]{};
     // Unit sprites load per-stage in configure_campaign_board() and close
@@ -4168,6 +4209,7 @@ void load_runtime_board() {
         wav64_open(&board.combat_cues[index], path);
     }
     assert(board.terrain && board.surface_detail && board.tree_detail &&
+           board.cliff_rock && board.bridge_wood && board.particle_atlas &&
            board.combat_backdrop && board.combat_shadow);
     board.loaded = true;
     debugf(
@@ -5525,6 +5567,11 @@ void begin_flowing_water(sprite_t* image) {
         const float cross = static_cast<float>(view::ambient_wave_q12(frame_count / 3U, 73U)) * 3.0F / 4096.0F;
         layer1.s.translate = board.water_axis == 2 ? secondary : (8.0F + cross);
         layer1.t.translate = board.water_axis == 1 ? secondary : (8.0F + cross);
+    } else if (!combat.reduced_motion) {
+        // Gentle opposing ripple drift for still lakes and moats.
+        const float drift = static_cast<float>((frame_count) & 511U) / 24.0F;
+        layer1.s.translate = 8.0F + drift;
+        layer1.t.translate = 8.0F - drift * 0.5F;
     } else {
         layer1.s.translate = 8.0F;
         layer1.t.translate = 8.0F;
@@ -5533,12 +5580,18 @@ void begin_flowing_water(sprite_t* image) {
         rdpq_tex_upload(TILE0, &surf, &layer0);
         rdpq_tex_reuse(TILE1, &layer1);
     rdpq_tex_multi_end();
-    if (!combat.reduced_motion && board.water_axis != 0) {
-        const auto drift = static_cast<std::int16_t>(-static_cast<int>((frame_count * 4U) & 1023U));
-        const auto shimmer = static_cast<std::int16_t>(view::ambient_wave_q12(frame_count / 2U, 29U) * 14 / 4096);
-        const std::int16_t off_s = board.water_axis == 2 ? drift : shimmer;
-        const std::int16_t off_t = board.water_axis == 1 ? drift : shimmer;
-        t3d_state_set_vertex_fx(T3D_VERTEX_FX_UV_OFFSET, off_s, off_t);
+    if (!combat.reduced_motion) {
+        if (board.water_axis != 0) {
+            const auto drift = static_cast<std::int16_t>(-static_cast<int>((frame_count * 4U) & 1023U));
+            const auto shimmer = static_cast<std::int16_t>(view::ambient_wave_q12(frame_count / 2U, 29U) * 14 / 4096);
+            const std::int16_t off_s = board.water_axis == 2 ? drift : shimmer;
+            const std::int16_t off_t = board.water_axis == 1 ? drift : shimmer;
+            t3d_state_set_vertex_fx(T3D_VERTEX_FX_UV_OFFSET, off_s, off_t);
+        } else {
+            const auto sx = static_cast<std::int16_t>(view::ambient_wave_q12(frame_count / 2U, 19U) * 16 / 4096);
+            const auto st = static_cast<std::int16_t>(view::ambient_wave_q12(frame_count / 3U, 53U) * 16 / 4096);
+            t3d_state_set_vertex_fx(T3D_VERTEX_FX_UV_OFFSET, sx, st);
+        }
     }
 }
 
@@ -5698,7 +5751,7 @@ void draw_board_cells() {
     }
 }
 
-void use_surface_detail(sprite_t* swatch = nullptr) {
+void use_surface_detail(sprite_t* swatch = nullptr, bool clamp_t = false) {
     sprite_t* active = swatch ? swatch : board.surface_detail;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
@@ -5712,10 +5765,10 @@ void use_surface_detail(sprite_t* swatch = nullptr) {
     rdpq_mode_end();
     rdpq_texparms_t parms{};
     parms.s.repeats = REPEAT_INFINITE;
-    parms.t.repeats = REPEAT_INFINITE;
+    parms.t.repeats = clamp_t ? 1 : REPEAT_INFINITE;
     if (active) {
         if (active->width >= 64) parms.s.scale_log = -1;
-        if (active->height >= 64) parms.t.scale_log = -1;
+        if (!clamp_t && active->height >= 64) parms.t.scale_log = -1;
     }
     rdpq_sprite_upload(TILE0, active, &parms);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
@@ -5725,7 +5778,7 @@ void use_surface_detail(sprite_t* swatch = nullptr) {
 
 void draw_elevation() {
     if (board.elevation_vertex_count == 0U) return;
-    use_surface_detail();
+    use_surface_detail(board.cliff_rock, true);
     if (board.elevation_commands) {
         rspq_block_run(board.elevation_commands);
     } else {
@@ -5811,7 +5864,7 @@ void draw_terrain_forms() {
 void draw_landmark() {
     if (board.landmark_vertex_count == 0U) return;
     const std::size_t box_count = board.landmark_vertex_count / 8U;
-    use_surface_detail();
+    use_surface_detail(board.bridge_wood);
     for (std::size_t begin = 0; begin < box_count; begin += kFormsPerDraw) {
         draw_form_range(board.landmark, begin, std::min<std::size_t>(kFormsPerDraw, box_count - begin), false);
     }
@@ -10821,9 +10874,51 @@ int apply_board_lighting() {
     return light_count;
 }
 
+void draw_sky_backdrop() {
+    if (board.game.sight()) return;
+    // Biome-matched sky gradient behind the far terrain so low-pitch / edge
+    // views blend seamlessly into hardware Z-fog instead of a flat grey void.
+    color_t zenith{88, 128, 178, 255};
+    color_t horizon{188, 198, 184, 255};
+    if (board.ambient_style == gp::BoardParticles::AmbientStyle::forest) {
+        zenith = {58, 96, 118, 255};
+        horizon = {138, 168, 166, 255};
+    } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::watch) {
+        zenith = {62, 66, 108, 255};
+        horizon = {188, 152, 128, 255};
+    } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::keep) {
+        zenith = {64, 86, 128, 255};
+        horizon = {144, 158, 184, 255};
+    }
+    rdpq_mode_begin();
+        rdpq_mode_zbuf(false, false);
+        rdpq_mode_antialias(AA_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
+        rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+        rdpq_mode_blender(0);
+        rdpq_mode_fog(0);
+    rdpq_mode_end();
+    constexpr int bands = 8;
+    constexpr int sky_h = 96;
+    for (int i = 0; i < bands; ++i) {
+        const int y0 = i * sky_h / bands;
+        const int y1 = (i + 1) * sky_h / bands;
+        const int t = (i * 255) / (bands - 1);
+        const color_t c{
+            static_cast<std::uint8_t>((zenith.r * (255 - t) + horizon.r * t) / 255),
+            static_cast<std::uint8_t>((zenith.g * (255 - t) + horizon.g * t) / 255),
+            static_cast<std::uint8_t>((zenith.b * (255 - t) + horizon.b * t) / 255),
+            255
+        };
+        rdpq_set_prim_color(c);
+        rdpq_fill_rectangle(0, y0, 320, y1);
+    }
+}
+
 void onScenePreDraw3D() {
     if (!board.loaded || shell.phase != ShellPhase::battle) return;
     board_timing_begin_submission();
+    draw_sky_backdrop();
     const int active_lights = apply_board_lighting();
     animate_water_vertices();
     const auto overview_blend = overview_full_map ? stage_overview.blend() : 65536;
