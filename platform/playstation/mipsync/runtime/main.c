@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <hwregs_c.h>
 #include <psxapi.h>
 #include <psxetc.h>
@@ -454,7 +455,7 @@ static void static_group_begin_frame(void) {
  * baked ground on scrolling maps. Fragments above the backup cap rebuild. */
 #define COMBAT_BOARD_STORAGE_BYTES ((GRANDLEON_SCROLL_FLOOR_INDEX == UINT32_MAX ? 48u : 40u) * 1024u)
 static struct {
-    uint32_t storage[COMBAT_BOARD_STORAGE_BYTES / 4u];
+    uint32_t* storage;
     struct static_fragment fragment;
     unsigned count;
     uint32_t key_generation;
@@ -470,15 +471,19 @@ static void preserve_combat_board(int close_active) {
         s_combat_board.valid = 0;
         if (s_group_active && fragment->ready && fragment->bytes &&
             s_world_key.records >= s_group_count &&
-            fragment->bytes <= sizeof(s_combat_board.storage) &&
+            fragment->bytes <= COMBAT_BOARD_STORAGE_BYTES &&
             source >= start && source - start <= PACKET_BYTES_PER_FRAME &&
             fragment->bytes <= PACKET_BYTES_PER_FRAME - (source - start)) {
-            __builtin_memcpy(s_combat_board.storage, fragment->packets, fragment->bytes);
-            s_combat_board.key_generation = s_world_key_generation;
-            s_combat_board.fragment = *fragment;
-            s_combat_board.count = s_group_count;
-            s_combat_board.valid = 1;
-            ++s_combat_board.saved;
+            if (!s_combat_board.storage)
+                s_combat_board.storage = (uint32_t*)malloc(COMBAT_BOARD_STORAGE_BYTES);
+            if (s_combat_board.storage) {
+                __builtin_memcpy(s_combat_board.storage, fragment->packets, fragment->bytes);
+                s_combat_board.key_generation = s_world_key_generation;
+                s_combat_board.fragment = *fragment;
+                s_combat_board.count = s_group_count;
+                s_combat_board.valid = 1;
+                ++s_combat_board.saved;
+            }
         }
     }
     s_combat_board.close_active = close_active;
@@ -488,7 +493,7 @@ static void restore_combat_board(void) {
     if (!s_combat_board.valid || s_combat_board.close_active) return;
     s_combat_board.valid = 0;
     const ps1_entity* camera = static_packet_camera();
-    if (!s_group_active || s_group_count != s_combat_board.count || !camera ||
+    if (!s_combat_board.storage || !s_group_active || s_group_count != s_combat_board.count || !camera ||
         s_world_key_generation != s_combat_board.key_generation ||
         !static_packet_entity_matches(s_combat_board.fragment.camera, camera) ||
         !grandleon_snapshot_matches(&s_world_key, s_world_entities,

@@ -435,6 +435,7 @@ disc_date=2000010100000000+0
         "$disc_date"
     printf '%s\n' '<directory_tree>'
     printf '<file name="SYSTEM.CNF" type="data" source="system.cnf" date="%s" />\n' "$disc_date"
+    printf '<file name="SFX.VAG" type="data" source="SFX.VAG" date="%s" />\n' "$disc_date"
     printf '<file name="SPLEEN.TXT" type="data" source="SPLEEN.TXT" date="%s" />\n' "$disc_date"
     while IFS="$tab" read -r index filename encounter; do
         printf '<file name="%s" type="data" source="%s" date="%s" />\n' \
@@ -447,6 +448,7 @@ disc_date=2000010100000000+0
     printf '%s\n' '</iso_project>'
 } > "$disc/disc.xml"
 python3 "$mipsync_dir/tools/generate_audio.py" "$repo_root" "$output/audio" --music "$disc/music"
+cp "$output/audio/SFX.VAG" "$disc/SFX.VAG"
 (cd "$disc" && "$disc_builder" -y \
     -o "$output/game.bin" -c "$output/game.cue" disc.xml)
 

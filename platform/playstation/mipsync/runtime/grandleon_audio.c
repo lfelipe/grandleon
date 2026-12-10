@@ -3,6 +3,7 @@
 #include "generated/audio_data.h"
 #include <psxspu.h>
 #include <psxcd.h>
+#include <stdlib.h>
 
 #define SOUND_BASE 0x1000u
 #define EFFECT_VOICES 8u
@@ -32,13 +33,29 @@ void grandleon_audio_set_volumes(unsigned music, unsigned effects) {
 void grandleon_audio_init(void) {
     SpuInit();
     SpuSetCommonMasterVolume(0x3fff, 0x3fff);
-    SpuSetTransferMode(SPU_TRANSFER_BY_DMA);
-    SpuSetTransferStartAddr(SOUND_BASE);
-    SpuWrite((const uint32_t*)g_grandleon_sound_bank, g_grandleon_sound_bank_size);
-    SpuIsTransferCompleted(SPU_TRANSFER_WAIT);
+    s_cd_ready = CdInit();
+    if (s_cd_ready && g_grandleon_sound_bank_size > 0u) {
+        /* Stream SFX.VAG from CD-ROM into a temporary heap buffer once at boot,
+         * DMA directly into SPU RAM, then release Main RAM before CD-DA starts. */
+        CdlFILE file;
+        if (CdSearchFile(&file, "\\SFX.VAG;1")) {
+            const unsigned sectors = (g_grandleon_sound_bank_size + 2047u) / 2048u;
+            uint32_t* staging = (uint32_t*)malloc(sectors * 2048u);
+            if (staging) {
+                CdControl(CdlSetloc, (uint8_t*)&file.pos, 0);
+                CdRead((int)sectors, staging, CdlModeSpeed);
+                if (CdReadSync(0, 0) == 0) {
+                    SpuSetTransferMode(SPU_TRANSFER_BY_DMA);
+                    SpuSetTransferStartAddr(SOUND_BASE);
+                    SpuWrite(staging, g_grandleon_sound_bank_size);
+                    SpuIsTransferCompleted(SPU_TRANSFER_WAIT);
+                }
+                free(staging);
+            }
+        }
+    }
     s_ready = 1;
     grandleon_audio_set_volumes(s_music, s_effects);
-    s_cd_ready = CdInit();
     if (s_cd_ready) {
         s_track_count = CdGetToc(s_toc);
         const uint8_t mode = CdlModeDA | CdlModeAP;

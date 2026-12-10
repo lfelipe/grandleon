@@ -154,12 +154,14 @@ printf 'BOOT = cdrom:\\%s;1\nTCB = 4\nEVENT = 16\nSTACK = 801FFFF0\n' "$boot_fil
         '<iso_project><track type="data">' \
         '<identifiers system="PLAYSTATION" volume="GRANDLEON_CAMPAIGN" volume_set="GRANDLEON_CAMPAIGN" publisher="GRANDLEON" data_preparer="GRANDLEON" application="PLAYSTATION" copyright="SYSTEM.CNF;1" />' \
         '<directory_tree>' \
-        '<file name="SYSTEM.CNF" type="data" source="system.cnf" />'
+        '<file name="SYSTEM.CNF" type="data" source="system.cnf" />' \
+        '<file name="SFX.VAG" type="data" source="SFX.VAG" />'
     for disc_file in $disc_files; do
         printf '<file name="%s" type="data" source="%s" />\n' "$disc_file" "$disc_file"
     done
     printf '%s\n' '<dummy sectors="1024" />' '</directory_tree></track></iso_project>'
 } > "$disc/disc.xml"
+cp "$output/bell-source/generated/SFX.VAG" "$disc/SFX.VAG"
 (cd "$disc" && "$PSN00BSDK_ROOT/bin/mkpsxiso" -y \
     -o "$output/grandleon-mipsync-campaign.bin" \
     -c "$output/grandleon-mipsync-campaign.cue" disc.xml)

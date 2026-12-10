@@ -43,6 +43,7 @@ extern "C" {
 #include "psx_runtime.h"
 #include <algorithm>
 #include <array>
+#include <memory>
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
 #include <bitset>
 #endif
@@ -370,7 +371,7 @@ bool s_campaign_completion_handled{};
 bool s_campaign_victory{true};
 camp::CampaignSave s_campaign_save{};
 camp::CampaignGraph s_campaign_graph{};
-std::optional<card::MemoryCardWindow> s_card;
+std::unique_ptr<card::MemoryCardWindow> s_card;
 std::optional<storage::ByteWindowSlotStorage> s_device;
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
 std::optional<client::CampaignBattleJournal> s_battle_journal;
@@ -939,10 +940,10 @@ bool load_saved_campaign(const storage::StorageRead& stored) {
 }
 
 void open_campaign_card(const card::FileName& name) {
-    // Reuse the same two 16 KiB buffers while inspecting a legacy card.
+    // Reuse one dynamically allocated 32 KiB card window instead of pinning it in .sbss.
     s_device.reset();
-    s_card.emplace(name);
-    if (s_card->present()) s_device.emplace(*s_card, card::card_budget());
+    s_card = std::make_unique<card::MemoryCardWindow>(name);
+    if (s_card && s_card->present()) s_device.emplace(*s_card, card::card_budget());
     s_card_available = s_device && s_device->available() && !s_device->damaged();
 }
 

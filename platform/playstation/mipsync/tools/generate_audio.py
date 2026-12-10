@@ -111,23 +111,19 @@ def generate(repo: Path, target: Path) -> None:
     data.extend(bytes(-len(data) % 64))
     if len(data) > 64 * 1024:
         raise ValueError("effects exceed the 64 KiB resident bank budget")
+    (target / "SFX.VAG").write_bytes(data)
     (target / "audio_data.h").write_text(
         "/* Generated from Grandleon's shared audio. */\n#pragma once\n#include <stdint.h>\n"
         "typedef struct { uint32_t offset, size; } GrandleonSound;\n"
         + "enum { " + ", ".join("GRANDLEON_SOUND_" + name.upper() for name in CUES) + ", GRANDLEON_SOUND_COUNT };\n"
-        + "extern const uint8_t g_grandleon_sound_bank[];\n"
         + "extern const unsigned g_grandleon_sound_bank_size;\n"
         + "extern const GrandleonSound g_grandleon_sounds[GRANDLEON_SOUND_COUNT];\n")
-    lines = [", ".join(str(value) for value in data[start:start + 32])
-             for start in range(0, len(data), 32)]
     (target / "audio_data.c").write_text(
         '#include "audio_data.h"\n'
-        + 'const uint8_t g_grandleon_sound_bank[] __attribute__((aligned(64))) = {\n'
-        + ",\n".join(lines) + "\n};\n"
         + f"const unsigned g_grandleon_sound_bank_size = {len(data)};\n"
         + "const GrandleonSound g_grandleon_sounds[GRANDLEON_SOUND_COUNT] = {\n"
         + ",\n".join(f"{{{offset}, {size}}}" for offset, size in rows) + "\n};\n")
-    print(f"PS1 effects bank: {len(data)} bytes, {len(rows)} cues")
+    print(f"PS1 effects bank: {len(data)} bytes, {len(rows)} cues (CD-ROM SFX.VAG)")
 
 
 def main() -> None:

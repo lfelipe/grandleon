@@ -512,6 +512,40 @@ int isspace(int value) {
            value == '\f' || value == '\r';
 }
 
+void* malloc(std::size_t size) { return allocate(size); }
+
+void free(void* pointer) { release(pointer); }
+
+int strcmp(const char* left, const char* right) {
+    while (*left != '\0' && *left == *right) {
+        ++left;
+        ++right;
+    }
+    return static_cast<int>(static_cast<unsigned char>(*left)) -
+           static_cast<int>(static_cast<unsigned char>(*right));
+}
+
+char* strcpy(char* dest, const char* src) {
+    char* out = dest;
+    while ((*out++ = *src++) != '\0') {}
+    return dest;
+}
+
+char* strcat(char* dest, const char* src) {
+    char* out = dest;
+    while (*out != '\0') ++out;
+    while ((*out++ = *src++) != '\0') {}
+    return dest;
+}
+
+char* strchr(const char* text, int ch) {
+    const char target = static_cast<char>(ch);
+    for (;; ++text) {
+        if (*text == target) return const_cast<char*>(text);
+        if (*text == '\0') return nullptr;
+    }
+}
+
 }  // extern "C"
 
 // GCC 12 emits calls to these even under -fno-exceptions: the containers still

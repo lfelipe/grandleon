@@ -213,12 +213,14 @@ def test_texture_packer_reserves_shared_clut_row() -> None:
 
 def test_required_texture_capacity_has_a_distinct_refusal() -> None:
     packer = SCENE.TexturePacker()
+    cell_width = packer.column_words * 2
+    cell_height = packer.row_lines
     available = sum(not occupied for row in packer.used for occupied in row)
-    placements = {packer.place(64, 32) for _ in range(available)}
+    placements = {packer.place(cell_width, cell_height) for _ in range(available)}
     assert len(placements) == available
 
     try:
-        packer.place(64, 32)
+        packer.place(cell_width, cell_height)
     except SCENE.TextureCapacityLimit as error:
         assert "framebuffer-free VRAM strip" in str(error)
     else:

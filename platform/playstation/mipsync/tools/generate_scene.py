@@ -272,20 +272,25 @@ def apron_kind(
 
 class TexturePacker:
     def __init__(self) -> None:
-        # 8-bpp stores two texels in each VRAM word. A 32-word grid permits
-        # two 64px poses in one hardware texture page while retaining a valid
-        # 0/64 UV offset for each.
-        self.column_words = 32
+        # 8-word x 16-line grid eliminates 50-75% VRAM gutter waste on 4bpp
+        # tiles and 80px combat strips while keeping clean 16px (8bpp) /
+        # 32px (4bpp) UV alignment inside each 64-word PS1 texture page.
+        self.column_words = 8
+        self.row_lines = 16
         self.columns = TEXTURE_WIDTH // self.column_words
-        self.rows = TEXTURE_HEIGHT // 32
+        self.rows = TEXTURE_HEIGHT // self.row_lines
         self.used = [[False] * self.columns for _ in range(self.rows)]
         palette_left = (CLUT_X - TEXTURE_X) // self.column_words
         palette_right = math.ceil(
             (CLUT_X - TEXTURE_X + CLUT_COLOURS) / self.column_words
         )
-        palette_row = (CLUT_Y - TEXTURE_Y) // 32
-        for column in range(palette_left, palette_right):
-            self.used[palette_row][column] = True
+        # Reserve the entire y=480..511 CLUT band at x>=CLUT_X (rows 30..31)
+        # plus the masonry CLUT row at (TEXTURE_X..TEXTURE_X+255, y=511).
+        for palette_row in range(480 // self.row_lines, self.rows):
+            for column in range(palette_left, palette_right):
+                self.used[palette_row][column] = True
+        for column in range(0, min(self.columns, 256 // self.column_words)):
+            self.used[self.rows - 1][column] = True
 
     def place(self, width: int, height: int, depth_bits: int = 8) -> tuple[int, int]:
         page_width = 1024 // depth_bits
@@ -293,9 +298,9 @@ class TexturePacker:
             raise ValueError("generated texture exceeds one PS1 texture page")
         width_words = math.ceil(width * depth_bits / 16)
         columns = math.ceil(width_words / self.column_words)
-        rows = math.ceil(height / 32)
+        rows = math.ceil(height / self.row_lines)
         for y in range(self.rows - rows + 1):
-            pixel_y = TEXTURE_Y + y * 32
+            pixel_y = TEXTURE_Y + y * self.row_lines
             if pixel_y // TEXTURE_PAGE_HEIGHT != (
                 pixel_y + height - 1
             ) // TEXTURE_PAGE_HEIGHT:
@@ -303,17 +308,14 @@ class TexturePacker:
             for x in range(self.columns - columns + 1):
                 if any(self.used[yy][xx] for yy in range(y, y + rows) for xx in range(x, x + columns)):
                     continue
-                for yy in range(y, y + rows):
-                    for xx in range(x, x + columns):
-                        self.used[yy][xx] = True
                 pixel_x = TEXTURE_X + x * self.column_words
                 page_word_offset = pixel_x & 63
                 if page_word_offset + width_words > 64:
-                    for yy in range(y, y + rows):
-                        for xx in range(x, x + columns):
-                            self.used[yy][xx] = False
                     continue
-                return pixel_x, TEXTURE_Y + y * 32
+                for yy in range(y, y + rows):
+                    for xx in range(x, x + columns):
+                        self.used[yy][xx] = True
+                return pixel_x, pixel_y
         raise TextureCapacityLimit("generated textures exceed the framebuffer-free VRAM strip")
 
 
