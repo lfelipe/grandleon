@@ -58,10 +58,16 @@ void BoardShadows::add(
     }
     scores_[index] = score;
     const std::size_t first = index * kVerticesPerShadow;
-    set_vertex(vertices_, first + 0U, x - radius, y, z - radius, 0, kUvEnd);
-    set_vertex(vertices_, first + 1U, x + radius, y, z - radius, kUvEnd, kUvEnd);
-    set_vertex(vertices_, first + 2U, x + radius, y, z + radius, kUvEnd, 0);
-    set_vertex(vertices_, first + 3U, x - radius, y, z + radius, 0, 0);
+    // Offset slightly along the (+X, +Z) board sun shadow direction so character
+    // contact shadows align naturally with baked tree and building shadows.
+    const std::int16_t sx = static_cast<std::int16_t>(x + 4);
+    const std::int16_t sz = static_cast<std::int16_t>(z + 3);
+    const std::int16_t rx = static_cast<std::int16_t>(radius + 2);
+    const std::int16_t rz = radius;
+    set_vertex(vertices_, first + 0U, sx - rx, y, sz - rz, 0, kUvEnd);
+    set_vertex(vertices_, first + 1U, sx + rx, y, sz - rz, kUvEnd, kUvEnd);
+    set_vertex(vertices_, first + 2U, sx + rx, y, sz + rz, kUvEnd, 0);
+    set_vertex(vertices_, first + 3U, sx - rx, y, sz + rz, 0, 0);
 }
 
 void BoardShadows::draw() const {
@@ -70,6 +76,7 @@ void BoardShadows::draw() const {
         rdpq_mode_zbuf(true, false);
         rdpq_mode_tlut(TLUT_NONE);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_alphacompare(2);
@@ -81,8 +88,13 @@ void BoardShadows::draw() const {
         T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED
     ));
     t3d_state_set_depth_offset(-36);
-    t3d_vert_load(vertices_, 0, static_cast<std::uint32_t>(count_ * 4U));
-    t3d_quad_draw_unindexed(0, static_cast<std::uint32_t>(count_));
+    constexpr std::size_t kBatchShadows = 16U;
+    for (std::size_t begin = 0U; begin < count_; begin += kBatchShadows) {
+        const std::uint32_t batch = static_cast<std::uint32_t>(std::min(kBatchShadows, count_ - begin));
+        t3d_vert_load(vertices_ + begin * 2U, 0, batch * 4U);
+        t3d_quad_draw_unindexed(0, batch);
+        t3d_tri_sync();
+    }
     t3d_state_set_depth_offset(0);
 }
 

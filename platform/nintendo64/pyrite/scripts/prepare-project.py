@@ -344,25 +344,25 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
 
 
 def draw_tree_detail(path: Path) -> None:
-    """Two-band 32x32 RGBA16 foliage & bark swatch for 3D trees.
+    """Two-band 64x32 RGBA16 foliage & bark swatch using the full 4 KiB TMEM.
 
     Rows 0..23 hold dappled overlapping leaf clusters; rows 24..31 hold
-    vertical striated bark grain so tree canopies and trunks read cleanly
-    within a single 2 KiB TMEM load.
+    vertical striated bark grain at 2x horizontal texel density within one
+    4 KiB TMEM load.
     """
-    image = Image.new("RGB", (32, 32))
+    image = Image.new("RGB", (64, 32))
     pixels = image.load()
     clusters = (
-        (6, 5, 5), (15, 4, 6), (25, 6, 5),
-        (4, 12, 5), (12, 11, 6), (21, 12, 6), (29, 11, 5),
-        (7, 19, 5), (16, 18, 6), (25, 19, 5),
+        (6, 5, 5), (15, 4, 6), (25, 6, 5), (36, 5, 6), (47, 4, 5), (57, 6, 6),
+        (4, 12, 5), (12, 11, 6), (21, 12, 6), (31, 11, 5), (41, 12, 6), (52, 11, 6), (60, 12, 5),
+        (7, 19, 5), (16, 18, 6), (26, 19, 5), (37, 18, 6), (48, 19, 5), (58, 18, 6),
     )
     for y in range(24):
-        for x in range(32):
+        for x in range(64):
             best = 0.0
             highlight = 0.0
             for cx, cy, r in clusters:
-                dx = ((x - cx + 16) % 32) - 16
+                dx = ((x - cx + 32) % 64) - 32
                 dy = y - cy
                 d2 = dx * dx + dy * dy
                 if d2 < r * r:
@@ -371,35 +371,97 @@ def draw_tree_detail(path: Path) -> None:
                         best = w
                         highlight = max(0.0, (-dx * 0.4 - dy * 0.8) / float(r))
             grain = ((x * 19 + y * 31) % 9) - 4
-            value = round(184 + best * 54 + highlight * 22 + grain)
+            value = round(180 + best * 58 + highlight * 24 + grain)
             pixels[x, y] = (
-                max(150, min(255, value - 4)),
-                max(155, min(255, value + 4)),
-                max(145, min(255, value - 6)),
+                max(146, min(255, value - 4)),
+                max(152, min(255, value + 4)),
+                max(140, min(255, value - 6)),
             )
     for y in range(24, 32):
-        for x in range(32):
+        for x in range(64):
             furrow = ((x * 7 + (y // 2) * 3) % 9) - 4
+            ridge = 10 if (x % 6) in (1, 2) else (-8 if (x % 6) == 4 else 0)
             knot = ((x * 13 + y * 17) % 7) - 3
-            value = max(145, min(250, 212 + furrow * 8 + knot * 2))
-            pixels[x, y] = (value, max(135, value - 6), max(125, value - 14))
+            value = max(136, min(252, 208 + furrow * 6 + ridge + knot * 2))
+            pixels[x, y] = (value, max(128, value - 7), max(118, value - 15))
     image.save(path)
 
 
 def draw_surface_detail(path: Path) -> None:
-    """Neutral relief grain: vertex colours still define each material.
+    """Neutral relief grain at 64x64 I8 (full 4 KiB TMEM, 4x texel area).
 
-    A 32x32 RGBA16 swatch occupies 2 KiB of TMEM and can be reused for the
-    entire prop pass. Broad clusters survive the tactical camera's filtering.
+    Vertex colours define each material while multi-scale strata and stone
+    micro-grain sharpen cliffs, rocks, dunes, and timber bridges.
     """
-    image = Image.new("RGB", (32, 32))
+    image = Image.new("L", (64, 64))
     pixels = image.load()
+    for y in range(64):
+        strata = (((y // 6) * 11) % 9) - 4
+        for x in range(64):
+            broad = (((x // 8) * 13 + (y // 8) * 7) % 11) - 5
+            medium = (((x // 3) * 17 + (y // 3) * 11) % 9) - 4
+            fine = ((x * 19 + y * 29) % 11) - 5
+            value = max(184, min(255, 234 + broad * 3 + medium * 2 + strata * 2 + fine))
+            pixels[x, y] = value
+    image.save(path)
+
+
+def draw_combat_vfx(path: Path) -> None:
+    """Compact 64x32 I8 atlas (2 KiB) for textured close-combat VFX.
+
+    Left half (0..31, 0..31): curved tapered blade slash arc.
+    Top-right (32..63, 0..15): 8-ray impact / arcane starburst.
+    Bottom-right (32..63, 16..31): feathered arrow / bolt flare.
+    """
+    image = Image.new("L", (64, 32), 0)
+    pixels = image.load()
+    # Curved blade slash arc (0..31, 0..31)
     for y in range(32):
         for x in range(32):
-            cluster = ((x // 4 * 13 + y // 4 * 7) % 11) - 5
-            grain = ((x * 17 + y * 29) % 13) - 6
-            value = max(192, min(255, 238 + cluster * 4 + grain))
-            pixels[x, y] = (value, value, value)
+            dx = (x - 4.0) / 26.0
+            dy = (y - 16.0) / 15.0
+            r = (dx * dx + dy * dy) ** 0.5
+            if 0.58 <= r <= 1.02 and dx > -0.1:
+                t = (r - 0.58) / 0.44
+                profile = 1.0 - abs(t - 0.68) / 0.68
+                taper = max(0.0, 1.0 - abs(dy) * 0.92)
+                intensity = max(0.0, min(1.0, profile * taper * 1.45))
+                pixels[x, y] = max(pixels[x, y], round(intensity * 255))
+    # Starburst (32..63, 0..15) centered at (48, 8)
+    for y in range(16):
+        for x in range(32, 64):
+            dx = (x - 47.5) / 14.0
+            dy = (y - 7.5) / 7.0
+            dist = (dx * dx + dy * dy) ** 0.5
+            if dist < 1.0:
+                core = max(0.0, 1.0 - dist * 1.55)
+                axial = max(
+                    max(0.0, 1.0 - abs(dy) * 5.0) * (1.0 - abs(dx)),
+                    max(0.0, 1.0 - abs(dx) * 5.0) * (1.0 - abs(dy)),
+                )
+                diag = max(
+                    max(0.0, 1.0 - abs(dx - dy) * 4.5),
+                    max(0.0, 1.0 - abs(dx + dy) * 4.5),
+                ) * (1.0 - dist)
+                intensity = max(0.0, min(1.0, core + axial * 0.85 + diag * 0.65))
+                pixels[x, y] = round(intensity * 255)
+    # Feathered arrow / bolt streak (32..63, 16..31) pointing right
+    for y in range(16, 32):
+        for x in range(32, 64):
+            lx = x - 32
+            ly = abs(y - 23.5)
+            val = 0.0
+            # Shaft & bright head
+            if 3 <= lx <= 29 and ly <= 1.2:
+                val = max(val, (1.0 - ly / 1.4) * (0.65 + 0.35 * lx / 29.0))
+            if 22 <= lx <= 30:
+                tip = (30.5 - lx) * 0.48
+                if ly <= tip:
+                    val = max(val, (1.0 - ly / max(0.5, tip)) * 1.0)
+            # Fletching / trail
+            if 1 <= lx <= 9 and ly <= (10 - lx) * 0.45:
+                val = max(val, 0.72 * (1.0 - abs(ly - (10 - lx) * 0.25) / 3.0))
+            pixels[x, y] = round(max(0.0, min(1.0, val)) * 255)
     image.save(path)
 
 
@@ -547,7 +609,11 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             if not source.is_file():
                 raise ProjectError(f"generated character asset is missing: {source.name}")
             shutil.copyfile(source, assets / f"{name}.png")
-            write_asset_config(assets / f"{name}.png.conf", name, 4)
+            # Close-combat and dialogue portrait sprites stay on demand (max 2 in RAM)
+            # and are blitted in 2D via rdpq_sprite_blit, so CI8 (255 colors) delivers
+            # 17x richer shading with only +8 KiB transient RAM.
+            tex_format = 3 if view == "close" else 4
+            write_asset_config(assets / f"{name}.png.conf", name, tex_format)
             staged_sprites.append(f"filesystem/{name}.sprite")
         if directional:
             for pose in ("north_idle", "north_contact", "north_move", "south_idle", "south_contact", "south_move"):
@@ -569,12 +635,14 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     write_surface_bakes(Path(__file__).resolve().parents[4], maps,
                        theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
     draw_surface_detail(assets / "surface_detail.png")
-    write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 0)
+    write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 5)
     draw_tree_detail(assets / "tree_detail.png")
     write_asset_config(assets / "tree_detail.png.conf", "tree_detail", 0)
+    draw_combat_vfx(assets / "combat_vfx.png")
+    write_asset_config(assets / "combat_vfx.png.conf", "combat_vfx", 5)
     castle_source = Path(__file__).resolve().parents[4] / "platform/console_art"
     masonry = Image.open(castle_source / "stone_keep_masonry.png").convert("RGBA")
-    masonry.resize((32, 32), RESAMPLING.BOX).save(assets / "castle_masonry.png")
+    masonry.resize((64, 32), RESAMPLING.BOX).save(assets / "castle_masonry.png")
     write_asset_config(assets / "castle_masonry.png.conf", "castle_masonry", 0)
     write_n64_header(castle_source.parents[1], project_root / "src/user/GeneratedStoneKeep.hpp",
                      any("castle_wall" in str(cell) for map_value in maps for cell in map_value.get("terrain", [])))
@@ -637,7 +705,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         if value.get("id") in dialogue_ids and value.get("backgroundId") in BACKDROP_NAMES
     }
     dialogue_plates = ["nullptr"] * len(BACKDROP_NAMES)
-    for index, plate in authored_plates(art_root, dialogue_backgrounds, (160, 120)):
+    for index, plate in authored_plates(art_root, dialogue_backgrounds, (320, 240)):
         name = f"dialogue_{index}"
         save_ci8_opaque(plate.convert("RGB"), assets / f"{name}.png")
         write_asset_config(assets / f"{name}.png.conf", name, 3)

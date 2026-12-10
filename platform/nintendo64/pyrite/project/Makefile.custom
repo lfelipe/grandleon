@@ -69,6 +69,18 @@ filesystem/material_atlas.sprite: assets/material_atlas.png
 filesystem/soft_shadow.sprite: assets/soft_shadow.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
+filesystem/surface_detail.sprite: assets/surface_detail.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
+filesystem/tree_detail.sprite: assets/tree_detail.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/castle_masonry.sprite: assets/castle_masonry.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/combat_vfx.sprite: assets/combat_vfx.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
 filesystem/combat_backdrop.sprite: assets/combat_backdrop.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
@@ -87,6 +99,15 @@ filesystem/%_cue.wav64: assets/%_cue.wav
 		--wav-loop false -o $(dir $@) "$<"
 
 include generated/ProjectAssets.mk
+filesystem/unit_%_close_idle.sprite: assets/unit_%_close_idle.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/unit_%_close_attack.sprite: assets/unit_%_close_attack.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/unit_%_close_hurt.sprite: assets/unit_%_close_hurt.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
 filesystem/unit_%.sprite: assets/unit_%.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f CI4 -c 0 -o $(dir $@) "$<"
@@ -95,6 +116,10 @@ GRANDLEON_DFS_INPUTS := \
 	filesystem/game.gpk \
 	filesystem/material_atlas.sprite \
 	filesystem/soft_shadow.sprite \
+	filesystem/surface_detail.sprite \
+	filesystem/tree_detail.sprite \
+	filesystem/castle_masonry.sprite \
+	filesystem/combat_vfx.sprite \
 	filesystem/combat_backdrop.sprite \
 	filesystem/ambience.wav64 \
 	filesystem/ui_cue.wav64 \

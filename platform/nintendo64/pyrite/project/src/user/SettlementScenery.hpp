@@ -16,12 +16,22 @@ public:
     void draw() const;
 private:
     struct Instance { std::uint8_t model; std::int16_t x,y,z; };
-    struct DrawBatch { std::uint16_t source, page, first, index_word; };
+    struct DrawBatch {
+        std::uint16_t source, page, first, index_word;
+        std::int16_t min[3];
+        std::int16_t max[3];
+    };
+    struct SpatialGroup {
+        std::int16_t min[3];
+        std::int16_t max[3];
+        rspq_block_t* commands[2]{};
+    };
     std::vector<Instance> instances_;
     std::vector<DrawBatch> batches_;
+    std::vector<SpatialGroup> groups_;
     std::vector<T3DVertPacked*> vertex_pages_;
     sprite_t* masonry_{};
     std::int16_t* indices_{};
-    rspq_block_t* commands_[2]{};
+    bool has_pass_[2]{};
 };
 }

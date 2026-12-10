@@ -11,7 +11,7 @@ namespace grandleon::nintendo64::pyrite {
 
 class BoardShadows final {
 public:
-    static constexpr std::size_t capacity = 16U;
+    static constexpr std::size_t capacity = 48U;
 
     bool open(const char* sprite_path);
     void begin_frame();

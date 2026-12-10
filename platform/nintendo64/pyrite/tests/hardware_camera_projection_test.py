@@ -567,16 +567,19 @@ class HardwareCameraProjection(unittest.TestCase):
                             hash ^= pixel(code, x, y);
                             hash *= 1099511628211ULL;
                         }
-                assert(hash == 3434754778176060005ULL);
+                assert(hash == 169525089012142867ULL);
                 assert(row(0xe7, 10) + row(0xe7, 11) > row('c', 10) + row('c', 11));
                 assert(row(0xe3, 1) > row('a', 1));
                 assert(row(0xe9, 1) > row('e', 1));
+                unsigned shadow_pixels = 0;
                 for (unsigned code = 160; code <= 255; ++code)
                     for (unsigned y = 0; y < 12; ++y)
                         for (unsigned x = 0; x < 8; ++x) {
                             const auto value = pixel(code, x, y);
-                            assert(value == 0 || value == 15);
+                            assert(value == 0 || value == 1 || value == 15);
+                            if (value == 1) ++shadow_pixels;
                         }
+                assert(shadow_pixels > 0);
             }
         """
         with tempfile.TemporaryDirectory(prefix="grandleon-n64-font-") as temporary:

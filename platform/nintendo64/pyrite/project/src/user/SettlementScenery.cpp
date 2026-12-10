@@ -10,11 +10,15 @@ namespace grandleon::nintendo64::pyrite {
 void SettlementScenery::begin() {
     // Recorded draws read the world-space vertex and index arenas. Retire
     // them before either arena or the instance list is changed for a new map.
-    if (commands_[0] || commands_[1] || !vertex_pages_.empty() || indices_) rspq_wait();
-    for (auto& block : commands_) {
-        if (block) rspq_block_free(block);
-        block = nullptr;
+    if (!groups_.empty() || !vertex_pages_.empty() || indices_) rspq_wait();
+    for (auto& group : groups_) {
+        for (auto& block : group.commands) {
+            if (block) rspq_block_free(block);
+            block = nullptr;
+        }
     }
+    groups_.clear();
+    has_pass_[0] = has_pass_[1] = false;
     if (indices_) free_uncached(indices_);
     indices_ = nullptr;
     for (auto* page : vertex_pages_) free_uncached(page);
@@ -58,7 +62,8 @@ bool SettlementScenery::finish() {
             if (page_vertices + count > vertices_per_page && !allocate_page()) return false;
             batches_.push_back({static_cast<std::uint16_t>(source),
                                 static_cast<std::uint16_t>(vertex_pages_.size()),
-                                static_cast<std::uint16_t>(page_vertices), 0});
+                                static_cast<std::uint16_t>(page_vertices), 0,
+                                {32767, 32767, 32767}, {-32768, -32768, -32768}});
             page_vertices += count;
         }
     }
@@ -70,7 +75,7 @@ bool SettlementScenery::finish() {
     for (const auto& instance : instances_) {
         const auto& model = settlement_art::models[instance.model];
         for (std::size_t p=0; p<model.count; ++p) {
-            const auto& batch = batches_[next++];
+            auto& batch = batches_[next++];
             const auto& part = settlement_art::batches[batch.source];
             auto* vertices = vertex_pages_[batch.page] + batch.first / 2U;
             const std::size_t vcount = std::min<std::size_t>(part.count, T3D_VERTEX_CACHE_SIZE);
@@ -96,6 +101,10 @@ bool SettlementScenery::finish() {
                 const auto& source = settlement_art::vertices[part.first+i];
                 auto* pos = t3d_vertbuffer_get_pos(vertices, static_cast<int>(i));
                 pos[0]=instance.x+source.x; pos[1]=instance.y+source.y; pos[2]=instance.z+source.z;
+                for (int axis = 0; axis < 3; ++axis) {
+                    if (pos[axis] < batch.min[axis]) batch.min[axis] = pos[axis];
+                    if (pos[axis] > batch.max[axis]) batch.max[axis] = pos[axis];
+                }
                 auto* uv = t3d_vertbuffer_get_uv(vertices, static_cast<int>(i));
                 uv[0]=source.u; uv[1]=source.v;
                 *t3d_vertbuffer_get_color(vertices, static_cast<int>(i)) = source.colour;
@@ -164,37 +173,85 @@ bool SettlementScenery::finish() {
                static_cast<unsigned long>(sizeof(T3DVertPacked) * (required / 2U)),
                static_cast<unsigned long>(words * 2U));
     }
-    for (unsigned pass = 0; pass < 2U; ++pass) {
-        const bool textured = pass == 0U;
-        const bool present = std::any_of(batches_.begin(), batches_.end(), [&](const auto& batch) {
-            return settlement_art::batches[batch.source].masonry == textured;
-        });
-        if (!present) continue;
-        rspq_block_begin();
+    // Partition settlement batches into up to 4 spatial quadrants for cheap
+    // frustum culling on large scrolling maps while keeping rspq_block speed.
+    if (!batches_.empty()) {
+        std::int16_t all_min_x = 32767, all_max_x = -32768;
+        std::int16_t all_min_z = 32767, all_max_z = -32768;
         for (const auto& batch : batches_) {
-            const auto& part = settlement_art::batches[batch.source];
-            if (part.masonry != textured) continue;
-            t3d_vert_load(vertex_pages_[batch.page] + batch.first / 2U, 0, part.count);
-            if (part.index_count)
-                t3d_tri_draw_strip_and_sync(indices_ + batch.index_word, part.index_count);
-            else t3d_tri_sync();
+            all_min_x = std::min(all_min_x, batch.min[0]);
+            all_max_x = std::max(all_max_x, batch.max[0]);
+            all_min_z = std::min(all_min_z, batch.min[2]);
+            all_max_z = std::max(all_max_z, batch.max[2]);
         }
-        commands_[pass] = rspq_block_end();
-        if (!commands_[pass]) return false;
+        const int mid_x = (static_cast<int>(all_min_x) + static_cast<int>(all_max_x)) / 2;
+        const int mid_z = (static_cast<int>(all_min_z) + static_cast<int>(all_max_z)) / 2;
+        const bool split = batches_.size() >= 8U;
+        const unsigned bucket_count = split ? 4U : 1U;
+        for (unsigned bucket = 0U; bucket < bucket_count; ++bucket) {
+            SpatialGroup group{{32767, 32767, 32767}, {-32768, -32768, -32768}, {nullptr, nullptr}};
+            bool any_in_bucket = false;
+            for (const auto& batch : batches_) {
+                const int cx = (static_cast<int>(batch.min[0]) + static_cast<int>(batch.max[0])) / 2;
+                const int cz = (static_cast<int>(batch.min[2]) + static_cast<int>(batch.max[2])) / 2;
+                const unsigned b = split ? ((cx >= mid_x ? 1U : 0U) | (cz >= mid_z ? 2U : 0U)) : 0U;
+                if (b != bucket) continue;
+                any_in_bucket = true;
+                for (int axis = 0; axis < 3; ++axis) {
+                    group.min[axis] = std::min(group.min[axis], batch.min[axis]);
+                    group.max[axis] = std::max(group.max[axis], batch.max[axis]);
+                }
+            }
+            if (!any_in_bucket) continue;
+            for (unsigned pass = 0U; pass < 2U; ++pass) {
+                const bool textured = pass == 0U;
+                bool present = false;
+                for (const auto& batch : batches_) {
+                    const int cx = (static_cast<int>(batch.min[0]) + static_cast<int>(batch.max[0])) / 2;
+                    const int cz = (static_cast<int>(batch.min[2]) + static_cast<int>(batch.max[2])) / 2;
+                    const unsigned b = split ? ((cx >= mid_x ? 1U : 0U) | (cz >= mid_z ? 2U : 0U)) : 0U;
+                    if (b == bucket && settlement_art::batches[batch.source].masonry == textured) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) continue;
+                has_pass_[pass] = true;
+                rspq_block_begin();
+                for (const auto& batch : batches_) {
+                    const int cx = (static_cast<int>(batch.min[0]) + static_cast<int>(batch.max[0])) / 2;
+                    const int cz = (static_cast<int>(batch.min[2]) + static_cast<int>(batch.max[2])) / 2;
+                    const unsigned b = split ? ((cx >= mid_x ? 1U : 0U) | (cz >= mid_z ? 2U : 0U)) : 0U;
+                    if (b != bucket) continue;
+                    const auto& part = settlement_art::batches[batch.source];
+                    if (part.masonry != textured) continue;
+                    t3d_vert_load(vertex_pages_[batch.page] + batch.first / 2U, 0, part.count);
+                    if (part.index_count)
+                        t3d_tri_draw_strip_and_sync(indices_ + batch.index_word, part.index_count);
+                    else t3d_tri_sync();
+                }
+                group.commands[pass] = rspq_block_end();
+                if (!group.commands[pass]) return false;
+            }
+            groups_.push_back(group);
+        }
     }
     return true;
 }
 void SettlementScenery::draw() const {
-    if (batches_.empty()) return;
+    if (groups_.empty()) return;
+    const auto& frustum = t3d_viewport_get()->viewFrustum;
     for (const bool textured : {true,false}) {
+        const unsigned pass = textured ? 0U : 1U;
         // There is no material consumer when the textured command block is
         // absent. The final untextured pass still establishes the same state.
-        if (textured && !commands_[0]) continue;
+        if (textured && !has_pass_[0]) continue;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true,true);
             rdpq_mode_tlut(TLUT_NONE);
             rdpq_mode_combiner(textured ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_SHADE);
             rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_dithering(DITHER_BAYER_NONE);
             rdpq_mode_blender(0);
             rdpq_mode_alphacompare(0);
             rdpq_mode_fog(0);
@@ -202,10 +259,15 @@ void SettlementScenery::draw() const {
         if (textured) {
             rdpq_texparms_t repeat{};
             repeat.s.repeats=REPEAT_INFINITE; repeat.t.repeats=REPEAT_INFINITE;
+            if (masonry_ && masonry_->width >= 64) repeat.s.scale_log = -1;
             rdpq_sprite_upload(TILE0,masonry_,&repeat);
         }
         t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED|T3D_FLAG_DEPTH|(textured ? T3D_FLAG_TEXTURED : 0)));
-        if (commands_[textured ? 0U : 1U]) rspq_block_run(commands_[textured ? 0U : 1U]);
+        for (const auto& group : groups_) {
+            if (!group.commands[pass]) continue;
+            if (groups_.size() > 1U && !t3d_frustum_vs_aabb_s16(&frustum, group.min, group.max)) continue;
+            rspq_block_run(group.commands[pass]);
+        }
     }
 }
 }

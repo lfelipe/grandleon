@@ -392,6 +392,7 @@ void BoardParticles::draw() const {
         rdpq_mode_zbuf(true, false);
         rdpq_mode_tlut(TLUT_NONE);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, SHADE), (TEX0, 0, SHADE, 0)));
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_alphacompare(4);

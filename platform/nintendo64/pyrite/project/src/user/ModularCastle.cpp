@@ -151,6 +151,7 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
             rdpq_mode_tlut(TLUT_NONE);
             rdpq_mode_combiner(textured ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_SHADE);
             rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_dithering(DITHER_BAYER_NONE);
             rdpq_mode_blender(0);
             rdpq_mode_alphacompare(0);
             rdpq_mode_fog(0);
@@ -158,6 +159,7 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
         if (textured) {
             rdpq_texparms_t repeat{};
             repeat.s.repeats = REPEAT_INFINITE; repeat.t.repeats = REPEAT_INFINITE;
+            if (masonry_ && masonry_->width >= 64) repeat.s.scale_log = -1;
             rdpq_sprite_upload(TILE0, masonry_, &repeat);
         }
         t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_DEPTH |

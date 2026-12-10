@@ -31,6 +31,13 @@ def generate(repo: Path) -> str:
                         x, y = left + column, top + row
                         assert 0 <= x < glyph_width and 0 <= y < glyph_height
                         pixels[y * glyph_width + x] = 15
+            # Bake a 1px bottom-right drop shadow into unoccupied IA4 pixels
+            # (intensity=0, alpha=1 -> 0x1) so display_glyphs draws shadowed
+            # text in a single RDP pass at zero extra RAM or fillrate cost.
+            for sy in range(glyph_height - 1):
+                for sx in range(glyph_width - 1):
+                    if pixels[sy * glyph_width + sx] == 15 and pixels[(sy + 1) * glyph_width + (sx + 1)] == 0:
+                        pixels[(sy + 1) * glyph_width + (sx + 1)] = 1
             glyphs[code] = pixels
         index = end + 1
     assert set(range(160, limit)) <= glyphs.keys()

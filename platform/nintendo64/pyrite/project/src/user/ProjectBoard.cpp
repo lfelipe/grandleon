@@ -194,13 +194,18 @@ struct BoardResources final {
     std::vector<GroundBatch> ground_batches{};
     sprite_t* surface_detail{};
     sprite_t* tree_detail{};
+    sprite_t* combat_vfx{};
     sprite_t* combat_backdrop{};
     void* combat_backdrop_buffer{};
     int combat_backdrop_capacity{};
     const char* combat_backdrop_path{};
+    const char* stage_combat_backdrop_path{};
     sprite_t* dialogue_plate{};
     std::uint8_t loaded_dialogue_backdrop{};
     sprite_t* combat_shadow{};
+    rspq_block_t* elevation_commands{};
+    std::array<std::uint8_t, grandleon_project_max_map_cells> cell_shade{};
+    bool has_expansion_pak{};
     std::array<UnitArt, grandleon_project_drawings.size()> art{};
     BoardWalkArt walk_art{};
     std::array<view::BoardHeading, kMaxUnits> headings{};
@@ -861,11 +866,12 @@ void display_glyphs(int x, int y, std::string_view latin1, color_t ink = kUiIvor
     namespace font = gp::console_font;
     rdpq_mode_begin();
         rdpq_set_mode_standard();
+        rdpq_mode_dithering(DITHER_NONE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER1((PRIM, ENV, TEX0, ENV), (0, 0, 0, TEX0)));
         rdpq_mode_alphacompare(128);
     rdpq_mode_end();
     P64::Debug::setColor(ink);
-    P64::Debug::setBgColor();
+    rdpq_set_env_color({6, 10, 16, 255});
     struct BankRows {
         unsigned first = font::glyphs_per_bank / font::glyphs_per_row;
         unsigned last = 0U;
@@ -928,11 +934,42 @@ const char* ui(console::Message message) {
 void ui_flat() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(false, false);
+        rdpq_mode_dithering(DITHER_NONE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_alphacompare(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
+}
+
+void ui_gradient_rect(int x, int y, int width, int height, color_t top, color_t bottom) {
+    if (width <= 0 || height <= 0) return;
+    rdpq_mode_begin();
+        rdpq_mode_zbuf(false, false);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
+        rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+        rdpq_mode_alphacompare(0);
+        rdpq_mode_fog(0);
+    rdpq_mode_end();
+    const float x0 = static_cast<float>(x);
+    const float y0 = static_cast<float>(y);
+    const float x1 = static_cast<float>(x + width);
+    const float y1 = static_cast<float>(y + height);
+    const float tr = static_cast<float>(top.r) / 255.0F;
+    const float tg = static_cast<float>(top.g) / 255.0F;
+    const float tb = static_cast<float>(top.b) / 255.0F;
+    const float ta = static_cast<float>(top.a) / 255.0F;
+    const float br = static_cast<float>(bottom.r) / 255.0F;
+    const float bg = static_cast<float>(bottom.g) / 255.0F;
+    const float bb = static_cast<float>(bottom.b) / 255.0F;
+    const float ba = static_cast<float>(bottom.a) / 255.0F;
+    const float v0[] = {x0, y0, tr, tg, tb, ta};
+    const float v1[] = {x1, y0, tr, tg, tb, ta};
+    const float v2[] = {x1, y1, br, bg, bb, ba};
+    const float v3[] = {x0, y1, br, bg, bb, ba};
+    rdpq_triangle(&TRIFMT_SHADE, v0, v1, v2);
+    rdpq_triangle(&TRIFMT_SHADE, v0, v2, v3);
 }
 
 void ui_rectangle(int x, int y, int width, int height, color_t colour) {
@@ -946,7 +983,14 @@ void ui_panel(int x, int y, int width, int height, int header = 0) {
     ui_flat();
     ui_rectangle(x + 2, y + 3, width, height, {3, 8, 14, 170});
     ui_rectangle(x, y, width, height, kUiFrame);
-    ui_rectangle(x + 1, y + 1, width - 2, height - 2, kUiSurface);
+    ui_gradient_rect(x + 1, y + 1, width - 2, height - 2,
+        {static_cast<std::uint8_t>(std::min(255, int(kUiSurface.r) + 12)),
+         static_cast<std::uint8_t>(std::min(255, int(kUiSurface.g) + 15)),
+         static_cast<std::uint8_t>(std::min(255, int(kUiSurface.b) + 18)), kUiSurface.a},
+        {static_cast<std::uint8_t>(std::max(0, int(kUiSurface.r) - 6)),
+         static_cast<std::uint8_t>(std::max(0, int(kUiSurface.g) - 6)),
+         static_cast<std::uint8_t>(std::max(0, int(kUiSurface.b) - 4)), kUiSurface.a});
+    ui_flat();
     ui_rectangle(x + 2, y + 2, width - 4, 1, {65, 79, 88, 255});
     if (header > 0) {
         ui_rectangle(x + 3, y + 3, width - 6, header - 3, kUiInset);
@@ -1421,6 +1465,7 @@ std::int16_t terrain_lift(std::uint64_t id) {
         is_grass_settlement(id)) return 0;
     if (is_paved_settlement(id)) return 4;
     const std::uint8_t kind = terrain_kind(id);
+    if (kind == 0U) return -5;
     if (kind == 3U || kind == 7U) return 13;
     if (kind == 8U || kind == 12U) return 4;
     return 0;
@@ -1676,10 +1721,33 @@ void build_cell_vertices() {
         const std::size_t first = draw_index * kCellVertexCount;
         if (sight.empty() && terrain_kind(surface) == 0U && !(board.water_batch != 0U && batch == board.water_batch))
             board.water_quads.push_back(static_cast<std::uint16_t>(draw_index));
-        set_vertex(board.cells, first + 2U, cx - kHalfCell, lift, cz - kHalfCell, tint(x, z), s0, t0, normal);
-        set_vertex(board.cells, first + 0U, cx + kHalfCell, lift, cz - kHalfCell, tint(x + 1, z), s1, t0, normal);
-        set_vertex(board.cells, first + 1U, cx + kHalfCell, lift, cz + kHalfCell, tint(x + 1, z + 1), s1, t1, normal);
-        set_vertex(board.cells, first + 3U, cx - kHalfCell, lift, cz + kHalfCell, tint(x, z + 1), s0, t1, normal);
+        // Compute subtle per-corner slope normals from neighbouring elevation
+        // tiers so directional sun and flickering beacons sculpt terrain ridges
+        // and riverbanks smoothly via Gouraud shading without cracking seams.
+        const auto cell_lift_clamped = [&](int nx, int nz) -> int {
+            if (nx < 0 || nz < 0 || nx >= width || nz >= height) return lift;
+            return terrain_lift(river_surface_id(static_cast<std::size_t>(nz * width + nx)));
+        };
+        const auto corner_normal = [&](int gx, int gz) -> std::uint16_t {
+            if (terrain_kind(surface) == 0U) return normal;
+            const int l00 = cell_lift_clamped(gx - 1, gz - 1);
+            const int l10 = cell_lift_clamped(gx, gz - 1);
+            const int l01 = cell_lift_clamped(gx - 1, gz);
+            const int l11 = cell_lift_clamped(gx, gz);
+            const float dhx = static_cast<float>((l10 + l11) - (l00 + l01)) * 0.5F;
+            const float dhz = static_cast<float>((l01 + l11) - (l00 + l10)) * 0.5F;
+            const int micro = static_cast<int>(((static_cast<unsigned>(gx) * 37U + static_cast<unsigned>(gz) * 73U) & 7U)) - 3;
+            const float nx = -dhx * 0.015F + static_cast<float>(micro) * 0.016F;
+            const float nz = -dhz * 0.015F - static_cast<float>(micro) * 0.012F;
+            const float ny = 1.0F;
+            const float inv = 1.0F / std::sqrt(nx * nx + ny * ny + nz * nz);
+            const fm_vec3_t n = {{nx * inv, ny * inv, nz * inv}};
+            return t3d_vert_pack_normal(&n);
+        };
+        set_vertex(board.cells, first + 2U, cx - kHalfCell, lift, cz - kHalfCell, tint(x, z), s0, t0, corner_normal(x, z));
+        set_vertex(board.cells, first + 0U, cx + kHalfCell, lift, cz - kHalfCell, tint(x + 1, z), s1, t0, corner_normal(x + 1, z));
+        set_vertex(board.cells, first + 1U, cx + kHalfCell, lift, cz + kHalfCell, tint(x + 1, z + 1), s1, t1, corner_normal(x + 1, z + 1));
+        set_vertex(board.cells, first + 3U, cx - kHalfCell, lift, cz + kHalfCell, tint(x, z + 1), s0, t1, corner_normal(x, z + 1));
     }
 }
 
@@ -1957,7 +2025,6 @@ void build_elevation_vertices() {
         for (int x = 0; x < width; ++x) {
             const std::size_t index = static_cast<std::size_t>(y * width + x);
             const std::int16_t top = lift_at(x, y);
-            if (top <= 0) continue;
             const std::int16_t cx = world_x(static_cast<std::int16_t>(x), width);
             const std::int16_t cz = world_z(static_cast<std::int16_t>(y), height);
             const auto tint = terrain_tint(public_terrain(index), index);
@@ -2328,6 +2395,20 @@ public:
             rgb = pack_rgba(((rgb >> 24U) * (256U - shade)) >> 8U,
                 (((rgb >> 16U) & 255U) * (256U - 7U * shade / 8U)) >> 8U,
                 (((rgb >> 8U) & 255U) * (256U - 5U * shade / 8U)) >> 8U);
+        }
+    }
+
+    void export_cells(int width, int height, std::uint8_t* out, std::size_t cap) const {
+        const int apron_x = std::max(0, (columns_ - 1 - width) / 2);
+        const int apron_z = std::max(0, (rows_ - 1 - height) / 2);
+        const std::size_t count = std::min<std::size_t>(cap, static_cast<std::size_t>(width * height));
+        for (std::size_t cell = 0U; cell < count; ++cell) {
+            const int gx = std::clamp(apron_x + static_cast<int>(cell % width), 0, columns_ - 2);
+            const int gz = std::clamp(apron_z + static_cast<int>(cell / width), 0, rows_ - 2);
+            const unsigned sum =
+                shade_[gz * columns_ + gx] + shade_[gz * columns_ + gx + 1] +
+                shade_[(gz + 1) * columns_ + gx] + shade_[(gz + 1) * columns_ + gx + 1];
+            out[cell] = static_cast<std::uint8_t>(sum >> 2U);
         }
     }
 
@@ -2994,6 +3075,7 @@ sprite_t* close_art_for(UnitArt& art, VisualPose pose) {
 }
 
 void unload_close_art(sprite_t** keep_left = nullptr, sprite_t** keep_right = nullptr) {
+    if (board.has_expansion_pak) return;
     bool waited = false;
     for (auto& art : board.art) {
         for (auto& pose : art.close) {
@@ -3448,10 +3530,55 @@ void build_unit_vertices() {
             lift + 3 + walk_bob + ready_bob
         );
         const std::size_t first = board.unit_count * kUnitVertexCount;
-        const std::uint32_t top_tint = acted_dim
-            ? pack_rgba(182U, 188U, 202U) : pack_rgba(255U, 255U, 255U);
-        const std::uint32_t foot_tint = acted_dim
-            ? pack_rgba(160U, 166U, 182U) : pack_rgba(232U, 236U, 244U);
+        // Ground unit billboards in the world's biome ambient, baked tile shadow
+        // occlusion, and warm proximity firelight from nearby flickering beacons.
+        int tint_r = acted_dim ? 182 : 255;
+        int tint_g = acted_dim ? 188 : 255;
+        int tint_b = acted_dim ? 202 : 255;
+        if (!acted_dim) {
+            if (board.ambient_style == gp::BoardParticles::AmbientStyle::forest) {
+                tint_r = 242; tint_g = 252; tint_b = 240;
+            } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::watch) {
+                tint_r = 228; tint_g = 224; tint_b = 244;
+            } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::keep) {
+                tint_r = 238; tint_g = 242; tint_b = 252;
+            }
+        }
+        const int width = board.content->definition.width;
+        const int height = board.content->definition.height;
+        if (unit.position.x >= 0 && unit.position.y >= 0 &&
+            unit.position.x < width && unit.position.y < height) {
+            const std::size_t cell = static_cast<std::size_t>(unit.position.y * width + unit.position.x);
+            const int shade = cell < board.cell_shade.size() ? static_cast<int>(board.cell_shade[cell]) : 0;
+            if (shade > 0) {
+                tint_r = (tint_r * (256 - shade * 3 / 4)) >> 8;
+                tint_g = (tint_g * (256 - shade * 5 / 8)) >> 8;
+                tint_b = (tint_b * (256 - shade / 2)) >> 8;
+            }
+        }
+        for (std::size_t i = 0U; i < board.point_light_count; ++i) {
+            const auto& pl = board.point_lights[i];
+            const float pdx = static_cast<float>(cx - pl.x);
+            const float pdz = static_cast<float>(cz - pl.z);
+            const float pr = pl.radius * 1.15F;
+            const float d2 = pdx * pdx + pdz * pdz;
+            if (d2 >= pr * pr) continue;
+            const float falloff = 1.0F - std::sqrt(d2) / std::max(1.0F, pr);
+            const int wave = combat.reduced_motion ? 0
+                : view::ambient_wave_q12(frame_count + pl.seed, pl.seed);
+            const float strength = falloff * (0.92F + static_cast<float>(wave) * 0.08F / 4096.0F);
+            tint_r = std::min(255, tint_r + static_cast<int>(strength * 46.0F));
+            tint_g = std::min(255, tint_g + static_cast<int>(strength * 24.0F));
+            tint_b = std::max(0, tint_b - static_cast<int>(strength * 8.0F));
+        }
+        const std::uint32_t top_tint = pack_rgba(
+            static_cast<unsigned>(std::clamp(tint_r, 0, 255)),
+            static_cast<unsigned>(std::clamp(tint_g, 0, 255)),
+            static_cast<unsigned>(std::clamp(tint_b, 0, 255)));
+        const std::uint32_t foot_tint = pack_rgba(
+            static_cast<unsigned>(std::clamp(tint_r * 230 / 255, 0, 255)),
+            static_cast<unsigned>(std::clamp(tint_g * 234 / 255, 0, 255)),
+            static_cast<unsigned>(std::clamp(tint_b * 242 / 255, 0, 255)));
         if (has_directional_board_art(unit) &&
             (facing == view::BoardHeading::north || facing == view::BoardHeading::south)) {
             facing_left = false;
@@ -3962,21 +4089,25 @@ void load_combat_backdrop(const char* path) {
 
 void reserve_combat_backdrop() {
     // Query the in-place decode size before gameplay can fragment the heap.
-    // All stages and the title share this one buffer.
-    for (const char* path : grandleon_project_backdrop_paths) {
+    // All stages, title art, and 320x240 CI8 story backdrops share this buffer.
+    const auto consider = [](const char* path) {
+        if (!path) return;
         int size = dfs_rom_size(path + sizeof("rom:") - 1U);
         std::FILE* file = std::fopen(path, "rb");
-        assertf(file && size > 0, "Could not open combat backdrop %s", path);
+        assertf(file && size > 0, "Could not open backdrop %s", path);
         int required = 0;
         (void)asset_loadf_into(file, &size, nullptr, &required);
         std::fclose(file);
         board.combat_backdrop_capacity = std::max(board.combat_backdrop_capacity, required);
-    }
+    };
+    for (const char* path : grandleon_project_backdrop_paths) consider(path);
+    for (const char* path : grandleon_project_dialogue_plates) consider(path);
     assert(board.combat_backdrop_capacity > 0);
     board.combat_backdrop_buffer = memalign(ASSET_ALIGNMENT_MIN, board.combat_backdrop_capacity);
     assertf(board.combat_backdrop_buffer, "Combat backdrop exceeds available Nintendo 64 memory");
     debugf("GRANDLEON_N64_BACKDROP_BUFFER bytes=%d\n", board.combat_backdrop_capacity);
-    load_combat_backdrop(grandleon_project_backdrop_paths.front());
+    board.stage_combat_backdrop_path = grandleon_project_backdrop_paths.front();
+    load_combat_backdrop(board.stage_combat_backdrop_path);
 }
 
 void load_runtime_board() {
@@ -4005,9 +4136,11 @@ void load_runtime_board() {
     reserve_cursor_vertices(kCursorVerticesPerPlayer * 2U);
     assert(board.ground && board.apron &&
         board.trees && board.landmark && board.units && board.cursor);
+    board.has_expansion_pak = get_memory_size() >= 8 * 1024 * 1024;
     board.terrain = sprite_load("rom:/material_atlas.sprite");
     board.surface_detail = sprite_load("rom:/surface_detail.sprite");
     board.tree_detail = sprite_load("rom:/tree_detail.sprite");
+    board.combat_vfx = sprite_load("rom:/combat_vfx.sprite");
     reserve_combat_backdrop();
     assertf(board.shadows.open("rom:/soft_shadow.sprite"), "Soft shadow asset failed");
     assertf(board.particles.open(board.shadows.sprite()), "Particle arena failed");
@@ -4138,12 +4271,11 @@ void queue_event_moments(const std::vector<sim::Event>& events) {
 }
 
 void release_dialogue_plate() {
-    if (board.dialogue_plate) {
-        rspq_wait();
-        sprite_free(board.dialogue_plate);
-        board.dialogue_plate = nullptr;
-    }
+    board.dialogue_plate = nullptr;
     board.loaded_dialogue_backdrop = 0U;
+    if (board.stage_combat_backdrop_path && board.combat_backdrop_path != board.stage_combat_backdrop_path) {
+        load_combat_backdrop(board.stage_combat_backdrop_path);
+    }
 }
 
 void prepare_ground_commands();
@@ -4153,6 +4285,10 @@ void release_ground_commands() {
     for (auto& group : board.ground_batches) {
         if (group.commands) rspq_block_free(group.commands);
         group.commands = nullptr;
+    }
+    if (board.elevation_commands) {
+        rspq_block_free(board.elevation_commands);
+        board.elevation_commands = nullptr;
     }
 }
 
@@ -4310,6 +4446,9 @@ void rebuild_sight_geometry() {
     build_terrain_form_vertices();
     build_tree_vertices(light);
     light.apply(board.cells, board.ground_batches.front().end);
+    board.cell_shade.fill(0U);
+    light.export_cells(board.content->definition.width, board.content->definition.height,
+        board.cell_shade.data(), board.cell_shade.size());
     board.sight_geometry_dirty = false;
 }
 
@@ -4451,13 +4590,17 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
     GroundLighting ground_light(content.definition.width, content.definition.height,
         board.game.sight() ? 0 : std::min<int>(8, content.surroundings.depth));
     build_landmark_vertices(ground_light);
-    load_combat_backdrop(grandleon_project_backdrop_paths[shell.stage_index]);
+    board.stage_combat_backdrop_path = grandleon_project_backdrop_paths[shell.stage_index];
+    load_combat_backdrop(board.stage_combat_backdrop_path);
     build_cell_vertices();
     build_environment_vertices();
     build_elevation_vertices();
     build_tree_vertices(ground_light);
     ground_light.apply(board.cells, board.game.sight() ? board.ground_batches.front().end : content.terrain.size());
     ground_light.apply(board.apron, board.apron_cell_count);
+    board.cell_shade.fill(0U);
+    ground_light.export_cells(content.definition.width, content.definition.height,
+        board.cell_shade.data(), board.cell_shade.size());
     if (recovered && explored.any()) {
         for (std::size_t cell = 0; cell < content.terrain.size(); ++cell) {
             if (explored.test(cell)) reveal_visual_visibility_at({
@@ -5350,6 +5493,7 @@ void begin_flowing_water(sprite_t* image) {
         rdpq_mode_zbuf(true, true);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER2(
             (TEX0, TEX1, PRIM, TEX1), (0, 0, 0, 1),
             (COMBINED, 0, SHADE, 0),  (0, 0, 0, 1)
@@ -5357,7 +5501,10 @@ void begin_flowing_water(sprite_t* image) {
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
-    rdpq_set_prim_color({166, 166, 166, 255});
+    const int glint_wave = combat.reduced_motion ? 0
+        : view::ambient_wave_q12(frame_count / 2U, 41U) * 18 / 4096;
+    const std::uint8_t mix_level = static_cast<std::uint8_t>(std::clamp(166 + glint_wave, 144, 192));
+    rdpq_set_prim_color({mix_level, mix_level, mix_level, 255});
     const surface_t surf = sprite_get_pixels(image);
     rdpq_tex_upload_tlut(sprite_get_palette(image), 0, sprite_get_palette_used_colors(image));
     rdpq_texparms_t layer0{};
@@ -5425,6 +5572,11 @@ void prepare_ground_commands() {
         group.commands = rspq_block_end();
         begin = group.end;
     }
+    if (board.elevation_vertex_count > 0U) {
+        rspq_block_begin();
+        draw_ground_range(board.elevation, 0U, board.elevation_vertex_count / 4U);
+        board.elevation_commands = rspq_block_end();
+    }
     heap_stats_t after{};
     sys_get_heap_stats(&after);
     if (after.free < static_cast<int>(battle_reserve)) {
@@ -5481,6 +5633,7 @@ void draw_environment() {
     update_apron_visibility();
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
@@ -5511,6 +5664,7 @@ void draw_board_cells() {
         rdpq_mode_zbuf(true, true);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
@@ -5537,15 +5691,24 @@ void draw_board_cells() {
 }
 
 void use_surface_detail(sprite_t* swatch = nullptr) {
+    sprite_t* active = swatch ? swatch : board.surface_detail;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
         rdpq_mode_tlut(TLUT_NONE);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
-    rdpq_sprite_upload(TILE0, swatch ? swatch : board.surface_detail, nullptr);
+    rdpq_texparms_t parms{};
+    parms.s.repeats = REPEAT_INFINITE;
+    parms.t.repeats = REPEAT_INFINITE;
+    if (active) {
+        if (active->width >= 64) parms.s.scale_log = -1;
+        if (active->height >= 64) parms.t.scale_log = -1;
+    }
+    rdpq_sprite_upload(TILE0, active, &parms);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH
     ));
@@ -5553,9 +5716,12 @@ void use_surface_detail(sprite_t* swatch = nullptr) {
 
 void draw_elevation() {
     if (board.elevation_vertex_count == 0U) return;
-    const std::size_t face_count = board.elevation_vertex_count / 4U;
     use_surface_detail();
-    draw_ground_range(board.elevation, 0U, face_count);
+    if (board.elevation_commands) {
+        rspq_block_run(board.elevation_commands);
+    } else {
+        draw_ground_range(board.elevation, 0U, board.elevation_vertex_count / 4U);
+    }
 }
 
 // Seven 8-vertex forms leave 14 transformed vertex slots (504 bytes)
@@ -5646,6 +5812,7 @@ void draw_visual_visibility() {
     if (board.visibility_vertex_count == 0U) return;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, true);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
@@ -5669,12 +5836,30 @@ void draw_visual_visibility() {
     }
 }
 
-void draw_trees() {
+void draw_trees(int active_lights = 1) {
     use_surface_detail(board.tree_detail);
     const std::uint32_t wind_tick = frame_count / 2U;
     const auto& frustum = t3d_viewport_get()->viewFrustum;
+    int current_lights = 1;
     for (const auto& group : board.tree_groups) {
         if (board.tree_groups.size() > 1 && !t3d_frustum_vs_aabb_s16(&frustum, group.min, group.max)) continue;
+        // Enable flickering firelight only on tree groups near an active point light.
+        int desired_lights = 1;
+        if (active_lights > 1) {
+            for (std::size_t li = 0U; li < board.point_light_count; ++li) {
+                const auto& pl = board.point_lights[li];
+                const int pad = static_cast<int>(pl.radius) + 24;
+                if (pl.x + pad >= group.min[0] && pl.x - pad <= group.max[0] &&
+                    pl.z + pad >= group.min[2] && pl.z - pad <= group.max[2]) {
+                    desired_lights = active_lights;
+                    break;
+                }
+            }
+        }
+        if (desired_lights != current_lights) {
+            t3d_light_set_count(desired_lights);
+            current_lights = desired_lights;
+        }
         for (std::size_t index = group.begin; index < group.end; ++index) {
             // Coherent world-space rolling wind wave across the canopy while
             // keeping every trunk and shadow footprint rooted.
@@ -5703,6 +5888,7 @@ void draw_trees() {
         }
         rspq_block_run(group.commands);
     }
+    if (current_lights != 1) t3d_light_set_count(1);
 }
 
 void draw_units() {
@@ -5710,6 +5896,7 @@ void draw_units() {
         rdpq_mode_zbuf(true, true);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(0);
@@ -5718,6 +5905,13 @@ void draw_units() {
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT
     ));
+    struct UnitDraw {
+        sprite_t* sprite;
+        std::size_t slot;
+        std::uint8_t flash;
+    };
+    std::array<UnitDraw, kMaxUnits> draws{};
+    std::size_t draw_count = 0U;
     std::size_t visual_index = 0;
     for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
@@ -5741,30 +5935,37 @@ void draw_units() {
                 debugf("CHECKPOINT PYRITE_WALK_%s_%s\n", north ? "NORTH" : "SOUTH", passing ? "PASS" : "CONTACT");
             }
         }
-        // Keep the live 3D terrain/camera, but composite the 84px
-        // Godot-derived close actors in screen space. A raw 84x84 CI4 upload
-        // cannot fit beside its TLUT in TMEM; sprite_blit transparently bands
-        // it without lowering the authored resolution.
         const bool hidden_for_close = close_overlay_alpha() == 255U;
-        if (hidden_for_close) {
-            ++visual_index;
-            continue;
+        if (!hidden_for_close && draw_count < draws.size()) {
+            draws[draw_count++] = {sprite, visual_index, board.unit_flash[visual_index]};
         }
-        const std::uint8_t flash = board.unit_flash[visual_index];
-        if (flash > 0U) {
+        ++visual_index;
+    }
+    // Depth-buffered alpha-cutout billboards are order-independent; sorting by
+    // sprite pointer eliminates 50-75% of redundant 2 KiB CI4+TLUT TMEM loads.
+    std::sort(draws.begin(), draws.begin() + static_cast<std::ptrdiff_t>(draw_count),
+        [](const UnitDraw& a, const UnitDraw& b) {
+            return a.sprite < b.sprite;
+        });
+    sprite_t* uploaded = nullptr;
+    for (std::size_t i = 0U; i < draw_count; ++i) {
+        const auto& item = draws[i];
+        if (item.flash > 0U) {
             rdpq_mode_combiner(RDPQ_COMBINER1(
                 (1, TEX0, ENV, TEX0), (TEX0, 0, SHADE, 0)));
-            rdpq_set_env_color({flash, flash, static_cast<std::uint8_t>(flash * 3U / 4U), 255});
+            rdpq_set_env_color({item.flash, item.flash, static_cast<std::uint8_t>(item.flash * 3U / 4U), 255});
         }
-        rdpq_sprite_upload(TILE0, sprite, nullptr);
-        t3d_vert_load(board.units + visual_index * 2U, 0, 4);
+        if (item.sprite != uploaded) {
+            rdpq_sprite_upload(TILE0, item.sprite, nullptr);
+            uploaded = item.sprite;
+        }
+        t3d_vert_load(board.units + item.slot * 2U, 0, 4);
         t3d_tri_draw(0, 1, 2);
         t3d_tri_draw(0, 2, 3);
         t3d_tri_sync();
-        if (flash > 0U) {
+        if (item.flash > 0U) {
             rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         }
-        ++visual_index;
     }
     // Render dissolving defeated-unit ghosts on the tactical map using unused
     // tail slots of board.units (zero extra vertex buffer memory).
@@ -5826,6 +6027,7 @@ void draw_units() {
 void draw_cursor() {
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, false);
+        rdpq_mode_dithering(DITHER_BAYER_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_fog(0);
@@ -8164,9 +8366,19 @@ void draw_combat_stage_2d() {
         shake_x = (combat.phase_ticks & 1U) ? (mag / 2 + 1) : -(mag / 2 + 1);
         shake_y = (combat.phase_ticks & 2U) ? (mag / 3 + 1) : -(mag / 3);
     }
+    // Subtle horizontal backdrop parallax tracks the active striker's lunge.
+    int pan_x = 0;
+    if (close_combat_phase() && !combat.reduced_motion) {
+        const int dir = counter_phase ? -1 : 1;
+        if (combat.phase_ticks >= 14U && combat.phase_ticks < 36U) {
+            pan_x = -dir * static_cast<int>(std::min<std::uint32_t>(6U, (combat.phase_ticks - 14U) / 3U));
+        } else if (combat.phase_ticks >= 36U && combat.phase_ticks < 54U) {
+            pan_x = -dir * static_cast<int>((54U - combat.phase_ticks) / 3U);
+        }
+    }
 
     rdpq_mode_push();
-    if (shake_x != 0 || shake_y != 0) {
+    if (shake_x != 0 || shake_y != 0 || pan_x != 0) {
         ui_flat();
         ui_rectangle(0, 0, 320, 240, {12, 16, 22, alpha});
     }
@@ -8181,8 +8393,15 @@ void draw_combat_stage_2d() {
     rdpq_mode_end();
     rdpq_set_prim_color({255, 255, 255, alpha});
     rdpq_blitparms_t backdrop_parms{};
-    backdrop_parms.filtering = false;
-    rdpq_sprite_blit(board.combat_backdrop, static_cast<float>(shake_x), static_cast<float>(shake_y), &backdrop_parms);
+    backdrop_parms.filtering = true;
+    backdrop_parms.scale_x = 340.0F / 320.0F;
+    backdrop_parms.scale_y = 248.0F / 240.0F;
+    rdpq_sprite_blit(
+        board.combat_backdrop,
+        static_cast<float>(shake_x + pan_x - 10),
+        static_cast<float>(shake_y - 4),
+        &backdrop_parms
+    );
 
     // Soft screen-space contact shadows anchor both cutouts to one baseline
     // and scale subtly with vertical hop height / defeat fade.
@@ -8222,18 +8441,30 @@ void draw_combat_stage_2d() {
         );
     }
 
-    // A short ground-level skid trails the moving foot. Leave the target's
-    // side still on a hit, and mirror the dodge for a counterattack miss.
-    if (close_combat_phase() && !combat.reduced_motion) {
+    // Soft I8 dust puffs trail the lunging or dodging foot.
+    if (close_combat_phase() && !combat.reduced_motion && board.combat_shadow) {
         const auto dust = [&](int foot, int direction, unsigned age) {
-            ui_flat();
+            rdpq_mode_begin();
+                rdpq_mode_zbuf(false, false);
+                rdpq_mode_tlut(TLUT_NONE);
+                rdpq_mode_filter(FILTER_BILINEAR);
+                rdpq_mode_dithering(DITHER_BAYER_NONE);
+                rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+                rdpq_mode_alphacompare(2);
+                rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+                rdpq_mode_fog(0);
+            rdpq_mode_end();
             for (int i = 0; i < 3; ++i) {
                 const int drift = static_cast<int>(age) * (i + 1) / 3;
-                const int x = foot - direction * (10 + i * 5 + drift) + shake_x;
-                const int y = 210 - i - (i + 1) * static_cast<int>(age) / 6 + shake_y;
-                const auto opacity = static_cast<std::uint8_t>(alpha * (12 - age) / 12);
-                ui_rectangle(x, y, 7 - i, 2, {163, 127, 89, opacity});
-                ui_rectangle(x + 1, y - 2, 4 - i, 2, {234, 208, 161, opacity});
+                const float x = static_cast<float>(foot - direction * (10 + i * 6 + drift) + shake_x - 4);
+                const float y = static_cast<float>(205 - i * 2 - (i + 1) * static_cast<int>(age) / 5 + shake_y);
+                const auto opacity = static_cast<std::uint8_t>(alpha * (12U - age) * 168U / (12U * 255U));
+                rdpq_set_prim_color({222, 198, 158, opacity});
+                rdpq_blitparms_t dp{};
+                dp.scale_x = 0.42F - static_cast<float>(i) * 0.08F + static_cast<float>(age) * 0.015F;
+                dp.scale_y = 0.24F - static_cast<float>(i) * 0.04F + static_cast<float>(age) * 0.01F;
+                dp.filtering = true;
+                rdpq_sprite_blit(board.combat_shadow, x, y, &dp);
             }
         };
         const auto tick = combat.phase_ticks;
@@ -8286,6 +8517,18 @@ void draw_combat_stage_2d() {
     const int impact_x = (counter_phase ? left_x + 56 : right_x + 28) + shake_x;
     const int impact_y = 164 + (counter_phase ? left_y_off + left_bob : right_y_off + right_bob) + shake_y;
     const int direction = counter_phase ? -1 : 1;
+    const auto begin_vfx_i8 = [&]() {
+        rdpq_mode_begin();
+            rdpq_mode_zbuf(false, false);
+            rdpq_mode_tlut(TLUT_NONE);
+            rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_dithering(DITHER_BAYER_NONE);
+            rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+            rdpq_mode_alphacompare(2);
+            rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+            rdpq_mode_fog(0);
+        rdpq_mode_end();
+    };
     if (ranged && !combat.reduced_motion && close_combat_phase() &&
         combat.phase_ticks >= 17U && combat.phase_ticks < 30U) {
         const int flight = static_cast<int>(combat.phase_ticks) - 17;
@@ -8294,44 +8537,90 @@ void draw_combat_stage_2d() {
         const int x = start_x + (impact_x - start_x) * flight / 13;
         const int y = start_y + (impact_y - start_y) * flight / 13 -
             flight * (13 - flight) / 4 - (phase_missed ? flight : 0);
-        ui_flat();
-        if (arcane) {
-            ui_rectangle(x - direction * 6 - 2, y - 1, 5, 3, {127, 154, 244, alpha});
-            ui_rectangle(x - 3, y - 3, 7, 7, {175, 207, 255, alpha});
-            ui_rectangle(x - 1, y - 1, 3, 3, {240, 248, 255, alpha});
-        } else {
-            ui_rectangle(x - (direction > 0 ? 12 : 0), y, 13, 1, {221, 176, 111, alpha});
-            ui_rectangle(x - (direction > 0 ? 3 : 0), y - 1, 4, 3, {252, 233, 180, alpha});
-            ui_rectangle(x, y, 1, 1, {255, 250, 225, alpha});
+        begin_vfx_i8();
+        if (arcane && board.combat_shadow) {
+            for (int trail = 2; trail >= 1; --trail) {
+                const int tf = std::max(0, flight - trail);
+                const float tx = static_cast<float>(start_x + (impact_x - start_x) * tf / 13 - 8);
+                const float ty = static_cast<float>(start_y + (impact_y - start_y) * tf / 13 - tf * (13 - tf) / 4 - 8);
+                rdpq_set_prim_color({116, 152, 255, static_cast<std::uint8_t>(alpha * (140U - trail * 40U) / 255U)});
+                rdpq_blitparms_t tp{};
+                tp.scale_x = tp.scale_y = 0.52F - static_cast<float>(trail) * 0.10F;
+                tp.filtering = true;
+                rdpq_sprite_blit(board.combat_shadow, tx, ty, &tp);
+            }
+            rdpq_set_prim_color({176, 214, 255, alpha});
+            rdpq_blitparms_t halo{};
+            halo.scale_x = halo.scale_y = 0.68F;
+            halo.filtering = true;
+            rdpq_sprite_blit(board.combat_shadow, static_cast<float>(x - 11), static_cast<float>(y - 11), &halo);
+            if (board.combat_vfx) {
+                rdpq_set_prim_color({244, 250, 255, alpha});
+                rdpq_blitparms_t star{};
+                star.s0 = 32; star.t0 = 0; star.width = 32; star.height = 16;
+                star.cx = 16; star.cy = 8;
+                star.scale_x = 0.72F; star.scale_y = 1.15F;
+                star.filtering = true;
+                rdpq_sprite_blit(board.combat_vfx, static_cast<float>(x), static_cast<float>(y), &star);
+            }
+        } else if (board.combat_vfx) {
+            rdpq_set_prim_color({252, 224, 158, alpha});
+            rdpq_blitparms_t arrow{};
+            arrow.s0 = 32; arrow.t0 = 16; arrow.width = 32; arrow.height = 16;
+            arrow.cx = 16; arrow.cy = 8;
+            arrow.flip_x = direction < 0;
+            arrow.scale_x = 0.95F; arrow.scale_y = 0.75F;
+            arrow.filtering = true;
+            rdpq_sprite_blit(board.combat_vfx, static_cast<float>(x), static_cast<float>(y), &arrow);
         }
     }
 
-    // Melee sweeps across the target. A projectile leaves a focused burst.
+    // Textured blade sweep, glowing impact bloom, starburst, and flying sparks.
     if (hit_flash) {
         const int step = static_cast<int>(combat.phase_ticks - 30U);
         const std::uint8_t glow = static_cast<std::uint8_t>(
             alpha * static_cast<unsigned>(std::max(0, 12 - step)) / 12U
         );
+        begin_vfx_i8();
+        if (board.combat_shadow) {
+            const float bloom_scale = 0.95F + static_cast<float>(step) * 0.14F;
+            rdpq_set_prim_color(arcane
+                ? color_t{136, 186, 255, static_cast<std::uint8_t>(glow * 165U / 255U)}
+                : color_t{255, 206, 108, static_cast<std::uint8_t>(glow * 165U / 255U)});
+            rdpq_blitparms_t bloom{};
+            bloom.cx = 16; bloom.cy = 16;
+            bloom.scale_x = bloom.scale_y = bloom_scale;
+            bloom.filtering = true;
+            rdpq_sprite_blit(board.combat_shadow, static_cast<float>(impact_x), static_cast<float>(impact_y), &bloom);
+        }
+        if (!ranged && board.combat_vfx) {
+            rdpq_set_prim_color({255, 228, 128, glow});
+            rdpq_blitparms_t slash{};
+            slash.s0 = 0; slash.t0 = 0; slash.width = 32; slash.height = 32;
+            slash.cx = 16; slash.cy = 16;
+            slash.flip_x = direction < 0;
+            slash.scale_x = 1.45F + static_cast<float>(step) * 0.06F;
+            slash.scale_y = 1.65F + static_cast<float>(step) * 0.05F;
+            slash.filtering = true;
+            rdpq_sprite_blit(board.combat_vfx, static_cast<float>(impact_x), static_cast<float>(impact_y), &slash);
+        }
+        if (board.combat_vfx) {
+            rdpq_set_prim_color({255, 252, 236, glow});
+            rdpq_blitparms_t burst{};
+            burst.s0 = 32; burst.t0 = 0; burst.width = 32; burst.height = 16;
+            burst.cx = 16; burst.cy = 8;
+            const float burst_scale = 0.85F + static_cast<float>(step) * 0.12F;
+            burst.scale_x = burst_scale;
+            burst.scale_y = burst_scale * 1.65F;
+            burst.filtering = true;
+            rdpq_sprite_blit(board.combat_vfx, static_cast<float>(impact_x), static_cast<float>(impact_y), &burst);
+        }
+        // Crisp radial spark droplets
         rdpq_mode_begin();
             rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
             rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
             rdpq_mode_fog(0);
         rdpq_mode_end();
-        if (!ranged) {
-            rdpq_set_prim_color({255, 204, 88, glow});
-            for (int s = -4; s <= 4; ++s) {
-                const int sx = impact_x + direction * (s * 4) + (s * s) / 3 * direction;
-                const int sy = impact_y - s * 4;
-                const int r = (s >= -1 && s <= 1) ? 3 : 2;
-                rdpq_fill_rectangle(sx - r, sy - r, sx + r + 1, sy + r + 1);
-            }
-        }
-        // Bright white-hot core cross
-        rdpq_set_prim_color({255, 250, 230, glow});
-        const int reach = ranged ? 4 + step : 5 + step * 2;
-        rdpq_fill_rectangle(impact_x - reach, impact_y - 1, impact_x + reach + 1, impact_y + 2);
-        rdpq_fill_rectangle(impact_x - 1, impact_y - reach, impact_x + 2, impact_y + reach + 1);
-        // Radial flying spark droplets
         constexpr int spark_dx[8]{3, -3, 2, -2, 4, -4, 1, -1};
         constexpr int spark_dy[8]{-2, -3, 2, 1, 0, -1, -4, 3};
         rdpq_set_prim_color(arcane ? color_t{169, 202, 255, glow} : color_t{255, 224, 130, glow});
@@ -8529,6 +8818,21 @@ bool draw_speaker_portrait(
     rdpq_mode_pop();
     P64::Debug::printStart();
     return true;
+}
+
+void draw_portrait_backdrop(float x, float y, float scale) {
+    const int frame_x = static_cast<int>(x) - 2;
+    const int frame_y = static_cast<int>(y) - 2;
+    const int frame_w = static_cast<int>(std::round(84.0F * scale)) + 4;
+    const int frame_h = static_cast<int>(std::round(84.0F * scale)) + 4;
+    rdpq_mode_push();
+    ui_gradient_rect(frame_x + 1, frame_y + 1, frame_w - 2, frame_h - 2, {24, 38, 52, 220}, {10, 17, 26, 235});
+    ui_flat();
+    ui_rectangle(frame_x, frame_y, frame_w, 1, kUiGold);
+    ui_rectangle(frame_x, frame_y + frame_h - 1, frame_w, 1, kUiFrame);
+    ui_rectangle(frame_x, frame_y, 1, frame_h, kUiFrame);
+    ui_rectangle(frame_x + frame_w - 1, frame_y, 1, frame_h, kUiFrame);
+    rdpq_mode_pop();
 }
 
 void draw_ground_equipment() {
@@ -8904,6 +9208,7 @@ void draw_battle_ui(const TargetForecast& aim) {
             client::substitute_campaign_member_names(localized_text, roster));
         rdpq_mode_push();
         ui_panel(15, 157, 290, 78);
+        draw_portrait_backdrop(23.0F, 164.0F, 0.64F);
         (void)draw_speaker_portrait(battle_moment.dialogue.speaker_unit_type(line), speaker, line.speaker,
             roster, 23.0F, 164.0F, 0.64F);
         P64::Debug::printStart();
@@ -9658,16 +9963,25 @@ std::uint8_t requested_dialogue_backdrop() {
         ? battle_moment.dialogue.backdrop : 0U;
 }
 
-// Keep one small plate resident. Update between frames, when no framebuffer
-// is attached, so waiting for queued RDP reads is safe.
+// Reuse the permanently reserved 320x240 CI8 combat backdrop buffer for story
+// and battle-moment plates (never active simultaneously), quadrupling story art
+// resolution while freeing ~20 KiB of base RDRAM.
 void update_dialogue_plate() {
     const auto backdrop = requested_dialogue_backdrop();
     if (board.loaded_dialogue_backdrop == backdrop) return;
-    release_dialogue_plate();
     board.loaded_dialogue_backdrop = backdrop;
-    if (backdrop >= grandleon_project_dialogue_plates.size()) return;
-    const auto* path = grandleon_project_dialogue_plates[backdrop];
-    if (path) board.dialogue_plate = sprite_load(path);
+    if (backdrop < grandleon_project_dialogue_plates.size()) {
+        const auto* path = grandleon_project_dialogue_plates[backdrop];
+        if (path) {
+            load_combat_backdrop(path);
+            board.dialogue_plate = board.combat_backdrop;
+            return;
+        }
+    }
+    board.dialogue_plate = nullptr;
+    if (board.stage_combat_backdrop_path && board.combat_backdrop_path != board.stage_combat_backdrop_path) {
+        load_combat_backdrop(board.stage_combat_backdrop_path);
+    }
 }
 
 sprite_t* current_dialogue_plate() {
@@ -9678,14 +9992,19 @@ void draw_dialogue_plate(sprite_t* plate) {
     rdpq_mode_push();
     rdpq_mode_begin();
         rdpq_mode_zbuf(false, false);
+        rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_SQUARE_INVSQUARE);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX);
         rdpq_mode_alphacompare(1);
         rdpq_mode_blender(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
     rdpq_blitparms_t params{};
-    params.scale_x = params.scale_y = 2.0F;
-    params.filtering = false;
+    const float sx = plate && plate->width > 0 ? 320.0F / static_cast<float>(plate->width) : 1.0F;
+    const float sy = plate && plate->height > 0 ? 240.0F / static_cast<float>(plate->height) : 1.0F;
+    params.scale_x = sx;
+    params.scale_y = sy;
+    params.filtering = (sx > 1.01F || sy > 1.01F);
     rdpq_sprite_blit(plate, 0.0F, 0.0F, &params);
     rdpq_mode_pop();
 }
@@ -9988,6 +10307,7 @@ void draw_shell() {
                         localized_text, roster
                     );
                 const int portrait_top = framed_story ? 113 : 75;
+                draw_portrait_backdrop(30.0F, static_cast<float>(portrait_top), 0.8F);
                 if (!draw_speaker_portrait(shell.story.speaker_unit_type(line), speaker, line.speaker,
                         roster, 30.0F, static_cast<float>(portrait_top), 0.8F)) {
                     draw_brand_mark(31, portrait_top + 1);
@@ -10501,7 +10821,7 @@ void onScenePreDraw3D() {
     board.keep.draw(roof_alpha);
     board.modular_castle.draw(board.visibility_revealed.data(), board.content->terrain.size());
     if (active_lights > 1) t3d_light_set_count(1);
-    draw_trees();
+    draw_trees(active_lights);
     board.scenery_sprites.draw(current_camera.eye_x, current_camera.eye_y, current_camera.eye_z,
         current_camera.target_x, current_camera.target_y, current_camera.target_z,
         current_camera.ortho, P64::Renderer::getRenderScale());
@@ -10892,10 +11212,7 @@ void draw_biome_horizon_haze() {
         tint = {184, 204, 228, 255};
     }
     rdpq_mode_push();
-    ui_flat();
-    ui_rectangle(0, 0, 320, 10, {tint.r, tint.g, tint.b, 26});
-    ui_rectangle(0, 10, 320, 10, {tint.r, tint.g, tint.b, 14});
-    ui_rectangle(0, 20, 320, 10, {tint.r, tint.g, tint.b, 6});
+    ui_gradient_rect(0, 0, 320, 42, {tint.r, tint.g, tint.b, 38}, {tint.r, tint.g, tint.b, 0});
     rdpq_mode_pop();
 }
 
