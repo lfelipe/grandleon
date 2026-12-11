@@ -44,15 +44,16 @@ one-player Gate Village stage build and allow the whole camera sweep to finish.
 - **Nintendo 64.** The [ares runner](../../platform/nintendo64/ares/run-ares.sh) records emulator video using its checkpoint or controller film options. The capture log identifies Gate Village and the completed overview.
 - **PlayStation.** On a Gate Village stage build, run `PSN00BSDK_ROOT=/path/to/sdk platform/playstation/mipsync/tests/run-stage-overview-probe.sh BUILD_DIR NEW_OUTPUT_DIR`. The `full` sequence contains the unskipped view. The log records the map dimensions, one player and matching encounter hashes before and after the sweep.
 
-The 0.7 showcase animations regenerated on 10 December 2026 reflect the
-completed M1–M5 Nintendo 64 (`ares` 4 MiB) and PlayStation (`PCSX-Redux`)
-console renderer upgrades alongside the Godot renderer.
+The 0.7 showcase animations regenerated on 11 December 2026 reflect the
+Godot `4.8-stable` upgrade, Gate 0 visual/UX fixes, and Round 2 commercial
+polish across Godot Desktop (`G5–G6`), Nintendo 64 (`ares` 4 MiB, `M9A`),
+and PlayStation (`PCSX-Redux`, `M9B–M10B`).
 
 | Output | SHA-256 |
 | --- | --- |
-| Godot Gate Village (`gate-village-godot.webp`) | `21edaa8e8c1b3eac4893200a86c69ad001fc89e2fcdbac943dbe4634714d513c` |
-| Nintendo 64 Gate Village (`gate-village-n64.webp`) | `4a7955019ec71a3565e76da21f7767dc1bd0c92782fe048349a423186be89e06` |
-| PlayStation Gate Village (`gate-village-ps1.webp`) | `4bb45bc94f9e43655015eebd87296b0e8df29ed7d88bd71df89618dfe48d1693` |
+| Godot Gate Village (`gate-village-godot.webp`) | `8100e4e946797ada2483dd6ef02dfe83180e99d494154840b21a6a5197d5012a` |
+| Nintendo 64 Gate Village (`gate-village-n64.webp`) | `fee20dcaad7e101978f4d4db35db0c6a110addb36cc735c4cda2f0a9955900fd` |
+| PlayStation Gate Village (`gate-village-ps1.webp`) | `5c737db3a302cd8464c3654daffab26bc444e014dd84a6128597cfe1a2739718` |
 
 The older [Godot](godot/gameplay.gif), [Nintendo 64](nintendo64-console-renderer.gif)
 and [PlayStation](playstation-console-renderer.gif) clips preserve a matched
