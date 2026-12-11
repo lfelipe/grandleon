@@ -28,6 +28,12 @@ from stone_keep import load_keep, textured_part_mesh, face_normal, lit_colour, k
 from landscape_paint import CUTOUT_BASE, ground_tint, model_tint, raised_tint, shade_model
 from surface_bake import bake_tiles, channel_axis, channel_water, material_tile
 from dialogue_backdrops import BACKDROP_NAMES, authored_plates
+from title_logo import (
+    quantize_title_logo_ci4,
+    render_title_logo_rgba,
+    resolve_backdrop,
+    resolve_palette,
+)
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
@@ -439,6 +445,113 @@ def sight_stage_palette(accents: tuple[tuple[int, int, int], ...]):
         [channel for colour in colours for channel in colour] + list(colours[-1])
     )
     return colours, palette
+
+
+def build_combat_vfx_atlas() -> Image.Image:
+    """Compact 64x64 grayscale atlas (packed as 4bpp STP additive = 2 KiB VRAM).
+    Top-left (0..31, 0..31): Arcane / sanctuary rune circle.
+    Top-right (32..63, 0..31): Gleaming tapered blade slash crescent.
+    Bottom-left (0..31, 32..63): Feathered vertical lightning / energy column.
+    Bottom-right top (32..63, 32..47): 8-ray starburst flare.
+    Bottom-right bottom (32..63, 48..63): Feathered arrow / bolt streak.
+    """
+    image = Image.new("L", (64, 64), 0)
+    px = image.load()
+    # (0,0)-(31,31): Arcane / sanctuary rune circle
+    for y in range(32):
+        for x in range(32):
+            dx = (x - 15.5) / 14.0
+            dy = (y - 15.5) / 14.0
+            r = (dx * dx + dy * dy) ** 0.5
+            ang = math.atan2(dy, dx)
+            outer = max(0.0, 1.0 - abs(r - 0.84) / 0.14)
+            inner = max(0.0, 1.0 - abs(r - 0.56) / 0.11) * 0.75
+            notches = max(0.0, math.cos(ang * 8.0)) if 0.52 <= r <= 0.90 else 0.0
+            runes = notches * 0.65 * max(0.0, 1.0 - abs(r - 0.70) / 0.16)
+            glow = max(0.0, 1.0 - abs(r - 0.72) / 0.28) * 0.25
+            px[x, y] = round(max(0.0, min(1.0, outer + inner + runes + glow)) * 255)
+    # (32,0)-(63,31): Curved blade slash crescent
+    for y in range(32):
+        for x in range(32, 64):
+            dx = (x - 36.0) / 26.0
+            dy = (y - 16.0) / 15.0
+            r = (dx * dx + dy * dy) ** 0.5
+            if 0.58 <= r <= 1.02 and dx > -0.1:
+                t = (r - 0.58) / 0.44
+                profile = 1.0 - abs(t - 0.68) / 0.68
+                taper = max(0.0, 1.0 - abs(dy) * 0.92)
+                px[x, y] = max(px[x, y], round(max(0.0, min(1.0, profile * taper * 1.45)) * 255))
+    # (0,32)-(31,63): Feathered vertical lightning / energy column
+    for y in range(32, 64):
+        ly = (y - 32.0) / 31.0
+        v_fade = math.sin(ly * math.pi) ** 0.45
+        for x in range(32):
+            dx = abs((x - 15.5) / 14.5)
+            core = max(0.0, 1.0 - dx * 2.4) ** 1.3
+            halo = max(0.0, 1.0 - dx * 1.15) ** 2.0 * 0.62
+            wisp = 0.22 * max(0.0, math.cos((x - 15.5) * 0.75 + ly * 8.0)) * max(0.0, 1.0 - dx * 1.2)
+            px[x, y] = round(max(0.0, min(1.0, (core + halo + wisp) * v_fade)) * 255)
+    # (32,32)-(63,47): 8-ray starburst flare
+    for y in range(32, 48):
+        for x in range(32, 64):
+            dx = (x - 47.5) / 14.0
+            dy = (y - 39.5) / 7.0
+            dist = (dx * dx + dy * dy) ** 0.5
+            if dist < 1.0:
+                core = max(0.0, 1.0 - dist * 1.55)
+                axial = max(
+                    max(0.0, 1.0 - abs(dy) * 5.0) * (1.0 - abs(dx)),
+                    max(0.0, 1.0 - abs(dx) * 5.0) * (1.0 - abs(dy)),
+                )
+                diag = max(
+                    max(0.0, 1.0 - abs(dx - dy) * 4.5),
+                    max(0.0, 1.0 - abs(dx + dy) * 4.5),
+                ) * (1.0 - dist)
+                px[x, y] = round(max(0.0, min(1.0, core + axial * 0.85 + diag * 0.65)) * 255)
+    # (32,48)-(63,63): Feathered arrow / bolt streak pointing right
+    for y in range(48, 64):
+        for x in range(32, 64):
+            lx = x - 32
+            ly = abs(y - 55.5)
+            val = 0.0
+            if 3 <= lx <= 29 and ly <= 1.2:
+                val = max(val, (1.0 - ly / 1.4) * (0.65 + 0.35 * lx / 29.0))
+            if 22 <= lx <= 30:
+                tip = (30.5 - lx) * 0.48
+                if ly <= tip:
+                    val = max(val, (1.0 - ly / max(0.5, tip)) * 1.0)
+            if 1 <= lx <= 9 and ly <= (10 - lx) * 0.45:
+                val = max(val, 0.72 * (1.0 - abs(ly - (10 - lx) * 0.25) / 3.0))
+            px[x, y] = round(max(0.0, min(1.0, val)) * 255)
+    return image
+
+
+def tim_words_4bpp_indexed(
+    indices: list[int], width: int, height: int,
+    x: int, y: int,
+    psx_palette: list[int],
+    palette_x: int, palette_y: int,
+    include_palette: bool = True,
+) -> list[int]:
+    pixels = bytearray()
+    for row in range(height):
+        start = row * width
+        row_indices = list(indices[start:start + width])
+        row_indices.extend([0] * (-len(row_indices) % 4))
+        pixels.extend(row_indices[i] | (row_indices[i + 1] << 4)
+                      for i in range(0, len(row_indices), 2))
+    data = bytearray(struct.pack("<II", 0x10, 0 | (8 if include_palette else 0)))
+    if include_palette:
+        data.extend(struct.pack("<IHHHH", 12 + len(psx_palette) * 2,
+                                palette_x, palette_y, len(psx_palette), 1))
+        data.extend(struct.pack(f"<{len(psx_palette)}H", *psx_palette))
+    width_words = math.ceil(width * 4 / 16)
+    data.extend(struct.pack("<IHHHH", 12 + len(pixels),
+                            x, y, width_words, height))
+    data.extend(pixels)
+    if len(data) % 4:
+        data.extend(b"\0" * (4 - len(data) % 4))
+    return list(struct.unpack(f"<{len(data) // 4}I", data))
 
 
 def tim_words(
@@ -864,7 +977,7 @@ def bake_scroll_ground(repo, width, height, apron, terrain, theme, paint=None, s
     return tuple(pages)
 
 
-def baked_floor_mesh(pages, first_texture, width, height, relief, lifts):
+def baked_floor_mesh(pages, first_texture, width, height, relief, lifts, ground_paint=None):
     vertices, uvs, faces = [], [], []
     for index, (_, left, top, right, bottom, pixels) in enumerate(pages):
         # Finer subdivision in depth limits affine texture stretching. Keep
@@ -889,7 +1002,8 @@ def baked_floor_mesh(pages, first_texture, width, height, relief, lifts):
         for row in rows:
             y = ys[row]
             for x, lift in zip(xs, row_heights[row]):
-                vertices.append(((x * 2 - width) * 64, lift, (height - y * 2) * 64, 0))
+                paint = ground_paint.get((x, y), 0) if ground_paint else 0
+                vertices.append(((x * 2 - width) * 64, lift, (height - y * 2) * 64, paint))
                 uvs.append((min((x - left) * pixels, (right - left) * pixels - 1),
                             min((y - top) * pixels, (bottom - top) * pixels - 1)))
         for row in range(len(rows) - 1):
@@ -911,6 +1025,9 @@ def write_textures(
     river_channel=None,
     dialogue_backdrops=(),
     allied_sight: bool = False,
+    title_logo_rgba: Image.Image | None = None,
+    title_backdrop_id: str = "auto_stage",
+    title_palette: dict[str, tuple[int, int, int]] | None = None,
 ) -> tuple[
     dict[int, int], dict[tuple[int, int, int, int], UnitTextureIndices],
     int, dict[str, object], dict[int, int],
@@ -1073,7 +1190,28 @@ def write_textures(
         dominant = TERRAIN_NAMES[max(set(terrain_kinds), key=terrain_kinds.count)]
         backdrop_pack = next((pack for pack in backdrop_manifest["packs"]
                               if not pack.get("compatibility") and pack.get("dominant_terrain") == dominant), None)
-    if backdrop_pack is not None:
+    if title_backdrop_id != "auto_stage" and title_logo_rgba is not None:
+        vista_sources = {
+            "orchard_dawn": ("art/combat_backdrops/medieval_bell_orchard/panorama_0.png", (1.04, 0.99, 0.92)),
+            "keep_dusk": ("art/combat_backdrops/medieval_castle/panorama_0.png", (0.92, 0.88, 0.98)),
+            "deepwood_mist": ("art/combat_backdrops/medieval_forest_gate/panorama_0.png", (0.90, 0.98, 0.96)),
+            "winter_pass": ("art/combat_backdrops/medieval_cedar_watch/panorama_0.png", (0.82, 0.92, 1.05)),
+            "ashland_eclipse": ("art/combat_backdrops/medieval_cedar_watch/panorama_1.png", (1.02, 0.72, 0.64)),
+        }
+        rel_path, tint = vista_sources.get(title_backdrop_id, vista_sources["orchard_dawn"])
+        src_img = backdrop_root / rel_path
+        if src_img.is_file():
+            with Image.open(src_img) as panorama:
+                rgb = ImageOps.fit(panorama.convert("RGB"), (320, 240), Image.Resampling.LANCZOS)
+                r_ch, g_ch, b_ch = rgb.split()
+                r_ch = r_ch.point(lambda v: min(255, int(v * tint[0])))
+                g_ch = g_ch.point(lambda v: min(255, int(v * tint[1])))
+                b_ch = b_ch.point(lambda v: min(255, int(v * tint[2])))
+                plate = Image.merge("RGB", (r_ch, g_ch, b_ch)).convert("RGBA")
+                for strip in range(4):
+                    textures.append((f"combat_plate_{strip}", plate.crop((strip * 80, 0, (strip + 1) * 80, 240)), False, 0, 0))
+                    backdrop_indices.append(len(textures))
+    if not backdrop_indices and backdrop_pack is not None:
         root = backdrop_root / backdrop_pack["root"].removeprefix("res://")
         patterns = backdrop_pack["filename_patterns"]
         # Flatten the Godot layers before downsampling to the four resident
@@ -1142,23 +1280,68 @@ def write_textures(
         placements[index] = placements[owner]
 
     dialogue_indices = [0] * len(BACKDROP_NAMES)
-    for backdrop, plate in authored_plates(backdrop_root, dialogue_backdrops, (128, 96)):
+    for backdrop, plate in authored_plates(backdrop_root, dialogue_backdrops, (160, 120)):
         if len(textures) >= 255 or len(material_palettes) >= 16:
             break
         placed_plate = plate
-        try:
-            position = packer.place(placed_plate.width, placed_plate.height, 4)
-        except ValueError:
-            placed_plate = plate.resize((96, 72), Image.Resampling.LANCZOS)
+        position = None
+        for target_size in ((160, 120), (128, 96), (96, 72)):
+            candidate = plate if plate.size == target_size else plate.resize(target_size, Image.Resampling.LANCZOS)
             try:
-                position = packer.place(placed_plate.width, placed_plate.height, 4)
+                position = packer.place(candidate.width, candidate.height, 4)
+                placed_plate = candidate
+                break
             except ValueError:
                 continue
+        if position is None:
+            continue
         index = len(textures)
         placements[index] = position
         material_palettes[index] = len(material_palettes)
         textures.append((f"dialogue_plate_{backdrop}", placed_plate, False, 0, 0))
         dialogue_indices[backdrop] = index + 1
+
+    # Pack 64x64 4bpp semi-transparent additive combat VFX atlas (2 KiB VRAM, CLUT at CLUT_X+32, CLUT_Y-3)
+    vfx_atlas_index = 0
+    vfx_atlas_image: Image.Image | None = None
+    if len(textures) < 255:
+        try:
+            vfx_pos = packer.place(64, 64, 4)
+            vfx_atlas_image = build_combat_vfx_atlas()
+            idx = len(textures)
+            placements[idx] = vfx_pos
+            textures.append(("combat_vfx_atlas", vfx_atlas_image.convert("RGBA"), True, 0, 0))
+            vfx_atlas_index = idx + 1
+        except ValueError:
+            vfx_atlas_index = 0
+
+    # Pack 256x64 4bpp beveled title logo as two 128x64 halves (boot stage only; 0 bytes on late stages)
+    title_logo_indices = [0, 0]
+    title_logo_halves: dict[int, tuple[list[int], list[int], bool]] = {}
+    if title_logo_rgba is not None and len(textures) + 2 <= 255:
+        try:
+            pos_l = packer.place(128, 64, 4)
+            pos_r = packer.place(128, 64, 4)
+            logo_indices, logo_rgb_pal = quantize_title_logo_ci4(title_logo_rgba)
+            psx_logo_pal = [0] + [opaque_psx_pixel(*rgb) for rgb in logo_rgb_pal[1:16]]
+            left_idx_data: list[int] = []
+            right_idx_data: list[int] = []
+            for row in range(64):
+                row_off = row * 256
+                left_idx_data.extend(logo_indices[row_off:row_off + 128])
+                right_idx_data.extend(logo_indices[row_off + 128:row_off + 256])
+            idx_l = len(textures)
+            placements[idx_l] = pos_l
+            textures.append(("title_logo_left", title_logo_rgba.crop((0, 0, 128, 64)), True, 0, 0))
+            title_logo_halves[idx_l] = (left_idx_data, psx_logo_pal, True)
+            idx_r = len(textures)
+            placements[idx_r] = pos_r
+            textures.append(("title_logo_right", title_logo_rgba.crop((128, 0, 256, 64)), True, 0, 0))
+            title_logo_halves[idx_r] = (right_idx_data, psx_logo_pal, False)
+            title_logo_indices = [idx_l + 1, idx_r + 1]
+        except ValueError:
+            title_logo_indices = [0, 0]
+            title_logo_halves.clear()
 
     surface_start = len(textures)
     if surface_pages and surface_start + len(surface_pages) <= 255:
@@ -1228,6 +1411,31 @@ def write_textures(
     # zero-run encoding for cutouts (including houses/grove when net RAM drops).
     built_tims: list[tuple[str, Image.Image, bool, list[int], bytes]] = []
     for index, (name, image, cutout, x, y) in enumerate(textures):
+        if index in title_logo_halves:
+            half_indices, psx_logo_pal, inc_pal = title_logo_halves[index]
+            words = tim_words_4bpp_indexed(
+                half_indices, 128, 64, x, y, psx_logo_pal,
+                CLUT_X + 16, CLUT_Y - 3, include_palette=inc_pal,
+            )
+            raw = struct.pack(f"<{len(words)}I", *words)
+            built_tims.append((name, image, cutout, words, raw))
+            continue
+        if vfx_atlas_index and index + 1 == vfx_atlas_index and vfx_atlas_image is not None:
+            flat_l = getattr(vfx_atlas_image, "get_flattened_data", None)
+            lum = list(flat_l() if flat_l is not None else vfx_atlas_image.getdata())
+            vfx_indices = [0 if v < 12 else max(1, min(15, round(v * 15 / 255))) for v in lum]
+            # STP bit 0x8000 set on entries 1..15 so ABR=1 additive POLY_FT4 glows cleanly!
+            psx_vfx_pal = [0] + [
+                0x8000 | (lvl << 10) | (lvl << 5) | lvl
+                for lvl in (round(i * 31 / 15) for i in range(1, 16))
+            ]
+            words = tim_words_4bpp_indexed(
+                vfx_indices, 64, 64, x, y, psx_vfx_pal,
+                CLUT_X + 32, CLUT_Y - 3, include_palette=True,
+            )
+            raw = struct.pack(f"<{len(words)}I", *words)
+            built_tims.append((name, image, cutout, words, raw))
+            continue
         is_backdrop = index + 1 in backdrop_indices
         is_baked = index >= baked_start
         private_palette = index in house_palettes or index == masonry_index
@@ -1261,7 +1469,7 @@ def write_textures(
 
     base_unpack_words = 0
     for name, _image, _cutout, words, raw in built_tims:
-        if name.startswith(("unit_", "speaker_")) or name == "compact_ui_font":
+        if name.startswith(("unit_", "speaker_", "title_logo_")) or name in ("compact_ui_font", "combat_vfx_atlas"):
             packed = encode_zero_runs(raw)
             if len(packed) + (-len(packed) % 4) < len(raw):
                 base_unpack_words = max(base_unpack_words, len(words))
@@ -1278,8 +1486,8 @@ def write_textures(
 
     for index, (name, image, cutout, words, raw) in enumerate(built_tims):
         compressible = (
-            name.startswith(("unit_", "speaker_"))
-            or name == "compact_ui_font"
+            name.startswith(("unit_", "speaker_", "title_logo_"))
+            or name in ("compact_ui_font", "combat_vfx_atlas")
             or (compress_scenery and (name.startswith("scenery_house_") or name == "scenery_grove"))
         )
         packed = encode_zero_runs(raw) if compressible else raw
@@ -1296,16 +1504,26 @@ def write_textures(
         embedded_texture_bytes += len(stored_words) * 4
         lines.extend((f"static const uint32_t k_{name}_tim[] = {{", c_words(stored_words), "};", ""))
         if residency_slots.get(index, index) == index:
-            bits = 4 if index in material_palettes or index == font_index else 8
+            is_4bpp = (
+                index in material_palettes
+                or index == font_index
+                or index in title_logo_halves
+                or (vfx_atlas_index and index + 1 == vfx_atlas_index)
+            )
+            bits = 4 if is_4bpp else 8
             image_vram_bytes += math.ceil(image.width * bits / 16) * image.height * 2
     lines.append("const ps1_texture_desc g_ps1_textures[] = {")
     for index, (name, _image, cutout, _x, _y) in enumerate(textures):
         slot = residency_slots.get(index, index) + 1
-        clut_owner = (index + 1 if index in (font_index, masonry_index) or index in house_palettes or index in material_palettes else
-                      backdrop_indices[0] if index + 1 in backdrop_indices else
-                      baked_start + 1 if index >= baked_start else
-                      surface_start + 1 if index >= surface_start else
-                      palette_owner + 1 if palette_owner is not None else 0)
+        clut_owner = (
+            title_logo_indices[0] if index in title_logo_halves else
+            index + 1 if (vfx_atlas_index and index + 1 == vfx_atlas_index) else
+            index + 1 if index in (font_index, masonry_index) or index in house_palettes or index in material_palettes else
+            backdrop_indices[0] if index + 1 in backdrop_indices else
+            baked_start + 1 if index >= baked_start else
+            surface_start + 1 if index >= surface_start else
+            palette_owner + 1 if palette_owner is not None else 0
+        )
         decoded_words, encoded_bytes = texture_storage[index]
         lines.append(
             f"    {{ k_{name}_tim, {decoded_words}, 0, {1 if cutout else 0}, {clut_owner}, {slot}, {encoded_bytes} }},"
@@ -1320,10 +1538,18 @@ def write_textures(
         lines.extend(("void grandleon_textures_prepare(void) {",
                       "    ps1_textures_set_unpack_buffer(0, 0);", "}"))
     lines.append("const unsigned int g_grandleon_combat_plate_indices[4] = {" + ",".join(map(str, backdrop_indices or [0] * 4)) + "};")
+    lines.append("const unsigned int g_grandleon_title_logo_indices[2] = {" + ",".join(map(str, title_logo_indices)) + "};")
+    lines.append(f"const unsigned int g_grandleon_vfx_texture_index = {vfx_atlas_index}u;")
+    tp = title_palette or resolve_palette("auto", "temperate")
+    pal_rows = ",".join(
+        "{" + ",".join(str(c) for c in tp[k]) + "}"
+        for k in ("panel_top", "panel_bottom", "panel_border", "accent", "text_ivory", "subtitle_tint", "wash")
+    )
+    lines.append(f"const uint8_t g_grandleon_title_palette[7][3] = {{{pal_rows}}};")
     if any(dialogue_indices):
         lines.append("const uint8_t g_grandleon_dialogue_plate_indices[8] = {" + ",".join(map(str, dialogue_indices)) + "};")
     (output / "textures_data.c").write_text("\n".join(lines), encoding="utf-8")
-    occupied_vram_bytes = image_vram_bytes + (CLUT_COLOURS * 2 if palette_owner is not None else 0) + len(material_palettes) * 32 + 32 + (512 if backdrop_indices else 0) + len(house_palettes) * 512
+    occupied_vram_bytes = image_vram_bytes + (CLUT_COLOURS * 2 if palette_owner is not None else 0) + len(material_palettes) * 32 + 32 + (32 if title_logo_indices[0] else 0) + (32 if vfx_atlas_index else 0) + (512 if backdrop_indices else 0) + len(house_palettes) * 512
     if masonry_index >= 0:
         occupied_vram_bytes += 512
     if baked_palette is not None:
@@ -1585,7 +1811,7 @@ def append_terrain_form(
     vertex_lighting = []
     # Use hardware Gouraud vertex tints (SVECTOR.pad) on normal-sized scenes
     # for smooth base-to-tip AO at 0 extra mesh RAM; fold flat on huge arenas.
-    gouraud_forms = len(vertices) < 1200
+    gouraud_forms = len(vertices) < 2000
 
     def vertex(x: int, y: int, z: int) -> int:
         if kind != 2:
@@ -2603,7 +2829,7 @@ def write_meshes(
     if baked_ground:
         vertices, coordinates, faces = baked_floor_mesh(
             baked_ground, terrain_indices[BAKED_SCROLL_MATERIAL],
-            width, height, relief_mode, cell_lifts)
+            width, height, relief_mode, cell_lifts, ground_paint=ground_paint)
         vertex_count = max(vertex_count, paged_vertices + len(vertices))
         triangle_count = max(triangle_count, paged_triangles + len(faces))
         radius = math.ceil(max(math.sqrt(x*x + y*y + z*z) for x, y, z, _ in vertices))
@@ -3167,6 +3393,9 @@ extern const unsigned int g_grandleon_camera_view_tiles_y;
 extern const unsigned int g_grandleon_camera_wide_available;
 extern const unsigned int g_grandleon_ui_texture_index;
 extern const unsigned int g_grandleon_combat_plate_indices[4];
+extern const unsigned int g_grandleon_title_logo_indices[2];
+extern const unsigned int g_grandleon_vfx_texture_index;
+extern const uint8_t g_grandleon_title_palette[7][3];
 extern const uint8_t g_grandleon_dialogue_plate_indices[8];
 ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
 #ifdef __cplusplus
@@ -3435,6 +3664,39 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
             )
             baked_ground = bake_scroll_ground(repo, width, height, depth, ground_kinds,
                                               theme, corner_colours, scroll_tiles, args.scroll_texels_per_cell)
+    # Determine whether this stage hosts the campaign title screen (boot stage)
+    # so the 256x64 4bpp title logo costs 0 bytes on late battle stages.
+    camp = document.get("campaign", {})
+    camp_nodes = {int(n["id"]): n for n in camp.get("nodes", [])}
+    cur_node = int(camp.get("current_node_id", 0))
+    boot_node = int(camp.get("entry_node_id", cur_node))
+    seen_nodes: set[int] = set()
+    while boot_node in camp_nodes and boot_node not in seen_nodes and not int(camp_nodes[boot_node].get("encounter_id", 0)):
+        seen_nodes.add(boot_node)
+        boot_node = int(camp_nodes[boot_node].get("fallback", 0))
+    is_boot_stage = (not camp_nodes) or (cur_node == boot_node)
+    ts_doc = document.get("title_screen", {}) if isinstance(document.get("title_screen"), dict) else {}
+    theme_names = ("temperate", "autumn", "winter", "ashland")
+    theme_idx = int(document.get("theme", 0))
+    theme_name = theme_names[theme_idx] if 0 <= theme_idx < len(theme_names) else "temperate"
+    char_style_idx = int(typed_units[0]["style"]) if typed_units else 0
+    char_style_name = STYLE_NAMES[char_style_idx] if 0 <= char_style_idx < len(STYLE_NAMES) else "medieval"
+    ts_palette = resolve_palette(ts_doc.get("palette", 0), theme_name)
+    ts_backdrop_id = resolve_backdrop(ts_doc.get("backdrop", 0), theme_name)
+    title_logo_img = (
+        render_title_logo_rgba(
+            repo,
+            str(document.get("project_title") or "Grandleon"),
+            emblem_id=ts_doc.get("emblem", 0),
+            typography_id=ts_doc.get("typography", 0),
+            palette_id=ts_doc.get("palette", 0),
+            theme_id=theme_name,
+            character_style=char_style_name,
+            width=256,
+            height=64,
+        )
+        if is_boot_stage else None
+    )
     try:
         terrain_indices, unit_indices, ui_texture, texture_metrics, speaker_indices = write_textures(
             output, repo, all_kinds, typed_units, str(document.get("map_id", "0")),
@@ -3444,6 +3706,9 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
             baked_ground=baked_ground, surface_pages=surface_pages,
             river_channel=river_channel, dialogue_backdrops=scene_dialogue_backdrops(document),
             allied_sight=allied_sight,
+            title_logo_rgba=title_logo_img,
+            title_backdrop_id=ts_backdrop_id,
+            title_palette=ts_palette,
         )
     except TextureCapacityLimit as error:
         campaign = document.get("campaign", {})

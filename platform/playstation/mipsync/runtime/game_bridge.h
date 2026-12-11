@@ -272,6 +272,7 @@ typedef struct grandleon_battle_impact {
     int16_t health, maximum, before, amount;
     int8_t age;
     uint8_t missed, projectile;
+    uint8_t style, element, high_impact;
 } grandleon_battle_impact;
 
 typedef struct grandleon_board_unit_marker {

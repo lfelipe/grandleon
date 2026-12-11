@@ -721,22 +721,25 @@ static void update_water_texture(uint32_t frame) {
     /* Called after retirement of the preceding command arena. Keep the
      * staging words alive until upload completes, then flush sampled texels. */
     LoadImage(tim.prect, s_water_words);
-    /* Shimmer the brightest 4bpp water-crest CLUT entries (32 bytes, zero
-     * packet-cache invalidation) for sunlit river ripples. */
+    /* Shimmer water crests AND mid-water ripple bands (32 bytes, zero
+     * packet-cache invalidation) for lively sunlit river & shoreline motion. */
     if (tim.crect && tim.caddr && tim.crect->w == 16 && tim.crect->h == 1) {
         const uint16_t* src_clut = (const uint16_t*)tim.caddr;
-        static const int8_t wave[8] = {0, 1, 2, 1, 0, -1, -1, 0};
+        static const int8_t wave[8] = {0, 1, 2, 1, 0, -1, -2, -1};
         for (unsigned c = 0; c < 16u; ++c) {
-            const int delta = wave[(phase + (c & 1u) * 3u) & 7u];
             uint16_t entry = src_clut[c];
-            if (c >= 11u && entry != 0u && delta != 0) {
-                int r = (int)(entry & 31u) + delta;
-                int g = (int)((entry >> 5u) & 31u) + delta;
-                int b = (int)((entry >> 10u) & 31u) + (delta > 0 ? delta : 0);
-                if (r < 1) r = 1; else if (r > 31) r = 31;
-                if (g < 1) g = 1; else if (g > 31) g = 31;
-                if (b < 1) b = 1; else if (b > 31) b = 31;
-                entry = (uint16_t)((entry & 0x8000u) | ((uint16_t)b << 10u) | ((uint16_t)g << 5u) | (uint16_t)r);
+            if (c >= 7u && entry != 0u) {
+                const int raw_delta = wave[(phase + (c * 3u)) & 7u];
+                const int delta = c >= 11u ? raw_delta : (raw_delta >> 1);
+                if (delta != 0) {
+                    int r = (int)(entry & 31u) + delta;
+                    int g = (int)((entry >> 5u) & 31u) + delta;
+                    int b = (int)((entry >> 10u) & 31u) + (delta > 0 ? delta : (delta / 2));
+                    if (r < 1) r = 1; else if (r > 31) r = 31;
+                    if (g < 1) g = 1; else if (g > 31) g = 31;
+                    if (b < 1) b = 1; else if (b > 31) b = 31;
+                    entry = (uint16_t)((entry & 0x8000u) | ((uint16_t)b << 10u) | ((uint16_t)g << 5u) | (uint16_t)r);
+                }
             }
             s_water_clut[c] = entry;
         }

@@ -33,6 +33,7 @@ extern "C" {
 #include <grandleon/campaign_runtime/statistics.hpp>
 #include <grandleon/simulation/encounter.hpp>
 #include <grandleon/simulation/carried_inventory.hpp>
+#include <grandleon/view/combat_vfx.hpp>
 #include <grandleon/storage/byte_window_storage.hpp>
 #include <grandleon/tactics/policy.hpp>
 #include <grandleon/view/motion.hpp>
@@ -3586,6 +3587,30 @@ extern "C" int grandleon_game_battle_impact(grandleon_battle_impact* output) {
         else if (cue == GRANDLEON_SOUND_ARCANE) output->projectile = GRANDLEON_PROJECTILE_MAGIC;
         else if (cue == GRANDLEON_SOUND_HEALING) output->projectile = GRANDLEON_PROJECTILE_HEAL;
     }
+    const bool is_restore = !counter && s_last_result_restored;
+    const bool is_magical = cue == GRANDLEON_SOUND_ARCANE;
+    const auto* striker_snap = find_unit(s_snapshot, striker);
+    const std::uint8_t min_reach = striker_snap ? static_cast<std::uint8_t>(striker_snap->minimum_reach) : 1U;
+    const std::uint8_t max_reach = striker_snap ? static_cast<std::uint8_t>(striker_snap->maximum_reach) : 1U;
+    const std::uint8_t power = striker_snap ? static_cast<std::uint8_t>(striker_snap->power) : 3U;
+    const auto style = grandleon::view::classify_combat_style(
+        is_restore,
+        !counter && !s_ability_area.targets.empty(),
+        is_magical,
+        !counter && s_ability_area.targets.size() > 1U,
+        min_reach,
+        max_reach,
+        power,
+        cue == GRANDLEON_SOUND_HEAVY ? 7U : (cue == GRANDLEON_SOUND_BOW ? 1U : 0U)
+    );
+    const auto element = grandleon::view::classify_combat_element(
+        is_restore, is_magical, is_magical ? 3U : 0U
+    );
+    output->style = static_cast<std::uint8_t>(style);
+    output->element = static_cast<std::uint8_t>(element);
+    const int abs_amt = output->amount < 0 ? -output->amount : output->amount;
+    output->high_impact = (!output->missed && !is_restore &&
+        (unit->health <= 0 || abs_amt >= 8 || abs_amt * 2 >= unit->maximum_health)) ? 1U : 0U;
     bool receiver_drawn = false;
     bool striker_drawn = false;
     for (unsigned i = 0; i < g_grandleon_unit_count; ++i) {
@@ -4072,7 +4097,12 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         switch (s_campaign_mode) {
             case CampaignMode::title:
                 output->mode = GRANDLEON_UI_TITLE;
-                output->body = ui(console::Message::campaign_tagline);
+                output->body = grandleon_generated_title_subtitle[0] != '\0'
+                    ? grandleon_generated_title_subtitle
+                    : ui(console::Message::campaign_tagline);
+                output->speaker = grandleon_generated_title_credit[0] != '\0'
+                    ? grandleon_generated_title_credit
+                    : "POWERED BY GRANDLEON";
                 output->campaign_menu_count = s_continue_available ? 4 : 3;
                 break;
             case CampaignMode::players:
@@ -5077,7 +5107,7 @@ void leave_journaled_battle() {
 int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     ++s_ambient_ticks;
     std::uint16_t pressed = player_one;
-    unsigned theme = 0U;
+    unsigned theme = grandleon_generated_title_music < 6U ? grandleon_generated_title_music : 0U;
     if (s_campaign_mode == CampaignMode::battle) {
         theme = g_grandleon_visibility_cell_count ? 3U : 1U;
 #ifdef GRANDLEON_MIPSYNC_SIGHT
@@ -5698,7 +5728,8 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
             if (!fast && !s_reduced_motion && !s_last_result_restored &&
                 ((elapsed == impact && !s_last_result_missed) ||
                  (s_combat_counter && elapsed == static_cast<unsigned>(result_impact(true)) && !s_counter_missed))) {
-                s_hit_stop = 2U;
+                const bool heavy = s_last_result_damage >= 8 || s_combat_health_before[1] <= s_last_result_damage;
+                s_hit_stop = heavy ? 4U : 3U;
             }
         }
         if (skip) s_result_frames = 0;

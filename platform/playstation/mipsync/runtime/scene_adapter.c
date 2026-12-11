@@ -816,32 +816,78 @@ static void draw_heal_cross(uint32_t* ot, char** next, const char* end, int x, i
     draw_additive_flare(ot, next, end, x, y, 8, 8, 96, 210, 128, 4);
 }
 
+/* Emit one textured ABR=1 additive VFX quad from our 64x64 4bpp VFX atlas
+ * (no separate DR_TPAGE needed — tpage & clut live right inside POLY_FT4). */
+static void draw_vfx_quad(uint32_t* ot, char** next, const char* end,
+                          int cx, int cy, int hw, int hh,
+                          int u0, int v0, int uw, int vh,
+                          uint8_t r, uint8_t g, uint8_t b, int flip_x, int depth) {
+    const unsigned int tex = g_grandleon_vfx_texture_index;
+    if (!tex || hw < 1 || hh < 1 || (const char*)(*next + sizeof(POLY_FT4)) > end) return;
+    const int bu = ps1_texture_u_offset(tex) + u0;
+    const int bv = ps1_texture_v_offset(tex) + v0;
+    const int u_l = flip_x ? (bu + uw - 1) : bu;
+    const int u_r = flip_x ? bu : (bu + uw - 1);
+    POLY_FT4* q = (POLY_FT4*)*next;
+    setPolyFT4(q);
+    setSemiTrans(q, 1);
+    setXY4(q, cx - hw, cy - hh, cx + hw, cy - hh, cx - hw, cy + hh, cx + hw, cy + hh);
+    setUV4(q, u_l, bv, u_r, bv, u_l, bv + vh - 1, u_r, bv + vh - 1);
+    setRGB0(q, r, g, b);
+    q->tpage = (uint16_t)((ps1_texture_tpage(tex) & ~(3u << 5u)) | (1u << 5u));
+    q->clut = ps1_texture_clut(tex);
+    addPrim(ot + depth, q);
+    *next = (char*)(q + 1);
+}
+
 static void draw_projectile(uint32_t* ot, char** next, const char* end,
                              const grandleon_battle_impact* impact, int x, int y) {
     int16_t sx, sy;
     int32_t depth;
-    if (!impact->projectile || !ps1_render_project_world(
+    if (!ps1_render_project_world(
         impact->from[0], impact->from[1], impact->from[2], &sx, &sy, &depth)) return;
     const int progress = impact->age + 10;
+    /* Cast-side spinning textured rune circle under caster during spells & heals */
+    if (impact->style == 5u || impact->style == 6u || impact->style == 7u) {
+        const int rw = 10 + progress;
+        const int rh = 4 + progress / 3;
+        const uint8_t cr = impact->style == 7u ? 110u : 156u;
+        const uint8_t cg = impact->style == 7u ? 228u : 148u;
+        const uint8_t cb = impact->style == 7u ? 168u : 244u;
+        draw_vfx_quad(ot, next, end, sx, sy + 12, rw, rh, 0, 0, 32, 32, cr, cg, cb, 0, 4);
+    }
+    if (!impact->projectile) return;
     const int px = sx + (x - sx) * progress / 10;
     const int py = sy + (y + 8 - sy) * progress / 10 - progress * (10 - progress) / 3;
     if (impact->projectile == GRANDLEON_PROJECTILE_ARROW) {
-        // Derivative of the same screen-space arc, with a common scale.
-        const int dx = (x - sx) * 3;
-        const int dy = (y + 8 - sy) * 3 + (2 * progress - 10) * 10;
-        draw_arrow(ot + 4, next, end, px, py, dx, dy, 8, 255, 215, 125);
-        draw_additive_flare(ot, next, end, px, py, 5, 4, 180, 140, 64, 4);
+        const int flip = x < sx ? 1 : 0;
+        const int tail = progress > 2 ? progress - 2 : 0;
+        const int tx = sx + (x - sx) * tail / 10;
+        const int ty = sy + (y + 8 - sy) * tail / 10 - tail * (10 - tail) / 3;
+        draw_board_edge(ot + 4, next, end, px, py, tx, ty, 0xffe4a0);
+        if (g_grandleon_vfx_texture_index) {
+            draw_vfx_quad(ot, next, end, px, py, 14, 7, 32, 48, 32, 16, 244, 212, 136, flip, 4);
+        } else {
+            const int dx = (x - sx) * 3;
+            const int dy = (y + 8 - sy) * 3 + (2 * progress - 10) * 10;
+            draw_arrow(ot + 4, next, end, px, py, dx, dy, 8, 255, 215, 125);
+        }
     }
-    else if (impact->projectile == GRANDLEON_PROJECTILE_HEAL)
+    else if (impact->projectile == GRANDLEON_PROJECTILE_HEAL) {
+        draw_vfx_quad(ot, next, end, px, py, 10, 10, 32, 32, 32, 16, 132, 240, 168, 0, 4);
         draw_heal_cross(ot, next, end, px, py);
+    }
     else {
         const int tail = progress > 2 ? progress - 2 : 0;
         const int tx = sx + (x - sx) * tail / 10;
         const int ty = sy + (y + 8 - sy) * tail / 10 - tail * (10 - tail) / 3;
         draw_board_edge(ot + 4, next, end, px, py, tx, ty, 0xa381dc);
-        draw_box_depth(ot, next, end, px - 3, py - 1, 7, 3, 182, 136, 254, 4);
-        draw_box_depth(ot, next, end, px - 1, py - 3, 3, 7, 225, 202, 255, 4);
-        draw_additive_flare(ot, next, end, px, py, 9, 9, 148, 112, 232, 4);
+        if (g_grandleon_vfx_texture_index) {
+            draw_vfx_quad(ot, next, end, px, py, 12, 12, 32, 32, 32, 16, 178, 152, 248, 0, 4);
+            draw_vfx_quad(ot, next, end, tx, ty, 7, 7, 32, 32, 32, 16, 118, 198, 248, 0, 4);
+        } else {
+            draw_additive_flare(ot, next, end, px, py, 9, 9, 148, 112, 232, 4);
+        }
     }
 }
 
@@ -903,34 +949,74 @@ static void draw_battle_impact(uint32_t* ot, char** next, const char* end,
                     impact.amount > 0 ? 153 : 252, impact.amount > 0 ? 244 : 183,
                     impact.amount > 0 ? 164 : 116);
         if (!reduced_motion && age < 11) {
-            const uint8_t bright = (uint8_t)(220 - age * 18);
+            const uint8_t bright = (uint8_t)(224 - age * 18);
             const int32_t ring_y = impact.to[1] - GRANDLEON_BOARD_UNIT_SCALE_Y + 4096;
             const int32_t ring_r = 44000 + age * 4600;
+            /* Real ABR=1 additive impact flash over struck/healed fighter (age 0..2/3) */
+            if (age <= (impact.high_impact || impact.amount > 0 ? 3 : 2)) {
+                const uint8_t fa = (uint8_t)(190 - age * 44);
+                const uint8_t fr = impact.amount > 0 ? (uint8_t)(fa * 3 / 5) : fa;
+                const uint8_t fg = impact.amount > 0 ? fa : (uint8_t)(fa * 9 / 10);
+                const uint8_t fb = impact.amount > 0 ? (uint8_t)(fa * 3 / 4) : (uint8_t)(fa * 2 / 3);
+                draw_additive_flare(ot, next, end, x, y + 4, 15, 20, fr, fg, fb, 4);
+            }
             if (impact.amount > 0) {
-                /* Emerald-gold healing circle + rising sanctuary light pillar! */
-                draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
-                                ring_r, age, (uint8_t)(bright / 2), bright, (uint8_t)(bright * 3 / 4));
-                draw_light_pillar(ot, next, end, x, y + 18, 12 - age, 36 + age * 4,
-                                  (uint8_t)(bright * 3 / 5), bright, (uint8_t)(bright * 4 / 5));
+                /* Emerald-gold textured sanctuary rune circle + feathered light column! */
+                if (g_grandleon_vfx_texture_index) {
+                    draw_vfx_quad(ot, next, end, x, y + 16, 14 + age * 2, 6 + age / 2, 0, 0, 32, 32,
+                                  (uint8_t)(bright / 2), bright, (uint8_t)(bright * 3 / 4), 0, 4);
+                    draw_vfx_quad(ot, next, end, x, y - 6, 14 - age, 26 + age * 2, 0, 32, 32, 32,
+                                  (uint8_t)(bright * 3 / 5), bright, (uint8_t)(bright * 4 / 5), 0, 4);
+                } else {
+                    draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
+                                    ring_r, age, (uint8_t)(bright / 2), bright, (uint8_t)(bright * 3 / 4));
+                    draw_light_pillar(ot, next, end, x, y + 18, 12 - age, 36 + age * 4,
+                                      (uint8_t)(bright * 3 / 5), bright, (uint8_t)(bright * 4 / 5));
+                }
                 if (age < 7) draw_heal_cross(ot, next, end, x + 5 + age, y + 6 - age);
-            } else if (impact.projectile == GRANDLEON_PROJECTILE_MAGIC) {
-                /* Violet-cyan arcane rune circle + rising astral beam! */
-                draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
-                                ring_r, age * 2, (uint8_t)(bright * 3 / 4), (uint8_t)(bright / 2), bright);
-                draw_light_pillar(ot, next, end, x, y + 18, 11 - age, 42 + age * 4,
-                                  (uint8_t)(bright * 2 / 3), (uint8_t)(bright * 3 / 4), bright);
-                draw_additive_flare(ot, next, end, x, y + 4, 12 + age * 2, 12 + age * 2,
-                                    (uint8_t)(bright * 3 / 4), (uint8_t)(bright * 4 / 5), bright, 4);
-            } else {
-                /* Sweeping curved blade slash ribbon + shockwave ring + sparks! */
+            } else if (impact.projectile == GRANDLEON_PROJECTILE_MAGIC || impact.style == 5u || impact.style == 6u) {
+                /* Textured arcane rune circle + feathered lightning/astral beam + starburst! */
+                if (g_grandleon_vfx_texture_index) {
+                    draw_vfx_quad(ot, next, end, x, y + 16, 15 + age * 2, 6 + age / 2, 0, 0, 32, 32,
+                                  (uint8_t)(bright * 3 / 4), (uint8_t)(bright * 3 / 5), bright, 0, 4);
+                    draw_vfx_quad(ot, next, end, x, y - 8, (impact.style == 6u ? 18 : 13) - age, 28 + age * 2, 0, 32, 32, 32,
+                                  (uint8_t)(bright * 2 / 3), (uint8_t)(bright * 4 / 5), bright, 0, 4);
+                    draw_vfx_quad(ot, next, end, x, y + 4, 12 + age * 2, 10 + age, 32, 32, 32, 16,
+                                  bright, (uint8_t)(bright * 9 / 10), bright, 0, 4);
+                } else {
+                    draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
+                                    ring_r, age * 2, (uint8_t)(bright * 3 / 4), (uint8_t)(bright / 2), bright);
+                    draw_light_pillar(ot, next, end, x, y + 18, 11 - age, 42 + age * 4,
+                                      (uint8_t)(bright * 2 / 3), (uint8_t)(bright * 3 / 4), bright);
+                }
+            } else if (age < 8) {
+                /* Textured curved blade slash / twin X-slash / polearm lance / heavy cleave! */
                 const int dir = impact.from[0] <= impact.to[0] ? 1 : -1;
-                if (age < 7) {
+                if (g_grandleon_vfx_texture_index) {
+                    if (impact.style == 2u) {
+                        /* Polearm piercing lance */
+                        draw_vfx_quad(ot, next, end, x, y + 4, 22 + age * 2, 9, 32, 48, 32, 16,
+                                      (uint8_t)(bright * 9 / 10), bright, bright, dir < 0, 4);
+                    } else {
+                        const int sz = impact.style == 3u ? 22 + age * 2 : 16 + age;
+                        draw_vfx_quad(ot, next, end, x, y + 4, sz, sz, 32, 0, 32, 32,
+                                      bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright * 2 / 5), dir < 0, 4);
+                        if (impact.style == 1u && age >= 2) {
+                            draw_vfx_quad(ot, next, end, x, y + 4, sz - 2, sz - 2, 32, 0, 32, 32,
+                                          bright, (uint8_t)(bright * 9 / 10), (uint8_t)(bright * 2 / 3), dir > 0, 4);
+                        }
+                    }
+                    if (impact.style == 3u || impact.high_impact) {
+                        draw_vfx_quad(ot, next, end, x, y + 16, 15 + age * 2, 6 + age / 2, 0, 0, 32, 32,
+                                      bright, (uint8_t)(bright * 3 / 4), (uint8_t)(bright / 3), 0, 4);
+                    }
+                    draw_vfx_quad(ot, next, end, x, y + 4, 12 + age * 2, 9 + age, 32, 32, 32, 16,
+                                  bright, (uint8_t)(bright * 9 / 10), (uint8_t)(bright * 4 / 5), 0, 4);
+                } else {
                     draw_slash_ribbon(ot, next, end, x, y + 6, age, dir,
                                       bright, (uint8_t)(bright * 3 / 4), (uint8_t)(bright / 3));
                     draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
                                     ring_r, age, bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright / 3));
-                    draw_additive_flare(ot, next, end, x, y + 6, 10 + age * 2, 10 + age * 2,
-                                        bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright / 2), 4);
                 }
             }
         }
@@ -1468,7 +1554,10 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     }
 #endif
     int has_combat_plate = 0;
-    if ((state.combat_view_active || state.mode == GRANDLEON_UI_TITLE || state.mode == GRANDLEON_UI_SHOP) && g_grandleon_combat_plate_indices[0]) {
+    const int title_family = state.mode == GRANDLEON_UI_TITLE ||
+        state.mode == GRANDLEON_UI_PLAYERS || state.mode == GRANDLEON_UI_TITLE_HELP ||
+        state.mode == GRANDLEON_UI_TITLE_SETTINGS || state.mode == GRANDLEON_UI_NAME;
+    if ((state.combat_view_active || title_family || state.mode == GRANDLEON_UI_SHOP) && g_grandleon_combat_plate_indices[0]) {
         const int pan = state.combat_view_active ? (int)state.combat_pan_x : 0;
         const int origin = state.combat_view_active ? -8 : 0;
         const int stride = state.combat_view_active ? 84 : 80;
@@ -1493,6 +1582,13 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             *next_packet = (char*)(plate + 1);
         }
         has_combat_plate = 1;
+        if (state.combat_view_active) {
+            /* Crisp gold-trimmed cinematic letterbox bars during close combat */
+            draw_box_depth(ordering_table, next_packet, packet_end, 0, 6, 320, 1, 186, 152, 84, 4);
+            draw_box_depth(ordering_table, next_packet, packet_end, 0, 0, 320, 6, 4, 8, 16, 4);
+            draw_box_depth(ordering_table, next_packet, packet_end, 0, 233, 320, 1, 186, 152, 84, 4);
+            draw_box_depth(ordering_table, next_packet, packet_end, 0, 234, 320, 6, 4, 8, 16, 4);
+        }
     }
     /* Hardware-dithered Gouraud sky/horizon gradient + subtle distant mountain
      * ridge silhouettes behind the 3D board, blending seamlessly into fog_r/g/b. */
@@ -1677,8 +1773,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     }
     if (state.mode >= GRANDLEON_UI_TITLE && state.mode <= GRANDLEON_UI_NAME) {
         const int stars = !has_dialogue_plate && state.dialogue_backdrop == GRANDLEON_STAR_FIELD_ID;
-        if (!has_dialogue_plate &&
-            (state.mode != GRANDLEON_UI_TITLE || !g_grandleon_combat_plate_indices[0])) {
+        if (!has_dialogue_plate && (!title_family || !g_grandleon_combat_plate_indices[0])) {
             static const uint8_t colours[8][3] = {
                 {7, 13, 24}, {39, 21, 17}, {12, 26, 48}, {13, 45, 30},
                 {43, 22, 38}, {10, 42, 52}, {20, 17, 46}, {29, 19, 43}
@@ -1696,32 +1791,156 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
                            0, 0, 320, 240, tint[0], tint[1], tint[2], 4);
         }
         if (state.mode == GRANDLEON_UI_TITLE) {
-            draw_panel(ordering_table, next_packet, packet_end, 10, 25, 134, 165);
-            draw_logo(ordering_table, next_packet, packet_end, 12, 32, 2);
-            draw_panel(ordering_table, next_packet, packet_end, 154, 25, 156, 43);
-            draw_wrapped_text_box(ordering_table, next_packet, packet_end, 164, 33,
-                state.headline ? state.headline : "STEEL AND CEDAR", 226, 190, 111, 19, 2);
-            draw_panel(ordering_table, next_packet, packet_end, 154, 78, 156, 112);
-            draw_focus(ordering_table, next_packet, packet_end, 161,
-                86 + state.campaign_menu_index * 24, 142, 21);
-            draw_glyph(ordering_table, next_packet, packet_end, 167,
-                91 + state.campaign_menu_index * 24, '>', 226, 190, 111);
-            unsigned row = 0;
-            const unsigned labels[] = {GRANDLEON_TEXT_NEW_GAME, GRANDLEON_TEXT_CONTINUE,
-                GRANDLEON_TEXT_HELP, GRANDLEON_TEXT_SETTINGS};
-            for (unsigned entry = 0; entry < 4; ++entry) {
-                if (entry == 1 && !state.continue_available) continue;
-                draw_text(ordering_table, next_packet, packet_end, 181, 91 + row++ * 24,
-                    grandleon_game_text(labels[entry]), 247, 239, 209);
+            const uint8_t* p_top = g_grandleon_title_palette[0];
+            const uint8_t* p_bot = g_grandleon_title_palette[1];
+            const uint8_t* p_brd = g_grandleon_title_palette[2];
+            const uint8_t* p_acc = g_grandleon_title_palette[3];
+            const uint8_t* p_ivo = g_grandleon_title_palette[4];
+            const uint8_t* p_sub = g_grandleon_title_palette[5];
+            /* Subtle dark atmospheric framing bands + drifting additive embers over title vista */
+            {
+                unsigned int i;
+                for (i = 0; i < 14u; ++i) {
+                    const uint32_t t = state.reduced_motion ? 24u : ((uint32_t)state.motion_tick >> 1);
+                    const int ex = (int)((i * 29u + (t / (2u + (i & 1u)))) % 320u);
+                    const int ey = (int)((240u - ((t / 2u + i * 23u) % 240u)) % 240u);
+                    const int sz = (i & 3u) == 0u ? 3 : 2;
+                    POLY_F4* mote;
+                    if ((const char*)(*next_packet + sizeof(POLY_F4) + sizeof(DR_TPAGE)) > packet_end) break;
+                    mote = (POLY_F4*)*next_packet;
+                    setPolyF4(mote);
+                    setSemiTrans(mote, 1);
+                    setXY4(mote, ex, ey, ex + sz, ey, ex, ey + sz, ex + sz, ey + sz);
+                    setRGB0(mote, p_acc[0] >> 1, p_acc[1] >> 1, p_acc[2] >> 1);
+                    addPrim(ordering_table + 4, mote);
+                    *next_packet = (char*)(mote + 1);
+                }
+                {
+                    DR_TPAGE* tp = (DR_TPAGE*)*next_packet;
+                    if ((const char*)(tp + 1) <= packet_end) {
+                        setDrawTPage(tp, 0, 1, getTPage(0, 1, 0, 0));
+                        addPrim(ordering_table + 4, tp);
+                        *next_packet = (char*)(tp + 1);
+                    }
+                }
+                /* Subtractive top & bottom vignette bands so floating title and footer pop */
+                {
+                    const int bands[2][2] = {{0, 88}, {204, 36}};
+                    int bi;
+                    for (bi = 0; bi < 2; ++bi) {
+                        POLY_F4* vq;
+                        if ((const char*)(*next_packet + sizeof(POLY_F4)) > packet_end) break;
+                        vq = (POLY_F4*)*next_packet;
+                        setPolyF4(vq);
+                        setSemiTrans(vq, 1);
+                        setXY4(vq, 0, bands[bi][0], 320, bands[bi][0],
+                               0, bands[bi][0] + bands[bi][1], 320, bands[bi][0] + bands[bi][1]);
+                        setRGB0(vq, 64, 68, 76);
+                        addPrim(ordering_table + 4, vq);
+                        *next_packet = (char*)(vq + 1);
+                    }
+                    if ((const char*)(*next_packet + sizeof(DR_TPAGE)) <= packet_end) {
+                        DR_TPAGE* vtp = (DR_TPAGE*)*next_packet;
+                        setDrawTPage(vtp, 0, 1, getTPage(0, 2, 0, 0));
+                        addPrim(ordering_table + 4, vtp);
+                        *next_packet = (char*)(vtp + 1);
+                    }
+                }
             }
-            draw_panel(ordering_table, next_packet, packet_end, 10, 202, 300, 26);
-            draw_button(ordering_table, next_packet, packet_end, 20, 209, 'X', GRANDLEON_TEXT_SELECT);
-            draw_text(ordering_table, next_packet, packet_end, 225, 209,
-                state.card_present ? "MC: OK" : "MC: NONE", 226, 190, 111);
-            draw_wrapped_text_box(ordering_table, next_packet, packet_end, 20, 159,
-                state.body ? state.body : "", 181, 193, 205, 16, 2);
+            /* Floating build-time beveled 256x64 title wordmark + heraldic emblem */
+            if (g_grandleon_title_logo_indices[0] && g_grandleon_title_logo_indices[1]) {
+                int half;
+                for (half = 0; half < 2; ++half) {
+                    const unsigned int tex = g_grandleon_title_logo_indices[half];
+                    const int u = ps1_texture_u_offset(tex);
+                    const int v = ps1_texture_v_offset(tex);
+                    const int lx = 32 + half * 128;
+                    POLY_FT4* q;
+                    if ((const char*)(*next_packet + sizeof(POLY_FT4)) > packet_end) break;
+                    q = (POLY_FT4*)*next_packet;
+                    setPolyFT4(q);
+                    setXY4(q, lx, 12, lx + 128, 12, lx, 76, lx + 128, 76);
+                    setUV4(q, u, v, u + 127, v, u, v + 63, u + 127, v + 63);
+                    setRGB0(q, 128, 128, 128);
+                    setShadeTex(q, 1);
+                    q->tpage = ps1_texture_tpage(tex);
+                    q->clut = ps1_texture_clut(tex);
+                    addPrim(ordering_table + 3, q);
+                    *next_packet = (char*)(q + 1);
+                }
+            } else {
+                draw_panel(ordering_table, next_packet, packet_end, 20, 14, 280, 56);
+                draw_wrapped_text_box(ordering_table, next_packet, packet_end, 34, 26,
+                    state.headline ? state.headline : "GRANDLEON", p_acc[0], p_acc[1], p_acc[2], 34, 2);
+            }
+            /* Centered subtitle beneath the floating title lockup */
+            if (state.body && state.body[0]) {
+                size_t len = 0;
+                while (state.body[len] && len < 42u) ++len;
+                const int sx = len * 7u < 304u ? (int)((320u - len * 7u) / 2u) : 8;
+                draw_text(ordering_table, next_packet, packet_end, sx, 81, state.body,
+                          p_sub[0], p_sub[1], p_sub[2]);
+            }
+            /* Single sleek centered RPG menu panel styled with authored title palette */
+            {
+                const int mx = 84, my = 95, mw = 152, mh = state.continue_available ? 100 : 78;
+                /* OT bucket 3 is LIFO: add gradient fill FIRST, then drop shadow LAST so shadow draws behind! */
+                draw_gradient_quad(ordering_table, next_packet, packet_end,
+                    mx + 1, my + 1, mx + mw - 1, my + mh - 1,
+                    p_top[0], p_top[1], p_top[2], p_bot[0], p_bot[1], p_bot[2], 3, 0, 0);
+                draw_box_depth(ordering_table, next_packet, packet_end, mx + 2, my + 3, mw, mh, 4, 8, 14, 3);
+                /* Borders & corner studs in OT bucket 2 (above fill, below text in bucket 1) */
+                draw_box(ordering_table, next_packet, packet_end, mx, my, mw, 2, p_brd[0], p_brd[1], p_brd[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx, my + mh - 1, mw, 1, p_brd[0], p_brd[1], p_brd[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx, my, 1, mh, p_brd[0], p_brd[1], p_brd[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx + mw - 1, my, 1, mh, p_brd[0], p_brd[1], p_brd[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx, my, 4, 4, p_acc[0], p_acc[1], p_acc[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx + mw - 4, my, 4, 4, p_acc[0], p_acc[1], p_acc[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx, my + mh - 4, 4, 4, p_acc[0], p_acc[1], p_acc[2]);
+                draw_box(ordering_table, next_packet, packet_end, mx + mw - 4, my + mh - 4, 4, 4, p_acc[0], p_acc[1], p_acc[2]);
+                draw_focus(ordering_table, next_packet, packet_end, mx + 7,
+                    my + 6 + state.campaign_menu_index * 22, mw - 14, 20);
+                draw_glyph(ordering_table, next_packet, packet_end, mx + 13,
+                    my + 10 + state.campaign_menu_index * 22, '>', p_acc[0], p_acc[1], p_acc[2]);
+                unsigned row = 0;
+                const unsigned labels[] = {GRANDLEON_TEXT_NEW_GAME, GRANDLEON_TEXT_CONTINUE,
+                    GRANDLEON_TEXT_HELP, GRANDLEON_TEXT_SETTINGS};
+                for (unsigned entry = 0; entry < 4; ++entry) {
+                    if (entry == 1 && !state.continue_available) continue;
+                    draw_text(ordering_table, next_packet, packet_end, mx + 26, my + 10 + row++ * 22,
+                        grandleon_game_text(labels[entry]), p_ivo[0], p_ivo[1], p_ivo[2]);
+                }
+            }
+            /* Full-width centered credit/URL line above bottom controls so long URLs never clip */
+            if (state.speaker && state.speaker[0]) {
+                size_t clen = 0;
+                while (state.speaker[clen] && clen < 45u) ++clen;
+                const int cx = clen * 7u < 316u ? (int)((320u - clen * 7u) / 2u) : 2;
+                draw_text(ordering_table, next_packet, packet_end, cx, 203, state.speaker,
+                          p_sub[0], p_sub[1], p_sub[2]);
+            }
+            /* Clean frameless bottom ribbon: [X] SELECT and MC status */
+            draw_button(ordering_table, next_packet, packet_end, 12, 221, 'X', GRANDLEON_TEXT_SELECT);
+            draw_text(ordering_table, next_packet, packet_end, 248, 221,
+                state.card_present ? "MC: OK" : "MC: NONE", p_acc[0], p_acc[1], p_acc[2]);
             activate_ui_tpage(ordering_table, next_packet, packet_end);
             return;
+        }
+        /* Dim backdrop when showing title sub-menus (PLAYERS / HELP / SETTINGS / NAME) */
+        if (title_family && has_combat_plate) {
+            if ((const char*)(*next_packet + sizeof(POLY_F4) + sizeof(DR_TPAGE)) <= packet_end) {
+                POLY_F4* dim = (POLY_F4*)*next_packet;
+                setPolyF4(dim);
+                setSemiTrans(dim, 1);
+                setXY4(dim, 0, 0, 320, 0, 0, 240, 320, 240);
+                setRGB0(dim, 92, 96, 108);
+                addPrim(ordering_table + 4, dim);
+                *next_packet = (char*)(dim + 1);
+                DR_TPAGE* dtp = (DR_TPAGE*)*next_packet;
+                setDrawTPage(dtp, 0, 1, getTPage(0, 2, 0, 0));
+                addPrim(ordering_table + 4, dtp);
+                *next_packet = (char*)(dtp + 1);
+            }
         }
         if (state.mode == GRANDLEON_UI_STORY || state.mode == GRANDLEON_UI_AFTERMATH ||
             state.mode == GRANDLEON_UI_OBJECTIVE) {

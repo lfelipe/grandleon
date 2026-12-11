@@ -802,7 +802,21 @@ int main(int argc, char** argv) {
         output << loaded.visual_visibility.hidden_cells[index];
     }
     output << "]},\n  \"battle_closeups\": " << shown.presentation.battle_closeups
-           << ",\n  \"campaign\": ";
+           << ",\n  \"title_screen\": {\"emblem\": "
+           << static_cast<unsigned>(shown.presentation.title_screen.emblem)
+           << ", \"typography\": "
+           << static_cast<unsigned>(shown.presentation.title_screen.typography)
+           << ", \"palette\": "
+           << static_cast<unsigned>(shown.presentation.title_screen.palette)
+           << ", \"backdrop\": "
+           << static_cast<unsigned>(shown.presentation.title_screen.backdrop)
+           << ", \"title_music\": "
+           << static_cast<unsigned>(shown.presentation.title_screen.title_music)
+           << ", \"subtitle\": ";
+    write_string(output, shown.presentation.title_screen.subtitle);
+    output << ", \"credit_line\": ";
+    write_string(output, shown.presentation.title_screen.credit_line);
+    output << "},\n  \"campaign\": ";
     write_campaign(
         output, package.package, campaign.definition, campaign_id,
         encounter_id, loaded.definition,
