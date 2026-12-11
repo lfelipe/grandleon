@@ -69,6 +69,8 @@ func _ready() -> void:
 			if _save():
 				_complete_pending_navigation(),
 		func() -> void:
+			if OS.has_feature("android"):
+				library.discard_editor_draft(project_id)
 			dirty = false
 			_complete_pending_navigation(),
 		func() -> void:
@@ -100,14 +102,15 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("settings.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("settings.error.open", {
 			"message": str(loaded.message).to_upper(),
 		}), true)
 		return
 	source = str(loaded.source)
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	project = loaded.project
 	title_label.text = _t("settings.project_title", {
 		"project": str(project.get("title", _t("settings.untitled_game"))).to_upper(),
@@ -478,6 +481,8 @@ func _back_to_projects() -> void:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("settings.error.unsaved_changes"), true)
 		return
+	if dirty and OS.has_feature("android"):
+		library.discard_editor_draft(project_id)
 	CreatorContext.hub_action = ""
 	CreatorContext.hub_return_scene = ""
 	get_tree().change_scene_to_file("res://creator.tscn")
@@ -797,6 +802,8 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

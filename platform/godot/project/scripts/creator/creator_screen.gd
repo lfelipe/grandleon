@@ -90,6 +90,7 @@ var screenshot_frames := -1
 
 
 func _ready() -> void:
+	if OS.has_feature("android"): OS.low_processor_usage_mode = true
 	_fit_mobile_canvas()
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	PCNavigation.set_ui_button_bridge(true)
@@ -186,6 +187,7 @@ func _build_interface() -> void:
 	add_child(background)
 
 	var header := Label.new()
+	header.name = "CreatorHeading"
 	header.text = _t("creator.header")
 	header.position = Vector2(80, 54)
 	header.size = Vector2(1760, 54)
@@ -211,6 +213,7 @@ func _build_interface() -> void:
 	add_child(language_select)
 
 	var title := Label.new()
+	title.name = "CreatorTitle"
 	title.text = _t("creator.title")
 	title.position = Vector2(80, 112)
 	title.size = Vector2(1760, 72)
@@ -232,6 +235,7 @@ func _build_interface() -> void:
 	add_child(explanation)
 
 	var actions_panel := PanelContainer.new()
+	actions_panel.set_meta("mobile_keep_contents", true)
 	hub_actions_panel = actions_panel
 	actions_panel.position = Vector2(80, 280)
 	actions_panel.size = Vector2(560, 650)
@@ -242,6 +246,7 @@ func _build_interface() -> void:
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
 	add_child(actions_panel)
+	actions_panel.resized.connect(_place_compact_project_list)
 	var actions := BoxContainer.new()
 	actions.vertical = true
 	hub_actions = actions
@@ -2051,36 +2056,64 @@ func _export_campaign_from_center() -> void:
 
 
 func _fit_mobile_canvas() -> void:
-	load("res://scripts/mobile_layout.gd").fit_canvas(self)
-	if OS.has_feature("android"):
-		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
-		var mobile = load("res://scripts/mobile_layout.gd")
-		_layout_mobile_hub(mobile.current_rect(get_viewport()).size.x / mobile.units_per_dp(get_viewport()) < 720)
+	if not OS.has_feature("android"):
+		return
+	var mobile := preload("res://scripts/mobile_layout.gd")
+	var safe := mobile.current_rect(get_viewport())
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	position = safe.position
+	size = safe.size
+	load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+	var density: float = mobile.units_per_dp(get_viewport())
+	_layout_mobile_hub(safe.size.x / density < 720, 48 * density)
 
 
-func _layout_mobile_hub(compact: bool) -> void:
+func _layout_mobile_hub(compact: bool, touch_height := 126.0) -> void:
 	if hub_actions_panel == null: return
 	hub_explanation.visible = not compact
 	hub_actions_title.visible = not compact
 	hub_hint.visible = not compact
 	hub_actions.vertical = not compact
-	for child: Node in hub_actions.get_children():
-		if child is Button:
-			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			child.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			if not child.has_meta("hub_full_text"): child.set_meta("hub_full_text", child.text)
-			var key := "new" if child == first_button else ("home" if child == hub_home_button else "import")
-			child.text = _t("creator.mobile." + key) if compact else str(child.get_meta("hub_full_text"))
+	var margin := 40.0
+	var width := maxf(size.x - 2 * margin, 1)
+	var language_width := minf(420.0, width * 0.33)
+	language_select.position = Vector2(size.x - margin - language_width, 32)
+	language_select.size.x = language_width
+	var heading := get_node(^"CreatorHeading") as Label
+	heading.position.x = margin
+	heading.size.x = maxf(1, width - language_width - 24)
+	var title := get_node(^"CreatorTitle") as Label
+	title.position.x = margin
+	title.size.x = width
+	hub_explanation.position.x = margin
+	hub_explanation.size.x = width
+	var action_top := 206.0 if compact else 286.0
+	var height := maxf(size.y - action_top - margin, 1)
+	hub_actions_panel.position = Vector2(margin, action_top)
 	if compact:
-		hub_actions_panel.position = Vector2(80, 216)
-		hub_actions_panel.size = Vector2(1760, 194)
-		hub_projects_panel.position = Vector2(80, 434)
-		hub_projects_panel.size = Vector2(1760, 576)
+		var chrome := hub_actions_panel.get_theme_stylebox("panel").get_minimum_size().y
+		var action_height := maxf(128, touch_height + chrome)
+		for child: Node in hub_actions.get_children():
+			if child is Button:
+				child.custom_minimum_size.x = 0
+				child.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hub_actions_panel.size = Vector2(width, action_height)
+		_place_compact_project_list()
 	else:
-		hub_actions_panel.position = Vector2(80, 310)
-		hub_actions_panel.size = Vector2(560, 700)
-		hub_projects_panel.position = Vector2(680, 310)
-		hub_projects_panel.size = Vector2(1160, 700)
+		var sidebar := minf(560, width * 0.31)
+		hub_actions_panel.size = Vector2(sidebar, height)
+		hub_projects_panel.position = Vector2(margin + sidebar + 26, action_top)
+		hub_projects_panel.size = Vector2(maxf(width - sidebar - 26, 1), height)
+
+
+func _place_compact_project_list() -> void:
+	if hub_projects_panel == null or hub_actions == null or hub_actions.vertical:
+		return
+	var actions_rect := hub_actions_panel.get_rect()
+	var projects_top := actions_rect.end.y + 14
+	hub_projects_panel.position = Vector2(actions_rect.position.x, projects_top)
+	hub_projects_panel.size = Vector2(actions_rect.size.x, maxf(size.y - projects_top - actions_rect.position.x, 1))
 
 
 func _notification(what: int) -> void:

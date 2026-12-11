@@ -196,12 +196,13 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("campaign.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("campaign.error.open", {"message": str(loaded.message)}), true)
 		return
 	source = str(loaded.get("source", ""))
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	var value: Variant = loaded.get("project", {})
 	if not value is Dictionary:
 		_set_status(_t("campaign.error.source_unreadable"), true)
@@ -4409,6 +4410,8 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

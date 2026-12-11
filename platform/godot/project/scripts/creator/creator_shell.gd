@@ -33,7 +33,7 @@ static func install_nav_bar(
 			existing.queue_free()
 	var picker := OptionButton.new()
 	picker.name = "CreatorShellNavPicker"
-	picker.position = Vector2(1520, 8)
+	picker.position = Vector2(0, 8)
 	picker.size = Vector2(320, 38)
 	picker.custom_minimum_size = Vector2(300, 38)
 	picker.fit_to_longest_item = false
@@ -70,7 +70,27 @@ static func install_nav_bar(
 		else:
 			open_destination(owner, target_id)
 	)
-	owner.add_child(picker)
+	var toolbar: Container
+	if OS.has_feature("android"):
+		var scroll := owner.get_node_or_null("MobileEditorToolbar")
+		if scroll != null:
+			toolbar = scroll.get_child(0) as Container
+		else:
+			for child: Node in owner.get_children():
+				if child is Container and child.get_meta("mobile_editor_toolbar", false):
+					toolbar = child
+					break
+	if toolbar != null:
+		picker.z_index = 0
+		picker.custom_minimum_size.x = 340
+		toolbar.add_child(picker)
+		toolbar.move_child(picker, 0)
+	else:
+		owner.add_child(picker)
+		picker.anchor_left = 1.0
+		picker.anchor_right = 1.0
+		picker.offset_left = -340.0
+		picker.offset_right = -20.0
 	owner.set_meta(NAV_META, picker)
 	return picker
 
@@ -138,7 +158,6 @@ static func show_toast(owner: Control, message: String, failure := false) -> voi
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.position = Vector2(360, 994)
 		panel.size = Vector2(1200, 68)
-		panel.set_meta("mobile_tile", true)
 		label = Label.new()
 		label.name = "ToastLabel"
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -148,6 +167,12 @@ static func show_toast(owner: Control, message: String, failure := false) -> voi
 		label.add_theme_font_size_override("font_size", 18)
 		panel.add_child(label)
 		owner.add_child(panel)
+		if OS.has_feature("android"):
+			panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			panel.offset_left = 32
+			panel.offset_right = -32
+			panel.offset_top = -100
+			panel.offset_bottom = -20
 		owner.set_meta(TOAST_META, panel)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.16, 0.05, 0.07, 0.96) if failure else Color(0.05, 0.14, 0.19, 0.96)

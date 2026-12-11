@@ -166,12 +166,13 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("story.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("story.error.open", {"message": str(loaded.message)}), true)
 		return
 	source = str(loaded.source)
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	if not _read_source(CreatorContext.dialogue_id):
 		return
 	title_label.text = _t("story.project_title", {
@@ -1575,6 +1576,8 @@ func _request_leave(destination: String) -> void:
 		"army":
 			get_tree().change_scene_to_file("res://army_editor.tscn")
 		_:
+			if dirty and OS.has_feature("android"):
+				library.discard_editor_draft(project_id)
 			CreatorContext.hub_action = ""
 			CreatorContext.hub_return_scene = ""
 			get_tree().change_scene_to_file("res://creator.tscn")
@@ -2454,6 +2457,8 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

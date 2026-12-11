@@ -140,7 +140,7 @@ static func apply_tree(node: Node, sizes: Dictionary) -> void:
 		node.columns = clampi(floori((node.size.x + gap) / (widest + gap)), 1, original)
 	if node is ScrollContainer:
 		node.follow_focus = true
-	if node is PanelContainer and not node.get_parent() is Container and node.get_child_count() == 1:
+	if node is PanelContainer and not node.get_meta("mobile_keep_contents", false) and not node.get_parent() is Container and node.get_child_count() == 1:
 		var contents := node.get_child(0)
 		if contents is Container and not contents is ScrollContainer:
 			var scroll := ScrollContainer.new()

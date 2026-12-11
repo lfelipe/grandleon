@@ -5,6 +5,7 @@ extends RefCounted
 const ProjectArchive = preload("res://scripts/creator/project_archive.gd")
 const PROJECT_FILE := "project.json"
 const PREVIOUS_FILE := "project.previous.json"
+const EDITOR_DRAFT_FILE := "editor.draft.json"
 const RECOVERY_DIRECTORY := "recovered"
 const CURRENT_SCHEMA_VERSION := "1.5.0"
 const PREVIOUS_RELEASE_SCHEMA_VERSION := "1.4.0"
@@ -14,6 +15,7 @@ const MIGRATABLE_SCHEMA_VERSIONS := [PREVIOUS_RELEASE_SCHEMA_VERSION, LEGACY_SCH
 var root_path: String
 var compiler: RefCounted
 var archive
+var _editor_base_hashes: Dictionary = {}
 
 
 func _init(path: String = "user://projects") -> void:
@@ -456,6 +458,9 @@ func save_source(project_id: String, source: String) -> Dictionary:
 		)
 	if bool(upgraded.get("migrated", false)):
 		migration = _completed_migration(migration)
+	if _editor_base_hashes.has(project_id):
+		_editor_base_hashes[project_id] = source.sha256_text()
+		discard_editor_draft(project_id)
 	return {
 		"ok": true,
 		"diagnostics": checked.diagnostics,
@@ -464,6 +469,48 @@ func save_source(project_id: String, source: String) -> Dictionary:
 		"recovery": _recovery_details(),
 		"source": source,
 	}
+
+
+func load_editor_source(project_id: String, recover_draft := OS.has_feature("android")) -> Dictionary:
+	var loaded := load_source(project_id)
+	if not loaded.ok or not recover_draft:
+		return loaded
+	var base: String = loaded.source
+	var hash := base.sha256_text()
+	_editor_base_hashes[project_id] = hash
+	var path := _project_path(project_id).path_join(EDITOR_DRAFT_FILE)
+	if not FileAccess.file_exists(path):
+		return loaded
+	var draft: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not draft is Dictionary or draft.get("base", "") != hash or not draft.get("source") is String:
+		return loaded
+	var document: Variant = JSON.parse_string(draft.source)
+	if document is Dictionary and document.get("packageId", "") == project_id:
+		loaded.base_source = base
+		loaded.source = draft.source
+		loaded.project = document
+		loaded.draft_recovered = true
+	return loaded
+
+
+func save_editor_draft(project_id: String, source: String) -> void:
+	var base: String = _editor_base_hashes.get(project_id, "")
+	if base.is_empty() or source.is_empty():
+		return
+	var directory := _project_path(project_id)
+	var target := directory.path_join(EDITOR_DRAFT_FILE)
+	var staged := directory.path_join(".%s.tmp" % _new_uuid())
+	var contents := JSON.stringify({"base": base, "source": source}).to_utf8_buffer()
+	if not _write_bytes(staged, contents) or not _replace_source_file(staged, target):
+		if FileAccess.file_exists(staged):
+			DirAccess.remove_absolute(staged)
+
+
+func discard_editor_draft(project_id: String) -> void:
+	if _valid_project_id(project_id):
+		var target := _project_path(project_id).path_join(EDITOR_DRAFT_FILE)
+		if FileAccess.file_exists(target):
+			DirAccess.remove_absolute(target)
 
 
 func load_source(project_id: String) -> Dictionary:
