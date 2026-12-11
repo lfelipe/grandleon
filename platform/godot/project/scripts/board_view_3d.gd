@@ -115,6 +115,9 @@ var _authored_units: Dictionary = {}
 var _pending_unit_removal: Dictionary = {}
 var _unit_flash_until: Dictionary = {}
 var _unit_flash_colours: Dictionary = {}
+var _unit_dissolve_start: Dictionary = {}
+var _camera_punch_until := 0
+var _camera_punch_amount := 0.0
 var _landmark_cells: Dictionary = {}
 var _landmark_anchors: Dictionary = {}
 var _castle_bounds := Rect2i()
@@ -297,13 +300,24 @@ func _resize_board_viewport() -> void:
 
 func _apply_render_quality() -> void:
 	_update_mobile_render_scale()
+	var level: String = RenderQuality.effective()
+	var tier := 0 if level == "low" else (1 if level == "medium" else 2)
+	if _natural_ground != null:
+		_natural_ground.set_quality_tier(tier)
+	for sprite: Sprite3D in _unit_sprites.values():
+		if is_instance_valid(sprite) and sprite.material_override is ShaderMaterial:
+			(sprite.material_override as ShaderMaterial).set_shader_parameter("rim_lighting", tier >= 1)
+	if _tilt_shift_rect != null and not OS.has_feature("android"):
+		_tilt_shift_rect.visible = tilt_shift_enabled and _ambient_motion_enabled and tier >= 1
+		if _tilt_shift_rect.material is ShaderMaterial:
+			(_tilt_shift_rect.material as ShaderMaterial).set_shader_parameter("blur_strength", 1.35 if tier >= 2 else 0.85)
 	if _key_light == null: return
-	var quality: Dictionary = RenderQuality.profile(RenderQuality.effective())
+	var quality: Dictionary = RenderQuality.profile(level)
 	_viewport.msaa_3d = quality.msaa
 	_key_light.shadow_enabled = bool(quality.shadows)
 	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_key_light.directional_shadow_max_distance = float(quality.shadow_distance)
-	_environment.glow_enabled = RenderQuality.effective() == "high"
+	_environment.glow_enabled = level == "high"
 	_update_ambient_particles()
 	for light: Node in get_tree().get_nodes_in_group(&"board_point_lights"):
 		if _world.is_ancestor_of(light):
@@ -413,7 +427,7 @@ func _ensure_tilt_shift_overlay() -> void:
 		_tilt_shift_rect.material = mat
 		add_child(_tilt_shift_rect)
 	if _tilt_shift_rect != null:
-		_tilt_shift_rect.visible = tilt_shift_enabled and _ambient_motion_enabled
+		_tilt_shift_rect.visible = tilt_shift_enabled and _ambient_motion_enabled and RenderQuality.effective() != "low"
 
 
 func configure(
@@ -550,9 +564,34 @@ func update_snapshot(value: Dictionary) -> void:
 	_rebuild_markers()
 
 
-func present_events(events: Array, action := "", content_id := 0) -> void:
+func _classify_element_colours(action: String, content_id: int, definitions: Dictionary) -> Dictionary:
+	var label := ""
+	if not definitions.is_empty():
+		var bucket := "abilities" if action == "ability" else "weapons"
+		for entry: Variant in definitions.get(bucket, []):
+			if entry is Dictionary and int(entry.get("id", 0)) == content_id:
+				label = String(entry.get("name", "")).to_lower()
+				break
+	if label.contains("fire") or label.contains("flame") or label.contains("ember") or label.contains("burn") or label.contains("pyre") or label.contains("blaze"):
+		return {"kind": "fire", "primary": Color("ff7b3b"), "secondary": Color("ffd466")}
+	if label.contains("thunder") or label.contains("bolt") or label.contains("lightning") or label.contains("storm") or label.contains("spark") or label.contains("shock"):
+		return {"kind": "lightning", "primary": Color("8ce8ff"), "secondary": Color("f2fbff")}
+	if label.contains("frost") or label.contains("ice") or label.contains("snow") or label.contains("freeze") or label.contains("chill") or label.contains("blizzard"):
+		return {"kind": "frost", "primary": Color("7ed4ff"), "secondary": Color("dff6ff")}
+	if label.contains("wind") or label.contains("gale") or label.contains("tempest") or label.contains("cyclone"):
+		return {"kind": "wind", "primary": Color("6ef0b4"), "secondary": Color("d0ffec")}
+	if label.contains("heal") or label.contains("mend") or label.contains("holy") or label.contains("light") or label.contains("prayer") or label.contains("sanct") or label.contains("blessing"):
+		return {"kind": "holy", "primary": Color("75f0a8"), "secondary": Color("fff1a8")}
+	return {"kind": "arcane", "primary": _effect_colour("magic", Color("b58cff")), "secondary": Color("9ec6ff")}
+
+
+func present_events(events: Array, action := "", content_id := 0, definitions: Dictionary = {}) -> void:
 	var now := Time.get_ticks_msec()
 	var seen_strikes: Array[Vector2i] = []
+	var elem := _classify_element_colours(action, content_id, definitions)
+	var elem_primary: Color = elem.primary
+	var elem_secondary: Color = elem.secondary
+	var elem_kind := String(elem.kind)
 	for event: Dictionary in events:
 		var kind := String(event.get("kind", ""))
 		var unit_id := int(event.get("unit_id", 0))
@@ -576,14 +615,21 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 					480 if action == "ability" else 430, true
 				)
 				_play_unit_animation(unit_id, "hurt", 300, true)
-				_spawn_combat_effect(related_id, unit_id, action, content_id, true, delay_ms)
+				_spawn_combat_effect(related_id, unit_id, action, content_id, true, delay_ms, elem_primary)
 				if action in ["attack", "ability"]:
 					_start_lunge(related_id, unit_id, now + delay_ms)
-				_flash_unit(unit_id, Color("ff776f"), now + delay_ms + 260)
-				_spawn_impact(unit_id, Color("ff776f"), 440)
+				var impact_col := elem_primary if action == "ability" else Color("ff776f")
+				_flash_unit(unit_id, impact_col, now + delay_ms + 260)
+				_spawn_impact(unit_id, impact_col, 460)
 				if action == "ability" and _unit_nodes.has(unit_id):
-					_spawn_energy_pillar(_unit_nodes[unit_id].position, Color("9ec6ff"), now + delay_ms + 90, 420)
-				_shake_camera(240, 0.042 if int(event.get("amount", 0)) >= 8 else 0.035)
+					var pillar_dur := 480 if elem_kind == "lightning" else 420
+					_spawn_energy_pillar(_unit_nodes[unit_id].position, elem_secondary, now + delay_ms + 90, pillar_dur)
+					if elem_kind in ["fire", "frost", "wind"] and RenderQuality.effective() != "low":
+						_spawn_cast_aura(_unit_nodes[unit_id].position + Vector3(0.0, 0.35, 0.0), elem_primary, now + delay_ms + 110)
+				var heavy_hit := int(event.get("amount", 0)) >= 8
+				if heavy_hit:
+					_punch_camera(0.42, 260)
+				_shake_camera(240, 0.048 if heavy_hit else 0.035)
 			"attack_missed":
 				var is_counter := seen_strikes.has(Vector2i(unit_id, related_id))
 				var delay_ms := roundi(240.0 / maxf(0.5, battle_speed)) if (is_counter and _ambient_motion_enabled) else 0
@@ -593,16 +639,17 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 					related_id, "ability" if action == "ability" else "attack",
 					480 if action == "ability" else 430, true
 				)
-				_spawn_combat_effect(related_id, unit_id, action, content_id, false, delay_ms)
+				_spawn_combat_effect(related_id, unit_id, action, content_id, false, delay_ms, elem_primary)
 				_start_dodge(related_id, unit_id, now + delay_ms)
 			"unit_restored":
 				_face_unit_toward(related_id, unit_id)
 				_play_unit_animation(related_id, "ability", 480, true)
-				_spawn_combat_effect(related_id, unit_id, action, content_id, true)
+				_spawn_combat_effect(related_id, unit_id, action, content_id, true, 0, Color("75f0a8"))
 				_flash_unit(unit_id, Color("75e7a0"), now + 360)
 				_spawn_impact(unit_id, Color("75e7a0"), 520)
 				if _unit_nodes.has(unit_id):
 					_spawn_energy_pillar(_unit_nodes[unit_id].position, Color("75f0a8"), now + 60, 520)
+					_spawn_cast_aura(_unit_nodes[unit_id].position + Vector3(0.0, 0.25, 0.0), Color("fff1a8"), now + 120)
 			"item_used":
 				_play_unit_animation(unit_id, "ability", 420, true)
 			"unit_talked":
@@ -614,11 +661,16 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 			"unit_defeated":
 				_play_unit_animation(unit_id, "defeat", 900, true)
 				_flash_unit(unit_id, Color("ff524f"), now + 420)
-				_spawn_impact(unit_id, Color("ff524f"), 780)
-				_shake_camera(320, 0.055)
+				_unit_dissolve_start[unit_id] = now + 90
+				_spawn_impact(unit_id, Color("ff7842"), 780)
+				_punch_camera(0.65, 340)
+				_shake_camera(340, 0.062)
 			"unit_endured":
 				_flash_unit(unit_id, Color("ffca63"), now + 420)
-				_spawn_impact(unit_id, Color("ffca63"), 520)
+				_spawn_impact(unit_id, Color("ffca63"), 560)
+				if _unit_nodes.has(unit_id):
+					_spawn_cast_aura(_unit_nodes[unit_id].position + Vector3(0.0, 0.45, 0.0), Color("ffe380"), now + 30)
+				_shake_camera(200, 0.032)
 
 
 func set_seats_without_focus(value: Array) -> void:
@@ -1284,6 +1336,11 @@ func _process(delta: float) -> void:
 			material.set_shader_parameter("flash_amount", clampf(float(remaining) / 120.0, 0.0, 0.76))
 			material.set_shader_parameter("flash_colour", _unit_flash_colours.get(id, Color.WHITE))
 			material.set_shader_parameter("acted", unit.get("has_acted", false) and unit.get("on_board", false))
+			if _unit_dissolve_start.has(id):
+				var elapsed := float(now_msec - int(_unit_dissolve_start[id])) * battle_speed
+				material.set_shader_parameter("dissolve_amount", clampf(elapsed / 660.0, 0.0, 1.0))
+			else:
+				material.set_shader_parameter("dissolve_amount", 0.0)
 		var halo := node.get_node_or_null("SelectionHalo") as MeshInstance3D
 		if halo != null:
 			halo.visible = int(id) in selected_units or int(id) == initiative_preview_unit or int(id) == active_unit
@@ -1310,8 +1367,13 @@ func _update_tactical_camera(delta: float) -> void:
 		var blend := 1.0 - exp(-maxf(0.0, delta) * 7.5)
 		_camera_focus_current = _camera_focus_current.lerp(_camera_focus_target, blend)
 	var yaw_blend := 1.0 - exp(-maxf(0.0, delta) * 10.0) if _ambient_motion_enabled and delta > 0.0 else 1.0
+	var punch_offset := 0.0
+	var now_cam := Time.get_ticks_msec()
+	if now_cam < _camera_punch_until and camera_impulse_enabled and _ambient_motion_enabled:
+		var remain := clampf(float(_camera_punch_until - now_cam) / 280.0, 0.0, 1.0)
+		punch_offset = -_camera_punch_amount * sin(remain * PI)
 	if delta > 0.0 and _ambient_motion_enabled:
-		_camera.size = lerpf(_camera.size, _camera_size_target, 1.0 - exp(-delta * 11.0))
+		_camera.size = lerpf(_camera.size, maxf(3.2, _camera_size_target + punch_offset), 1.0 - exp(-delta * 11.0))
 		if absf(_camera.size - _camera_size_target) < 0.004:
 			_camera.size = _camera_size_target
 	elif not _ambient_motion_enabled:
@@ -2841,6 +2903,7 @@ func _create_sprite_figure(root: Node3D, unit: Dictionary, id: int) -> void:
 	sprite.shaded = true
 	var material := ShaderMaterial.new()
 	material.shader = UnitSpriteShader
+	material.set_shader_parameter("rim_lighting", RenderQuality.effective() != "low")
 	sprite.material_override = material
 	root.add_child(sprite)
 	if not OS.has_feature("android"):
@@ -3525,7 +3588,8 @@ func _spawn_energy_pillar(world_pos: Vector3, colour: Color, start: int, duratio
 
 
 func _spawn_combat_effect(
-	actor_id: int, target_id: int, action: String, content_id: int, landed: bool, delay_ms := 0
+	actor_id: int, target_id: int, action: String, content_id: int, landed: bool, delay_ms := 0,
+	magic_override: Color = Color(0, 0, 0, 0)
 ) -> void:
 	if not _unit_nodes.has(actor_id) or not _unit_nodes.has(target_id):
 		return
@@ -3542,7 +3606,7 @@ func _spawn_combat_effect(
 	if action == "ability":
 		kind = "magic"
 		duration = 540
-		colour = _effect_colour("magic", Color("b58cff"))
+		colour = magic_override if magic_override.a > 0.5 else _effect_colour("magic", Color("b58cff"))
 		texture = _magic_texture_value()
 		pixel_size = 0.018
 	elif action == "item":
@@ -3940,6 +4004,13 @@ func _update_effects(now_msec: int) -> void:
 			(node as Sprite3D).modulate = colour
 
 
+func _punch_camera(amount: float, duration_msec: int) -> void:
+	if not camera_impulse_enabled or not _ambient_motion_enabled:
+		return
+	_camera_punch_until = max(_camera_punch_until, Time.get_ticks_msec() + duration_msec)
+	_camera_punch_amount = maxf(_camera_punch_amount, amount)
+
+
 func _shake_camera(duration_msec: int, strength: float) -> void:
 	if not camera_impulse_enabled:
 		return
@@ -3994,6 +4065,7 @@ func _remove_unit(id: int) -> void:
 	_pending_unit_removal.erase(id)
 	_unit_flash_until.erase(id)
 	_unit_flash_colours.erase(id)
+	_unit_dissolve_start.erase(id)
 
 
 func _instantiate_art_scene(

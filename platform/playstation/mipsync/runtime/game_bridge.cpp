@@ -254,6 +254,7 @@ unsigned s_result_duration{};
 unsigned s_hit_stop{};
 unsigned s_attack_sound_cue{GRANDLEON_SOUND_BLADE};
 unsigned s_counter_sound_cue{GRANDLEON_SOUND_BLADE};
+const char* s_combat_canonical_name{};
 bool s_counter_missed{};
 bool s_result_combat_audio{};
 unsigned s_camera_return_frames{};
@@ -2188,13 +2189,19 @@ void begin_result(const sim::Command& command, const sim::CommandResult& result)
     const auto* attacker = find_unit(s_snapshot, s_combat_attacker);
     const auto* target = find_unit(s_snapshot, s_combat_target);
     s_combat_callout = nullptr;
+    s_combat_canonical_name = nullptr;
     if (command.type == sim::CommandType::attack && attacker) {
         const auto weapon = command.weapon_id != 0U ? command.weapon_id :
             (attacker->weapon_ids.empty() ? 0U : attacker->weapon_ids.front());
-        if (weapon) s_combat_callout = grandleon_generated_equipment_name(s_language_index,
-            static_cast<unsigned>(grandleon::core::ContentCategory::weapon), weapon);
+        if (weapon) {
+            s_combat_callout = grandleon_generated_equipment_name(s_language_index,
+                static_cast<unsigned>(grandleon::core::ContentCategory::weapon), weapon);
+            s_combat_canonical_name = grandleon_generated_equipment_name(0U,
+                static_cast<unsigned>(grandleon::core::ContentCategory::weapon), weapon);
+        }
     } else if (command.type == sim::CommandType::ability) {
         s_combat_callout = grandleon_generated_ability_name(s_language_index, command.ability_id);
+        s_combat_canonical_name = grandleon_generated_ability_name(0U, command.ability_id);
     }
     s_combat_attacker_position = attacker ? attacker->position : command.destination;
     s_combat_target_position = target ? target->position : command.destination;
@@ -3593,6 +3600,8 @@ extern "C" int grandleon_game_battle_impact(grandleon_battle_impact* output) {
     const std::uint8_t min_reach = striker_snap ? static_cast<std::uint8_t>(striker_snap->minimum_reach) : 1U;
     const std::uint8_t max_reach = striker_snap ? static_cast<std::uint8_t>(striker_snap->maximum_reach) : 1U;
     const std::uint8_t power = striker_snap ? static_cast<std::uint8_t>(striker_snap->power) : 3U;
+    const std::string_view canonical_name = (!counter && s_combat_canonical_name)
+        ? std::string_view{s_combat_canonical_name} : std::string_view{};
     const auto style = grandleon::view::classify_combat_style(
         is_restore,
         !counter && !s_ability_area.targets.empty(),
@@ -3601,10 +3610,11 @@ extern "C" int grandleon_game_battle_impact(grandleon_battle_impact* output) {
         min_reach,
         max_reach,
         power,
-        cue == GRANDLEON_SOUND_HEAVY ? 7U : (cue == GRANDLEON_SOUND_BOW ? 1U : 0U)
+        cue == GRANDLEON_SOUND_HEAVY ? 7U : (cue == GRANDLEON_SOUND_BOW ? 1U : 0U),
+        canonical_name
     );
     const auto element = grandleon::view::classify_combat_element(
-        is_restore, is_magical, is_magical ? 3U : 0U
+        is_restore, is_magical, is_magical ? 3U : 0U, canonical_name
     );
     output->style = static_cast<std::uint8_t>(style);
     output->element = static_cast<std::uint8_t>(element);

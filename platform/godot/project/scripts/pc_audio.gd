@@ -23,6 +23,7 @@ var _music_theme := ""
 var _bound_buttons: Dictionary = {}
 var _shutting_down := false
 var _retiring_playbacks: Array[WeakRef] = []
+var _scheduled_cues: Array[Dictionary] = []
 var _backgrounded := false
 var _previously_muted := false
 
@@ -238,12 +239,46 @@ func play_cue(cue: String) -> bool:
 	return true
 
 
+func _process(_delta: float) -> void:
+	if _shutting_down:
+		_scheduled_cues.clear()
+		return
+	if _scheduled_cues.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	for i in range(_scheduled_cues.size() - 1, -1, -1):
+		var item: Dictionary = _scheduled_cues[i]
+		if now >= int(item.at):
+			_scheduled_cues.remove_at(i)
+			play_cue(String(item.cue))
+
+
+func play_cue_delayed(cue: String, delay_msec: int) -> void:
+	if _shutting_down or is_zero_approx(_effects_level) or not _streams.has(cue):
+		return
+	if delay_msec <= 0 or DisplayServer.get_name() == "headless":
+		play_cue(cue)
+		return
+	_scheduled_cues.append({"cue": cue, "at": Time.get_ticks_msec() + delay_msec})
+
+
 func present_events(events: Array, action: String, content_id := 0,
 	definitions: Dictionary = {}, snapshot: Dictionary = {}, skip_move := false) -> void:
-	for cue: String in cues_for_events(events, action, content_id, definitions, snapshot):
+	var cues := cues_for_events(events, action, content_id, definitions, snapshot)
+	var has_launch := false
+	for cue: String in cues:
+		if cue in ["blade", "bow", "heavy", "arcane", "healing", "attack", "ability"]:
+			has_launch = true
+			break
+	for cue: String in cues:
 		if skip_move and cue == "move":
 			continue
-		play_cue(cue)
+		if has_launch and cue in ["impact", "miss", "restore"]:
+			play_cue_delayed(cue, 135)
+		elif has_launch and cue in ["defeat", "endure"]:
+			play_cue_delayed(cue, 240)
+		else:
+			play_cue(cue)
 
 
 func cues_for_events(events: Array, action: String, content_id := 0,

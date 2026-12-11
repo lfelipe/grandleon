@@ -237,7 +237,7 @@ func set_threat_tiles(value: Array, global_tiles: Array = []) -> void:
 	queue_redraw()
 
 
-func present_events(events: Array, action := "", content_id := 0) -> void:
+func present_events(events: Array, action := "", content_id := 0, _definitions: Dictionary = {}) -> void:
 	var now := Time.get_ticks_msec()
 	for event: Dictionary in events:
 		var kind := String(event.get("kind", ""))

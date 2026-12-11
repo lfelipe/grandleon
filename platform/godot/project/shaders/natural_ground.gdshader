@@ -5,6 +5,7 @@ uniform int terrain_kind = 9;
 uniform float motion_strength = 1.0;
 uniform float animation_time = 0.0;
 uniform bool mobile = false;
+uniform int quality_tier = 2;
 uniform sampler2D mobile_grain : filter_linear, repeat_enable;
 varying vec3 world_position;
 varying vec3 world_normal;
@@ -54,8 +55,8 @@ void fragment() {
 	// Baked diorama contact AO in COLOR.a (cliff bases, canopies, structures).
 	float contact_ao = clamp(COLOR.a, 0.58, 1.0);
 	vec3 colour = COLOR.rgb * (0.84 + broad * 0.19 + detail * 0.14 + fine * 0.055) * contact_ao;
-	// Subtle drifting world-space cloud shadows on Desktop for living HD-2D atmosphere.
-	if (!mobile && motion_strength > 0.01) {
+	// Subtle drifting world-space cloud shadows on Desktop High/Medium for living HD-2D atmosphere.
+	if (!mobile && quality_tier >= 1 && motion_strength > 0.01) {
 		float cloud = grain(p * 0.14 + vec2(animation_time * 0.045, animation_time * 0.022));
 		colour *= mix(0.93, 1.04, smoothstep(0.32, 0.72, cloud));
 	}
@@ -80,21 +81,27 @@ void fragment() {
 		vec3 shallow_water = colour * vec3(1.18, 1.24, 0.96) + vec3(0.022, 0.038, 0.028);
 		colour = mix(deep_water, shallow_water, shore * 0.84);
 		colour *= 0.92 + (wave * 0.055 + wave2 * 0.035);
-		// Analytical Fresnel sky gradient + sun sparkle glint.
-		float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-		float fresnel = pow(1.0 - ndotv, 3.0);
-		vec3 sky_refl = vec3(0.42, 0.58, 0.74);
-		colour = mix(colour, sky_refl, fresnel * 0.34);
-		float glint = pow(max(0.0, wave * 0.7 + wave2 * 0.3), 8.0);
-		colour += vec3(0.22, 0.28, 0.26) * glint;
-		// Dual surging shoreline foam ribbons + dual-scrolling shallow caustics.
-		float foam_edge = UV2.y + (broad - 0.5) * 0.036;
-		float foam1 = 1.0 - smoothstep(0.014, 0.054, abs(foam_edge - 0.062 - 0.024 * sin(t * 1.65 + detail * 2.2)));
-		float foam2 = (1.0 - smoothstep(0.012, 0.044, abs(foam_edge - 0.135 - 0.018 * cos(t * 1.25 - broad * 3.0)))) * 0.52;
-		float c1 = sin(p.x * 16.0 + sin(p.y * 7.5 + t * 0.9)) * cos(p.y * 17.5 - sin(p.x * 7.5 - t * 0.7));
-		float c2 = sin((p.x - p.y) * 12.0 - t * 0.85) * cos((p.x + p.y) * 13.0 + t * 0.65);
-		float caustic = pow(max(0.0, c1 * 0.65 + c2 * 0.45), 3.6);
-		colour += vec3(0.24, 0.34, 0.33) * (foam1 * 0.78 + foam2) + vec3(0.11, 0.19, 0.16) * caustic * shore;
+		if (quality_tier >= 1) {
+			// Analytical Fresnel sky gradient + sun sparkle glint.
+			float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+			float fresnel = pow(1.0 - ndotv, 3.0);
+			vec3 sky_refl = vec3(0.42, 0.58, 0.74);
+			colour = mix(colour, sky_refl, fresnel * 0.34);
+			float glint = pow(max(0.0, wave * 0.7 + wave2 * 0.3), 8.0);
+			colour += vec3(0.22, 0.28, 0.26) * glint;
+			// Dual surging shoreline foam ribbons + dual-scrolling shallow caustics.
+			float foam_edge = UV2.y + (broad - 0.5) * 0.036;
+			float foam1 = 1.0 - smoothstep(0.014, 0.054, abs(foam_edge - 0.062 - 0.024 * sin(t * 1.65 + detail * 2.2)));
+			float foam2 = (1.0 - smoothstep(0.012, 0.044, abs(foam_edge - 0.135 - 0.018 * cos(t * 1.25 - broad * 3.0)))) * 0.52;
+			float c1 = sin(p.x * 16.0 + sin(p.y * 7.5 + t * 0.9)) * cos(p.y * 17.5 - sin(p.x * 7.5 - t * 0.7));
+			float c2 = sin((p.x - p.y) * 12.0 - t * 0.85) * cos((p.x + p.y) * 13.0 + t * 0.65);
+			float caustic = pow(max(0.0, c1 * 0.65 + c2 * 0.45), 3.6);
+			colour += vec3(0.24, 0.34, 0.33) * (foam1 * 0.78 + foam2) + vec3(0.11, 0.19, 0.16) * caustic * shore;
+		} else {
+			// Budget Low-tier Android fast shoreline foam only (skips Fresnel + dual caustics).
+			float foam1 = 1.0 - smoothstep(0.016, 0.058, abs(UV2.y - 0.068));
+			colour += vec3(0.20, 0.28, 0.28) * foam1 * 0.72;
+		}
 		ROUGHNESS = mix(0.16, 0.06, 0.5 + wave * 0.5);
 		SPECULAR = 0.78;
 	} else {
@@ -126,7 +133,7 @@ void fragment() {
 		if (slope_band > 0.01) {
 			float cliff_u = abs(world_normal.x) > abs(world_normal.z) ? world_position.z : world_position.x;
 			float strata = grain(vec2(cliff_u * 4.5, world_position.y * 16.0 + broad * 1.4));
-			float crack = grain(vec2(cliff_u * 14.0, world_position.y * 28.0));
+			float crack = quality_tier >= 1 ? grain(vec2(cliff_u * 14.0, world_position.y * 28.0)) : 0.5;
 			vec3 rock_col = vec3(0.38, 0.36, 0.34) * (0.72 + strata * 0.38 + crack * 0.16);
 			float moss_lip = smoothstep(0.58, 0.82, world_normal.y) * smoothstep(0.35, 0.75, broad);
 			colour = mix(colour, mix(rock_col, colour * 0.88, moss_lip), slope_band * 0.82);

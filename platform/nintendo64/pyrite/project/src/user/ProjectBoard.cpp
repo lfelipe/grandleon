@@ -3487,6 +3487,7 @@ void update_board_strike() {
     if (age >= 10U && !bs.impact_fired) {
         bs.impact_fired = true;
         const auto primary_rgb = view::combat_element_primary_rgb(bs.style, bs.element);
+        const auto secondary_rgb = view::combat_element_secondary_rgb(bs.style, bs.element);
         if (!bs.missed) {
             if (!combat.reduced_motion) {
                 board.particles.spawn_style_burst(
@@ -3496,13 +3497,25 @@ void update_board_strike() {
                     gp::BoardParticles::Shape::star,
                     bs.restore
                 );
+                if (bs.lethal) {
+                    board.particles.spawn_style_burst(
+                        bs.to_x, static_cast<std::int16_t>(bs.to_y + 10), bs.to_z,
+                        secondary_rgb.r, secondary_rgb.g, secondary_rgb.b,
+                        8,
+                        gp::BoardParticles::Shape::orb,
+                        true
+                    );
+                    board.particles.spawn_defeat_embers(bs.to_x, bs.to_y, bs.to_z);
+                }
                 if (!bs.restore) {
-                    board.board_hit_stop = (bs.high_impact || bs.lethal) ? 3U : 2U;
+                    board.board_hit_stop = bs.lethal ? 4U : (bs.high_impact ? 3U : 2U);
                 }
             }
             if (!bs.restore) {
                 play_impact_cue();
-                board.board_shake_frames = (bs.high_impact || bs.lethal) ? 8U : 5U;
+                board.board_shake_frames = bs.lethal ? 10U : (bs.high_impact ? 8U : 5U);
+            } else {
+                play_effect(&board.combat_cues[4]);
             }
         } else {
             if (!combat.reduced_motion) {
@@ -3518,9 +3531,12 @@ void update_board_strike() {
         }
     }
     if (bs.counter_exists) {
-        if (age == 22U && bs.counter_ranged && !combat.reduced_motion) {
-            board.particles.spawn_projectile(
-                bs.to_x, bs.to_y, bs.to_z, bs.from_x, bs.from_y, bs.from_z, false, 5U);
+        if (age == 22U) {
+            play_effect(&board.combat_cues[bs.counter_ranged ? 1U : 0U]);
+            if (bs.counter_ranged && !combat.reduced_motion) {
+                board.particles.spawn_projectile(
+                    bs.to_x, bs.to_y, bs.to_z, bs.from_x, bs.from_y, bs.from_z, false, 5U);
+            }
         }
         if (age >= 32U && !bs.counter_fired) {
             bs.counter_fired = true;
@@ -7326,6 +7342,17 @@ bool apply_battle_command(
                 vfx_style, vfx_element, is_high_impact, is_lethal,
                 frame_count, true
             };
+            // Sync launch SFX cue on the board when close-combat cutaways are off.
+            std::size_t launch_cue = 0U;
+            switch (vfx_style) {
+                case view::CombatVisualStyle::arrow_shot: launch_cue = 1U; break;
+                case view::CombatVisualStyle::heavy_cleave: launch_cue = 2U; break;
+                case view::CombatVisualStyle::spell_bolt:
+                case view::CombatVisualStyle::spell_pillar: launch_cue = 3U; break;
+                case view::CombatVisualStyle::heal_rite: launch_cue = 4U; break;
+                default: launch_cue = 0U; break;
+            }
+            play_effect(&board.combat_cues[launch_cue]);
             if (ranged && !battle_ui.result_restored && !combat.reduced_motion) {
                 board.particles.spawn_projectile(fx, fy, fz, tx, ty, tz, magic, 5U);
             }

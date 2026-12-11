@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <cctype>
 #include <cstdint>
 #include <string_view>
 
@@ -33,6 +32,12 @@ struct CombatVisualRgb final {
     std::uint8_t b;
 };
 
+[[nodiscard]] constexpr unsigned char combat_vfx_ascii_lower(unsigned char c) noexcept {
+    return (c >= static_cast<unsigned char>('A') && c <= static_cast<unsigned char>('Z'))
+        ? static_cast<unsigned char>(c + ('a' - 'A'))
+        : c;
+}
+
 [[nodiscard]] inline bool combat_vfx_contains_ci(
     std::string_view haystack, std::string_view needle
 ) noexcept {
@@ -40,9 +45,9 @@ struct CombatVisualRgb final {
     for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
         bool match = true;
         for (std::size_t j = 0; j < needle.size(); ++j) {
-            const unsigned char a = static_cast<unsigned char>(haystack[i + j]);
-            const unsigned char b = static_cast<unsigned char>(needle[j]);
-            if (std::tolower(a) != std::tolower(b)) {
+            const unsigned char a = combat_vfx_ascii_lower(static_cast<unsigned char>(haystack[i + j]));
+            const unsigned char b = combat_vfx_ascii_lower(static_cast<unsigned char>(needle[j]));
+            if (a != b) {
                 match = false;
                 break;
             }

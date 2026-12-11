@@ -28,6 +28,7 @@ var cells: Dictionary = {}
 var materials: Dictionary = {}
 var heights: Dictionary = {}
 var motion_enabled := true
+var quality_tier := 2
 var flattened: Dictionary = {}
 var landform_noise := FastNoiseLite.new()
 
@@ -176,6 +177,7 @@ func material_for(kind: int) -> ShaderMaterial:
 		material.shader = SHADER
 		material.set_shader_parameter("terrain_kind", kind)
 		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
+		material.set_shader_parameter("quality_tier", quality_tier)
 		if OS.has_feature("android"):
 			if _mobile_grain == null:
 				var noise := FastNoiseLite.new()
@@ -192,6 +194,12 @@ func set_motion_enabled(enabled: bool) -> void:
 	motion_enabled = enabled
 	for material: ShaderMaterial in materials.values():
 		material.set_shader_parameter("motion_strength", 1.0 if enabled else 0.0)
+
+
+func set_quality_tier(tier: int) -> void:
+	quality_tier = clampi(tier, 0, 2)
+	for material: ShaderMaterial in materials.values():
+		material.set_shader_parameter("quality_tier", quality_tier)
 
 
 func set_animation_time(seconds: float) -> void:

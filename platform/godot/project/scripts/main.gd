@@ -3994,13 +3994,14 @@ func _show_pending_discovery() -> void:
 
 
 func _present_board_events(events: Array, action: String, content_id: int, before: Dictionary) -> void:
-	if events.any(func(event: Dictionary): return event.get("kind", "") in ["unit_damaged", "unit_defeated"]):
+	var has_defeat := events.any(func(event: Dictionary): return event.get("kind", "") == "unit_defeated")
+	if has_defeat or events.any(func(event: Dictionary): return event.get("kind", "") == "unit_damaged"):
 		MobileHaptics.cue("impact", _active_gamepad_device())
 		if board != null and board.has_method("trigger_hit_stop"):
-			board.trigger_hit_stop(55)
+			board.trigger_hit_stop(88 if has_defeat else 55)
 	PCAudio.present_events(events, action, content_id, definitions, before, board != null and board.visible)
 	if board.has_method("present_events"):
-		board.present_events(events, action, content_id)
+		board.present_events(events, action, content_id, definitions)
 	if board_outcomes != null:
 		board_outcomes.present(events, board, cinematic_motion == "reduced", text_scale, Callable(self, "_ui"))
 
