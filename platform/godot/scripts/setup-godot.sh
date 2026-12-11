@@ -4,9 +4,9 @@ set -euo pipefail
 
 script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(CDPATH= cd -- "${script_dir}/../../.." && pwd)"
-godot_version="4.7.2"
+godot_version="4.8"
 archive_name="Godot_v${godot_version}-stable_linux.x86_64.zip"
-archive_sha512="9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65"
+archive_sha512="3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
 tools_dir="${GRANDLEON_GODOT_TOOLS_DIR:-${repo_root}/build-tools/godot-${godot_version}}"
 godot_binary="${tools_dir}/Godot_v${godot_version}-stable_linux.x86_64"
 

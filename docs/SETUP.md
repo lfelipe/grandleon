@@ -28,7 +28,7 @@ python platform/godot/scripts/build-windows.py
 ```
 
 The output is `out/grandleon-windows`. Start it with `launch-pc.cmd`. The bundle
-includes Godot 4.7.2, the native extension, artwork, audio, translations and Steel
+includes Godot 4.8, the native extension, artwork, audio, translations and Steel
 and Cedar. Players need no separate compiler or Godot installation.
 
 To check the installed creator, export a new campaign and play it to victory:
@@ -93,7 +93,7 @@ and exporting PC games work without WSL.
 ### Android development build for 0.6
 
 The Android application includes both the player and campaign editor. Build it
-on Linux with Java 17, CMake, Ninja, SCons, the host Godot 4.7.2 executable and the
+on Linux with Java 17, CMake, Ninja, SCons, the host Godot 4.8 executable and the
 Android SDK packages below:
 
 ```sh
@@ -107,8 +107,8 @@ campaign. On first use it rebuilds the Android part of the Godot export
 templates. The document picker patch enables non-local providers. The surface
 lifecycle patch preserves Android's surface destruction event when the app
 returns to the foreground during a render. The build applies both patches to
-pinned Godot 4.7.2 source and verifies the native libraries match the official
-templates byte for byte. [Picker patch](../platform/godot/scripts/android-document-picker.patch) · [Surface lifecycle patch](../platform/godot/scripts/android-surface-lifecycle.patch)
+pinned Godot 4.8 source and verifies the native libraries match the official
+templates byte for byte. [Surface lifecycle patch](../platform/godot/scripts/android-surface-lifecycle.patch)
 
 Gradle uses NDK 29 for the templates and the
 extension uses NDK 28. The script caches the rebuilt templates and records their

@@ -118,7 +118,7 @@ class SettlementTests(unittest.TestCase):
                 self.assertEqual(int(count) % 2, 0)
                 self.assertLessEqual(int(count), 32)
                 self.assertEqual(int(index_count) % 3, 0)
-                self.assertIn(int(material), (0, 1, 2, 3))
+                self.assertIn(int(material), (0, 1, 2, 3, 4))
 
     def test_campaign_regeneration_retains_authored_translations(self):
         game = REPO / "games/steel_and_cedar"

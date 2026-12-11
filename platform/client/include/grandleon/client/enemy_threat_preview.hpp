@@ -11,14 +11,29 @@ namespace grandleon::client {
 class EnemyThreatPreview final {
 public:
     void toggle(simulation::UnitId hovered) {
-        pinned_ = hovered == pinned_ ? 0U : hovered;
+        if (hovered != 0U) {
+            all_ = false;
+            all_current_ = false;
+            pinned_ = hovered == pinned_ ? 0U : hovered;
+            if (pinned_ == 0U) invalidate();
+        } else {
+            pinned_ = 0U;
+            invalidate();
+        }
     }
 
     [[nodiscard]] simulation::UnitId pinned() const { return pinned_; }
     [[nodiscard]] bool showing_all() const { return all_; }
 
     void toggle_all() {
+        pinned_ = 0U;
         all_ = !all_;
+        invalidate();
+    }
+
+    void clear() {
+        pinned_ = 0U;
+        all_ = false;
         invalidate();
     }
     [[nodiscard]] const std::vector<simulation::Position>& tiles() const {

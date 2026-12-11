@@ -99,7 +99,7 @@ jobs:
             --output out/windows-acceptance/release-evidence.json `
             --artifact windows=out/grandleon-windows-x64.zip `
             --notice project=out/grandleon-windows/NOTICE.txt `
-            --toolchain "compiler=$compiler" --toolchain Godot=4.7.2 `
+            --toolchain "compiler=$compiler" --toolchain Godot=4.8 `
             --passed windows-launcher=out/windows-acceptance/result.json `
             --artifact-check windows-launcher=windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

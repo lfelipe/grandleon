@@ -131,7 +131,7 @@ cmake -S . -B build-godot \
 cmake --build build-godot --parallel --target grandleon_godot_project
 ```
 
-Godot is pinned to 4.7.2 and `godot-cpp` to 10.0.0-stable. Run the complete PC
+Godot is pinned to 4.8 and `godot-cpp` to 10.0.0-stable. Run the complete PC
 release check with:
 
 ```sh

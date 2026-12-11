@@ -160,9 +160,11 @@ set_target_properties(
 
 # A runnable project is staged in the build tree.  The generated art stays in
 # its one canonical repository location and is copied into that staging tree;
-# no duplicate asset pack is committed under the Godot project.
+# no duplicate asset pack is committed under the Godot project. Preserve any
+# existing `.godot/` import cache across incremental builds so Godot does not
+# recompress hundreds of character textures on every smoke run.
 add_custom_target(grandleon_godot_project ALL
-    COMMAND "${CMAKE_COMMAND}" -E rm -rf
+    COMMAND "${CMAKE_COMMAND}" -E make_directory
             "${CMAKE_CURRENT_BINARY_DIR}/project/app"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/project"

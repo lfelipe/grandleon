@@ -253,7 +253,7 @@ func _argument(prefix: String) -> String:
 
 
 func _runtime_name() -> String:
-	return "Godot_v4.7.2-stable_win64.exe" if OS.has_feature("windows") else "godot"
+	return "Godot_v4.8-stable_win64.exe" if OS.has_feature("windows") else "godot"
 
 
 func _launcher_name() -> String:
@@ -269,7 +269,7 @@ func _make_fake_shell(root_path: String) -> void:
 	_write(root_path.path_join(_runtime_name()), "structural runtime fixture\n")
 	_write(root_path.path_join(_launcher_name()), "@echo off\r\n" if OS.has_feature("windows") else "#!/usr/bin/env bash\n")
 	if OS.has_feature("windows"):
-		_write(root_path.path_join("Godot_v4.7.2-stable_win64_console.exe"), "structural console fixture\n")
+		_write(root_path.path_join("Godot_v4.8-stable_win64_console.exe"), "structural console fixture\n")
 	else:
 		_write(root_path.path_join("control-pc.sh"), "#!/usr/bin/env bash\n")
 	_write(root_path.path_join("licenses/NOTICE.txt"), "test license\n")

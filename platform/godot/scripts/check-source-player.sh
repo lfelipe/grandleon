@@ -10,8 +10,8 @@ if [[ -z "${godot_binary}" ]]; then
     godot_binary="$("${script_dir}/setup-godot.sh" | tail -n 1)"
 fi
 godot_binary="$(realpath "${godot_binary}")"
-if [[ "$("${godot_binary}" --version)" != 4.7.2.stable.* ]]; then
-    echo "The source player gate requires Godot 4.7.2 stable." >&2
+if [[ "$("${godot_binary}" --version)" != 4.8.stable.* ]]; then
+    echo "The source player gate requires Godot 4.8 stable." >&2
     exit 2
 fi
 export GRANDLEON_GODOT_BINARY="${godot_binary}"
