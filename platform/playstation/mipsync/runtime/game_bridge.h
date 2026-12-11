@@ -247,6 +247,10 @@ typedef struct grandleon_ui_state {
     uint8_t card_present, story_line, story_count;
     uint8_t board_width, board_height;
     const char* combat_callout;
+    uint8_t can_undo;
+    uint8_t inspector_move_cost;
+    int8_t inspector_elev;
+    uint8_t danger_all;
 } grandleon_ui_state;
 
 typedef struct grandleon_health_preview {

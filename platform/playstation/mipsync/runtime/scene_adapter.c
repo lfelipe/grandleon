@@ -197,7 +197,8 @@ static int draw_badge(uint32_t* ot, char** next, const char* end,
 
 static void draw_button(uint32_t* ot, char** next, const char* end,
                         int x, int y, char button, unsigned label) {
-    const char key[] = {button, 0};
+    const char single[] = {button, 0};
+    const char* key = button == 'S' ? "START" : single;
     const int width = draw_badge(ot, next, end, x, y, key);
     draw_text(ot, next, end, x + width + 4, y, grandleon_game_text(label), 226, 232, 236);
 }
@@ -518,8 +519,8 @@ static void draw_legal_tiles(uint32_t* ot, char** next, const char* end,
 
 static void draw_threat_hint(uint32_t* ot, char** next, const char* end,
                              int x, int y, unsigned hint) {
-    draw_text(ot, next, end, x, y, "R1", 249, 119, 99);
-    draw_text(ot, next, end, x + 21, y,
+    const int w = draw_badge(ot, next, end, x, y, "R1");
+    draw_text(ot, next, end, x + w + 4, y,
               grandleon_game_text(hint == 1 ? GRANDLEON_TEXT_PIN_THREAT
                                             : GRANDLEON_TEXT_UNPIN_THREAT), 247, 239, 209);
 }
@@ -595,7 +596,10 @@ static void draw_health_change(uint32_t* ot, char** next, const char* end,
         else --projected;
     }
     const int kept = projected < current ? projected : current;
-    if (kept > 0) draw_box_depth(ot, next, end, left, top, kept, height, 105, 194, 167, depth);
+    if (kept > 0) {
+        if (height >= 4) draw_box_depth(ot, next, end, left, top, kept, 1, 214, 246, 224, depth);
+        draw_box_depth(ot, next, end, left, top, kept, height, 105, 194, 167, depth);
+    }
     if (projected > current) draw_box_depth(ot, next, end, left + current, top,
         projected - current, height, 153, 244, 164, depth);
     if (current > projected) draw_box_depth(ot, next, end, left + projected, top,
@@ -622,6 +626,9 @@ static int inset(int value, int low, int high) {
 }
 
 static void draw_bust(uint32_t* ot, char** next, const char* end, unsigned texture, int x, int y);
+static void draw_additive_flare(uint32_t* ot, char** next, const char* end,
+                                int x, int y, int rx, int ry,
+                                uint8_t r, uint8_t g, uint8_t b, int depth);
 
 static void draw_close_fighters(uint32_t* ot, char** next, const char* end,
                                 const grandleon_ui_state* state) {
@@ -629,30 +636,39 @@ static void draw_close_fighters(uint32_t* ot, char** next, const char* end,
     for (unsigned side = 0; side < 2; ++side) {
         grandleon_close_fighter fighter;
         if (!grandleon_game_close_fighter(side, &fighter)) continue;
-        const int x = side ? 174 : 6;
+        const int x = side ? 168 : 4;
         const int age = fighter.impact_age;
         const int hp = age < 0 ? fighter.hp.health : fighter.hp.after;
         const int trail = age >= 0 && age < 12 && !state->reduced_motion
             ? hp + (fighter.hp.health - hp) * (12 - age) / 12 : hp;
         const int hit_flash = (age >= 0 && age < 5 && !state->reduced_motion);
-        /* Translucent hardware Gouraud slate-glass fighter nameplate with team
-         * heraldic accent bar and brief crimson/gold border flash on impact. */
-        draw_panel(ot, next, end, x, y, 140, 34);
-        draw_box(ot, next, end, side ? x + 135 : x + 1, y + 2, 4, 30,
+        /* Translucent hardware Gouraud slate-glass fighter nameplate (148 px wide
+         * so 15-character names like "SER ROWAN VALE" render cleanly in full). */
+        draw_panel(ot, next, end, x, y, 148, 34);
+        draw_box(ot, next, end, side ? x + 143 : x + 1, y + 2, 4, 30,
                  side ? 214 : 68, side ? 86 : 162, side ? 72 : 228);
         if (hit_flash) {
-            draw_box(ot, next, end, x, y, 140, 2, 255, 224, 128);
-            draw_box(ot, next, end, x, y + 32, 140, 2, 255, 224, 128);
+            draw_box(ot, next, end, x, y, 148, 2, 255, 224, 128);
+            draw_box(ot, next, end, x, y + 32, 148, 2, 255, 224, 128);
         }
-        if (fighter.portrait_texture) draw_bust(ot, next, end, fighter.portrait_texture, x + 8, y + 5);
-        draw_wrapped_text_box(ot, next, end, x + 38, y + 5, fighter.name, 247, 239, 209, 13, 1);
-        draw_number(ot, next, end, x + 35, y + 19, hp, 247, 239, 209);
+        if (age >= 0 && age < 2 && !state->reduced_motion) {
+            /* Real 2-tick ABR=1 additive white/gold impact flash over struck fighter. */
+            const int fx = side ? 204 : 116;
+            draw_additive_flare(ot, next, end, fx, 126, 26, 36, 220, 210, 175, 3);
+            if (fighter.hp.after <= 0) {
+                /* Lethal screen-edge crimson/gold vignette flash. */
+                draw_additive_flare(ot, next, end, 160, 120, 158, 118, 96, 48, 22, 3);
+            }
+        }
+        if (fighter.portrait_texture) draw_bust(ot, next, end, fighter.portrait_texture, x + 7, y + 5);
+        draw_wrapped_text_box(ot, next, end, x + 36, y + 5, fighter.name, 247, 239, 209, 15, 1);
+        draw_number(ot, next, end, x + 36, y + 19, hp, 247, 239, 209);
         for (int quarter = 1; quarter <= 3; ++quarter)
-            draw_box_depth(ot, next, end, x + 64 + 65 * quarter / 4, y + 26,
+            draw_box_depth(ot, next, end, x + 66 + 72 * quarter / 4, y + 26,
                            1, 2, 14, 23, 38, 0);
-        draw_box(ot, next, end, x + 64, y + 22, 65, 6, 38, 53, 67);
+        draw_box(ot, next, end, x + 66, y + 22, 72, 6, 38, 53, 67);
         if (fighter.hp.maximum > 0)
-            draw_health_change(ot, next, end, x + 64, y + 22, 65, 6, 1,
+            draw_health_change(ot, next, end, x + 66, y + 22, 72, 6, 1,
                                trail, fighter.hp.maximum, hp);
     }
     if (state->combat_callout && *state->combat_callout) {
@@ -869,8 +885,10 @@ static void draw_battle_impact(uint32_t* ot, char** next, const char* end,
     const int top = inset(y - 22 - (reduced_motion ? 0 : age / 3 + bounce), 2, 220);
     draw_box_depth(ot, next, end, left, top, width, 13, 14, 23, 38, 2);
     draw_box_depth(ot, next, end, left - 1, top - 1, width + 2, 15, 169, 119, 69, 2);
-    if (!impact.missed && impact.health <= 0 && impact.amount < 0)
-        draw_badge(ot, next, end, left + width + 2, top, "KO");
+    if (!impact.missed && impact.health <= 0 && impact.amount < 0) {
+        const int ko_x = inset(left + width + 2, 2, 294);
+        draw_badge(ot, next, end, ko_x, top, "KO");
+    }
     if (miss) {
         draw_text(ot, next, end, left + 2, top, miss, 210, 222, 237);
         if (!reduced_motion && age < 8) {
@@ -923,15 +941,15 @@ static void draw_settings_rows(uint32_t* ot, char** next, const char* end,
                                const grandleon_ui_state* state, int x, int y) {
     const unsigned labels[] = {GRANDLEON_TEXT_CLOSE_VIEW, GRANDLEON_TEXT_SHOW_FPS,
         GRANDLEON_TEXT_MUSIC, GRANDLEON_TEXT_EFFECTS, GRANDLEON_TEXT_LANGUAGE};
-    const int offsets[] = {0, 18, 36, 64, 92, 110, 128};
+    const int offsets[] = {0, 16, 32, 58, 84, 100, 116};
     for (unsigned row = 0; row < state->settings_menu_count; ++row) {
         const int line = y + offsets[row];
         const int zoom = row + 1 == state->settings_menu_count;
         const int reduced = row + 2 == state->settings_menu_count;
         const int audio = row == 2 || row == 3;
         if (row == state->settings_menu_index) {
-            draw_focus(ot, next, end, x - 9, line - 2, 195, audio ? 28 : 17);
-            draw_glyph(ot, next, end, x - 8, line, '>', 226, 190, 111);
+            draw_focus(ot, next, end, x - 9, line - 2, 195, audio ? 25 : 15);
+            draw_glyph(ot, next, end, x - 6, line, '>', 226, 190, 111);
         }
         draw_text(ot, next, end, x, line,
                   grandleon_game_text(zoom ? GRANDLEON_TEXT_BOARD_ZOOM :
@@ -1132,31 +1150,41 @@ static void draw_bust(uint32_t* ot, char** next, const char* end, unsigned textu
 
 static void draw_inspector(uint32_t* ot, char** next, const char* end,
                            const grandleon_ui_state* state) {
-    const int x = state->cursor_on_left ? 162 : 6;
+    const int x = state->cursor_on_left ? 160 : 6;
     static const uint8_t colours[][3] = {{161,179,193},{255,225,48},{72,220,255},{244,137,109},{133,152,170}};
     const uint8_t* colour = colours[state->inspector_kind];
-    draw_panel(ot, next, end, x, 8, 152, 36);
-    draw_box(ot, next, end, x + 2, 11, 3, 30, colour[0], colour[1], colour[2]);
-    const int label = state->inspector_kind ? 37 : 9;
+    draw_panel(ot, next, end, x, 8, 154, 40);
+    draw_box(ot, next, end, x + 2, 11, 3, 34, colour[0], colour[1], colour[2]);
+    const int has_bust = state->inspector_kind && state->portrait_texture;
+    const int label = has_bust ? 37 : 9;
     draw_wrapped_text_box(ot, next, end, x + label, 12, state->inspector,
-                          247, 239, 209, state->portrait_texture ? 15 : 18, 1);
+                          247, 239, 209, has_bust ? 15 : 19, 1);
     if (state->inspector_kind) {
-        draw_bust(ot, next, end, state->portrait_texture, x + 9, 14);
-        draw_text(ot, next, end, x + 37, 27,
-            state->inspector_kind == 4 ? "DONE" : state->inspector_kind == 3 ? "FOE" : "READY",
+        if (has_bust) draw_bust(ot, next, end, state->portrait_texture, x + 9, 16);
+        draw_text(ot, next, end, x + label, 24, "HP", 168, 181, 196);
+        draw_number(ot, next, end, x + label + 18, 24, state->actor_health, 247, 239, 209);
+        draw_glyph(ot, next, end, x + label + 40, 24, '/', 168, 181, 196);
+        draw_number(ot, next, end, x + label + 47, 24, state->actor_maximum, 205, 214, 224);
+        draw_text(ot, next, end, x + label + 74, 24,
+            state->inspector_kind == 4 ? "DONE" : state->inspector_kind == 3 ? "FOE" : "RDY",
             colour[0], colour[1], colour[2]);
         if (state->actor_maximum > 0) {
-            const int fill = 65 * state->actor_health / state->actor_maximum;
+            const int bar_w = has_bust ? 106 : 134;
+            int fill = (bar_w * state->actor_health + state->actor_maximum - 1) / state->actor_maximum;
+            if (fill > bar_w) fill = bar_w;
+            if (fill < 0) fill = 0;
             if (fill > 0) {
-                draw_box_depth(ot, next, end, x + 81, 30, fill, 1, 251, 243, 197, 1);
-                draw_box_depth(ot, next, end, x + 81, 30, fill, 5, colour[0], colour[1], colour[2], 1);
+                draw_box_depth(ot, next, end, x + label, 37, fill, 1, 251, 243, 197, 1);
+                draw_box_depth(ot, next, end, x + label, 37, fill, 4, colour[0], colour[1], colour[2], 1);
             }
-            draw_box_depth(ot, next, end, x + 80, 29, 67, 7, 12, 18, 29, 2);
+            draw_box_depth(ot, next, end, x + label, 37, bar_w, 4, 34, 46, 58, 2);
+            draw_box_depth(ot, next, end, x + label - 1, 36, bar_w + 2, 6, 12, 18, 29, 2);
         }
     } else {
-        draw_number(ot, next, end, x + 9, 27, state->inspector_x, 168, 181, 196);
-        draw_glyph(ot, next, end, x + 29, 27, ',', 168, 181, 196);
-        draw_number(ot, next, end, x + 38, 27, state->inspector_y, 168, 181, 196);
+        draw_text(ot, next, end, x + 9, 27, "MV", 168, 181, 196);
+        draw_number(ot, next, end, x + 28, 27, state->inspector_move_cost, 247, 239, 209);
+        draw_text(ot, next, end, x + 56, 27, "ELV", 168, 181, 196);
+        draw_number(ot, next, end, x + 82, 27, state->inspector_elev, 247, 239, 209);
     }
 }
 
@@ -1179,6 +1207,27 @@ static void draw_board_unit_overlays(uint32_t* ot, char** next, const char* end,
         if (!ps1_render_project_world(units[i].foot[0], units[i].foot[1], units[i].foot[2],
                                       &cx, &cy, &center_depth)) continue;
         if (cx < -24 || cx > 344 || cy < -24 || cy > 264) continue;
+        int otz = (int)(center_depth >> 3) + 2;
+        if (otz < 8) otz = 8;
+        if (otz >= PS1_RENDER_OT_LEN - 2) otz = PS1_RENDER_OT_LEN - 2;
+        if (state->combat_view_active) {
+            /* Flat horizontal screen-space feathered ABR=2 contact ellipse under
+             * close-combat boots (eliminates steep-perspective downward triangles). */
+            if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) <= end) {
+                POLY_G4* sh = (POLY_G4*)*next;
+                setPolyG4(sh);
+                setXY4(sh, cx - 22, cy - 3, cx + 22, cy - 3, cx - 26, cy + 5, cx + 26, cy + 5);
+                setRGB0(sh, 36, 32, 24);
+                setRGB1(sh, 36, 32, 24);
+                setRGB2(sh, 54, 48, 36);
+                setRGB3(sh, 54, 48, 36);
+                setSemiTrans(sh, 1);
+                addPrim(ot + otz, sh);
+                *next = (char*)(sh + 1);
+                emit_abr_tpage(ot, next, end, otz, 2, 1);
+            }
+            continue;
+        }
         unsigned vis = 0U;
         for (unsigned c = 0; c < 4U; ++c) {
             if (ps1_render_project_world(units[i].foot[0] + sx_off[c], units[i].foot[1],
@@ -1187,9 +1236,6 @@ static void draw_board_unit_overlays(uint32_t* ot, char** next, const char* end,
             }
         }
         if (vis != 0xFU) continue;
-        int otz = (int)(center_depth >> 3) + 2;
-        if (otz < 8) otz = 8;
-        if (otz >= PS1_RENDER_OT_LEN - 2) otz = PS1_RENDER_OT_LEN - 2;
         /* Subtractive ABR=2 shadow diamond (Back - Fore): subtracting slightly more
          * warm red/green than blue leaves a natural cool shadow on textured ground. */
         if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) <= end) {
@@ -1273,10 +1319,13 @@ static void draw_board_atmosphere(uint32_t* ot, char** next, const char* end,
         if (!ps1_render_project_world(x, y, z, &sx, &sy, &depth) ||
             sx < -10 || sx > 329 || sy < 0 || sy > 239) continue;
         const unsigned pulse = (tick + i * 7u) & 7u;
-        draw_additive_flare(ot, next, end, sx, sy, 5 + pulse / 2u, 4, 96 + pulse * 7u, 49, 14, 4);
+        int beacon_otz = (int)(depth >> 3);
+        if (beacon_otz < 8) beacon_otz = 8;
+        if (beacon_otz >= PS1_RENDER_OT_LEN - 3) beacon_otz = PS1_RENDER_OT_LEN - 3;
+        draw_additive_flare(ot, next, end, sx, sy, 5 + pulse / 2u, 4, 96 + pulse * 7u, 49, 14, beacon_otz);
         if (!state->reduced_motion) {
-            draw_box_depth(ot, next, end, sx - 2, sy - 4 - pulse, 2, 2, 232, 140, 56, 4);
-            draw_box_depth(ot, next, end, sx + 3, sy - 9 - pulse, 1, 2, 246, 178, 72, 4);
+            draw_box_depth(ot, next, end, sx - 2, sy - 4 - pulse, 2, 2, 232, 140, 56, beacon_otz);
+            draw_box_depth(ot, next, end, sx + 3, sy - 9 - pulse, 1, 2, 246, 178, 72, beacon_otz);
         }
     }
     int emitted = 0;
@@ -1348,11 +1397,13 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     grandleon_world_packet_cache_capture(ordering_table, next_packet);
     grandleon_game_ui_state(&state);
     if (state.toast) {
-        draw_panel(ordering_table, next_packet, packet_end, 99, 8, 122, 20);
-        draw_text(ordering_table, next_packet, packet_end, 107, 12, state.toast, 242, 216, 132);
+        const int toast_y = (state.inspector || state.turn_banner) ? 52 : 8;
+        draw_panel(ordering_table, next_packet, packet_end, 99, toast_y, 122, 20);
+        draw_text(ordering_table, next_packet, packet_end, 107, toast_y + 4, state.toast, 242, 216, 132);
     }
     if (state.yaw_step && (state.mode == GRANDLEON_UI_BROWSE || state.mode == GRANDLEON_UI_MOVE)) {
-        draw_badge(ordering_table, next_packet, packet_end, 147, 216, state.yaw_step < 0 ? "NW" : "NE");
+        const int cy = state.initiative ? 196 : 216;
+        draw_badge(ordering_table, next_packet, packet_end, 147, cy, state.yaw_step < 0 ? "NW" : "NE");
     }
     draw_board_unit_overlays(ordering_table, next_packet, packet_end, &state);
     const int slide = panel_slide(&state);
@@ -1455,38 +1506,42 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         const uint8_t mr = (uint8_t)((fr * 4u + 36u) / 5u);
         const uint8_t mg = (uint8_t)((fg * 4u + 30u) / 5u);
         const uint8_t mb = (uint8_t)((fb * 4u + 24u) / 5u);
-        /* OT is LIFO: emit distant mountain peaks BEFORE sky quads so sky paints
-         * first, then mountain silhouettes rise softly into horizon mist. */
-        static const int16_t peaks[7][3] = {
-            {-16, 46, 86}, {32, 34, 134}, {96, 42, 188}, {152, 30, 248},
-            {208, 44, 294}, {254, 36, 336}, {64, 50, 212}
-        };
+        /* OT is LIFO: submit nearer midground peaks FIRST (faster wrapped parallax),
+         * then lighter distant peaks SECOND (slower wrapped parallax), then sky quads LAST. */
         const uint8_t pr = (uint8_t)((zr + fr * 2u) / 3u);
         const uint8_t pg = (uint8_t)((zg + fg * 2u) / 3u);
         const uint8_t pb = (uint8_t)((zb + fb * 2u) / 3u);
-        for (unsigned p = 0; p < 7U; ++p) {
+        int near_shift = (state.sky_parallax_x / 2) % 384;
+        if (near_shift < 0) near_shift += 384;
+        for (unsigned p = 0; p < 5U; ++p) {
             if ((const char*)(*next_packet + sizeof(POLY_G3)) > packet_end) break;
             POLY_G3* ridge = (POLY_G3*)*next_packet;
-            const int shift = state.sky_parallax_x / 2;
-            const int x0 = peaks[p][0] + shift;
-            const int apex_y = peaks[p][1];
-            const int x1 = peaks[p][2] + shift;
-            const int mid_x = (x0 + x1) / 2;
+            int x = ((int)p * 77 + near_shift) % 384 - 64;
             setPolyG3(ridge);
-            setXY3(ridge, mid_x, apex_y, x0, 92, x1, 92);
-            setRGB0(ridge, pr, pg, pb);
+            setXY3(ridge, x + 48, 56 + 3 * (p & 1), x, 105, x + 104, 105);
+            setRGB0(ridge, pr * 3 / 4, pg * 4 / 5, pb * 4 / 5);
             setRGB1(ridge, fr, fg, fb);
             setRGB2(ridge, fr, fg, fb);
             addPrim(ordering_table + PS1_RENDER_OT_LEN - 1, ridge);
             *next_packet = (char*)(ridge + 1);
         }
-        for (unsigned p = 0; p < 5U; ++p) {
+        static const int16_t peaks[7][3] = {
+            {0, 46, 102}, {48, 34, 150}, {112, 42, 204}, {168, 30, 264},
+            {224, 44, 310}, {270, 36, 352}, {80, 50, 228}
+        };
+        int far_shift = (state.sky_parallax_x / 4) % 384;
+        if (far_shift < 0) far_shift += 384;
+        for (unsigned p = 0; p < 7U; ++p) {
             if ((const char*)(*next_packet + sizeof(POLY_G3)) > packet_end) break;
             POLY_G3* ridge = (POLY_G3*)*next_packet;
-            const int x = (int)p * 88 - 40 + state.sky_parallax_x / 3;
+            const int span = peaks[p][2] - peaks[p][0];
+            const int x0 = ((int)peaks[p][0] + far_shift) % 384 - 64;
+            const int apex_y = peaks[p][1];
+            const int x1 = x0 + span;
+            const int mid_x = (x0 + x1) / 2;
             setPolyG3(ridge);
-            setXY3(ridge, x + 48, 56 + 3 * (p & 1), x, 105, x + 104, 105);
-            setRGB0(ridge, pr * 3 / 4, pg * 4 / 5, pb * 4 / 5);
+            setXY3(ridge, mid_x, apex_y, x0, 92, x1, 92);
+            setRGB0(ridge, pr, pg, pb);
             setRGB1(ridge, fr, fg, fb);
             setRGB2(ridge, fr, fg, fb);
             addPrim(ordering_table + PS1_RENDER_OT_LEN - 1, ridge);
@@ -1705,13 +1760,16 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
                               state.body, 168, 181, 196);
         }
         if (state.mode == GRANDLEON_UI_PLAYERS) {
-            draw_box(ordering_table, next_packet, packet_end,
-                     72, 111 + state.campaign_menu_index * 25, 176, 19,
-                     52, 63, 45);
+            draw_focus(ordering_table, next_packet, packet_end,
+                       72, 111 + state.campaign_menu_index * 25, 176, 19);
+            draw_glyph(ordering_table, next_packet, packet_end,
+                       78, 116 + state.campaign_menu_index * 25, '>', 226, 190, 111);
             draw_text(ordering_table, next_packet, packet_end, 91, 116,
                       grandleon_game_text(GRANDLEON_TEXT_ONE_PLAYER), 247, 239, 209);
             draw_text(ordering_table, next_packet, packet_end, 91, 141,
                       grandleon_game_text(GRANDLEON_TEXT_TWO_PLAYERS), 247, 239, 209);
+            draw_button(ordering_table, next_packet, packet_end, 42, 178, 'X', GRANDLEON_TEXT_SELECT);
+            draw_button(ordering_table, next_packet, packet_end, 168, 178, 'O', GRANDLEON_TEXT_BACK);
         } else if (state.mode == GRANDLEON_UI_NAME) {
             int row;
             int column;
@@ -1753,35 +1811,26 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
                               247, 239, 209);
                 }
             }
-            draw_text(ordering_table, next_packet, packet_end, 42, 180,
-                      "X", 94, 206, 227);
-            draw_text(ordering_table, next_packet, packet_end, 56, 180,
+            draw_badge(ordering_table, next_packet, packet_end, 42, 180, "X");
+            draw_text(ordering_table, next_packet, packet_end, 58, 180,
                       grandleon_game_text(GRANDLEON_TEXT_TYPE_NAME), 168, 181, 196);
-            draw_text(ordering_table, next_packet, packet_end, 150, 180,
-                      "O", 94, 206, 227);
-            draw_text(ordering_table, next_packet, packet_end, 164, 180,
+            draw_badge(ordering_table, next_packet, packet_end, 150, 180, "O");
+            draw_text(ordering_table, next_packet, packet_end, 166, 180,
                       grandleon_game_text(GRANDLEON_TEXT_ERASE), 168, 181, 196);
-            draw_text(ordering_table, next_packet, packet_end, 42, 192,
-                      "TRI", 94, 206, 227);
-            draw_text(ordering_table, next_packet, packet_end, 70, 192,
+            draw_badge(ordering_table, next_packet, packet_end, 42, 193, "TRI");
+            draw_text(ordering_table, next_packet, packet_end, 72, 193,
                       grandleon_game_text(GRANDLEON_TEXT_KEEP), 168, 181, 196);
-            draw_text(ordering_table, next_packet, packet_end, 170, 192,
-                      "START", 94, 206, 227);
-            draw_text(ordering_table, next_packet, packet_end, 212, 192,
+            draw_badge(ordering_table, next_packet, packet_end, 162, 193, "START");
+            draw_text(ordering_table, next_packet, packet_end, 208, 193,
                       grandleon_game_text(GRANDLEON_TEXT_SAVE), 168, 181, 196);
         } else if (state.mode == GRANDLEON_UI_TITLE_SETTINGS) {
-            draw_settings_rows(ordering_table, next_packet, packet_end, &state, 60, 72);
-            draw_text(ordering_table, next_packet, packet_end, 60, 212,
-                      grandleon_game_text(GRANDLEON_TEXT_BACK), 168, 181, 196);
+            draw_settings_rows(ordering_table, next_packet, packet_end, &state, 60, 68);
+            draw_button(ordering_table, next_packet, packet_end, 60, 208, 'O', GRANDLEON_TEXT_BACK);
         } else {
-            draw_box(ordering_table, next_packet, packet_end,
-                     105, 163, 110, 18, 30, 53, 66);
-            draw_text(ordering_table, next_packet, packet_end, 124, 167,
-                      grandleon_game_text(
-                          state.mode == GRANDLEON_UI_SAVE_ERROR
-                              ? GRANDLEON_TEXT_BACK : GRANDLEON_TEXT_CONTINUE
-                      ),
-                      247, 239, 209);
+            draw_button(ordering_table, next_packet, packet_end, 108, 167,
+                        state.mode == GRANDLEON_UI_SAVE_ERROR ? 'O' : 'X',
+                        state.mode == GRANDLEON_UI_SAVE_ERROR
+                            ? GRANDLEON_TEXT_BACK : GRANDLEON_TEXT_CONTINUE);
         }
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
@@ -1857,33 +1906,40 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         return;
     }
     if (state.mode == GRANDLEON_UI_BATTLE_HELP) {
-        x = state.cursor_on_left ? 104 : 8;
-        draw_panel(ordering_table, next_packet, packet_end, x, 42, 208, 132);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 51,
-                  grandleon_game_text(GRANDLEON_TEXT_HELP), 94, 206, 227);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 72,
+        x = state.cursor_on_left ? 86 : 8;
+        draw_panel(ordering_table, next_packet, packet_end, x, 24, 226, 188);
+        draw_text(ordering_table, next_packet, packet_end, x + 12, 32,
+                  grandleon_game_text(GRANDLEON_TEXT_HELP), 226, 190, 111);
+        draw_badge(ordering_table, next_packet, packet_end, x + 12, 50, "D-PAD");
+        draw_text(ordering_table, next_packet, packet_end, x + 58, 50,
                   grandleon_game_text(GRANDLEON_TEXT_MOVE_CURSOR), 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 88,
-                  grandleon_game_text(GRANDLEON_TEXT_CROSS_CONFIRM), 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 104,
-                  grandleon_game_text(GRANDLEON_TEXT_CIRCLE_BACK), 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 120,
-                  grandleon_game_text(GRANDLEON_TEXT_START_MENU), 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 136,
-                  grandleon_game_text(GRANDLEON_TEXT_COMBAT_PLAYBACK), 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, x + 12, 155,
-                  grandleon_game_text(GRANDLEON_TEXT_CROSS_CIRCLE_RETURN), 168, 181, 196);
+        draw_button(ordering_table, next_packet, packet_end, x + 12, 66, 'X', GRANDLEON_TEXT_SELECT);
+        draw_button(ordering_table, next_packet, packet_end, x + 114, 66, 'O', GRANDLEON_TEXT_BACK);
+        draw_badge(ordering_table, next_packet, packet_end, x + 12, 84, "SQR");
+        draw_text(ordering_table, next_packet, packet_end, x + 44, 84, "NEXT READY", 247, 239, 209);
+        draw_badge(ordering_table, next_packet, packet_end, x + 12, 100, "R1");
+        draw_text(ordering_table, next_packet, packet_end, x + 38, 100,
+                  grandleon_game_text(GRANDLEON_TEXT_PIN_THREAT), 247, 239, 209);
+        draw_badge(ordering_table, next_packet, packet_end, x + 12, 116, "L1");
+        draw_text(ordering_table, next_packet, packet_end, x + 38, 116,
+                  grandleon_game_text(GRANDLEON_TEXT_BOARD_ZOOM), 247, 239, 209);
+        draw_badge(ordering_table, next_packet, packet_end, x + 12, 132, "L2/R2");
+        draw_text(ordering_table, next_packet, packet_end, x + 58, 132, "CAMERA / TARGET", 247, 239, 209);
+        draw_badge(ordering_table, next_packet, packet_end, x + 12, 148, "TRI");
+        draw_text(ordering_table, next_packet, packet_end, x + 44, 148,
+                  grandleon_game_text(GRANDLEON_TEXT_CLOSE_VIEW), 247, 239, 209);
+        draw_button(ordering_table, next_packet, packet_end, x + 12, 166, 'S', GRANDLEON_TEXT_MENU);
+        draw_button(ordering_table, next_packet, packet_end, x + 12, 192, 'O', GRANDLEON_TEXT_BACK);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
     if (state.mode == GRANDLEON_UI_BATTLE_SETTINGS) {
         x = state.cursor_on_left ? 104 : 8;
-        draw_panel(ordering_table, next_packet, packet_end, x, 32, 208, 200);
+        draw_panel(ordering_table, next_packet, packet_end, x, 32, 208, 198);
         draw_text(ordering_table, next_packet, packet_end, x + 12, 41,
                   grandleon_game_text(GRANDLEON_TEXT_SETTINGS), 94, 206, 227);
-        draw_settings_rows(ordering_table, next_packet, packet_end, &state, x + 12, 60);
-        draw_text(ordering_table, next_packet, packet_end, x + 17, 212,
-                  grandleon_game_text(GRANDLEON_TEXT_BACK), 168, 181, 196);
+        draw_settings_rows(ordering_table, next_packet, packet_end, &state, x + 12, 58);
+        draw_button(ordering_table, next_packet, packet_end, x + 12, 210, 'O', GRANDLEON_TEXT_BACK);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
@@ -1902,10 +1958,9 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             draw_text(ordering_table, next_packet, packet_end, 24, y,
                       grandleon_game_conversation_answer((uint8_t)row), 247, 239, 209);
         }
-        draw_text(ordering_table, next_packet, packet_end, 18, 212, "X", 94, 206, 227);
-        draw_text(ordering_table, next_packet, packet_end, 32, 212, state.body, 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, 196, 212,
-                  grandleon_game_text(GRANDLEON_TEXT_CIRCLE_BACK), 247, 239, 209);
+        draw_badge(ordering_table, next_packet, packet_end, 18, 212, "X");
+        draw_text(ordering_table, next_packet, packet_end, 34, 212, state.body, 247, 239, 209);
+        draw_button(ordering_table, next_packet, packet_end, 196, 212, 'O', GRANDLEON_TEXT_BACK);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
@@ -1918,8 +1973,10 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         }
         draw_wrapped_text(ordering_table, next_packet, packet_end, state.portrait_texture ? 72 : 19, 180,
                           state.body ? state.body : "", 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, 282, 220,
-                  state.has_more_text ? "X >" : "X", 94, 206, 227);
+        draw_badge(ordering_table, next_packet, packet_end, 72, 216, "START");
+        draw_text(ordering_table, next_packet, packet_end, 118, 216, "SKIP", 226, 190, 111);
+        const int bob = (!state.reduced_motion && state.has_more_text) ? (int)((state.motion_tick >> 3) & 1u) : 0;
+        draw_badge(ordering_table, next_packet, packet_end, 266, 216 + bob, state.has_more_text ? "X >" : "X");
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
@@ -1946,29 +2003,23 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         draw_panel(ordering_table, next_packet, packet_end, 48, 8, 224, 42);
         draw_short_name(ordering_table, next_packet, packet_end, 60, 14,
                         state.headline ? state.headline : grandleon_game_text(GRANDLEON_TEXT_DEPLOYMENT));
-        draw_text(ordering_table, next_packet, packet_end, 191, 14, "R1", 94, 206, 227);
-        draw_text(ordering_table, next_packet, packet_end, 212, 14,
+        draw_badge(ordering_table, next_packet, packet_end, 191, 14, "R1");
+        draw_text(ordering_table, next_packet, packet_end, 216, 14,
                   grandleon_game_text(GRANDLEON_TEXT_SCOUT), 247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, 60, 29,
-                  "X", 94, 206, 227);
-        draw_text(ordering_table, next_packet, packet_end, 74, 29,
-                  grandleon_game_text(state.deployment_selected
-                      ? GRANDLEON_TEXT_DEPLOY : GRANDLEON_TEXT_SELECT),
-                  247, 239, 209);
-        draw_text(ordering_table, next_packet, packet_end, 154, 29,
-                  "START", 94, 206, 227);
-        draw_text(ordering_table, next_packet, packet_end, 196, 29,
-                  grandleon_game_text(GRANDLEON_TEXT_BEGIN), 247, 239, 209);
+        draw_button(ordering_table, next_packet, packet_end, 60, 29, 'X',
+                    state.deployment_selected ? GRANDLEON_TEXT_DEPLOY : GRANDLEON_TEXT_SELECT);
+        draw_button(ordering_table, next_packet, packet_end, 154, 29, 'S', GRANDLEON_TEXT_BEGIN);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
 
     if (state.mode == GRANDLEON_UI_OPPONENT) {
-        draw_badge(ordering_table, next_packet, packet_end, 232, 219, "R1");
-        draw_text(ordering_table, next_packet, packet_end, 256, 219, "FAST", 226, 190, 111);
+        draw_panel(ordering_table, next_packet, packet_end, 224, 213, 90, 21);
+        draw_badge(ordering_table, next_packet, packet_end, 232, 218, "R1");
+        draw_text(ordering_table, next_packet, packet_end, 258, 218, "FAST", 226, 190, 111);
         if (state.turn_banner) {
-            draw_panel(ordering_table, next_packet, packet_end, 91, 8, 138, 25);
-            draw_text(ordering_table, next_packet, packet_end, 108, 16,
+            draw_panel(ordering_table, next_packet, packet_end, 0, 8, 320, 24);
+            draw_text(ordering_table, next_packet, packet_end, 108, 15,
                       grandleon_game_text(GRANDLEON_TEXT_OPPONENT_TURN), 244, 137, 109);
         }
         activate_ui_tpage(ordering_table, next_packet, packet_end);
@@ -2031,9 +2082,9 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
                 draw_button(ordering_table, next_packet, packet_end, px + 8, 195, 'X', GRANDLEON_TEXT_BUY);
             }
         }
-        draw_text(ordering_table, next_packet, packet_end, 14, 224, grandleon_game_text(GRANDLEON_TEXT_SHOP_NAVIGATION), 205, 211, 214);
-        draw_text(ordering_table, next_packet, packet_end, 175, 224, "START", 205, 211, 214);
-        draw_text(ordering_table, next_packet, packet_end, 217, 224, grandleon_game_text(GRANDLEON_TEXT_READY), 205, 211, 214);
+        draw_panel(ordering_table, next_packet, packet_end, 8, 219, 304, 18);
+        draw_text(ordering_table, next_packet, packet_end, 14, 223, grandleon_game_text(GRANDLEON_TEXT_SHOP_NAVIGATION), 205, 211, 214);
+        draw_button(ordering_table, next_packet, packet_end, 175, 223, 'S', GRANDLEON_TEXT_READY);
         activate_ui_tpage(ordering_table, next_packet, packet_end);
         return;
     }
@@ -2083,7 +2134,12 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         if (!pack) draw_discovery_notice(ordering_table, next_packet, packet_end, x < 160 ? 146 : 6);
         draw_panel(ordering_table, next_packet, packet_end, x, panel_y, width, height);
         draw_button(ordering_table, next_packet, packet_end, x + 9, panel_y + height - 19, 'X', GRANDLEON_TEXT_SELECT);
-        draw_button(ordering_table, next_packet, packet_end, x + width - 57, panel_y + height - 19, 'O', GRANDLEON_TEXT_BACK);
+        if (!pack && state.can_undo) {
+            const int bw = draw_badge(ordering_table, next_packet, packet_end, x + width - 57, panel_y + height - 19, "O");
+            draw_text(ordering_table, next_packet, packet_end, x + width - 53 + bw, panel_y + height - 19, "UNDO", 252, 208, 104);
+        } else {
+            draw_button(ordering_table, next_packet, packet_end, x + width - 57, panel_y + height - 19, 'O', GRANDLEON_TEXT_BACK);
+        }
         draw_text(ordering_table, next_packet, packet_end, x + 7, panel_y + 5,
                   pack ? grandleon_game_pack_heading() : grandleon_game_text(GRANDLEON_TEXT_ACTION), 94, 206, 227);
         if (pack) draw_text(ordering_table, next_packet, packet_end, x + 7, panel_y + 23,
@@ -2170,16 +2226,17 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         const int wear_row = 0;
 #endif
         const int header = state.speaker ? 13 : 0;
+        const int footer_row = 16;
         const int height = (state.forecast_heals ? 53 :
-            (state.counter ? 78 : 65) + (state.role_damage ? 14 : 0)) + cycle_row + wear_row;
-        panel_position(180, height + header, panel_bottom, &x, &panel_y);
+            (state.counter ? 78 : 65) + (state.role_damage ? 14 : 0)) + cycle_row + wear_row + footer_row;
+        panel_position(196, height + header, panel_bottom, &x, &panel_y);
         x += x == 6 ? slide : -slide;
-        draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 180, height + header);
+        draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 196, height + header);
         if (header) {
             draw_short_name(ordering_table, next_packet, packet_end, x + 6, panel_y + 5, state.speaker);
             if (state.target_health_after <= 0 || (state.counter && state.actor_health_after <= 0)) {
                 const int lethal = state.target_health_after <= 0;
-                draw_text(ordering_table, next_packet, packet_end, x + 140, panel_y + 5,
+                draw_text(ordering_table, next_packet, packet_end, x + 156, panel_y + 5,
                           lethal ? "KO!" : "RISK", 255, lethal ? 207 : 176, 102);
             }
         }
@@ -2192,12 +2249,13 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         } else {
             draw_text(ordering_table, next_packet, packet_end, x + 6, panel_y + 6,
                       grandleon_game_text(GRANDLEON_TEXT_HIT), 168, 181, 196);
-            draw_number(ordering_table, next_packet, packet_end, x + 61, panel_y + 6,
+            const int hit_x = state.hit_chance >= 100 ? 48 : state.hit_chance >= 10 ? 55 : 62;
+            draw_number(ordering_table, next_packet, packet_end, x + hit_x, panel_y + 6,
                         state.hit_chance, 247, 239, 209);
-            draw_glyph(ordering_table, next_packet, packet_end, x + 82, panel_y + 6, '%', 168, 181, 196);
-            draw_text(ordering_table, next_packet, packet_end, x + 89, panel_y + 6,
+            draw_glyph(ordering_table, next_packet, packet_end, x + 69, panel_y + 6, '%', 168, 181, 196);
+            draw_text(ordering_table, next_packet, packet_end, x + 84, panel_y + 6,
                       grandleon_game_text(GRANDLEON_TEXT_DAMAGE), 168, 181, 196);
-            draw_number(ordering_table, next_packet, packet_end, x + 146, panel_y + 6,
+            draw_number(ordering_table, next_packet, packet_end, x + 148, panel_y + 6,
                         state.damage, 247, 239, 209);
         }
         draw_text(ordering_table, next_packet, packet_end, x + 6, panel_y + 19, "HP", 168, 181, 196);
@@ -2213,19 +2271,19 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         }
         if (state.target_maximum > 0) {
             draw_health_change(ordering_table, next_packet, packet_end,
-                x + 8, panel_y + 39, 164, 6, 1,
+                x + 8, panel_y + 39, 180, 6, 1,
                 state.target_health, state.target_maximum, state.target_health_after);
-            draw_box(ordering_table, next_packet, packet_end, x + 8, panel_y + 38, 164, 8, 38, 53, 67);
+            draw_box(ordering_table, next_packet, packet_end, x + 8, panel_y + 38, 180, 8, 38, 53, 67);
         }
         if (state.counter) {
             draw_text(ordering_table, next_packet, packet_end, x + 6, panel_y + 53,
                       grandleon_game_text(GRANDLEON_TEXT_COUNTER), 231, 133, 104);
             draw_number(ordering_table, next_packet, packet_end, x + 100, panel_y + 53,
                         state.counter_damage, 247, 239, 209);
-            const int odds_x = state.counter_chance == 100 ? 139 : state.counter_chance >= 10 ? 146 : 153;
+            const int odds_x = state.counter_chance == 100 ? 151 : state.counter_chance >= 10 ? 158 : 165;
             draw_number(ordering_table, next_packet, packet_end, x + odds_x, panel_y + 53,
                         state.counter_chance, 247, 239, 209);
-            draw_glyph(ordering_table, next_packet, packet_end, x + 160, panel_y + 53, '%', 168, 181, 196);
+            draw_glyph(ordering_table, next_packet, packet_end, x + 172, panel_y + 53, '%', 168, 181, 196);
         }
         if (state.role_damage) {
             const int role_y = panel_y + (state.counter ? 67 : 53);
@@ -2245,7 +2303,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
         }
 #ifdef GRANDLEON_WEAPON_CONDITION
         if (wear_row) {
-            const int wear_y = panel_y + height - cycle_row - wear_row;
+            const int wear_y = panel_y + height - footer_row - cycle_row - wear_row;
             if (state.wear_kind & 1) {
                 draw_text(ordering_table, next_packet, packet_end, x + 6, wear_y,
                     grandleon_game_text(GRANDLEON_TEXT_WEAPON_USES), 168, 181, 196);
@@ -2261,8 +2319,10 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             }
         }
 #endif
-        if (cycle_row) draw_text(ordering_table, next_packet, packet_end,
-                                 x + 6, panel_y + height - 15, "L2 / R2", 94, 206, 227);
+        if (cycle_row) draw_badge(ordering_table, next_packet, packet_end,
+                                  x + 6, panel_y + height - footer_row - 15, "L2/R2");
+        draw_button(ordering_table, next_packet, packet_end, x + 6, panel_y + height - 16, 'X', GRANDLEON_TEXT_SELECT);
+        draw_button(ordering_table, next_packet, packet_end, x + 116, panel_y + height - 16, 'O', GRANDLEON_TEXT_BACK);
     }
 
 
@@ -2287,8 +2347,8 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     if (state.mode == GRANDLEON_UI_BROWSE) {
         if (state.inspector) draw_inspector(ordering_table, next_packet, packet_end, &state);
         if (state.turn_banner == 1) {
-            draw_panel(ordering_table, next_packet, packet_end, 91, 8, 138, 25);
-            draw_text(ordering_table, next_packet, packet_end, 108, 16,
+            draw_panel(ordering_table, next_packet, packet_end, 0, 8, 320, 24);
+            draw_text(ordering_table, next_packet, packet_end, 114, 15,
                       grandleon_game_text(GRANDLEON_TEXT_YOUR_TURN), 94, 206, 227);
         }
         if (state.collecting_loot) {
@@ -2298,15 +2358,21 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             draw_text(ordering_table, next_packet, packet_end, x + 8, panel_y + 7,
                       grandleon_game_text(GRANDLEON_TEXT_COLLECTION), 226, 190, 111);
         }
-        if (state.threat_hint) {
+        if (state.threat_hint || state.danger_all) {
             int panel_y;
             panel_position(128, 23, panel_bottom, &x, &panel_y);
             if (state.inspector || state.turn_banner) panel_y = panel_bottom - 23;
             draw_panel(ordering_table, next_packet, packet_end, x, panel_y, 128, 23);
-            draw_threat_hint(ordering_table, next_packet, packet_end, x + 8, panel_y + 6, state.threat_hint);
+            if (state.danger_all) {
+                const int w = draw_badge(ordering_table, next_packet, packet_end, x + 8, panel_y + 6, "R1");
+                draw_text(ordering_table, next_packet, packet_end, x + 12 + w, panel_y + 6, "DANGER", 249, 119, 99);
+            } else {
+                draw_threat_hint(ordering_table, next_packet, packet_end, x + 8, panel_y + 6, state.threat_hint);
+            }
         }
-        if (state.show_fps || state.collecting_loot || state.threat_hint || state.initiative ||
-            state.inspector || state.turn_banner || discovery) {
+        if (state.show_fps || state.collecting_loot || state.threat_hint || state.danger_all ||
+            state.initiative || state.inspector || state.turn_banner || discovery ||
+            state.toast || state.yaw_step) {
             activate_ui_tpage(ordering_table, next_packet, packet_end);
         }
         return;

@@ -3274,6 +3274,9 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
         # Runs stop at the four-cell relief anchors and when terrain changes;
         # this preserves authored materials while allowing the PS1 to submit
         # one native textured quad instead of a primitive for every cell.
+        # Use finer 2-cell horizontal strips on compact stages (< 200 cells) to
+        # eliminate PS1 affine texture warp while keeping large stages under 4096t.
+        authored_step = 2 if (width * height <= 200) else 4
         minimum_x = -depth
         maximum_x = width + depth
         for y in range(-depth, height + depth):
@@ -3281,9 +3284,10 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
             while x < maximum_x:
                 kind = kind_at(x, y)
                 authored = 0 <= x < width and 0 <= y < height
+                step = authored_step if authored else 4
                 anchor_end = min(
                     maximum_x,
-                    minimum_x + ((x - minimum_x) // 4 + 1) * 4,
+                    minimum_x + ((x - minimum_x) // step + 1) * step,
                 )
                 span = 1
                 while kind not in (8, 12) and x + span < anchor_end:
