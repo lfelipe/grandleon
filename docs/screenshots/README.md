@@ -45,15 +45,20 @@ one-player Gate Village stage build and allow the whole camera sweep to finish.
 - **PlayStation.** On a Gate Village stage build, run `PSN00BSDK_ROOT=/path/to/sdk platform/playstation/mipsync/tests/run-stage-overview-probe.sh BUILD_DIR NEW_OUTPUT_DIR`. The `full` sequence contains the unskipped view. The log records the map dimensions, one player and matching encounter hashes before and after the sweep.
 
 The 0.7 showcase animations regenerated on 11 December 2026 reflect the
-Godot `4.8-stable` upgrade, Gate 0 visual/UX fixes, and Round 2 commercial
-polish across Godot Desktop (`G5–G6`), Nintendo 64 (`ares` 4 MiB, `M9A`),
-and PlayStation (`PCSX-Redux`, `M9B–M10B`).
+Godot `4.8-stable` upgrade, Gate 0 visual/UX fixes, Round 2 commercial
+polish, and Round 3 visual/VFX leaps across Godot Desktop (Beer-Lambert
+water, diorama contact AO, disc bokeh tilt-shift, sun-aligned unit rim
+lighting, emissive cottage windows, sequenced combat VFX), Nintendo 64
+(`ares` 4 MiB, `DITHER_SQUARE_SQUARE`, directional sprite rim shading,
+expanded 64×64 I8 combat VFX), and PlayStation (`PCSX-Redux`, baked floor
+AO, 2-band water CLUT wave cycling, 64×64 4bpp STP additive combat VFX
+atlas), plus editor-driven title-screen branding across all 4 ports.
 
 | Output | SHA-256 |
 | --- | --- |
-| Godot Gate Village (`gate-village-godot.webp`) | `8100e4e946797ada2483dd6ef02dfe83180e99d494154840b21a6a5197d5012a` |
-| Nintendo 64 Gate Village (`gate-village-n64.webp`) | `fee20dcaad7e101978f4d4db35db0c6a110addb36cc735c4cda2f0a9955900fd` |
-| PlayStation Gate Village (`gate-village-ps1.webp`) | `5c737db3a302cd8464c3654daffab26bc444e014dd84a6128597cfe1a2739718` |
+| Godot Gate Village (`gate-village-godot.webp`) | `afb3c9a599b881133babfa737accbcc378c2c8737e1f3a58b96198d6ccf234a7` |
+| Nintendo 64 Gate Village (`gate-village-n64.webp`) | `e20bc58868e7f09b5e50dd819ac60ef4e93e942edb0e8a88522b8ad8d632a5ea` |
+| PlayStation Gate Village (`gate-village-ps1.webp`) | `ec92037a0aef43fb3bee8fff1f87d7afdb1cdcfbd2167a3ddc68b4f1575d0afe` |
 
 The older [Godot](godot/gameplay.gif), [Nintendo 64](nintendo64-console-renderer.gif)
 and [PlayStation](playstation-console-renderer.gif) clips preserve a matched
