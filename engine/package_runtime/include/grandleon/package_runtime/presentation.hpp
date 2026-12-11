@@ -4,6 +4,7 @@
 #include <grandleon/package_format/package.hpp>
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -113,12 +114,35 @@ struct UnitTypeCharacterFigure final {
     std::uint8_t figure{};
 };
 
+inline constexpr std::uint8_t title_emblem_count = 10;
+inline constexpr std::uint8_t title_typography_count = 4;
+inline constexpr std::uint8_t title_palette_count = 7;
+inline constexpr std::uint8_t title_backdrop_count = 6;
+inline constexpr std::uint8_t title_music_count = 6;
+
+struct TitleScreenPresentation final {
+    std::uint8_t emblem{0};
+    std::uint8_t typography{0};
+    std::uint8_t palette{0};
+    std::uint8_t backdrop{0};
+    std::uint8_t title_music{0};
+    std::string subtitle;
+    std::string credit_line;
+
+    [[nodiscard]] bool is_default() const noexcept {
+        return emblem == 0U && typography == 0U && palette == 0U &&
+               backdrop == 0U && title_music == 0U && subtitle.empty() &&
+               credit_line.empty();
+    }
+};
+
 // The authored presentation choices a package carries. Purely presentational:
 // the simulation neither sees nor validates any of it, and changing it cannot
 // move a canonical hash.
 struct Presentation final {
     std::uint8_t theme{default_theme};
     bool battle_closeups{default_battle_closeups};
+    TitleScreenPresentation title_screen;
     // Sorted by faction identity.
     std::vector<FactionColour> factions;
     // Sorted by unit type identity. The join a client actually wants: a unit

@@ -803,6 +803,13 @@ def build_project() -> dict:
         "themeId": "temperate",
         "characterStyleId": "medieval",
         "characterFigureId": "first",
+        "titleScreen": {
+            "subtitle": "A Grandleon Tactical Demo",
+            "creditLine": "Grandleon Demo - github.com/lfelipe/grandleon",
+            "emblemId": "sword_crest",
+            "typographyStyle": "classic_serif",
+            "paletteId": "royal_slate_gold",
+        },
         "defaultTurnOrder": "sideBlocks",
         "characterLoss": "recoverable",
         "roleMatchups": {"damage": 2, "pairs": [

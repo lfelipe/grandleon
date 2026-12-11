@@ -570,6 +570,60 @@ std::uint8_t theme_index(std::string_view name) noexcept {
     return theme_count;
 }
 
+std::uint8_t title_emblem_index(std::string_view name) noexcept {
+    constexpr std::string_view menu[title_emblem_count] = {
+        "auto", "sword_crest", "halberd_shield", "crown_laurel", "star_compass",
+        "torii_moon", "skull_flag", "leaf_stag", "anchor_cutlass", "none",
+    };
+    for (std::uint8_t index = 0; index < title_emblem_count; ++index) {
+        if (menu[index] == name) return index;
+    }
+    return title_emblem_count;
+}
+
+std::uint8_t title_typography_index(std::string_view name) noexcept {
+    constexpr std::string_view menu[title_typography_count] = {
+        "classic_serif", "engraved_gold", "clean_scifi", "brush_ink",
+    };
+    for (std::uint8_t index = 0; index < title_typography_count; ++index) {
+        if (menu[index] == name) return index;
+    }
+    return title_typography_count;
+}
+
+std::uint8_t title_palette_index(std::string_view name) noexcept {
+    constexpr std::string_view menu[title_palette_count] = {
+        "auto", "royal_slate_gold", "crimson_iron", "forest_parchment",
+        "obsidian_arcane", "frost_silver", "amber_hearth",
+    };
+    for (std::uint8_t index = 0; index < title_palette_count; ++index) {
+        if (menu[index] == name) return index;
+    }
+    return title_palette_count;
+}
+
+std::uint8_t title_backdrop_index(std::string_view name) noexcept {
+    constexpr std::string_view menu[title_backdrop_count] = {
+        "auto_stage", "orchard_dawn", "keep_dusk", "deepwood_mist",
+        "winter_pass", "ashland_eclipse",
+    };
+    for (std::uint8_t index = 0; index < title_backdrop_count; ++index) {
+        if (menu[index] == name) return index;
+    }
+    return title_backdrop_count;
+}
+
+std::uint8_t title_music_index(std::string_view name) noexcept {
+    constexpr std::string_view menu[title_music_count] = {
+        "cedar_overture", "banners_afar", "willow_village",
+        "stone_and_shadow", "drums_at_the_gate", "first_light",
+    };
+    for (std::uint8_t index = 0; index < title_music_count; ++index) {
+        if (menu[index] == name) return index;
+    }
+    return title_music_count;
+}
+
 // The art library's character style menu, in its own order
 // (tools/placeholder_art/placeholder_art/styles.py). Presentation only, like
 // the theme menu above: a style says which drawing of an archetype is used and
@@ -3713,6 +3767,29 @@ CompileResult compile(const GameSource& source) {
                 package_format::RecordSource{
                     package_format::presentation_preferences_record_id,
                     {0U}
+                }
+            );
+            break;
+        }
+    }
+    if (!source.title_screen.is_default()) {
+        for (package_format::SectionSource& section : package.sections) {
+            if (section.type != package_format::SectionType::presentation) {
+                continue;
+            }
+            Bytes bytes;
+            bytes.push_back(1U);
+            bytes.push_back(source.title_screen.emblem);
+            bytes.push_back(source.title_screen.typography);
+            bytes.push_back(source.title_screen.palette);
+            bytes.push_back(source.title_screen.backdrop);
+            bytes.push_back(source.title_screen.title_music);
+            put_string(bytes, source.title_screen.subtitle);
+            put_string(bytes, source.title_screen.credit_line);
+            section.records.push_back(
+                package_format::RecordSource{
+                    package_format::presentation_title_screen_record_id,
+                    std::move(bytes)
                 }
             );
             break;
