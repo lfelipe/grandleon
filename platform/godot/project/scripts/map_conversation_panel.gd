@@ -30,6 +30,8 @@ func _ready() -> void:
 	panel.anchor_top = 0.10 if OS.has_feature("android") else 0.20
 	panel.anchor_bottom = 0.90 if OS.has_feature("android") else 0.80
 	if OS.has_feature("android"):
+		panel.grow_horizontal = Control.GROW_DIRECTION_END
+		panel.grow_vertical = Control.GROW_DIRECTION_END
 		panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 		get_viewport().size_changed.connect(_layout_safe_area)
 		_layout_safe_area()

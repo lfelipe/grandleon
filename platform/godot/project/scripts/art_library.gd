@@ -123,7 +123,9 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var mask_image := mask.get_image()
 	if (
 		source_image == null or mask_image == null
-		or source_image.get_size() != mask_image.get_size()
+		or not _is_compatible_mask_size(
+			Vector2(source_image.get_size()), Vector2(mask_image.get_size())
+		)
 	):
 		return source
 	var recoloured := _recolour_image(source_image, mask_image, colour)
@@ -257,10 +259,64 @@ func _resolve_character_sprite(key: String) -> Dictionary:
 	if not value is Dictionary or not _valid_character_sprite(value):
 		return {}
 	var resolved: Dictionary = value.duplicate(true)
+	_apply_imported_sheet_size(resolved)
 	resolved.erase("_directional_sheet")
 	resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
 	_character_sprite_overrides[key] = resolved
 	return resolved
+
+
+func _is_matching_sheet_size(
+	actual: Vector2, expected: Vector2, columns: int, rows: int
+) -> bool:
+	var actual_w := int(actual.x)
+	var actual_h := int(actual.y)
+	var expected_w := int(expected.x)
+	var expected_h := int(expected.y)
+	if actual_w <= 0 or actual_h <= 0 or expected_w <= 0 or expected_h <= 0:
+		return false
+	if actual_w == expected_w and actual_h == expected_h:
+		return true
+	if actual_w >= expected_w or actual_h >= expected_h:
+		return false
+	if actual_w % columns != 0 or actual_h % rows != 0:
+		return false
+	var scale_x := float(actual_w) / float(expected_w)
+	var scale_y := float(actual_h) / float(expected_h)
+	return absf(scale_x - scale_y) <= 0.005
+
+
+func _is_compatible_mask_size(source_size: Vector2, mask_size: Vector2) -> bool:
+	var sw := int(source_size.x)
+	var sh := int(source_size.y)
+	var mw := int(mask_size.x)
+	var mh := int(mask_size.y)
+	if sw <= 0 or sh <= 0 or mw <= 0 or mh <= 0:
+		return false
+	if mw == sw and mh == sh:
+		return true
+	if mw >= sw or mh >= sh:
+		return false
+	var scale_x := float(mw) / float(sw)
+	var scale_y := float(mh) / float(sh)
+	return absf(scale_x - scale_y) <= 0.005
+
+
+func _apply_imported_sheet_size(entry: Dictionary) -> void:
+	var path := String(entry.get("path", ""))
+	var image: Texture2D = _textures.get(path)
+	if image == null:
+		return
+	var columns := maxi(1, int(entry.get("columns", 1)))
+	var rows := maxi(1, int(entry.get("rows", 1)))
+	var actual := image.get_size()
+	var actual_w := int(actual.x)
+	var actual_h := int(actual.y)
+	if actual_w > 0 and actual_h > 0 and actual_w % columns == 0 and actual_h % rows == 0:
+		entry["width"] = actual_w
+		entry["height"] = actual_h
+		entry["tile_width"] = actual_w / columns
+		entry["tile_height"] = actual_h / rows
 
 
 func _valid_character_sprite(entry: Dictionary) -> bool:
@@ -285,7 +341,13 @@ func _valid_character_sprite(entry: Dictionary) -> bool:
 	var image: Texture2D = _textures.get(path)
 	if image == null:
 		image = ResourceLoader.load(path, "Texture2D") as Texture2D
-	if image == null or image.get_size() != Vector2(columns * tile_width, rows * tile_height):
+	if (
+		image == null
+		or not _is_matching_sheet_size(
+			image.get_size(), Vector2(columns * tile_width, rows * tile_height),
+			columns, rows
+		)
+	):
 		return false
 	_textures[path] = image
 	return true
@@ -315,6 +377,7 @@ func _directional_character_override(
 		var resolved: Dictionary = {}
 		if _valid_character_sprite(entry):
 			resolved = entry.duplicate(true)
+			_apply_imported_sheet_size(resolved)
 			resolved["directionalFlip"] = false
 			resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
 		override["_directional_sheet"] = resolved
@@ -367,7 +430,10 @@ func _valid_team_mask_path(entry: Dictionary) -> String:
 	var mask: Texture2D = _textures.get(mask_path)
 	if mask == null:
 		mask = ResourceLoader.load(mask_path, "Texture2D") as Texture2D
-	if source == null or mask == null or source.get_size() != mask.get_size():
+	if (
+		source == null or mask == null
+		or not _is_compatible_mask_size(source.get_size(), mask.get_size())
+	):
 		return ""
 	_textures[mask_path] = mask
 	return mask_path
@@ -383,7 +449,9 @@ func _recolour_image(
 ) -> Image:
 	if (
 		source_value == null or mask_value == null
-		or source_value.get_size() != mask_value.get_size()
+		or not _is_compatible_mask_size(
+			Vector2(source_value.get_size()), Vector2(mask_value.get_size())
+		)
 	):
 		return null
 	# Work on copied base levels so the cached source and mask are untouched.
@@ -397,6 +465,8 @@ func _recolour_image(
 	mask.convert(Image.FORMAT_RGBA8)
 	source.clear_mipmaps()
 	mask.clear_mipmaps()
+	if mask.get_size() != source.get_size():
+		mask.resize(source.get_width(), source.get_height(), Image.INTERPOLATE_BILINEAR)
 	if not ClassDB.class_exists(&"GrandleonSpriteTint"):
 		return null
 	var source_bytes: PackedByteArray = ClassDB.class_call_static(

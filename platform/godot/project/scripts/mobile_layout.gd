@@ -36,6 +36,8 @@ static func fit_canvas(control: Control, design := Vector2(1920, 1080)) -> void:
 		return
 	var safe := current_rect(control.get_viewport())
 	var factor := minf(safe.size.x / design.x, safe.size.y / design.y)
+	control.grow_horizontal = Control.GROW_DIRECTION_END
+	control.grow_vertical = Control.GROW_DIRECTION_END
 	control.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	control.size = design
 	control.position = safe.position + (safe.size - design * factor) * 0.5

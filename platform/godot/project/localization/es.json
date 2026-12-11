@@ -325,7 +325,7 @@
     "player.toast.finishing_one": "TERMINANDO 1 PERSONAJE DISPONIBLE",
     "player.toast.finishing_many": "TERMINANDO {count} PERSONAJES DISPONIBLES",
     "player.error.cannot_start": "NO SE PUEDE INICIAR",
-    "player.error.client": "Error del cliente para PC",
+    "player.error.client": "Error del cliente",
     "player.error.company_missing": "La campaña no publicó una compañía",
     "player.error.fixed_formation": "No se pudo iniciar la formación fija",
     "player.error.native_bridge": "No se cargó el enlace nativo de Grandleon",

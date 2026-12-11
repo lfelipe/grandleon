@@ -666,10 +666,11 @@ func _update_labels() -> void:
 	if OS.has_feature("android"):
 		var safe := MobileLayout.current_rect(get_viewport())
 		var density := MobileLayout.units_per_dp(get_viewport())
-		var controls_top := safe.end.y - 8
-		var name_height := maxf(64, ceilf(24 * density * text_scale))
+		var hint_height := maxf(32.0, ceilf(22.0 * density * text_scale))
+		var name_height := maxf(44.0, ceilf(24.0 * density * text_scale))
+		var name_y := safe.end.y - hint_height - name_height - 10.0 * density
 		for label: Label in [_actor_name, _target_name]:
-			label.position.y = controls_top - name_height - 16
+			label.position.y = name_y
 			label.size.y = name_height
 	var result_width := minf(viewport_size.x * 0.44, caption_width * 1.45)
 	var target_ground_x: float = render_state.left_ground.x if String(render_state.target_slot) == "left" else render_state.right_ground.x
@@ -707,8 +708,9 @@ func _update_labels() -> void:
 		_mobile_skip.size = Vector2(102, 48) * density
 		_mobile_skip.position = safe.end - _mobile_skip.size - Vector2(14, 14) * density
 		_mobile_skip.visible = not capture_hud_mode
-		_hint.position = Vector2(safe.position.x + 14 * density, safe.end.y - 54 * density)
-		_hint.size = Vector2(maxf(120.0, _mobile_skip.position.x - _hint.position.x - 12 * density), 40 * density)
+		var hint_height := maxf(32.0, ceilf(22.0 * density * text_scale))
+		_hint.position = Vector2(safe.position.x + 14 * density, safe.end.y - hint_height - 6 * density)
+		_hint.size = Vector2(maxf(120.0, _mobile_skip.position.x - _hint.position.x - 12 * density), hint_height)
 	else:
 		_hint.position = Vector2(viewport_size.x * 0.25, viewport_size.y - 72)
 		_hint.size = Vector2(viewport_size.x * 0.5, 40)

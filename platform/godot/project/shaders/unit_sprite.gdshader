@@ -58,7 +58,9 @@ void fragment() {
 	}
 	vec3 colour = source.rgb;
 	if (tinted) {
-		vec4 mask = pixel_art ? texelFetch(team_mask, texel, 0) : texture(team_mask, UV);
+		ivec2 mask_size = textureSize(team_mask, 0);
+		ivec2 mask_texel = clamp(ivec2(UV * vec2(mask_size)), ivec2(0), mask_size - 1);
+		vec4 mask = pixel_art ? texelFetch(team_mask, mask_texel, 0) : texture(team_mask, UV);
 		// Match sprite_tint.cpp byte-space luminance curve in sRGB, then return to linear.
 		vec3 src_srgb = to_srgb(source.rgb);
 		vec3 fac_srgb = faction;

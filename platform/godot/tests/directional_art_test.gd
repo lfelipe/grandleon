@@ -4,6 +4,7 @@ extends SceneTree
 const ArtLibrary = preload("res://scripts/art_library.gd")
 const EXPECTED_COVERAGE := 112
 const EXPECTED_SIZE := Vector2(1772, 886)
+const EXPECTED_MASK_SIZE := Vector2(512, 256)
 
 var failures := 0
 
@@ -27,7 +28,7 @@ func _init() -> void:
 		directional_count += 1
 		var directional: Dictionary = directional_value
 		_load_texture("%s source" % key, String(directional.get("path", "")))
-		_load_texture("%s team mask" % key, String(directional.get("teamMaskPath", "")))
+		_load_texture("%s team mask" % key, String(directional.get("teamMaskPath", "")), true)
 		_expect(
 			"%s north walk" % key,
 			directional.get("headings", {}).get("north", {}).get("move", {}).get("frames", []),
@@ -111,7 +112,7 @@ func _init() -> void:
 	quit(1 if failures > 0 else 0)
 
 
-func _load_texture(label: String, path: String) -> void:
+func _load_texture(label: String, path: String, is_mask := false) -> void:
 	if not ResourceLoader.exists(path, "Texture2D"):
 		_fail("%s is not imported: %s" % [label, path])
 		return
@@ -119,7 +120,10 @@ func _load_texture(label: String, path: String) -> void:
 	if texture == null:
 		_fail("%s did not load: %s" % [label, path])
 		return
-	_expect("%s dimensions" % label, texture.get_size(), EXPECTED_SIZE)
+	var size := texture.get_size()
+	if is_mask and (size == EXPECTED_SIZE or size == EXPECTED_MASK_SIZE):
+		return
+	_expect("%s dimensions" % label, size, EXPECTED_SIZE)
 
 
 func _expect(label: String, actual: Variant, expected: Variant) -> void:

@@ -325,7 +325,7 @@
     "player.toast.finishing_one": "FINISHING 1 READY CHARACTER",
     "player.toast.finishing_many": "FINISHING {count} READY CHARACTERS",
     "player.error.cannot_start": "CANNOT START",
-    "player.error.client": "PC client error",
+    "player.error.client": "Client error",
     "player.error.company_missing": "The campaign did not publish a company",
     "player.error.fixed_formation": "The fixed formation could not start",
     "player.error.native_bridge": "The native Grandleon bridge did not load",

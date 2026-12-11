@@ -991,6 +991,8 @@ func _layout_game_language_picker(panel: PanelContainer, choices: VBoxContainer)
 	if not is_inside_tree() or not is_instance_valid(panel) or not panel.is_inside_tree():
 		return
 	var safe := MobileLayout.current_rect(get_viewport())
+	panel.grow_horizontal = Control.GROW_DIRECTION_END
+	panel.grow_vertical = Control.GROW_DIRECTION_END
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	panel.custom_minimum_size.x = minf(900 if OS.has_feature("android") else 520, safe.size.x - 48)
 	panel.size = Vector2(panel.custom_minimum_size.x,
@@ -6347,7 +6349,8 @@ func _show_fatal(message: String) -> void:
 		turn_label.add_theme_color_override("font_color", Color("ff7182"))
 	unit_panel.visible = true
 	unit_name.text = _ui("player.error.client")
-	unit_stats.text = "[color=#ff7182]%s[/color]\n[color=#a9bdc9]Esc — %s[/color]" % [safe_message, _ui("player.session.main_menu")]
+	var return_hint := _ui("player.session.main_menu") if OS.has_feature("android") else "Esc — %s" % _ui("player.session.main_menu")
+	unit_stats.text = "[color=#ff7182]%s[/color]\n[color=#a9bdc9]%s[/color]" % [safe_message, return_hint]
 	_show_toast(message)
 
 

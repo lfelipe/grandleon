@@ -2060,6 +2060,8 @@ func _fit_mobile_canvas() -> void:
 		return
 	var mobile := preload("res://scripts/mobile_layout.gd")
 	var safe := mobile.current_rect(get_viewport())
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
 	set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	position = safe.position
 	size = safe.size

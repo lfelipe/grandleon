@@ -234,10 +234,11 @@ func _ready() -> void:
 	stretch = true
 
 	_viewport = SubViewport.new()
-	_viewport.size = Vector2i(size)
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport.transparent_bg = false
 	add_child(_viewport)
+	if not stretch:
+		_viewport.size = Vector2i(size)
 	resized.connect(_resize_board_viewport)
 	get_viewport().size_changed.connect(_update_mobile_render_scale)
 
@@ -290,7 +291,8 @@ func _update_mobile_render_scale() -> void:
 func _resize_board_viewport() -> void:
 	if _viewport == null:
 		return
-	_viewport.size = Vector2i(Vector2(maxf(size.x, 2.0), maxf(size.y, 2.0)))
+	if not stretch:
+		_viewport.size = Vector2i(Vector2(maxf(size.x, 2.0), maxf(size.y, 2.0)))
 	_update_mobile_render_scale()
 	for seat: Dictionary in seats:
 		if seat.get("active", false):

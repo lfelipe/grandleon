@@ -320,6 +320,36 @@ func _test_team_colour_support() -> void:
 	_expect("alpha mask preserves exact partial tint and source alpha", alpha_result.get_data(), expected)
 	_expect("recolouring leaves the source image unchanged", source.get_data(), original)
 
+	_expect(
+		"android-capped sheet matches uniform 4x2 grid",
+		art._is_matching_sheet_size(Vector2(1024, 512), Vector2(1772, 886), 4, 2),
+		true
+	)
+	_expect(
+		"misaligned width-only mismatch still fails sheet validation",
+		art._is_matching_sheet_size(Vector2(1772, 886), Vector2(1776, 886), 4, 2),
+		false
+	)
+	_expect(
+		"aspect mismatch fails sheet validation",
+		art._is_matching_sheet_size(Vector2(512, 512), Vector2(1772, 886), 4, 2),
+		false
+	)
+	_expect(
+		"512px team mask matches 1772px and 1024px sheets",
+		art._is_compatible_mask_size(Vector2(1772, 886), Vector2(512, 256))
+		and art._is_compatible_mask_size(Vector2(1024, 512), Vector2(512, 256)),
+		true
+	)
+	var half_source := Image.create(4, 2, false, Image.FORMAT_RGBA8)
+	half_source.fill(Color8(45, 117, 183, 163))
+	var half_mask := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	half_mask.fill(Color.WHITE)
+	var resized_result: Image = art._recolour_image(half_source, half_mask, tint)
+	_expect("downscaled team mask recolours cleanly", resized_result != null, true)
+	if resized_result != null:
+		_expect("downscaled mask preserves source size", resized_result.get_size(), Vector2i(4, 2))
+
 
 func _test_relay_terrain_pack() -> void:
 	var text := FileAccess.get_file_as_string("res://content/graphics_profiles.json")
