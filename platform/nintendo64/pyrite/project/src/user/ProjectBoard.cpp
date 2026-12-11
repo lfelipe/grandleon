@@ -7322,10 +7322,11 @@ void open_system_menu(std::uint8_t player) {
     }
 }
 
-#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
 std::string_view battle_unit_name(
     const sim::UnitSnapshot& unit, std::optional<std::vector<client::RosterEntry>>& roster
 );
+
+#ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
 
 void show_battle_history_page() {
     debugf("CHECKPOINT PYRITE_HISTORY player=%u rows=%u page=%u hash=%llu\n",
@@ -8709,6 +8710,25 @@ void draw_combat_stage_2d() {
         const std::uint8_t glow = static_cast<std::uint8_t>(
             alpha * static_cast<unsigned>(std::max(0, 12 - step)) / 12U
         );
+        // Expanding ground magic ring + rising luminous energy pillar on arcane /
+        // critical close-combat impacts for commercial RPG spectacle.
+        if (arcane || !phase_missed) {
+            const int pillar_w = arcane ? std::max(4, 24 - step * 2) : std::max(2, 12 - step);
+            const std::uint8_t pillar_a = static_cast<std::uint8_t>(glow * (arcane ? 135U : 72U) / 255U);
+            ui_flat();
+            ui_rectangle(impact_x - pillar_w / 2, 24, pillar_w, 186,
+                         arcane ? color_t{138, 198, 255, pillar_a} : color_t{255, 224, 140, pillar_a});
+            if (pillar_w >= 6) {
+                ui_rectangle(impact_x - pillar_w / 4, 24, pillar_w / 2, 186,
+                             {245, 252, 255, static_cast<std::uint8_t>(pillar_a * 4U / 5U)});
+            }
+            // Brief bright impact flash on initial strike frames (step 0..2).
+            if (step <= 2 && !combat.reduced_motion) {
+                const std::uint8_t flash_a = static_cast<std::uint8_t>((3 - step) * 26);
+                ui_rectangle(0, 0, 320, 240,
+                             arcane ? color_t{188, 224, 255, flash_a} : color_t{255, 244, 204, flash_a});
+            }
+        }
         begin_vfx_i8();
         if (board.combat_shadow) {
             const float bloom_scale = 0.95F + static_cast<float>(step) * 0.14F;
@@ -8820,22 +8840,34 @@ void draw_combat_stage_2d() {
             ? color_t{64, 152, 224, 240} : color_t{208, 86, 72, 240};
         const color_t right_team = right->side == sim::Side::first
             ? color_t{64, 152, 224, 240} : color_t{208, 86, 72, 240};
-        ui_panel(7, 11, 120, 28);
-        ui_panel(193, 11, 120, 28);
+        std::optional<std::vector<client::RosterEntry>> combat_roster;
+        const auto left_raw = battle_unit_name(*left, combat_roster);
+        const auto right_raw = battle_unit_name(*right, combat_roster);
+        const auto left_label = left_raw.substr(0, console_prefix_bytes(left_raw, 12U));
+        const auto right_label = right_raw.substr(0, console_prefix_bytes(right_raw, 12U));
+        ui_panel(6, 10, 144, 34);
+        ui_panel(170, 10, 144, 34);
         ui_flat();
-        ui_rectangle(8, 12, 4, 26, left_team);
-        ui_rectangle(308, 12, 4, 26, right_team);
-        ui_health_meter(16, 29, 102, left_trail, left->maximum_health, left_health);
-        ui_health_meter(202, 29, 102, right_trail, right->maximum_health, right_health);
+        ui_rectangle(7, 11, 4, 32, left_team);
+        ui_rectangle(309, 11, 4, 32, right_team);
+        ui_health_meter(15, 34, 124, left_trail, left->maximum_health, left_health);
+        ui_health_meter(179, 34, 124, right_trail, right->maximum_health, right_health);
         // Short ticks preserve the continuous drain/trail on the upper rows.
         for (int quarter = 1; quarter < 4; ++quarter) {
-            const int offset = 102 * quarter / 4;
-            ui_rectangle(16 + offset, 31, 1, 2, {49, 63, 65, 255});
-            ui_rectangle(202 + offset, 31, 1, 2, {49, 63, 65, 255});
+            const int offset = 124 * quarter / 4;
+            ui_rectangle(15 + offset, 36, 1, 2, {49, 63, 65, 255});
+            ui_rectangle(179 + offset, 36, 1, 2, {49, 63, 65, 255});
         }
+        // Authored fighter names + live draining HP counters.
+        display_glyphs(15, 14, left_label.empty() ? std::string_view{"ALLY"} : left_label, kUiIvory, 1);
+        display_glyphs(179, 14, right_label.empty() ? std::string_view{"FOE"} : right_label, kUiIvory, 1);
+        char hp_left[24]{};
+        char hp_right[24]{};
+        std::snprintf(hp_left, sizeof hp_left, "HP %d/%d", left_trail, left->maximum_health);
+        std::snprintf(hp_right, sizeof hp_right, "HP %d/%d", right_trail, right->maximum_health);
+        display_glyphs(15, 24, hp_left, {181, 193, 205, 255}, 1);
+        display_glyphs(179, 24, hp_right, {181, 193, 205, 255}, 1);
         P64::Debug::printStart();
-        display_printf(16, 14, "ATK %d/%d", left_trail, left->maximum_health);
-        display_printf(202, 14, "DEF %d/%d", right_trail, right->maximum_health);
         if (result != nullptr && close_combat_phase() && combat.phase_ticks >= 30U) {
             // Parabolic arc floating damage / miss popup above the struck fighter.
             const float u = std::clamp(static_cast<float>(combat.phase_ticks - 30U) / 22.0F, 0.0F, 1.0F);
@@ -10887,7 +10919,8 @@ int apply_board_lighting() {
     const float dz_cam = current_camera.eye_z - current_camera.target_z;
     const float cam_dist = std::sqrt(dx_cam * dx_cam + dy_cam * dy_cam + dz_cam * dz_cam);
     const float render_scale = P64::Renderer::getRenderScale();
-    const bool enable_fog = !stage_overview.active() && !board.game.sight() && dz_cam > 2.0F;
+    const bool enable_fog = !stage_overview.active() && !board.game.sight() &&
+        std::hypot(dx_cam, dz_cam) > 2.0F;
     rdpq_set_fog_color(fog_color);
     if (enable_fog) {
         t3d_fog_set_range((cam_dist + 1.4F) * render_scale, (cam_dist + 12.5F) * render_scale);
@@ -10932,6 +10965,29 @@ int apply_board_lighting() {
         }};
         t3d_light_set_point(light_count, glow, pos, pl.radius + static_cast<float>(flicker), true);
         ++light_count;
+    }
+    // Dynamic 3D spell / impact point light flash during tactical board strikes & heals!
+    if (board.board_strike.active && !combat.reduced_motion && light_count < 4) {
+        const auto& st = board.board_strike;
+        const std::uint32_t age = frame_count >= st.started ? (frame_count - st.started) : 0U;
+        const bool p_win = !st.missed && age >= 8U && age < 22U;
+        const bool c_win = st.counter_exists && !st.counter_missed && age >= 30U && age < 44U;
+        if (p_win || c_win) {
+            const int tick = static_cast<int>(p_win ? (age - 8U) : (age - 30U));
+            const float strength = std::max(0.0F, 1.0F - static_cast<float>(tick) / 14.0F);
+            const T3DVec3 pos{{
+                static_cast<float>(p_win ? st.to_x : st.from_x),
+                static_cast<float>((p_win ? st.to_y : st.from_y) + 28),
+                static_cast<float>(p_win ? st.to_z : st.from_z),
+            }};
+            const color_t flash = st.restore
+                ? color_t{static_cast<std::uint8_t>(110 * strength), static_cast<std::uint8_t>(255 * strength), static_cast<std::uint8_t>(185 * strength), 255}
+                : st.magic
+                ? color_t{static_cast<std::uint8_t>(135 * strength), static_cast<std::uint8_t>(205 * strength), static_cast<std::uint8_t>(255 * strength), 255}
+                : color_t{static_cast<std::uint8_t>(255 * strength), static_cast<std::uint8_t>(210 * strength), static_cast<std::uint8_t>(110 * strength), 255};
+            t3d_light_set_point(light_count, flash, pos, 145.0F * (0.5F + 0.5F * strength), true);
+            ++light_count;
+        }
     }
     t3d_light_set_count(1);
     return light_count;
@@ -11320,12 +11376,13 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
             }
         }
     }
-    // Crisp on-map diagonal weapon slash flash for tactical board combat strikes.
+    // Textured blade slash arcs, starburst flares, and rising spell light pillars
+    // projected cleanly onto the tactical 3D board during on-map strikes & spells.
     if (board.board_strike.active && !combat.reduced_motion) {
         const auto& st = board.board_strike;
         const std::uint32_t age = frame_count >= st.started ? (frame_count - st.started) : 0U;
-        const bool primary_slash = !st.restore && !st.missed && age >= 10U && age < 17U;
-        const bool counter_slash = st.counter_exists && !st.counter_missed && age >= 32U && age < 39U;
+        const bool primary_slash = !st.missed && age >= 10U && age < 22U;
+        const bool counter_slash = st.counter_exists && !st.counter_missed && age >= 32U && age < 44U;
         if (primary_slash || counter_slash) {
             const int tick = static_cast<int>(primary_slash ? (age - 10U) : (age - 32U));
             const std::int16_t wx = primary_slash ? st.to_x : st.from_x;
@@ -11336,22 +11393,80 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
                 static_cast<float>(wy) / scale,
                 static_cast<float>(wz) / scale
             });
+            const auto foot = camera->getScreenPos({
+                static_cast<float>(wx) / scale,
+                static_cast<float>(primary_slash ? st.to_y : st.from_y) / scale,
+                static_cast<float>(wz) / scale
+            });
             const int sx = std::clamp(static_cast<int>(pos.x), 24, 296);
             const int sy = std::clamp(static_cast<int>(pos.y), 24, 216);
-            const int dir = primary_slash ? 1 : -1;
-            const std::uint8_t a = static_cast<std::uint8_t>(std::clamp(255 - tick * 32, 60, 255));
-            const color_t outer_c = st.magic ? color_t{132, 214, 255, a} : color_t{255, 206, 98, a};
-            const color_t core_c = {255, 252, 236, a};
-            for (int seg = 0; seg <= std::min(tick, 4); ++seg) {
-                const int ox = (seg - 2) * 5 * dir;
-                const int oy = (seg - 2) * 4;
-                ui_rectangle(sx + ox - 3, sy + oy - 2, 7, 4, outer_c);
-                ui_rectangle(sx + ox - 2, sy + oy - 1, 5, 2, core_c);
+            const int fy = std::clamp(static_cast<int>(foot.y), 28, 224);
+            const std::uint8_t a = static_cast<std::uint8_t>(std::clamp(255 - tick * 21, 24, 255));
+            if (st.restore || st.magic) {
+                // Rising translucent spell pillar & expanding ground magic ring.
+                const int pw = std::max(4, 22 - tick * 2);
+                const int ph = std::min(fy - 8, 36 + tick * 6);
+                const color_t beam_c = st.restore
+                    ? color_t{118, 250, 186, static_cast<std::uint8_t>(a * 150U / 255U)}
+                    : color_t{138, 198, 255, static_cast<std::uint8_t>(a * 165U / 255U)};
+                ui_flat();
+                ui_rectangle(sx - pw / 2, fy - ph, pw, ph, beam_c);
+                if (pw >= 6) {
+                    ui_rectangle(sx - pw / 4, fy - ph, pw / 2, ph,
+                                 {246, 252, 255, static_cast<std::uint8_t>(a * 125U / 255U)});
+                }
             }
-            if (tick < 3) {
-                const int arm = 7 + tick * 3;
-                ui_rectangle(sx - arm, sy - 1, arm * 2 + 1, 2, core_c);
-                ui_rectangle(sx - 1, sy - arm, 2, arm * 2 + 1, core_c);
+            if (board.combat_vfx || board.combat_shadow) {
+                rdpq_mode_begin();
+                    rdpq_mode_zbuf(false, false);
+                    rdpq_mode_tlut(TLUT_NONE);
+                    rdpq_mode_filter(FILTER_BILINEAR);
+                    rdpq_mode_dithering(DITHER_SQUARE_NONE);
+                    rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+                    rdpq_mode_alphacompare(2);
+                    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+                    rdpq_mode_fog(0);
+                rdpq_mode_end();
+                if (board.combat_shadow) {
+                    // Expanding ground magic circle / shockwave halo
+                    const float ring_sx = 0.85F + static_cast<float>(tick) * 0.14F;
+                    const float ring_sy = 0.35F + static_cast<float>(tick) * 0.05F;
+                    rdpq_set_prim_color(st.restore
+                        ? color_t{120, 252, 188, static_cast<std::uint8_t>(a * 185U / 255U)}
+                        : st.magic
+                        ? color_t{146, 206, 255, static_cast<std::uint8_t>(a * 190U / 255U)}
+                        : color_t{255, 212, 114, static_cast<std::uint8_t>(a * 165U / 255U)});
+                    rdpq_blitparms_t ring{};
+                    ring.cx = 16; ring.cy = 16;
+                    ring.scale_x = ring_sx; ring.scale_y = ring_sy;
+                    ring.filtering = true;
+                    rdpq_sprite_blit(board.combat_shadow, static_cast<float>(sx), static_cast<float>(fy), &ring);
+                }
+                if (board.combat_vfx && !st.restore) {
+                    // Curved tapered blade arc + 8-ray starburst flare
+                    if (!st.magic && tick < 9) {
+                        rdpq_set_prim_color({255, 228, 128, a});
+                        rdpq_blitparms_t slash{};
+                        slash.s0 = 0; slash.t0 = 0; slash.width = 32; slash.height = 32;
+                        slash.cx = 16; slash.cy = 16;
+                        slash.flip_x = !primary_slash;
+                        slash.scale_x = 1.05F + static_cast<float>(tick) * 0.07F;
+                        slash.scale_y = 1.15F + static_cast<float>(tick) * 0.06F;
+                        slash.filtering = true;
+                        rdpq_sprite_blit(board.combat_vfx, static_cast<float>(sx), static_cast<float>(sy), &slash);
+                    }
+                    rdpq_set_prim_color(st.magic
+                        ? color_t{216, 238, 255, a}
+                        : color_t{255, 252, 236, a});
+                    rdpq_blitparms_t burst{};
+                    burst.s0 = 32; burst.t0 = 0; burst.width = 32; burst.height = 16;
+                    burst.cx = 16; burst.cy = 8;
+                    const float bs = 0.65F + static_cast<float>(tick) * 0.11F;
+                    burst.scale_x = bs; burst.scale_y = bs * 1.55F;
+                    burst.filtering = true;
+                    rdpq_sprite_blit(board.combat_vfx, static_cast<float>(sx), static_cast<float>(sy), &burst);
+                }
+                ui_flat();
             }
         }
     }
