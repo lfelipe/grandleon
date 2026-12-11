@@ -163,7 +163,8 @@ var _overview_from := Vector3.ZERO
 var _overview_to := Vector3.ZERO
 var _pulse := 0.0
 var _ambient_motion_enabled := true
-var _biome_particles: CPUParticles3D
+var _ambient_particles: Array[CPUParticles3D] = []
+var _soft_particle_texture: GradientTexture2D
 var _scenery_occluders: Array[Dictionary] = []
 var _scenery_cutout_masks: Dictionary = {}
 var _watch_ruin_topology: Dictionary[Vector2i, Array] = {}
@@ -182,8 +183,7 @@ func is_unit_moving(unit_id: int) -> bool:
 
 func set_ambient_motion_enabled(value: bool) -> void:
 	_ambient_motion_enabled = value
-	if is_instance_valid(_biome_particles):
-		_biome_particles.emitting = value and RenderQuality.effective() != "low"
+	_update_ambient_particles()
 	_health_trails.enabled = value
 	if not value:
 		for record: Dictionary in _health_trails.active.values():
@@ -302,8 +302,7 @@ func _apply_render_quality() -> void:
 	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_key_light.directional_shadow_max_distance = float(quality.shadow_distance)
 	_environment.glow_enabled = RenderQuality.effective() == "high"
-	if is_instance_valid(_biome_particles):
-		_biome_particles.emitting = _ambient_motion_enabled and bool(quality.shadows)
+	_update_ambient_particles()
 	for light: Node in get_tree().get_nodes_in_group(&"board_point_lights"):
 		if _world.is_ancestor_of(light):
 			light.visible = bool(quality.shadows)
@@ -1262,6 +1261,7 @@ func _rebuild_terrain() -> void:
 	_watch_ruin_topology.clear()
 	_occlusion_elapsed = 0.0
 	_ambient_props.clear()
+	_ambient_particles.clear()
 	_ambient_water_materials.clear()
 	_terrain_root.hide()
 	_terrain_root.queue_free()
@@ -1383,7 +1383,7 @@ func _build_biome_atmosphere() -> void:
 		return
 	var colours := [Color("e0cf8390"), Color("ce763fbb"), Color("ebf4ffff"), Color("dc843bbb")]
 	var motes := _make_particles(_terrain_root, colours[terrain_theme], 0.045 if terrain_theme == 1 else 0.028)
-	_biome_particles = motes
+	_ambient_particles.append(motes)
 	motes.position.y = 2.5
 	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	motes.emission_box_extents = Vector3(float(snapshot.width) * 0.5, 0.7, float(snapshot.height) * 0.5)
@@ -1399,7 +1399,13 @@ func _build_biome_atmosphere() -> void:
 	motes.emitting = _ambient_motion_enabled and RenderQuality.effective() != "low"
 
 
-func _make_particles(parent: Node3D, colour: Color, radius: float) -> CPUParticles3D:
+func _update_ambient_particles() -> void:
+	var enabled := _ambient_motion_enabled and RenderQuality.effective() != "low"
+	for particles: CPUParticles3D in _ambient_particles:
+		particles.emitting = enabled
+
+
+func _make_particles(parent: Node3D, colour: Color, radius: float, soft := false) -> CPUParticles3D:
 	var particles := CPUParticles3D.new()
 	particles.emitting = false
 	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1410,6 +1416,18 @@ func _make_particles(parent: Node3D, colour: Color, radius: float) -> CPUParticl
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if soft:
+		if _soft_particle_texture == null:
+			var falloff := Gradient.new()
+			falloff.colors = PackedColorArray([Color.WHITE, Color(1.0, 1.0, 1.0, 0.0)])
+			_soft_particle_texture = GradientTexture2D.new()
+			_soft_particle_texture.gradient = falloff
+			_soft_particle_texture.width = 32
+			_soft_particle_texture.height = 32
+			_soft_particle_texture.fill = GradientTexture2D.FILL_RADIAL
+			_soft_particle_texture.fill_from = Vector2(0.5, 0.5)
+			_soft_particle_texture.fill_to = Vector2(1.0, 0.5)
+		material.albedo_texture = _soft_particle_texture
 	quad.material = material
 	particles.mesh = quad
 	parent.add_child(particles)
@@ -2004,7 +2022,7 @@ func _surrounding_depth() -> int:
 	# Older packages did not author a surroundings policy. Continue their edge
 	# visually in 3D so a compatible map still sits in a world, not over void.
 	if mode == "none":
-		return DEFAULT_DECORATIVE_DEPTH
+		return mini(DEFAULT_DECORATIVE_DEPTH, int(RenderQuality.profile(RenderQuality.effective()).border_depth)) if OS.has_feature("android") else DEFAULT_DECORATIVE_DEPTH
 	if mode not in ["automatic", "continue", "manual", "fill", "blend"]:
 		return 0
 	return clampi(int(surroundings.get("depth", 0)), 0, 8)
@@ -2510,6 +2528,19 @@ func _build_medieval_signal_beacon(
 	_sphere(flame, Vector3(0.03, 0.07, 0), Vector3(0.08, 0.13, 0.07), ember)
 	flame.set_meta("point_light", _point_light(flame, Vector3(0, 0.18, 0), Color("ff9b42"), 3.6, 0.85))
 	_register_ambient_terrain(flame, 8)
+	for smoke: bool in [true, false]:
+		var particles := _make_particles(beacon, Color("85756b60") if smoke else Color("ffbb61d0"),
+			0.26 if smoke else 0.075, true)
+		particles.position.y = top + 0.80
+		particles.amount = 5 if smoke else 3
+		particles.lifetime = 1.6 if smoke else 0.70
+		particles.direction = Vector3.UP
+		particles.spread = 14.0
+		particles.initial_velocity_min = 0.21
+		particles.initial_velocity_max = 0.46
+		particles.gravity = Vector3(0.11, 0.12, 0.03)
+		particles.emitting = _ambient_motion_enabled and RenderQuality.effective() != "low"
+		_ambient_particles.append(particles)
 
 
 func _point_light(parent: Node3D, at: Vector3, colour: Color, radius: float, energy: float) -> OmniLight3D:

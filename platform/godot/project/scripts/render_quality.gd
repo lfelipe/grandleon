@@ -34,6 +34,8 @@ static func recommend(mobile: bool, adapter: String, memory_bytes: int) -> Strin
 	for entry: String in ["adreno (tm) 610", "adreno (tm) 612", "adreno (tm) 505", "adreno (tm) 506", "mali-g52", "powervr ge", "powervr bxm"]:
 		if gpu.contains(entry): return "low"
 	if memory_bytes > 0 and memory_bytes <= 4 * 1024 * 1024 * 1024: return "low"
+	for entry: String in ["adreno (tm) 618", "adreno (tm) 619"]:
+		if gpu.contains(entry): return "medium"
 	if memory_bytes >= 8 * 1024 * 1024 * 1024:
 		for entry: String in ["adreno (tm) 730", "adreno (tm) 735", "adreno (tm) 740",
 			"adreno (tm) 750", "adreno (tm) 830", "mali-g710", "mali-g715",
@@ -45,11 +47,14 @@ static func recommend(mobile: bool, adapter: String, memory_bytes: int) -> Strin
 static func profile(level: String) -> Dictionary:
 	match level:
 		"low": return {"scale": 0.6, "msaa": Viewport.MSAA_DISABLED, "shadows": false,
-			"shadow_distance": 24.0, "sprite_cache_limit": 16}
+			"shadow_distance": 24.0, "sprite_cache_limit": 16,
+			"grass_blades": 10, "border_depth": 2, "tree_lod": Vector2i(8, 4)}
 		"medium": return {"scale": 0.8, "msaa": Viewport.MSAA_2X, "shadows": true,
-			"shadow_distance": 28.0, "sprite_cache_limit": 24}
+			"shadow_distance": 28.0, "sprite_cache_limit": 24,
+			"grass_blades": 17, "border_depth": 3, "tree_lod": Vector2i(10, 5)}
 		_: return {"scale": 1.0, "msaa": Viewport.MSAA_4X, "shadows": true,
-			"shadow_distance": 34.0, "sprite_cache_limit": 24}
+			"shadow_distance": 34.0, "sprite_cache_limit": 24,
+			"grass_blades": 24, "border_depth": 4, "tree_lod": Vector2i(10, 5)}
 
 
 func effective() -> String:

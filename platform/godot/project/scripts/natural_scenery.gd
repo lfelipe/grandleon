@@ -7,6 +7,9 @@ var rock_mesh: ArrayMesh
 var branch_mesh: CylinderMesh
 var foliage_texture: ImageTexture
 var bark_texture: ImageTexture
+var foliage_normal: ImageTexture
+var bark_normal: ImageTexture
+var grass_blades := 24
 var materials: Dictionary = {}
 var grass_mesh: ArrayMesh
 var motion_enabled := true
@@ -32,9 +35,10 @@ func _init() -> void:
 	var mobile := OS.has_feature("android")
 	var tree := Engine.get_main_loop() as SceneTree
 	var settings := tree.root.get_node_or_null(^"RenderQuality") if tree != null else null
-	var low: bool = mobile and settings != null and settings.effective() == "low"
-	leaf_mesh = _weathered_sphere(0.12, 713, 8 if low else 10 if mobile else 16,
-		4 if low else 5 if mobile else 8)
+	var quality: Dictionary = settings.profile(settings.effective()) if mobile and settings != null else {}
+	var tree_lod: Vector2i = quality.get("tree_lod", Vector2i(16, 8))
+	grass_blades = int(quality.get("grass_blades", 24))
+	leaf_mesh = _weathered_sphere(0.12, 713, tree_lod.x, tree_lod.y)
 	snow_mesh = _weathered_sphere(0.08, 713, 8, 4)
 	rock_mesh = _weathered_sphere(0.29, 491)
 	branch_mesh = CylinderMesh.new()
@@ -45,6 +49,9 @@ func _init() -> void:
 	branch_mesh.rings = 0
 	foliage_texture = _grain_texture(false)
 	bark_texture = _grain_texture(true)
+	if not mobile:
+		foliage_normal = _grain_normal(foliage_texture)
+		bark_normal = _grain_normal(bark_texture)
 	grass_mesh = ArrayMesh.new()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -89,11 +96,21 @@ func _grain_texture(bark: bool) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
+func _grain_normal(texture: ImageTexture) -> ImageTexture:
+	var height := texture.get_image()
+	height.bump_map_to_normal_map(2.0)
+	height.generate_mipmaps()
+	return ImageTexture.create_from_image(height)
+
+
 func _material(key: String, colour: Color, bark := false) -> StandardMaterial3D:
 	if not materials.has(key):
 		var material := StandardMaterial3D.new()
 		material.albedo_color = colour
 		material.albedo_texture = bark_texture if bark else foliage_texture
+		material.normal_texture = bark_normal if bark else foliage_normal
+		material.normal_enabled = material.normal_texture != null
+		material.normal_scale = 0.24
 		material.roughness = 0.94
 		materials[key] = material
 	return materials[key]
@@ -230,9 +247,10 @@ func rock(parent: Node3D, at: Vector3, size: Vector3, seed_value: int) -> void:
 func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sampler := Callable(),
 		row_ends := Vector2.ZERO, growth := 1.0) -> void:
 	var transforms: Array[Transform3D] = []
-	for i in 24:
+	var blades := 24 if crop else grass_blades
+	for i in blades:
 		var phase := float(posmod(seed_value * 31 + i * 137, 360)) * PI / 180.0
-		var radius := 0.30 * sqrt((float(i) + 0.5) / 24.0)
+		var radius := 0.30 * sqrt((float(i) + 0.5) / float(blades))
 		var at := Vector3(cos(phase) * radius, top, sin(phase) * radius)
 		if crop:
 			at.x = float(i % 3 - 1) * 0.26
