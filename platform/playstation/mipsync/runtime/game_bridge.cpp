@@ -2010,16 +2010,14 @@ void tick_camera() {
                           : s_unit_facing_left[index], close_combat);
             if (falling && fall >= 0 && !s_reduced_motion)
                 unit->scale[1] = unit->scale[1] * (12 - fall) / 12;
-        }
-        if (!close_combat && !s_result_frames && !s_camera_return_frames && !walking && !dim) {
-            // A few small pose updates per second preserve the cached draws
-            // between visible changes. The mesh's foot origin remains fixed.
-            const auto idle = view::idle_pose(
-                (s_ambient_ticks / 2U) & ~3U, g_grandleon_unit_ids[index],
-                !s_reduced_motion
-            );
-            unit->scale[1] = unit->scale[1] * idle.stretch_q12 / 4096;
-            unit->rotation[2] = idle.lean_q12 * 917;
+            const bool idle_pose = close_combat ? pose == unit_pose_idle && !falling
+                : !s_result_frames && !s_camera_return_frames && !dim;
+            if (idle_pose && !s_reduced_motion) {
+                // The mesh's foot origin remains fixed during idle motion.
+                const auto idle = view::idle_pose((s_ambient_ticks / 2U) & ~3U, id, true);
+                unit->scale[1] = unit->scale[1] * idle.stretch_q12 / 4096;
+                if (!close_combat) unit->rotation[2] = idle.lean_q12 * 917;
+            }
         }
     }
     if (s_stage_overview.active()) return; // Do not count the intro as player scrolling.
