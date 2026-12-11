@@ -137,6 +137,14 @@ def write_n64_header(repo: Path, output: Path, enabled: bool = True, binary_outp
     vertices, indices, descriptors = [], [], []
     for part in load_keep(repo, "n64") if enabled else []:
         points, faces, uvs = textured_part_mesh(part, 12)
+        if part["masonry"]:
+            material = 0
+        elif part["colour"] == [84, 74, 56]:
+            material = 1  # Timber fittings
+        elif part["colour"] == [237, 184, 92]:
+            material = 3  # Lantern glass and illuminated panels
+        else:
+            material = 2  # Ironwork and cloth
         normals = [[0.0, 0.0, 0.0] for _ in points]
         for face in faces:
             normal = face_normal(points, face)
@@ -148,7 +156,8 @@ def write_n64_header(repo: Path, output: Path, enabled: bool = True, binary_outp
             length = math.sqrt(sum(value * value for value in normal))
             if length == 0:
                 normal, length = (0.0, 1.0, 0.0), 1.0
-            colour = lit_colour(part["colour"], tuple(value / length for value in normal))
+            colour = part["colour"] if material == 3 else lit_colour(
+                part["colour"], tuple(value / length for value in normal))
             if part["masonry"]:
                 colour = tuple(min(255, (value * tint + 128) // 256)
                                for value, tint in zip(colour, keep_vertex_tint(point)))
@@ -156,14 +165,14 @@ def write_n64_header(repo: Path, output: Path, enabled: bool = True, binary_outp
             vertices.append((*[round(value * 52) for value in point],
                              round(uv[0] * 32), round(uv[1] * 32), rgba))
         descriptors.append((first, len(points), len(indices), len(faces) * 3,
-                            part["upper"], part["masonry"], part["grounded"]))
+                            material, part["upper"], part["grounded"]))
         indices.extend(index for face in faces for index in face)
     lines = ["// Generated from the real Godot stone keep. Do not edit.",
              "#pragma once", "#include <array>", "#include <cstddef>", "#include <cstdint>",
              "namespace grandleon::nintendo64::pyrite::castle_art {",
              "struct Vertex { std::int16_t x, y, z, u, v, pad; std::uint32_t colour; };",
              "static_assert(sizeof(Vertex) == 16U);",
-             "struct Part { std::uint16_t first; std::uint8_t count; std::uint16_t index_first, index_count; bool upper, masonry, grounded; };",
+             "struct Part { std::uint16_t first; std::uint8_t count; std::uint16_t index_first, index_count; std::uint8_t material; bool upper, grounded; };",
              f"inline constexpr std::size_t vertex_count = {len(vertices)}U;",
              f"inline constexpr std::size_t index_count = {len(indices)}U;"]
     if binary_output is not None:

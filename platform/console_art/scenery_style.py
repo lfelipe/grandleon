@@ -129,7 +129,10 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0) -> None:
 
 
 def save_ci8_house(repo: Path, drawing: int, output: Path) -> None:
-    image = house_image(repo, drawing, 64)
+    save_ci8_cutout(house_image(repo, drawing, 64), output)
+
+
+def save_ci8_cutout(image: Image.Image, output: Path) -> None:
     pixels = list(image.getdata())
     opaque = [p[:3] for p in pixels if p[3] >= 128]
     sample = Image.new("RGB", (len(opaque), 1))

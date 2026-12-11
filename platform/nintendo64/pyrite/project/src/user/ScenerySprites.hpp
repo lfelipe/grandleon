@@ -25,6 +25,11 @@ private:
         int x, y, z;
         float side;
     };
+    struct CottageBatch {
+        rspq_block_t* walls{};
+        rspq_block_t* roofs{};
+        float x{}, y{}, z{}, radius{};
+    };
     void build_cottages();
     std::array<House, 40> cottages_{};
     unsigned cottage_count_{};
@@ -35,8 +40,7 @@ private:
     sprite_t* grove_sprite_{};
     T3DVertPacked* cottage_wall_verts_{};
     T3DVertPacked* cottage_roof_verts_{};
-    rspq_block_t* cottage_wall_block_{};
-    rspq_block_t* cottage_roof_block_{};
+    std::array<CottageBatch, 4> cottage_batches_{};
     T3DVertPacked* grove_verts_{};
     bool cottages_built_{};
     bool dirty_{true};

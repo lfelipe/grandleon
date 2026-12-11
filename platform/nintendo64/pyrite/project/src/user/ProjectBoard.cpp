@@ -100,13 +100,14 @@ constexpr std::size_t kMaxCells =
 constexpr int kFormationColumns = 48;
 constexpr int kFormationRows = 32;
 constexpr std::size_t kBatchCells = 15U;
-constexpr std::size_t kElevationVerticesPerCell = 8U;
 constexpr std::size_t kGroundVertexCount = 4U;
 constexpr std::size_t kMaxApronCells = 800U;
 constexpr std::size_t kTreeVertexCount = 20U;
-constexpr std::size_t kMaxTrees = 176U;
+constexpr std::size_t kBaseTrees = 176U;
+constexpr std::size_t kMaxTrees = 320U;
 constexpr std::size_t kTerrainFormVertexCount = 8U;
-constexpr std::size_t kMaxTerrainForms = 384U;
+constexpr std::size_t kBaseTerrainForms = 384U;
+constexpr std::size_t kMaxTerrainForms = 640U;
 constexpr std::size_t kUnitVertexCount = 4U;
 constexpr std::size_t kMaxUnits = 48U;
 constexpr std::int16_t kBoardFigureHalfWidth = 26;
@@ -131,6 +132,7 @@ struct UnitArt final {
     sprite_t* idle{};
     std::array<sprite_t*, 2> directional_idle{};
     std::array<sprite_t*, 3> close{};
+    std::array<sprite_t*, 5> walk{};
 };
 
 enum class WalkDirection : std::uint8_t {
@@ -143,6 +145,7 @@ struct BoardWalkArt final {
     const UnitArt* owner{};
     WalkDirection direction{};
     std::array<sprite_t*, 2> poses{};
+    bool borrowed{};
 };
 
 struct BoardResources final {
@@ -216,6 +219,7 @@ struct BoardResources final {
     wav64_t ambience{};
     std::array<wav64_t, 5> music{};
     std::array<wav64_t, 6> combat_cues{};
+    std::array<wav64_t, 6> interaction_cues{};
     std::array<P64::Audio::Handle, 8> effect_handles{};
     std::size_t next_effect{};
     unsigned music_track{99U};
@@ -224,6 +228,7 @@ struct BoardResources final {
     wav64_t victory_cue{};
     P64::Audio::Handle ambience_handle{};
     std::size_t elevation_vertex_count{};
+    std::size_t elevation_capacity{};
     std::size_t terrain_form_count{};
     std::array<std::uint8_t, kMaxTerrainForms> terrain_form_shapes{};
     std::size_t apron_cell_count{};
@@ -344,6 +349,7 @@ struct BoardResources final {
         std::int16_t health{};
         std::int16_t maximum_health{};
         std::uint8_t team{};
+        bool acted{};
     };
     std::array<UnitHudAnchor, kMaxUnits> unit_hud{};
     std::size_t unit_count{};
@@ -485,6 +491,7 @@ struct ShellState final {
     client::SharedSupplies supplies;
     client::BattleAftermath aftermath;
     std::size_t aftermath_reward_offset{};
+    std::uint32_t aftermath_started{};
     std::vector<sim::ObjectiveResult> aftermath_objectives;
     ShellPhase last_drawn_phase{ShellPhase::title};
     std::size_t last_drawn_stage{};
@@ -622,6 +629,7 @@ struct CombatPresentation final {
     bool restore_checkpoint{};
     CombatPhase phase{CombatPhase::inactive};
     std::uint32_t phase_ticks{};
+    std::uint8_t hit_stop{};
     sim::UnitId attacker{};
     sim::UnitId defender{};
     sim::UnitSnapshot attacker_art{};
@@ -935,6 +943,14 @@ void display_printf(int x, int y, const char* format, ...) {
 
 const char* ui(console::Message message) {
     return console::text(game_language(), message);
+}
+
+const char* dialogue_skip_label() {
+    switch (console::interface_language(game_language())) {
+        case console::Language::spanish: return "SALTAR";
+        case console::Language::portuguese_brazil: return "PULAR";
+        default: return "SKIP";
+    }
 }
 
 void ui_flat() {
@@ -1257,6 +1273,12 @@ void update_music() {
     board.ambience_handle.setVolume(static_cast<float>(music_volume) / 100.0F);
 }
 
+enum InteractionCue : unsigned { focus_cue, cancel_cue, refuse_cue, move_cue, dialogue_cue, defeat_cue };
+
+void play_interaction(InteractionCue cue) {
+    play_effect(&board.interaction_cues[cue]);
+}
+
 void play_ui_cue() {
     play_effect(&board.ui_cue);
 }
@@ -1301,10 +1323,10 @@ void set_vertex(
     auto* uv = t3d_vertbuffer_get_uv(buffer, static_cast<int>(index));
     uv[0] = u;
     uv[1] = v;
-    if (buffer == board.terrain_forms || buffer == board.landmark) {
+    if (buffer == board.terrain_forms) {
         // World-anchored grain remains fixed when the camera scrolls.
-        uv[0] = static_cast<std::int16_t>(((x + z + 32768) / 3 % 32) * 32);
-        uv[1] = static_cast<std::int16_t>(((y + z + 32768) / 3 % 32) * 32);
+        uv[0] = static_cast<std::int16_t>((x + z) * 32 / 3);
+        uv[1] = static_cast<std::int16_t>((y + z) * 32 / 3);
     }
     if ((index & 1U) == 0U) {
         packed->rgbaA = colour;
@@ -2061,8 +2083,7 @@ void append_elevation_face(
     std::uint32_t colour,
     const fm_vec3_t& normal
 ) {
-    constexpr std::size_t max_vertices = grandleon_project_max_map_cells * kElevationVerticesPerCell;
-    if (board.elevation_vertex_count + 4U > max_vertices) return;
+    assert(board.elevation_vertex_count + 4U <= board.elevation_capacity);
     const std::uint16_t packed_normal = t3d_vert_pack_normal(&normal);
     const std::size_t first = board.elevation_vertex_count;
     const int rise = std::max(1, static_cast<int>(top) - static_cast<int>(bottom));
@@ -2099,6 +2120,20 @@ void build_elevation_vertices() {
     board.elevation_vertex_count = 0;
     const int width = board.content->definition.width;
     const int height = board.content->definition.height;
+    std::size_t required = 0U;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const auto top = lift_at(x, y);
+            required += 4U * ((top > lift_at(x - 1, y)) + (top > lift_at(x + 1, y)) +
+                              (top > lift_at(x, y - 1)) + (top > lift_at(x, y + 1)));
+        }
+    }
+    if (required > board.elevation_capacity) {
+        if (board.elevation) free_uncached(board.elevation);
+        board.elevation = static_cast<T3DVertPacked*>(malloc_uncached(required / 2U * sizeof(T3DVertPacked)));
+        assertf(board.elevation, "Elevation vertex allocation failed");
+        board.elevation_capacity = required;
+    }
     // Emit all 4 outward-wound cliff sides so elevated hills, banks, and terraces
     // read solidly from every camera yaw and angle.
     const fm_vec3_t left = {{-0.94F, 0.35F, 0.0F}};
@@ -2382,7 +2417,7 @@ void build_terrain_form_vertices() {
     board.terrain_forms = nullptr;
     board.terrain_form_count = 0U;
     board.terrain_form_sway.fill(0);
-    populate_scenery<2>(kMaxTerrainForms,
+    populate_scenery<2>(board.has_expansion_pak ? kMaxTerrainForms : kBaseTerrainForms,
         [](auto emit) { visit_terrain_forms(emit); }, append_terrain_form, [](std::size_t count) {
             if (!count) return;
             const auto bytes = count * (kTerrainFormVertexCount / 2U) * sizeof(T3DVertPacked);
@@ -2398,7 +2433,8 @@ void append_box(
     std::int16_t half_x,
     std::int16_t height,
     std::int16_t half_z,
-    std::uint32_t colour
+    std::uint32_t colour,
+    int plank_axis = 0
 ) {
     if (board.landmark_vertex_count + 8U > kMaxLandmarkVertices) return;
     const auto pack_dir = [](float nx, float ny, float nz) {
@@ -2414,10 +2450,14 @@ void append_box(
     set_vertex(board.landmark, first + 1U, cx + half_x, bottom, cz - half_z, lower, u1, u1, pack_dir(0.5F, 0.3F, -0.5F));
     set_vertex(board.landmark, first + 2U, cx + half_x, bottom, cz + half_z, lower, u0, u1, pack_dir(0.5F, 0.3F, 0.5F));
     set_vertex(board.landmark, first + 3U, cx - half_x, bottom, cz + half_z, lower, u1, u1, pack_dir(-0.5F, 0.3F, 0.5F));
+    const auto right_u = plank_axis == 1 ? u0 : u1;
+    const auto right_v = plank_axis == 1 ? u1 : u0;
+    const auto back_u = plank_axis == 2 ? u0 : u1;
+    const auto back_v = plank_axis == 2 ? u1 : u0;
     set_vertex(board.landmark, first + 4U, cx - half_x, bottom + height, cz - half_z, colour, u0, u0, pack_dir(-0.3F, 1.0F, -0.3F));
-    set_vertex(board.landmark, first + 5U, cx + half_x, bottom + height, cz - half_z, colour, u1, u0, pack_dir(0.3F, 1.0F, -0.3F));
-    set_vertex(board.landmark, first + 6U, cx + half_x, bottom + height, cz + half_z, colour, u0, u0, pack_dir(0.3F, 1.0F, 0.3F));
-    set_vertex(board.landmark, first + 7U, cx - half_x, bottom + height, cz + half_z, colour, u1, u0, pack_dir(-0.3F, 1.0F, 0.3F));
+    set_vertex(board.landmark, first + 5U, cx + half_x, bottom + height, cz - half_z, colour, right_u, right_v, pack_dir(0.3F, 1.0F, -0.3F));
+    set_vertex(board.landmark, first + 6U, cx + half_x, bottom + height, cz + half_z, colour, plank_axis ? u1 : u0, plank_axis ? u1 : u0, pack_dir(0.3F, 1.0F, 0.3F));
+    set_vertex(board.landmark, first + 7U, cx - half_x, bottom + height, cz + half_z, colour, back_u, back_v, pack_dir(-0.3F, 1.0F, 0.3F));
     board.landmark_vertex_count += 8U;
 }
 
@@ -2444,7 +2484,7 @@ void append_river_bridge(std::size_t index, int axis) {
         append_box(cx + (axis == 1 ? along : across), bottom,
                    cz + (axis == 1 ? across : along),
                    axis == 1 ? half_along : half_across, height,
-                   axis == 1 ? half_across : half_along, colour);
+                   axis == 1 ? half_across : half_along, colour, axis);
     };
     const int top = kBridgeDeckHeight;
     // Gently arched 6-plank timber deck spanning the river channel.
@@ -2652,6 +2692,7 @@ void build_landmark_vertices(GroundLighting& light) {
                 } else if (model == 0) {
                     assertf(board.scenery_sprites.add_house(x,y,cx+kHalfCell,floor,cz+kHalfCell,
                         static_cast<unsigned>(gp::scenery_style::house_family(terrain))), "Godot house artwork could not be loaded");
+                    board.particles.add_smoke_emitter(cx+kHalfCell+9, floor+41, cz+kHalfCell-8);
                 } else {
                     int variant = model;
                     if (model == 5 && x > 0 && public_terrain(index-1U) == grandleon::core::stable_content_id_v1("mountain_watchtower")) variant = 6;
@@ -3057,7 +3098,7 @@ void build_tree_vertices(GroundLighting& light) {
     board.tree_sway.fill(0);
     board.tree_sway_z.fill(0);
     // Give the playable forest its primary trees before duplicates and apron scenery.
-    populate_scenery<3>(kMaxTrees, [](auto emit) { visit_trees(emit); },
+    populate_scenery<3>(board.has_expansion_pak ? kMaxTrees : kBaseTrees, [](auto emit) { visit_trees(emit); },
         [&](auto cx, auto floor, auto cz, auto variant, int scale) {
             append_tree(cx, floor, cz, variant, scale);
             light.cast(cx, cz, scaled(72, scale), scaled(42, scale));
@@ -3127,7 +3168,9 @@ void free_art_pose(sprite_t*& sprite) {
 }
 
 void free_board_walk_art() {
-    for (auto& pose : board.walk_art.poses) free_art_pose(pose);
+    if (!board.walk_art.borrowed) {
+        for (auto& pose : board.walk_art.poses) free_art_pose(pose);
+    }
     board.walk_art = {};
 }
 
@@ -3142,6 +3185,10 @@ sprite_t* load_art_pose(std::size_t index, sprite_t*& sprite, const char* suffix
         assertf(sprite, "Generated unit sprite is missing");
     }
     return sprite;
+}
+
+view::BoardHeading screen_heading(view::BoardHeading heading) {
+    return static_cast<view::BoardHeading>((static_cast<int>(heading) + camera_yaw_step) & 3);
 }
 
 WalkDirection walk_direction_for(const UnitArt& art, view::BoardHeading heading) {
@@ -3159,7 +3206,7 @@ void prepare_board_walk_art(UnitArt& art, view::BoardHeading heading) {
     auto& walk = board.walk_art;
     if (walk.owner == &art && walk.direction == direction) return;
     if (walk.owner) {
-        rspq_wait();
+        if (!walk.borrowed) rspq_wait();
         free_board_walk_art();
     }
     walk.owner = &art;
@@ -3171,8 +3218,15 @@ void prepare_board_walk_art(UnitArt& art, view::BoardHeading heading) {
     };
     const auto index = static_cast<std::size_t>(&art - board.art.data());
     const auto& poses = suffixes[static_cast<std::size_t>(direction)];
-    if (poses[0]) load_art_pose(index, walk.poses[0], poses[0]);
-    load_art_pose(index, walk.poses[1], poses[1]);
+    if (board.has_expansion_pak) {
+        const auto base = static_cast<std::size_t>(direction) * 2U;
+        walk.borrowed = true;
+        if (poses[0]) walk.poses[0] = load_art_pose(index, art.walk[base], poses[0]);
+        walk.poses[1] = load_art_pose(index, art.walk[poses[0] ? base + 1U : 4U], poses[1]);
+    } else {
+        if (poses[0]) load_art_pose(index, walk.poses[0], poses[0]);
+        load_art_pose(index, walk.poses[1], poses[1]);
+    }
 }
 
 std::size_t close_pose_index(VisualPose pose) {
@@ -3211,7 +3265,7 @@ sprite_t* sprite_for_unit(
     const std::size_t index = static_cast<std::size_t>(art - board.art.data());
     if (pose == VisualPose::idle || pose == VisualPose::moving) {
         if (grandleon_project_drawings[index].directional) {
-            const auto heading = heading_for_unit(unit);
+            const auto heading = screen_heading(heading_for_unit(unit));
             if (heading == view::BoardHeading::north || heading == view::BoardHeading::south) {
                 const bool south = heading == view::BoardHeading::south;
                 if (walking) {
@@ -3236,6 +3290,30 @@ sprite_t* sprite_for_unit(
     return nullptr;
 }
 
+void precache_expansion_art() {
+    if (!board.has_expansion_pak) return;
+    std::array<bool, grandleon_project_drawings.size()> cached{};
+    const auto load_pose = [](std::size_t index, sprite_t*& pose, const char* name) {
+        (void)load_art_pose(index, pose, name);
+    };
+    for (const auto& unit : board.game.snapshot().units) {
+        auto* art = art_for_unit(unit);
+        if (!art) continue;
+        const auto index = static_cast<std::size_t>(art - board.art.data());
+        if (cached[index]) continue;
+        cached[index] = true;
+        load_pose(index, art->idle, "board_idle");
+        load_pose(index, art->walk[4], "board_move");
+        if (grandleon_project_drawings[index].directional) {
+            load_pose(index, art->directional_idle[0], "north_idle");
+            load_pose(index, art->directional_idle[1], "south_idle");
+            const char* poses[] = {"north_contact", "north_move", "south_contact", "south_move"};
+            for (unsigned pose = 0; pose < 4U; ++pose) load_pose(index, art->walk[pose], poses[pose]);
+        }
+        for (const auto pose : {VisualPose::close_idle, VisualPose::attack, VisualPose::hurt})
+            (void)close_art_for(*art, pose);
+    }
+}
 bool close_combat_phase() {
     return combat.active &&
         (combat.phase == CombatPhase::first_strike ||
@@ -3247,7 +3325,7 @@ constexpr std::uint32_t kCloseBlendFrames = 10U;
 std::uint8_t close_overlay_alpha() {
     if (!combat.active) return 0U;
     if (combat.phase == CombatPhase::entering) {
-        const std::uint32_t duration = combat.reduced_motion ? 8U : 66U;
+        const std::uint32_t duration = combat.reduced_motion ? 8U : 40U;
         const std::uint32_t blend_start = duration > kCloseBlendFrames
             ? duration - kCloseBlendFrames : 0U;
         if (combat.phase_ticks <= blend_start) return 0U;
@@ -3442,7 +3520,8 @@ void build_unit_vertices() {
     const float camera_z = current_camera.target_z * P64::Renderer::getRenderScale();
     const auto selected_one = board.game.selected(0);
     const auto selected_two = board.game.local_players() > 1 ? board.game.selected(1) : 0;
-    for (const sim::UnitSnapshot& authoritative : board.game.snapshot().units) {
+    const auto& snapshot = board.game.snapshot();
+    for (const sim::UnitSnapshot& authoritative : snapshot.units) {
         const sim::UnitSnapshot& unit = presented_unit(authoritative);
         if (board.unit_count >= kMaxUnits || !board_figure_visible(unit)) continue;
         UnitArt* art = art_for_unit(unit);
@@ -3456,7 +3535,7 @@ void build_unit_vertices() {
         int travel_lean_x = 0;
         int travel_lean_z = 0;
         auto& facing = heading_for_unit(unit);
-        bool facing_left = view::board_heading_faces_left(facing, unit.id == motion.unit && motion.facing_left);
+        bool facing_left = view::board_heading_faces_left(screen_heading(facing), unit.id == motion.unit && motion.facing_left);
         if (motion.active && motion.unit == unit.id) {
             const std::uint32_t elapsed = frame_count - motion.started;
             const std::size_t route_index = std::min<std::size_t>(
@@ -3471,9 +3550,9 @@ void build_unit_vertices() {
                 segment_to.x, segment_to.y, facing
             );
             facing = heading;
-            prepare_board_walk_art(*art, heading);
+            prepare_board_walk_art(*art, screen_heading(heading));
             motion.facing_left = view::board_heading_faces_left(
-                heading, motion.facing_left
+                screen_heading(heading), motion.facing_left
             );
             facing_left = motion.facing_left;
             const int segment_frame = static_cast<int>(
@@ -3528,6 +3607,7 @@ void build_unit_vertices() {
                         board.particles.spawn_water_splash(cx, lift, cz);
                     } else {
                         board.particles.spawn_dust(cx, lift, cz);
+                        play_interaction(move_cue);
                     }
                 }
             }
@@ -3644,9 +3724,9 @@ void build_unit_vertices() {
         const std::size_t first = board.unit_count * kUnitVertexCount;
         // Ground unit billboards in the world's biome ambient, baked tile shadow
         // occlusion, and warm proximity firelight from nearby flickering beacons.
-        int tint_r = acted_dim ? 182 : 255;
-        int tint_g = acted_dim ? 188 : 255;
-        int tint_b = acted_dim ? 202 : 255;
+        int tint_r = acted_dim ? 132 : 255;
+        int tint_g = acted_dim ? 138 : 255;
+        int tint_b = acted_dim ? 156 : 255;
         if (!acted_dim) {
             if (board.ambient_style == gp::BoardParticles::AmbientStyle::forest) {
                 tint_r = 242; tint_g = 252; tint_b = 240;
@@ -3692,7 +3772,7 @@ void build_unit_vertices() {
             static_cast<unsigned>(std::clamp(tint_g * 234 / 255, 0, 255)),
             static_cast<unsigned>(std::clamp(tint_b * 242 / 255, 0, 255)));
         if (has_directional_board_art(unit) &&
-            (facing == view::BoardHeading::north || facing == view::BoardHeading::south)) {
+            (screen_heading(facing) == view::BoardHeading::north || screen_heading(facing) == view::BoardHeading::south)) {
             facing_left = false;
         }
         const std::int16_t left_u = facing_left ? uv_end : 0;
@@ -3707,7 +3787,8 @@ void build_unit_vertices() {
             unit.health, unit.maximum_health,
             unit.side == sim::Side::first
                 ? static_cast<std::uint8_t>(unit.local_player > 1U ? 1U : 0U)
-                : std::uint8_t{2U}
+                : std::uint8_t{2U},
+            unit.has_acted && snapshot.active_side == unit.side
         };
         const float dx = cx - camera_x;
         const float dz = cz - camera_z;
@@ -3716,7 +3797,12 @@ void build_unit_vertices() {
                 ? -1.0F : dx * dx + dz * dz;
         const std::int16_t shadow_radius = static_cast<std::int16_t>(
             std::max(12, 16 - (walk_bob + ready_bob) / 2));
-        board.shadows.add(cx, static_cast<std::int16_t>(lift + 1), cz, shadow_radius, score);
+        const auto shadow_alpha = static_cast<std::uint8_t>(std::clamp(88 - (walk_bob + ready_bob) * 3, 52, 88));
+        board.shadows.add(cx, static_cast<std::int16_t>(lift + 1), cz, shadow_radius, score, shadow_alpha);
+        if (!combat.active && (unit.id == selected_one || unit.id == selected_two)) {
+            const int pulse = combat.reduced_motion ? 0 : view::ambient_wave_q12(frame_count / 2U, 5U) * 16 / 4096;
+            board.shadows.add_halo(cx, static_cast<std::int16_t>(lift + 2), cz, static_cast<std::uint8_t>(82 + pulse));
+        }
         if (unit.id == board.rowan_id) {
             board.rowan_x = unit.position.x;
             board.rowan_y = unit.position.y;
@@ -4159,19 +4245,18 @@ void build_cursor_vertices() {
 }
 
 // Reserve the largest reachable map while the heap is still contiguous.
-// Every encounter reuses the same ground, elevation and roof buffers.
+// Every encounter reuses the same ground and roof buffers.
 void allocate_terrain_vertices() {
     constexpr auto cells = grandleon_project_max_map_cells;
     static_assert(cells > 0U && cells <= kMaxCells);
     constexpr auto covered = grandleon_project_max_visibility_cells;
     static_assert(covered <= cells);
-    constexpr auto terrain_vertices = cells * (kCellVertexCount + kElevationVerticesPerCell);
+    constexpr auto terrain_vertices = cells * kCellVertexCount;
     constexpr auto visibility_vertices = covered * kCellVertexCount;
     constexpr auto bytes = sizeof(T3DVertPacked) * (terrain_vertices + visibility_vertices) / 2U;
     static_assert(bytes <= cells * pr::target_budget::nintendo64_terrain_bytes_per_cell);
     board.cells = static_cast<T3DVertPacked*>(malloc_uncached(bytes));
     assertf(board.cells, "Authored terrain exceeds available Nintendo 64 memory");
-    board.elevation = board.cells + cells * kCellVertexCount / 2U;
     board.visibility = board.cells + terrain_vertices / 2U;
     debugf("GRANDLEON_N64_TERRAIN_BUFFER cells=%lu bytes=%lu visibility_cells=%lu\n",
            static_cast<unsigned long>(cells), static_cast<unsigned long>(bytes),
@@ -4239,8 +4324,10 @@ void load_runtime_board() {
         sizeof(T3DVertPacked) * (kGroundVertexCount / 2U)));
     board.apron = static_cast<T3DVertPacked*>(malloc_uncached(
         sizeof(T3DVertPacked) * (grandleon_project_max_apron_cells * kCellVertexCount / 2U)));
+    board.has_expansion_pak = get_memory_size() >= 8 * 1024 * 1024;
+    const auto tree_capacity = board.has_expansion_pak ? kMaxTrees : kBaseTrees;
     board.trees = static_cast<T3DVertPacked*>(malloc_uncached(
-        sizeof(T3DVertPacked) * (kMaxTrees * kTreeVertexCount / 2U)));
+        sizeof(T3DVertPacked) * (tree_capacity * kTreeVertexCount / 2U)));
     board.landmark = static_cast<T3DVertPacked*>(malloc_uncached(
         sizeof(T3DVertPacked) * (kMaxLandmarkVertices / 2U)));
     board.units = static_cast<T3DVertPacked*>(malloc_uncached(
@@ -4248,7 +4335,6 @@ void load_runtime_board() {
     reserve_cursor_vertices(kCursorVerticesPerPlayer * 2U);
     assert(board.ground && board.apron &&
         board.trees && board.landmark && board.units && board.cursor);
-    board.has_expansion_pak = get_memory_size() >= 8 * 1024 * 1024;
     // Enable N64 Video Interface divot filter alongside coverage AA + dedither
     // (configured in scene.json filter=4) to eliminate 1px triangle speckles.
     vi_set_divot(true);
@@ -4261,8 +4347,8 @@ void load_runtime_board() {
     board.combat_vfx = sprite_load("rom:/combat_vfx.sprite");
     reserve_combat_backdrop();
     assertf(board.shadows.open("rom:/soft_shadow.sprite"), "Soft shadow asset failed");
-    assertf(board.particles.open(board.particle_atlas), "Particle arena failed");
     board.particles.set_dense(board.has_expansion_pak);
+    assertf(board.particles.open(board.particle_atlas), "Particle arena failed");
     board.combat_shadow = board.shadows.sprite();
     char path[64]{};
     // Unit sprites load per-stage in configure_campaign_board() and close
@@ -4281,11 +4367,17 @@ void load_runtime_board() {
         std::snprintf(path, sizeof path, "rom:/%s_cue.wav64", cue_names[index]);
         wav64_open(&board.combat_cues[index], path);
     }
+    constexpr const char* interaction_names[] = {"focus", "cancel", "refuse", "move", "dialogue", "defeat"};
+    for (unsigned index = 0; index < board.interaction_cues.size(); ++index) {
+        std::snprintf(path, sizeof path, "rom:/%s_cue.wav64", interaction_names[index]);
+        wav64_open(&board.interaction_cues[index], path);
+    }
     assert(board.terrain && board.surface_detail && board.tree_detail &&
            board.cliff_rock && board.bridge_wood && board.particle_atlas &&
            board.combat_backdrop && board.combat_shadow);
     board.settlement.set_materials(board.bridge_wood, board.tree_detail, board.surface_detail);
-    board.modular_castle.set_wood(board.bridge_wood);
+    board.modular_castle.set_materials(board.bridge_wood, board.surface_detail);
+    board.keep.set_materials(board.bridge_wood, board.surface_detail);
     board.loaded = true;
     debugf(
         "GRANDLEON_RENDERER identity=pyrite-tiny3d fallback=none "
@@ -4345,7 +4437,7 @@ void queue_battle_moments(
 
 bool advance_battle_moment() {
     if (!battle_moment.active) return false;
-    play_ui_cue();
+    play_interaction(dialogue_cue);
     if (battle_moment.text_more) {
         battle_moment.text_offset = battle_moment.text_next;
         battle_moment.text_more = false;
@@ -4417,6 +4509,9 @@ void release_ground_commands() {
 void release_stage_resources() {
     rspq_wait();
     release_ground_commands();
+    if (board.elevation) free_uncached(board.elevation);
+    board.elevation = nullptr;
+    board.elevation_capacity = 0U;
     board.durable_battle.reset();
     board.battle_journal.reset();
     std::vector<sim::Event>{}.swap(board.battle_events);
@@ -4434,6 +4529,7 @@ void release_stage_resources() {
         free_art_pose(art.idle);
         for (auto& pose : art.directional_idle) free_art_pose(pose);
         for (auto& pose : art.close) free_art_pose(pose);
+        for (auto& pose : art.walk) free_art_pose(pose);
     }
     for (const auto& previous : board.ground_batches) {
         if (previous.image != board.terrain) sprite_free(previous.image);
@@ -4734,6 +4830,7 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
         }
     }
     build_visibility_vertices();
+    precache_expansion_art();
     build_unit_vertices();
     build_cursor_vertices();
     log_sight_board(recovered ? "resume" : "opening");
@@ -5043,14 +5140,15 @@ bool stand_on_campaign_encounter() {
     return false;
 }
 
-bool advance_story_beat() {
-    if (shell.story_text_more) {
+bool advance_story_beat(bool skip_dialogue = false) {
+    play_interaction(dialogue_cue);
+    if (!skip_dialogue && shell.story_text_more) {
         shell.story_text_offset = shell.story_text_next;
         shell.story_text_more = false;
         shell.next_automatic_frame = frame_count + 75U;
         return true;
     }
-    if (shell.story_line_index + 1U < shell.story.lines.size()) {
+    if (!skip_dialogue && shell.story_line_index + 1U < shell.story.lines.size()) {
         shell.story_text_offset = shell.story_text_next = 0U;
         ++shell.story_line_index;
         unload_close_art();
@@ -5403,15 +5501,34 @@ void refresh_pad_readiness(unsigned players) {
     }
 }
 
-joypad_buttons_t directional_input(joypad_port_t port, unsigned seat) {
+joypad_buttons_t directional_input(joypad_port_t port, unsigned seat, bool repeat_dpad = true) {
     static std::array<int, 2> previous_direction{};
     static std::array<std::uint32_t, 2> next_repeat{};
+    static std::array<std::uint16_t, 2> previous_dpad{};
+    static std::array<std::uint32_t, 2> next_dpad_repeat{};
     if (pad_waiting_for_neutral[port]) {
         previous_direction[seat] = 0;
+        previous_dpad[seat] = 0;
         return {};
     }
     joypad_buttons_t pressed = joypad_buttons_t{.raw = frame_pad_edges[port]};
     const joypad_inputs_t input = frame_pads[port].inputs;
+    joypad_buttons_t dpad{};
+    dpad.d_left = input.btn.d_left;
+    dpad.d_right = input.btn.d_right;
+    dpad.d_up = input.btn.d_up;
+    dpad.d_down = input.btn.d_down;
+    if (dpad.raw != previous_dpad[seat]) {
+        next_dpad_repeat[seat] = frame_count + 16U;
+        previous_dpad[seat] = dpad.raw;
+    } else if (repeat_dpad && dpad.raw != 0U && frame_count >= next_dpad_repeat[seat]) {
+        pressed.raw |= dpad.raw;
+        next_dpad_repeat[seat] = frame_count + 6U;
+    }
+    if (dpad.raw != 0U) {
+        previous_direction[seat] = 0;
+        return pressed;
+    }
     const int x = input.stick_x;
     const int y = input.stick_y;
     const int direction = std::abs(x) < kStickDeadzone && std::abs(y) < kStickDeadzone ? 0
@@ -5436,7 +5553,9 @@ void update_shell_input() {
     if (shell.phase == ShellPhase::battle) {
         return;
     }
-    const joypad_buttons_t pressed = directional_input(JOYPAD_PORT_1, 0U);
+    // Title navigation wraps and small setting changes are deliberate taps.
+    const bool repeat_dpad = shell.phase != ShellPhase::title && shell.phase != ShellPhase::settings;
+    const joypad_buttons_t pressed = directional_input(JOYPAD_PORT_1, 0U, repeat_dpad);
     shell.second_connected = frame_pads[JOYPAD_PORT_2].connected;
     const bool physical = pressed.a || pressed.start || pressed.d_up ||
         pressed.d_down || pressed.d_left || pressed.d_right || pressed.b ||
@@ -5566,6 +5685,10 @@ void update_shell_input() {
             return;
         }
     }
+    if (pressed.start && shell.phase == ShellPhase::story) {
+        (void)advance_story_beat(true);
+        return;
+    }
     if ((pressed.a || pressed.start) &&
         shell.phase != ShellPhase::deployment) {
         (void)confirm_shell_choice();
@@ -5649,7 +5772,7 @@ void begin_flowing_water(sprite_t* image) {
         // Gentle opposing ripple drift for still lakes and moats.
         const float drift = static_cast<float>((frame_count) & 511U) / 24.0F;
         layer1.s.translate = 8.0F + drift;
-        layer1.t.translate = 8.0F - drift * 0.5F;
+        layer1.t.translate = 16.0F - drift * 0.5F;
     } else {
         layer1.s.translate = 8.0F;
         layer1.t.translate = 8.0F;
@@ -6065,7 +6188,7 @@ void draw_units() {
             ? VisualPose::idle : pose_for_unit(unit);
         sprite_t* sprite = sprite_for_unit(unit, board_pose, motion.active && motion.unit == unit.id);
         if (sprite == nullptr || visual_index >= board.unit_count) continue;
-        const auto heading = heading_for_unit(unit);
+        const auto heading = screen_heading(heading_for_unit(unit));
         if (grandleon_project_review_driver && motion.active && motion.unit == unit.id &&
             has_directional_board_art(unit) &&
             (heading == view::BoardHeading::north || heading == view::BoardHeading::south)) {
@@ -6327,6 +6450,7 @@ void start_combat(
     combat.skipped = false;
     combat.phase = CombatPhase::entering;
     combat.phase_ticks = 0;
+    combat.hit_stop = 0;
     combat.attacker_art = attacker_before;
     combat.defender_art = defender_before;
     unload_close_art();
@@ -6388,10 +6512,10 @@ void start_combat(
 
 std::uint32_t phase_duration(CombatPhase phase) {
     switch (phase) {
-        case CombatPhase::entering: return combat.reduced_motion ? 8U : 66U;
+        case CombatPhase::entering: return combat.reduced_motion ? 8U : 40U;
         case CombatPhase::first_strike: return 60U;
         case CombatPhase::counter: return 60U;
-        case CombatPhase::returning: return combat.reduced_motion ? 6U : 57U;
+        case CombatPhase::returning: return combat.reduced_motion ? 6U : 34U;
         case CombatPhase::inactive: return 0U;
     }
     return 0U;
@@ -6400,12 +6524,23 @@ std::uint32_t phase_duration(CombatPhase phase) {
 void enter_combat_phase(CombatPhase phase) {
     combat.phase = phase;
     combat.phase_ticks = 0;
+    combat.hit_stop = 0;
 }
 
 void update_combat() {
     if (!combat.active) return;
     assert(board.game.encounter().canonical_hash() == combat.authoritative_hash);
-    combat.phase_ticks += combat_fast_forward_held(board.game.local_players()) ? 3U : 1U;
+    const bool fast = combat_fast_forward_held(board.game.local_players());
+    if (combat.hit_stop && !fast) {
+        --combat.hit_stop;
+        return;
+    }
+    combat.hit_stop = 0;
+    combat.phase_ticks += fast ? 3U : 1U;
+    if (!fast && !combat.reduced_motion && combat.phase_ticks == 30U && close_combat_phase() &&
+        !(combat.phase == CombatPhase::counter ? combat.counter_missed : combat.first_missed)) {
+        combat.hit_stop = 2;
+    }
     const std::uint32_t duration = phase_duration(combat.phase);
     const float progress = duration == 0U
         ? 1.0F
@@ -6559,6 +6694,9 @@ bool issue(gp::GameplaySlice::Action action, std::uint8_t player = 0U) {
     }
     const bool handled = board.game.input(action, player);
     if (!handled && handle_command_checkpoint_failure(player)) return true;
+    if (action == gp::GameplaySlice::Action::cancel) play_interaction(cancel_cue);
+    else if (action == gp::GameplaySlice::Action::confirm && !handled) play_interaction(refuse_cue);
+    else if (action != gp::GameplaySlice::Action::confirm && handled) play_interaction(focus_cue);
     remember_transition_events();
     remember_motion();
     build_cursor_vertices();
@@ -7460,6 +7598,25 @@ bool physical_input_for(
         if (pressed.a || pressed.b) battle_ui = {};
         return pressed.a || pressed.b;
     }
+    constexpr gp::GameplaySlice::Action kRotatedDir[4][4] = {
+        {gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::down},
+        {gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::right},
+        {gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::up},
+        {gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::left},
+    };
+    const auto& dir_map = kRotatedDir[camera_yaw_step & 3];
+    if (pressed.c_left || pressed.c_right) {
+        camera_yaw_step = (camera_yaw_step + (pressed.c_right ? 1 : 3)) & 3;
+        play_ui_cue();
+        replay.user_took_over = true;
+        return true;
+    }
+    if (pressed.c_down) {
+        camera_pitch_mode = (camera_pitch_mode + 1) % 3;
+        play_ui_cue();
+        replay.user_took_over = true;
+        return true;
+    }
     if (board.game.snapshot().deploying) {
         if (player >= board.game.local_players()) return false;
         if (pressed.r || (board.scouting && pressed.b)) {
@@ -7472,10 +7629,10 @@ bool physical_input_for(
             return true;
         }
         if (board.scouting) {
-            if (pressed.d_left) return issue(gp::GameplaySlice::Action::left, player);
-            if (pressed.d_right) return issue(gp::GameplaySlice::Action::right, player);
-            if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
-            if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
+            if (pressed.d_left) return issue(dir_map[0], player);
+            if (pressed.d_right) return issue(dir_map[1], player);
+            if (pressed.d_up) return issue(dir_map[2], player);
+            if (pressed.d_down) return issue(dir_map[3], player);
             return false;
         }
         if (!pressed.d_left && !pressed.d_right && !pressed.d_up &&
@@ -7503,10 +7660,10 @@ bool physical_input_for(
             debugf("CHECKPOINT PYRITE_DEPLOYMENT_END\n");
             return true;
         }
-        if (pressed.d_left) return issue(gp::GameplaySlice::Action::left, player);
-        if (pressed.d_right) return issue(gp::GameplaySlice::Action::right, player);
-        if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
-        if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
+        if (pressed.d_left) return issue(dir_map[0], player);
+        if (pressed.d_right) return issue(dir_map[1], player);
+        if (pressed.d_up) return issue(dir_map[2], player);
+        if (pressed.d_down) return issue(dir_map[3], player);
         if (pressed.b) return issue(gp::GameplaySlice::Action::cancel, player);
         const sim::Position cursor = board.game.cursor(player);
         const sim::UnitSnapshot* occupant = unit_at(cursor);
@@ -7571,7 +7728,14 @@ bool physical_input_for(
         return true;
     }
     if (battle_moment.active) {
-        if (pressed.a || pressed.start) {
+        if (pressed.start) {
+            replay.user_took_over = true;
+            ++battle_moment.dialogue_index;
+            unload_close_art();
+            (void)load_battle_moment_dialogue();
+            return true;
+        }
+        if (pressed.a) {
             replay.user_took_over = true;
             return advance_battle_moment();
         }
@@ -7668,7 +7832,16 @@ bool physical_input_for(
             return confirm_action_choice();
         } else if (pressed.b) {
             if (battle_ui.phase == BattleUiPhase::pack) back_pack_menu();
-            else close_action_menu();
+            else if (board.game.snapshot().undo_move_unit == battle_ui.actor &&
+                     !board.game.sight() && board.content->visual_visibility.hidden_cells.empty()) {
+                sim::Command undo{};
+                undo.type = sim::CommandType::undo_move;
+                undo.unit_id = battle_ui.actor;
+                if (!board.game.apply(undo, player)) return handle_command_checkpoint_failure(player);
+                board.game.focus(board.game.transition().to, player);
+                battle_ui = {};
+                build_cursor_vertices();
+            } else close_action_menu();
         }
         return pressed.d_up || pressed.d_down || pressed.a || pressed.b;
     }
@@ -7676,6 +7849,44 @@ bool physical_input_for(
         battle_ui.phase == BattleUiPhase::ability_target ||
         battle_ui.phase == BattleUiPhase::talk_target) {
         if (player != battle_ui.player) return false;
+        if ((pressed.l || pressed.r) && !pressed.a && !pressed.b) {
+            const auto& snapshot = board.game.snapshot();
+            const auto* actor = find_unit(battle_ui.actor);
+            if (!actor) return false;
+            std::vector<sim::Position> targets;
+            for (const auto& unit : snapshot.units) {
+                if (!sim::on_board(unit) || !board_cell_visible(unit.position)) continue;
+                bool legal = false;
+                switch (battle_ui.phase) {
+                    case BattleUiPhase::attack_target:
+                        legal = static_cast<bool>(battle_attack_forecast(actor->id, unit.id, battle_ui.weapon
+#ifdef GRANDLEON_WEAPON_CONDITION
+                            , battle_ui.weapon_copy
+#endif
+                        ));
+                        break;
+                    case BattleUiPhase::ability_target: {
+                        const auto forecast = sim::forecast_ability(snapshot, actor->id, battle_ui.ability,
+                            unit.position, unit.id, board.game.encounter().abilities());
+                        legal = forecast && forecast.covered && !forecast.spared;
+                        break;
+                    }
+                    default: legal = static_cast<bool>(sim::forecast_talk(snapshot, actor->id, unit.id)); break;
+                }
+                if (legal) targets.push_back(unit.position);
+            }
+            if (!targets.empty()) {
+                const auto found = std::find(targets.begin(), targets.end(), board.game.cursor(player));
+                const auto count = targets.size();
+                const auto index = found == targets.end() ? (pressed.l ? count - 1U : 0U)
+                    : (static_cast<std::size_t>(found - targets.begin()) + (pressed.l ? count - 1U : 1U)) % count;
+                board.game.focus(targets[index], player);
+                play_interaction(focus_cue);
+                build_cursor_vertices();
+            }
+            replay.user_took_over = true;
+            return true;
+        }
         if (!pressed.b && !pressed.a && !pressed.d_left && !pressed.d_right &&
             !pressed.d_up && !pressed.d_down) {
             return false;
@@ -7692,10 +7903,10 @@ bool physical_input_for(
             return true;
         }
         if (pressed.a) return confirm_target();
-        if (pressed.d_left) return issue(gp::GameplaySlice::Action::left, player);
-        if (pressed.d_right) return issue(gp::GameplaySlice::Action::right, player);
-        if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
-        if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
+        if (pressed.d_left) return issue(dir_map[0], player);
+        if (pressed.d_right) return issue(dir_map[1], player);
+        if (pressed.d_up) return issue(dir_map[2], player);
+        if (pressed.d_down) return issue(dir_map[3], player);
         return false;
     }
     if (board.retry_prompt) {
@@ -7756,40 +7967,41 @@ bool physical_input_for(
         replay.user_took_over = true;
         return true;
     }
-    if (pressed.c_left || pressed.c_right) {
-        camera_yaw_step = (camera_yaw_step + (pressed.c_right ? 1 : 3)) & 3;
-        play_ui_cue();
-        replay.user_took_over = true;
-        return true;
-    }
-    if (pressed.c_down) {
-        camera_pitch_mode = (camera_pitch_mode + 1) % 3;
-        play_ui_cue();
-        replay.user_took_over = true;
-        return true;
-    }
     if (!pressed.d_left && !pressed.d_right && !pressed.d_up &&
-        !pressed.d_down && !pressed.a && !pressed.b && !pressed.z && !pressed.r) {
+        !pressed.d_down && !pressed.a && !pressed.b && !pressed.z && !pressed.r && !pressed.l) {
         return false;
     }
     replay.user_took_over = true;
-    constexpr gp::GameplaySlice::Action kRotatedDir[4][4] = {
-        {gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::down},
-        {gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::right},
-        {gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::up},
-        {gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::left},
-    };
-    const auto& dir_map = kRotatedDir[camera_yaw_step & 3];
     if (pressed.d_left) return issue(dir_map[0], player);
     if (pressed.d_right) return issue(dir_map[1], player);
     if (pressed.d_up) return issue(dir_map[2], player);
     if (pressed.d_down) return issue(dir_map[3], player);
+    if (pressed.l && !board.game.selected(player)) {
+        const auto& units = board.game.snapshot().units;
+        const auto* hovered = unit_at(board.game.cursor(player));
+        const sim::UnitSnapshot* first = nullptr;
+        const sim::UnitSnapshot* next = nullptr;
+        for (const auto& unit : units) {
+            if (!board.game.can_control(unit, player)) continue;
+            if (!first || unit.id < first->id) first = &unit;
+            if ((!hovered || unit.id > hovered->id) && (!next || unit.id < next->id)) next = &unit;
+        }
+        if (!next) next = first;
+        if (next) {
+            board.game.focus(next->position, player);
+            play_ui_cue();
+            build_cursor_vertices();
+        }
+        return true;
+    }
     if (can_preview_threat()) {
         const auto selected = board.game.selected(player);
         const auto enemy = hovered_enemy(player);
         if (pressed.r || (pressed.a && !selected && enemy) ||
             (pressed.b && !selected && board.threat.pinned())) {
-            board.threat.toggle(pressed.b && !pressed.r ? 0U : enemy);
+            if (pressed.r && !enemy && !board.threat.pinned()) board.threat.toggle_all();
+            else board.threat.toggle(pressed.b && !pressed.r ? 0U : enemy);
+            build_cursor_vertices();
             debugf("GRANDLEON_N64_THREAT_PIN active=%u player=%u\n",
                 board.threat.pinned() != 0U ? 1U : 0U, player + 1U);
             return true;
@@ -7798,6 +8010,10 @@ bool physical_input_for(
     if (pressed.b) return issue(gp::GameplaySlice::Action::cancel, player);
     if (pressed.z && board.game.selected(player) != 0U) {
         open_action_menu(board.game.selected(player), player);
+        return true;
+    }
+    if (pressed.z) {
+        adjust_board_zoom(1);
         return true;
     }
     if (pressed.a) {
@@ -7987,6 +8203,7 @@ bool finish_battle_and_advance() {
     if (committed == client::CampaignSessionError::battle_save_failed) show_checkpoint_failure();
     if (committed != client::CampaignSessionError::none) return false;
     shell.phase = ShellPhase::aftermath;
+    shell.aftermath_started = frame_count;
     (void)save_aftermath(board.durable_battle.has_value());
     return true;
 }
@@ -8037,6 +8254,7 @@ void update_manual_battle() {
     if (snapshot.outcome != sim::Outcome::ongoing) {
         if (snapshot.collecting_loot) return;
         if (snapshot.outcome != sim::Outcome::first_side_won && board.battle_opening && !board.defeat_accepted) {
+            if (!board.retry_prompt) play_interaction(defeat_cue);
             board.retry_prompt = true;
             return;
         }
@@ -8104,9 +8322,11 @@ void update_performance_sample() {
         }
     }
     if (grandleon_project_review_driver) {
+        const auto memory_limit = pr::target_budget::nintendo64_main_ram_bytes *
+            (board.has_expansion_pak ? 2U : 1U);
         assertf(
-            static_cast<unsigned>(get_memory_size()) <= pr::target_budget::nintendo64_main_ram_bytes,
-            "Pyrite campaign parity requires more than base N64 memory"
+            static_cast<unsigned>(get_memory_size()) == memory_limit,
+            "Pyrite campaign parity requires a retail memory configuration"
         );
     }
     debugf(
@@ -8568,6 +8788,21 @@ void draw_combat_stage_2d() {
         static_cast<float>(shake_y - 4),
         &backdrop_parms
     );
+    if (alpha > 190) {
+        ui_panel(4, 210, 312, 26);
+        ui_button_hint(19, 216, "R", "FAST");
+        ui_button_hint(245, 216, "B", "SKIP");
+        const auto& striker = counter_phase ? *right : *left;
+        if (!striker.weapon_ids.empty()) {
+            const auto package = board.runtime.package();
+            const auto section = package_format::SectionType::weapons;
+            const auto id = striker.weapon_ids.front();
+            const auto name = pr::localized_content_name(package, game_language(), section, id,
+                pr::content_name(package, section, id));
+            const auto label = name.substr(0, console_prefix_bytes(name, 17U));
+            display_glyphs(109, 218, label, kUiGold);
+        }
+    }
 
     // Soft screen-space contact shadows anchor both cutouts to one baseline
     // and scale subtly with vertical hop height / defeat fade.
@@ -8917,10 +9152,12 @@ void draw_combat_stage_2d() {
             if (missed) std::snprintf(popup, sizeof popup, "%s", result);
             else if (amount > 0) std::snprintf(popup, sizeof popup, "-%d", amount);
             else std::snprintf(popup, sizeof popup, "0");
-            const color_t pop_colour = missed
-                ? color_t{210, 224, 240, 255} : color_t{255, 224, 118, 255};
+            const bool lethal = !missed && (counter_phase ? left_health : right_health) <= 0;
+            const color_t pop_colour = missed ? color_t{210, 224, 240, 255} : lethal
+                ? color_t{255, 120, 88, 255} : color_t{255, 224, 118, 255};
             display_glyphs(pop_x + 1, pop_y + 1, popup, {12, 16, 24, 255}, 2);
             display_glyphs(pop_x, pop_y, popup, pop_colour, 2);
+            if (lethal) display_glyphs(pop_x + 3, pop_y + 18, "KO", kUiGold);
         }
     }
     rdpq_mode_pop();
@@ -9229,9 +9466,12 @@ void draw_tactical_inspector() {
     const int height = board.content->definition.height;
     if (cursor.x < 0 || cursor.x >= width || cursor.y < 0 || cursor.y >= height) return;
     constexpr int card_w = 136;
-    constexpr int card_h = 28;
-    const float cursor_world_x = world_x(cursor.x, width) / P64::Renderer::getRenderScale();
-    const float target_x = cursor_world_x <= current_camera.target_x ? 312.0F - card_w : 8.0F;
+    constexpr int card_h = 38;
+    auto* camera = P64::SceneManager::getCurrent().getCamera();
+    const auto scale = P64::Renderer::getRenderScale();
+    const auto point = camera->getScreenPos({world_x(cursor.x, width) / scale, 0.0F,
+        world_z(cursor.y, height) / scale});
+    const float target_x = point.x < 160.0F ? 312.0F - card_w : 8.0F;
     if (!battle_ui.inspector_x_valid || combat.reduced_motion) {
         battle_ui.inspector_x = target_x;
         battle_ui.inspector_x_valid = true;
@@ -9278,6 +9518,10 @@ void draw_tactical_inspector() {
         display_glyphs(x + 9, y + 3, battle_ui.inspector_name.data(),
             dim ? color_t{178, 186, 198, 255} : kUiIvory);
         display_glyphs(x + 9, y + 14, health.data());
+        display_printf(x + 9, y + 26, "%s %s MV %u",
+            enemy ? "FOE" : hovered->local_player > 1U ? "P2" : "P1",
+            dim ? "DONE" : ui(console::Message::ready),
+            static_cast<unsigned>(hovered->movement));
     } else {
         const auto cell = static_cast<std::size_t>(cursor.y) * static_cast<std::size_t>(width) +
             static_cast<std::size_t>(cursor.x);
@@ -9298,6 +9542,10 @@ void draw_tactical_inspector() {
                 ui(console::Message::cost), board.path_preview_cost);
         } else {
             display_printf(x + 9, y + 15, "%d,%d", cursor.x + 1, cursor.y + 1);
+        }
+        if (visible) {
+            const auto cost = snapshot.movement_cost.empty() ? 1U : snapshot.movement_cost[cell];
+            display_printf(x + 9, y + 26, "MV %u  EL %d", cost, lift_at(cursor.x, cursor.y));
         }
     }
     rdpq_mode_pop();
@@ -9429,7 +9677,8 @@ void draw_battle_ui(const TargetForecast& aim) {
         }
         battle_moment.text_next = start;
         battle_moment.text_more = start < dialogue_text.size();
-        display_printf(215, 215, "A %s", ui(console::Message::next));
+        ui_button_hint(90, 215, "START", dialogue_skip_label());
+        ui_button_hint(215, 215, "A", ui(console::Message::next));
         rdpq_mode_pop();
         return;
     }
@@ -9454,18 +9703,14 @@ void draw_battle_ui(const TargetForecast& aim) {
     }
     if (board.game.snapshot().deploying) {
         rdpq_mode_push();
-        ui_panel(65, 12, 190, 51);
+        ui_panel(42, 12, 236, 51);
         P64::Debug::printStart();
-        display_printf(
-            80, 22, "%s  /  R %s", ui(console::Message::deployment), ui(console::Message::scout)
-        );
-        display_printf(
-            80, 42, "A %s   START %s",
+        display_printf(52, 22, "%s", ui(console::Message::deployment));
+        ui_button_hint(174, 20, "R", ui(console::Message::scout));
+        ui_button_hint(52, 42, "A",
             board.game.selected(board.game.active_player()) == 0U
-                ? ui(console::Message::select)
-                : ui(console::Message::deploy),
-            ui(console::Message::begin)
-        );
+                ? ui(console::Message::select) : ui(console::Message::deploy));
+        ui_button_hint(166, 42, "START", ui(console::Message::begin));
         rdpq_mode_pop();
         return;
     }
@@ -9514,17 +9759,14 @@ void draw_battle_ui(const TargetForecast& aim) {
         P64::Debug::printStart();
         if (battle_ui.phase == BattleUiPhase::help) {
             display_printf(132, 48, "%s", ui(console::Message::help));
-            display_printf(63, 76, "%s", ui(console::Message::move_cursor));
-            display_printf(63, 98, "%s", ui(console::Message::select_confirm));
-            display_printf(
-                63, 120, "Z      %s", ui(console::Message::character_actions)
-            );
-            display_printf(63, 142, "START  %s", ui(console::Message::settings));
-            display_printf(63, 164, "%s", ui(console::Message::back));
-            display_printf(
-                63, 186, "%s", ui(console::Message::close_view_help)
-            );
-            display_printf(91, 208, "A / B  %s", ui(console::Message::settings));
+            display_printf(63, 70, "%s", ui(console::Message::move_cursor));
+            ui_button_hint(63, 88, "A", ui(console::Message::select_confirm));
+            ui_button_hint(63, 106, "B", ui(console::Message::back_button));
+            ui_button_hint(63, 124, "L", "NEXT ALLY / TARGET");
+            ui_button_hint(63, 142, "R", "THREAT / TARGET");
+            ui_button_hint(63, 160, "Z", "ACTIONS / ZOOM");
+            ui_button_hint(63, 178, "C-L/R", "ORBIT   C-D TILT");
+            ui_button_hint(63, 196, "START", ui(console::Message::settings));
         } else {
             const bool languages = game_languages().size() > 1U;
 #ifdef GRANDLEON_PYRITE_HISTORY_TRIAL
@@ -9633,17 +9875,15 @@ void draw_battle_ui(const TargetForecast& aim) {
         {5, bottom - menu_height}, {315 - menu_width, bottom - menu_height}}};
     unsigned best_score = ~0U;
     PanelCorner panel = corners[0];
-    const auto projected = [](sim::Position tile) {
-        const float scale = 120.0F / current_camera.ortho;
-        const float dx = world_x(tile.x, board.content->definition.width) / P64::Renderer::getRenderScale() - current_camera.target_x;
-        const float dz = world_z(tile.y, board.content->definition.height) / P64::Renderer::getRenderScale() - current_camera.target_z;
-        const std::size_t cell = static_cast<std::size_t>(tile.y) * board.content->definition.width + tile.x;
-        const float floor = walkable_surface_height(cell) / P64::Renderer::getRenderScale();
-        const float dy = current_camera.eye_y - current_camera.target_y;
-        const float depth = current_camera.eye_z - current_camera.target_z;
-        const float length = std::max(0.01F, std::sqrt(dy * dy + depth * depth));
-        return PanelCorner{static_cast<int>(160.0F + dx * scale),
-            static_cast<int>(120.0F + (dz * dy + (current_camera.target_y - floor) * depth) / length * scale)};
+    auto* camera = P64::SceneManager::getCurrent().getCamera();
+    const auto projected = [camera](sim::Position tile) {
+        const auto width = board.content->definition.width;
+        const auto height = board.content->definition.height;
+        const auto scale = P64::Renderer::getRenderScale();
+        const auto cell = static_cast<std::size_t>(tile.y) * width + tile.x;
+        const auto point = camera->getScreenPos({world_x(tile.x, width) / scale,
+            walkable_surface_height(cell) / scale, world_z(tile.y, height) / scale});
+        return PanelCorner{static_cast<int>(point.x), static_cast<int>(point.y)};
     };
     for (const PanelCorner corner : corners) {
         unsigned score = 0U;
@@ -10054,14 +10294,10 @@ void draw_name_editor() {
             );
         }
     }
-    display_printf(
-        31, 192, "A %s  B %s",
-        ui(console::Message::type_name), ui(console::Message::erase)
-    );
-    display_printf(
-        31, 204, "C-UP %s  START %s",
-        ui(console::Message::keep), ui(console::Message::save_action)
-    );
+    ui_button_hint(31, 192, "A", ui(console::Message::type_name));
+    ui_button_hint(173, 192, "B", ui(console::Message::erase));
+    ui_button_hint(31, 208, "C-UP", ui(console::Message::keep));
+    ui_button_hint(173, 208, "START", ui(console::Message::save_action));
 }
 
 void draw_brand_mark(int x, int y) {
@@ -10333,21 +10569,23 @@ void draw_shop() {
         if (state.error != client::ManagementError::none) draw_shop_error(x + 8, 180, columns, state.error);
         else if (state.ready) {
             display_printf(x + 8, 180, "%s", ui(console::Message::ready));
-            if (hero) display_printf(x + 8, 194, "START %s", ui(console::Message::shop_edit));
+            if (hero) ui_button_hint(x + 8, 194, "START", ui(console::Message::shop_edit));
         } else if (state.confirming) {
             const int half = (width - 16) / 2;
             ui_focus(x + 6, 178, half, 14, state.buy_selected, player_accent(player));
             ui_focus(x + 8 + half, 178, half, 14, !state.buy_selected, player_accent(player));
             display_printf(x + 8, 180, "%s", ui(console::Message::shop_buy));
             display_printf(x + 10 + half, 180, "%s", ui(console::Message::back_button));
-            display_printf(x + 8, 194, "A %s", ui(console::Message::confirm));
+            ui_button_hint(x + 8, 194, "A", ui(console::Message::confirm));
         } else {
-            display_printf(x + 8, 180, "A %s", ui(console::Message::shop_buy));
-            display_printf(x + 8, 194, "START %s", ui(console::Message::ready));
+            ui_button_hint(x + 8, 178, "A", ui(console::Message::shop_buy));
+            ui_button_hint(x + 8, 194, "START", ui(console::Message::ready));
         }
     }
     display_printf(12, 212, "%s", ui(console::Message::shop_navigation));
-    display_printf(12, 224, "%s", ui(console::Message::shop_actions));
+    ui_button_hint(12, 224, "A", ui(console::Message::select));
+    ui_button_hint(110, 224, "B", ui(console::Message::back_button));
+    ui_button_hint(203, 224, "START", ui(console::Message::ready));
     rdpq_mode_pop();
 }
 
@@ -10520,7 +10758,8 @@ void draw_shell() {
             if (shell.story_save_failed) {
                 display_printf(40, prompt_y, "%s", ui(console::Message::retry_save));
             } else {
-                display_printf(220, prompt_y, "A %s", ui(console::Message::next));
+                ui_button_hint(40, prompt_y, "START", dialogue_skip_label());
+                ui_button_hint(208, prompt_y, "A", ui(console::Message::next));
             }
             break;
         }
@@ -10558,8 +10797,9 @@ void draw_shell() {
                 display_printf(253, y, "%lu%s", static_cast<unsigned long>(std::min<std::uint32_t>(entry.held, 99999U)),
                     entry.held > 99999U ? "+" : "");
             }
-            display_printf(42, 187, "A %s  B %s", ui(console::Message::give), ui(console::Message::return_supply));
-            display_printf(42, 201, "START %s", ui(console::Message::next));
+            ui_button_hint(42, 185, "A", ui(console::Message::give));
+            ui_button_hint(154, 185, "B", ui(console::Message::return_supply));
+            ui_button_hint(42, 201, "START", ui(console::Message::next));
             break;
         }
         case ShellPhase::deployment: {
@@ -10594,10 +10834,8 @@ void draw_shell() {
                     static_cast<int>(console_prefix_bytes(name, 22U)), name.data()
                 );
             }
-            display_printf(
-                55, 194, "A %s  START %s",
-                ui(console::Message::toggle), ui(console::Message::deploy)
-            );
+            ui_button_hint(55, 194, "A", ui(console::Message::toggle));
+            ui_button_hint(160, 194, "START", ui(console::Message::deploy));
             break;
         }
         case ShellPhase::aftermath: {
@@ -10652,6 +10890,15 @@ void draw_shell() {
                 display_printf(42, y, "%.*s +%lu XP",
                     static_cast<int>(console_prefix_bytes(member->name, 16U)), member->name.c_str(),
                     static_cast<unsigned long>(reward.experience));
+                const auto elapsed = combat.reduced_motion ? 24U :
+                    std::min<std::uint32_t>(24U, (frame_count - shell.aftermath_started) / 2U);
+                rdpq_mode_push();
+                ui_flat();
+                ui_rectangle(42, y + 11, 150, 3, kUiInset);
+                const auto gained = std::min(150U, static_cast<unsigned>(reward.experience) * 3U);
+                if (gained && elapsed) ui_rectangle(42, y + 11, gained * elapsed / 24U, 3, kUiGold);
+                rdpq_mode_pop();
+                P64::Debug::printStart();
                 if (reward.level != reward.previous_level) {
                     display_printf(211, y, "%s %u", ui(console::Message::level_up),
                         static_cast<unsigned>(reward.level));
@@ -10665,7 +10912,19 @@ void draw_shell() {
                 static_cast<unsigned long>(shell.aftermath.recruited.size())
             );
             if (shell.aftermath_save_failed) display_printf(40, 194, "%s", ui(console::Message::retry_save));
-            else display_printf(202, 194, "A %s", ui(console::Message::next));
+            else ui_button_hint(202, 194, "A", ui(console::Message::next));
+            if (shell.aftermath.outcome == sim::Outcome::first_side_won && !combat.reduced_motion) {
+                rdpq_mode_push();
+                ui_flat();
+                for (unsigned mote = 0; mote < 8; ++mote) {
+                    const unsigned age = (frame_count - shell.aftermath_started + mote * 7U) % 48U;
+                    const int x = mote < 4U ? 35 + static_cast<int>(mote * 5U)
+                        : 266 + static_cast<int>((mote - 4U) * 5U);
+                    ui_rectangle(x, 129 - static_cast<int>(age), 2, 2,
+                        age < 24U ? kUiGold : kUiIvory);
+                }
+                rdpq_mode_pop();
+            }
             break;
         }
         case ShellPhase::complete:
@@ -11046,28 +11305,22 @@ void draw_sky_backdrop() {
         zenith = {64, 86, 128, 255};
         horizon = {144, 158, 184, 255};
     }
-    rdpq_mode_begin();
-        rdpq_mode_zbuf(false, false);
-        rdpq_mode_antialias(AA_NONE);
-        rdpq_mode_dithering(DITHER_SQUARE_NONE);
-        rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
-        rdpq_mode_blender(0);
-        rdpq_mode_fog(0);
-    rdpq_mode_end();
-    constexpr int bands = 8;
-    constexpr int sky_h = 96;
-    for (int i = 0; i < bands; ++i) {
-        const int y0 = i * sky_h / bands;
-        const int y1 = (i + 1) * sky_h / bands;
-        const int t = (i * 255) / (bands - 1);
-        const color_t c{
-            static_cast<std::uint8_t>((zenith.r * (255 - t) + horizon.r * t) / 255),
-            static_cast<std::uint8_t>((zenith.g * (255 - t) + horizon.g * t) / 255),
-            static_cast<std::uint8_t>((zenith.b * (255 - t) + horizon.b * t) / 255),
-            255
-        };
-        rdpq_set_prim_color(c);
-        rdpq_fill_rectangle(0, y0, 320, y1);
+    const int horizon_y = 106 - camera_pitch_mode * 14;
+    ui_gradient_rect(0, 0, 320, horizon_y, zenith, horizon);
+    // Fogged foothills follow the camera more slowly than the board.
+    const int shift = static_cast<int>(camera_yaw_rad * 16.0F + current_camera.target_x * 3.0F);
+    const int phase = (shift % 64 + 64) % 64;
+    const float red = horizon.r * (0.82F / 255.0F);
+    const float green = horizon.g * (0.87F / 255.0F);
+    const float blue = horizon.b * (0.91F / 255.0F);
+    for (int i = -1; i < 7; ++i) {
+        const float x = static_cast<float>(i * 64 - phase);
+        const float base = static_cast<float>(horizon_y);
+        const float peak = base - static_cast<float>(14 + ((i + 7) * 11) % 19);
+        const float left[] = {x, base, red, green, blue, 1.0F};
+        const float summit[] = {x + 29.0F, peak, red, green, blue, 1.0F};
+        const float right[] = {x + 79.0F, base, red, green, blue, 1.0F};
+        rdpq_triangle(&TRIFMT_SHADE, left, summit, right);
     }
 }
 
@@ -11113,7 +11366,10 @@ void onScenePreDraw3D() {
     draw_trees(active_lights);
     if (!board.game.sight()) draw_visual_visibility();
     t3d_fog_set_enabled(false);
-    board.shadows.draw();
+    const auto shadow_tint = board.ambient_style == gp::BoardParticles::AmbientStyle::watch
+        ? color_t{27, 14, 21, 255} : board.ambient_style == gp::BoardParticles::AmbientStyle::keep
+            ? color_t{12, 20, 31, 255} : color_t{10, 17, 25, 255};
+    board.shadows.draw(shadow_tint);
     if (!stage_overview.active()) draw_cursor();
     if (overview_blend >= 55705) {
         draw_units();
@@ -11279,7 +11535,7 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
             static_cast<int>(std::round(16.0F * shown / static_cast<float>(hud.maximum_health))),
             0, 16
         );
-        const color_t bar_colour = hud.team == 0U
+        const color_t bar_colour = hud.acted ? color_t{89, 102, 126, 255} : hud.team == 0U
             ? color_t{92, 198, 232, 255}
             : (hud.team == 1U ? color_t{235, 147, 184, 255} : color_t{226, 86, 86, 255});
         std::int16_t preview_after = hud.health;
@@ -11306,6 +11562,8 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
         }
         ui_rectangle(x, y, 18, 4, frame_colour);
         ui_rectangle(x + 1, y + 1, 16, 2, {42, 48, 56, 255});
+        if (hud.team < 2U && board.game.snapshot().active_side == sim::Side::first)
+            ui_rectangle(x + 19, y + 1, 2, 2, hud.acted ? color_t{78, 85, 102, 255} : kUiGold);
         if (has_dmg_preview) {
             const int after_fill = preview_after > 0
                 ? std::clamp((16 * preview_after + hud.maximum_health - 1) / hud.maximum_health, 0, 16)
@@ -11360,7 +11618,13 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
         if (aim_forecast.attack && aim_forecast.attack.counter) {
             // A hooked return arrow beside the target mirrors left/right
             // when the forecast striker is on the other side.
-            const int dir = aim_forecast.actor->position.x > aim.x ? 1 : -1;
+            const auto actor = aim_forecast.actor->position;
+            const auto actor_screen = camera->getScreenPos({
+                static_cast<float>(world_x(actor.x, width)) / scale,
+                0.0F,
+                static_cast<float>(world_z(actor.y, height)) / scale,
+            });
+            const int dir = actor_screen.x > pos.x ? 1 : -1;
             const int tip = std::clamp(rx - dir * 8, 9, 310);
             const int back = tip - dir * 6;
             ui_rectangle(std::min(tip, back) - 1, ry - 2, 9, 3, {17, 24, 32, 255});
@@ -11402,7 +11666,7 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
                     ui_rectangle(left + width - 5, top + 2, 5, height - 4, accent);
                 }
                 if (open > 0.65F) {
-                    const std::string_view label = board.turn_banner_enemy ? "ENEMY PHASE" : "PLAYER PHASE";
+                    const std::string_view label = ui(board.turn_banner_enemy ? console::Message::enemy_turn : console::Message::your_turn);
                     const int text_w = static_cast<int>(label.size()) *
                         static_cast<int>(gp::console_font::advance) * 2;
                     const int lx = 160 - text_w / 2;

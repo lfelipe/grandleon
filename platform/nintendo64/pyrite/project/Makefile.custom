@@ -114,6 +114,12 @@ filesystem/music_%.wav64: assets/music_%.wav
 	@mkdir -p $(dir $@)
 	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 1 \
 		--wav-loop true -o $(dir $@) "$<"
+# The short footstep trips the pinned encoder's Huffman table assertion.
+# Its single uncompressed PCM stream costs less than 4 KiB on the ROM.
+filesystem/move_cue.wav64: assets/move_cue.wav
+	@mkdir -p $(dir $@)
+	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 0 \
+		--wav-loop false -o $(dir $@) "$<"
 filesystem/%_cue.wav64: assets/%_cue.wav
 	@mkdir -p $(dir $@)
 	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 1 \
@@ -154,7 +160,7 @@ GRANDLEON_DFS_INPUTS := \
 	filesystem/impact_cue.wav64 \
 	filesystem/victory_cue.wav64 \
 	$(foreach n,1 2 3 4 5,filesystem/music_$(n).wav64) \
-	$(foreach cue,blade bow heavy arcane healing miss,filesystem/$(cue)_cue.wav64) \
+	$(foreach cue,blade bow heavy arcane healing miss focus cancel refuse move dialogue defeat,filesystem/$(cue)_cue.wav64) \
 	$(GRANDLEON_PROJECT_SPRITES)
 # Pyrite's editor-side asset pass can leave same-named compressed placeholders
 # in `filesystem/` before GNU make evaluates these cartridge-specific rules.

@@ -47,7 +47,7 @@ bool BoardParticles::open(sprite_t* particle_atlas) {
     texture_ = particle_atlas;
     if (!vertices_) {
         vertices_ = static_cast<T3DVertPacked*>(malloc_uncached(
-            sizeof(T3DVertPacked) * (capacity * kVerticesPerParticle / 2U)
+            sizeof(T3DVertPacked) * ((dense_ ? kDenseCapacity : capacity) * kVerticesPerParticle / 2U)
         ));
     }
     active_count_ = 0U;
@@ -62,6 +62,7 @@ void BoardParticles::configure_ambient(int min_x, int max_x, int min_z, int max_
     style_ = style;
     fire_emitter_count_ = 0U;
     water_emitter_count_ = 0U;
+    smoke_emitter_count_ = 0U;
 }
 
 void BoardParticles::clear_effects() {
@@ -75,6 +76,10 @@ void BoardParticles::add_fire_emitter(std::int16_t x, std::int16_t y, std::int16
     if (fire_emitter_count_ < max_emitters) {
         fire_emitters_[fire_emitter_count_++] = {x, y, z};
     }
+}
+
+void BoardParticles::add_smoke_emitter(std::int16_t x, std::int16_t y, std::int16_t z) {
+    if (smoke_emitter_count_ < max_emitters) smoke_emitters_[smoke_emitter_count_++] = {x, y, z};
 }
 
 void BoardParticles::add_water_emitter(std::int16_t x, std::int16_t y, std::int16_t z) {
@@ -198,7 +203,7 @@ void BoardParticles::push(
     std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a,
     Shape shape
 ) {
-    if (!vertices_ || active_count_ >= capacity || radius < 1.0F || a < 12U) return;
+    if (!vertices_ || active_count_ >= (dense_ ? kDenseCapacity : capacity) || radius < 1.0F || a < 12U) return;
     const std::size_t first = active_count_ * kVerticesPerParticle;
     const float dx_r = rx_ * radius;
     const float dz_r = rz_ * radius;
@@ -283,6 +288,16 @@ void BoardParticles::update(
                 push(static_cast<std::int16_t>(em.x + sway_x), py,
                      static_cast<std::int16_t>(em.z + sway_z), radius * 1.15F, 255U, g, b, a, Shape::wisp);
             }
+        }
+    }
+
+    if (animate) {
+        for (std::size_t index = 0; index < smoke_emitter_count_; ++index) {
+            const auto& source = smoke_emitters_[index];
+            const unsigned age = (t + index * 19U) % 37U;
+            push(source.x + age / 5, source.y + age, source.z - age / 9,
+                4.0F + age * 0.15F, 160U, 170U, 176U,
+                static_cast<std::uint8_t>(105U - age * 2U), Shape::wisp);
         }
     }
 

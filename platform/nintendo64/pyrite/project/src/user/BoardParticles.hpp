@@ -35,6 +35,7 @@ public:
     void configure_ambient(int min_x, int max_x, int min_z, int max_z, AmbientStyle style);
     void clear_effects();
     void add_fire_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
+    void add_smoke_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
     void add_water_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_dust(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_water_splash(std::int16_t x, std::int16_t y, std::int16_t z);
@@ -70,10 +71,11 @@ private:
     };
 
     static constexpr std::size_t kAmbientCount = 24U;
-    static constexpr std::size_t kDenseAmbientCount = 40U;
+    static constexpr std::size_t kDenseAmbientCount = 64U;
+    static constexpr std::size_t kDenseCapacity = 160U;
     static constexpr std::size_t kFireParticles = 20U;
     static constexpr std::size_t kWaterParticles = 8U;
-    static constexpr std::size_t kBurstCapacity = capacity - kDenseAmbientCount - kFireParticles - kWaterParticles;
+    static constexpr std::size_t kBurstCapacity = capacity - kAmbientCount - kFireParticles - kWaterParticles - max_emitters;
     static constexpr std::size_t kMaxProjectiles = 4U;
 
     T3DVertPacked* vertices_{};
@@ -84,6 +86,8 @@ private:
     int min_x_{-160}, max_x_{160}, min_z_{-120}, max_z_{120};
     std::array<Emitter, max_emitters> fire_emitters_{};
     std::size_t fire_emitter_count_{};
+    std::array<Emitter, max_emitters> smoke_emitters_{};
+    std::size_t smoke_emitter_count_{};
     std::array<Emitter, max_emitters> water_emitters_{};
     std::size_t water_emitter_count_{};
     std::array<BurstParticle, kBurstCapacity> bursts_{};

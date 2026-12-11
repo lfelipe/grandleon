@@ -61,12 +61,14 @@ void emit_quad(T3DVertPacked* buf, unsigned first,
 }  // namespace
 
 void ScenerySprites::begin() {
-    if (cottage_wall_block_ || cottage_roof_block_ || cottage_wall_verts_ ||
-        cottage_roof_verts_ || grove_sprite_) {
+    if (cottage_wall_verts_ || cottage_roof_verts_ || grove_sprite_) {
         rspq_wait();
     }
-    if (cottage_wall_block_) { rspq_block_free(cottage_wall_block_); cottage_wall_block_ = nullptr; }
-    if (cottage_roof_block_) { rspq_block_free(cottage_roof_block_); cottage_roof_block_ = nullptr; }
+    for (auto& batch : cottage_batches_) {
+        if (batch.walls) rspq_block_free(batch.walls);
+        if (batch.roofs) rspq_block_free(batch.roofs);
+        batch = {};
+    }
     if (cottage_wall_verts_) { free_uncached(cottage_wall_verts_); cottage_wall_verts_ = nullptr; }
     if (cottage_roof_verts_) { free_uncached(cottage_roof_verts_); cottage_roof_verts_ = nullptr; }
     if (grove_sprite_) { sprite_free(grove_sprite_); grove_sprite_ = nullptr; }
@@ -99,7 +101,7 @@ bool ScenerySprites::add_grove(int x, int floor, int z) {
     if (grove_count_ >= groves_.size()) return false;
     if (!grove_verts_) {
         grove_verts_ = static_cast<T3DVertPacked*>(malloc_uncached(
-            sizeof(T3DVertPacked) * groves_.size() * 2U));
+            sizeof(T3DVertPacked) * groves_.size() * scenery_slices::pairs_per_house));
     }
     if (!grove_verts_) return false;
     if (!grove_sprite_) grove_sprite_ = sprite_load("rom:/scenery_grove.sprite");
@@ -264,9 +266,19 @@ void ScenerySprites::build_cottages() {
                   0, 0, 31 << 5, 3 << 5, fascia, fascia, nxf(0.0F, 0.0F, -1.0F));
     }
 
-    // Record static RSP display lists for both wall and roof passes (~0 CPU cost/frame).
-    rspq_block_begin();
-    for (unsigned i = 0U; i < cottage_count_; ++i) {
+    // Record one wall and roof list per occupied quadrant.
+    int split_x = 0, split_z = 0;
+    for (unsigned i = 0; i < cottage_count_; ++i) {
+        split_x += cottages_[i].x;
+        split_z += cottages_[i].z;
+    }
+    split_x /= static_cast<int>(cottage_count_);
+    split_z /= static_cast<int>(cottage_count_);
+    const auto quadrant = [=](const House& house) {
+        return static_cast<unsigned>(house.x >= split_x) |
+            (static_cast<unsigned>(house.z >= split_z) << 1U);
+    };
+    const auto emit_walls = [&](unsigned i) {
         const unsigned wb = i * kWallVertsPerCottage;
         t3d_vert_load(cottage_wall_verts_ + wb / 2U, 0, 24U);
         for (int q = 0; q < 4; ++q) {
@@ -285,11 +297,8 @@ void ScenerySprites::build_cottages() {
             t3d_tri_draw(b + 0, b + 2, b + 3);
         }
         t3d_tri_sync();
-    }
-    cottage_wall_block_ = rspq_block_end();
-
-    rspq_block_begin();
-    for (unsigned i = 0U; i < cottage_count_; ++i) {
+    };
+    const auto emit_roofs = [&](unsigned i) {
         const unsigned rb = i * kRoofVertsPerCottage;
         t3d_vert_load(cottage_roof_verts_ + rb / 2U, 0, kRoofVertsPerCottage);
         for (int q = 0; q < 4; ++q) {
@@ -298,16 +307,65 @@ void ScenerySprites::build_cottages() {
             t3d_tri_draw(b + 0, b + 2, b + 3);
         }
         t3d_tri_sync();
+    };
+    for (unsigned q = 0; q < cottage_batches_.size(); ++q) {
+        auto& batch = cottage_batches_[q];
+        unsigned count = 0;
+        for (unsigned i = 0; i < cottage_count_; ++i) {
+            const auto& house = cottages_[i];
+            if (quadrant(house) != q) continue;
+            batch.x += house.x;
+            batch.y += house.y + 24;
+            batch.z += house.z;
+            ++count;
+        }
+        if (!count) continue;
+        batch.x /= count;
+        batch.y /= count;
+        batch.z /= count;
+        for (unsigned i = 0; i < cottage_count_; ++i) {
+            const auto& house = cottages_[i];
+            if (quadrant(house) != q) continue;
+            const float dx = house.x - batch.x, dy = house.y + 24 - batch.y, dz = house.z - batch.z;
+            batch.radius = std::max(batch.radius, 66.0F + std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+        rspq_block_begin();
+        for (unsigned i = 0; i < cottage_count_; ++i)
+            if (quadrant(cottages_[i]) == q) emit_walls(i);
+        batch.walls = rspq_block_end();
+        rspq_block_begin();
+        for (unsigned i = 0; i < cottage_count_; ++i)
+            if (quadrant(cottages_[i]) == q) emit_roofs(i);
+        batch.roofs = rspq_block_end();
     }
-    cottage_roof_block_ = rspq_block_end();
     cottages_built_ = true;
 }
 
 void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, float tz,
                           float half_height, float render_scale) {
+    float fx = tx - ex, fy = ty - ey, fz = tz - ez;
+    const float length = std::sqrt(fx * fx + fy * fy + fz * fz);
+    if (length < 0.001F) return;
+    fx /= length; fy /= length; fz /= length;
+    const float horizontal = std::sqrt(fx * fx + fz * fz);
+    if (horizontal < 0.001F) return;
+    const float rx = -fz / horizontal, rz = fx / horizontal;
+    const float ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+    const auto in_view = [&](float wx, float wy, float wz, float margin) {
+        const float x = wx - tx * render_scale;
+        const float y = wy - ty * render_scale;
+        const float z = wz - tz * render_scale;
+        return std::fabs(x * rx + z * rz) <= half_height * render_scale * (4.0F / 3.0F) + margin &&
+            std::fabs(x * ux + y * uy + z * uz) <= half_height * render_scale + margin;
+    };
     if (cottage_count_ > 0U) {
         if (!cottages_built_) build_cottages();
-        if (cottage_wall_block_ && cottage_roof_block_) {
+        std::array<bool, 4> visible{};
+        for (unsigned i = 0; i < cottage_batches_.size(); ++i) {
+            const auto& batch = cottage_batches_[i];
+            visible[i] = batch.walls && in_view(batch.x, batch.y, batch.z, batch.radius);
+        }
+        if (std::any_of(visible.begin(), visible.end(), [](bool value) { return value; })) {
             rdpq_mode_begin();
                 rdpq_mode_zbuf(true, true);
                 rdpq_mode_antialias(AA_REDUCED);
@@ -326,55 +384,43 @@ void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, floa
             wall_parms.s.repeats = 1;
             wall_parms.t.repeats = 1;
             rdpq_sprite_upload(TILE0, cottage_wall_, &wall_parms);
-            rspq_block_run(cottage_wall_block_);
+            for (unsigned i = 0; i < visible.size(); ++i)
+                if (visible[i]) rspq_block_run(cottage_batches_[i].walls);
 
             rdpq_texparms_t roof_parms{};
             roof_parms.s.repeats = REPEAT_INFINITE;
             roof_parms.t.repeats = 1;
             roof_parms.s.scale_log = -1;
             rdpq_sprite_upload(TILE0, cottage_roof_, &roof_parms);
-            rspq_block_run(cottage_roof_block_);
+            for (unsigned i = 0; i < visible.size(); ++i)
+                if (visible[i]) rspq_block_run(cottage_batches_[i].roofs);
         }
     }
 
     if (grove_count_ == 0U || !grove_sprite_ || !grove_verts_) return;
-    float fx = tx - ex, fy = ty - ey, fz = tz - ez;
-    const float length = std::sqrt(fx * fx + fy * fy + fz * fz);
-    if (length < 0.001F) return;
-    fx /= length; fy /= length; fz /= length;
-    const float horizontal = std::sqrt(fx * fx + fz * fz);
-    if (horizontal < 0.001F) return;
-    const float rx = -fz / horizontal, rz = fx / horizontal;
-    const float ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
     if (dirty_ || std::fabs(fx - last_x_) + std::fabs(fy - last_y_) + std::fabs(fz - last_z_) > 0.0001F) {
-        const fm_vec3_t normal = {{0, 0, 1}};
-        const std::uint16_t packed_n = t3d_vert_pack_normal(&normal);
+        const auto packed_n = pack_norm(-fx * 0.58F, 0.82F, -fz * 0.58F);
         for (unsigned i = 0U; i < grove_count_; ++i) {
             const auto& g = groves_[i];
             const float half = g.side * 26.0F;
-            for (unsigned corner = 0U; corner < 4U; ++corner) {
-                const bool bottom = corner < 2U;
-                const float sx = (corner == 0U || corner == 3U) ? -half : half;
-                const int row = bottom ? 63 : 0;
-                const float sy = scenery_slices::vertical(row, half);
-                const unsigned at = i * 4U + corner;
-                auto* pos = t3d_vertbuffer_get_pos(grove_verts_, static_cast<int>(at));
-                pos[0] = static_cast<std::int16_t>(std::round(g.x + rx * sx + ux * sy));
-                pos[1] = static_cast<std::int16_t>(std::round(g.y + uy * (sy + half)));
-                pos[2] = static_cast<std::int16_t>(std::round(g.z + rz * sx + uz * sy));
-                auto* uv = t3d_vertbuffer_get_uv(grove_verts_, static_cast<int>(at));
-                const bool right = corner == 1U || corner == 2U;
-                uv[0] = (right ? 63 : 0) << 5;
-                uv[1] = row << 5;
-                const auto channel = [row](unsigned shadow) {
-                    return 255U - ((255U - shadow) * row + 31U) / 63U;
-                };
-                const auto& base = scenery_style::cutout_base;
-                *t3d_vertbuffer_get_color(grove_verts_, static_cast<int>(at)) =
-                    (channel(base[0]) << 24U) | (channel(base[1]) << 16U) |
-                    (channel(base[2]) << 8U) | 255U;
-                auto& pair = grove_verts_[at / 2U];
-                if (at & 1U) pair.normB = packed_n; else pair.normA = packed_n;
+            for (unsigned strip = 0; strip < scenery_slices::strips.size(); ++strip) {
+                const auto slice = scenery_slices::strips[strip];
+                for (unsigned corner = 0U; corner < 4U; ++corner) {
+                    const bool right = corner == 1U || corner == 2U;
+                    const float sx = right ? half : -half;
+                    const int row = corner < 2U ? slice.last : slice.first;
+                    const float sy = scenery_slices::vertical(row, half);
+                    const unsigned at = i * scenery_slices::vertices_per_house + strip * 4U + corner;
+                    const auto channel = [row](unsigned shadow) {
+                        return 255U - ((255U - shadow) * row + 31U) / 63U;
+                    };
+                    const auto& base = scenery_style::cutout_base;
+                    const auto colour = pack_rgb(channel(base[0]), channel(base[1]), channel(base[2]));
+                    write_vert(grove_verts_, at,
+                        std::lround(g.x + rx * sx + ux * sy), std::lround(g.y + uy * (sy + half)),
+                        std::lround(g.z + rz * sx + uz * sy), (right ? 63 : 0) << 5, row << 5,
+                        colour, packed_n);
+                }
             }
         }
         last_x_ = fx; last_y_ = fy; last_z_ = fz; dirty_ = false;
@@ -392,21 +438,28 @@ void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, floa
         rdpq_mode_fog(RDPQ_FOG_STANDARD);
     rdpq_mode_end();
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
-        T3D_FLAG_TEXTURED | T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT));
-    rdpq_sprite_upload(TILE0, grove_sprite_, nullptr);
+        T3D_FLAG_TEXTURED | T3D_FLAG_SHADED | T3D_FLAG_DEPTH));
+    std::array<unsigned, 30> visible{};
+    unsigned visible_count = 0;
     for (unsigned i = 0U; i < grove_count_; ++i) {
         const auto& g = groves_[i];
         const float half = g.side * 26.0F;
-        const float x = g.x - tx * render_scale;
-        const float y = g.y + uy * half - ty * render_scale;
-        const float z = g.z - tz * render_scale;
         const float margin = half * 1.5F + 4.0F;
-        if (std::fabs(x * rx + z * rz) > half_height * render_scale * (4.0F / 3.0F) + margin ||
-            std::fabs(x * ux + y * uy + z * uz) > half_height * render_scale + margin) continue;
-        t3d_vert_load(grove_verts_ + i * 2U, 0, 4);
-        t3d_tri_draw(0, 1, 2);
-        t3d_tri_draw(0, 2, 3);
-        t3d_tri_sync();
+        if (!in_view(g.x, g.y + uy * half, g.z, margin)) continue;
+        visible[visible_count++] = i;
+    }
+    if (visible_count == 0) return;
+    const auto texture = sprite_get_pixels(grove_sprite_);
+    rdpq_tex_upload_tlut(sprite_get_palette(grove_sprite_), 0, sprite_get_palette_used_colors(grove_sprite_));
+    for (unsigned strip = 0; strip < scenery_slices::strips.size(); ++strip) {
+        const auto slice = scenery_slices::strips[strip];
+        rdpq_tex_upload_sub(TILE0, &texture, nullptr, 0, slice.upload_first, 64, slice.upload_end);
+        for (unsigned i = 0; i < visible_count; ++i) {
+            t3d_vert_load(grove_verts_ + visible[i] * scenery_slices::pairs_per_house + strip * 2U, 0, 4);
+            t3d_tri_draw(0, 1, 2);
+            t3d_tri_draw(0, 2, 3);
+            t3d_tri_sync();
+        }
     }
 }
 

@@ -207,10 +207,16 @@ def _batch_material(kind: str, part: dict) -> int:
     2 = tree_detail    (orchard trees, garden hedges/foliage)
     3 = surface_detail (metal bells, stone/iron accents, visual covers)
     """
+    r, g, b = part.get("colour", (160, 160, 160))
+    if kind == "visual_cover" or kind.startswith("signal_beacon_") and r > g + 25 and g > b + 12:
+        return 3
+    if kind.startswith("orchard_tree_"):
+        return 2 if g > r + 6 and g > b + 6 else 1
+    if kind in ("watchtower", "castle_gate") and r > g + 10 and g > b + 10:
+        return 1
     if part.get("masonry"):
         return 0
-    r, g, b = part.get("colour", (160, 160, 160))
-    if kind.startswith("orchard_tree_") or (kind == "walled_garden" and g > r + 8 and g > b + 6):
+    if kind == "walled_garden" and g > r + 8 and g > b + 6:
         return 2
     if kind in ("abandoned_cart", "orchard_bell", "castle_door") or (
         kind in ("village_well", "walled_garden") and r > b + 14

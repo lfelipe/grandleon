@@ -24,6 +24,7 @@ check_project() {
     grep -Fx 'fallback=none' \
         "${build_dir}/platform/nintendo64/renderer-identity.txt" >/dev/null
     GRANDLEON_N64_BUILD_DIR="${build_dir}" \
+        GRANDLEON_N64_ARES_EXPANSION_PAK=false \
         GRANDLEON_N64_ARES_SECONDS="${seconds}" \
         GRANDLEON_N64_ARES_LOG="${name}.log" \
         GRANDLEON_N64_ARES_SHOT="${name}.png" \

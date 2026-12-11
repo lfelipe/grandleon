@@ -19,6 +19,12 @@ constexpr std::size_t max_part_vertices = [] {
     return largest;
 }();
 
+constexpr auto part_materials = [] {
+    std::array<std::array<bool, 4>, 2> present{};
+    for (const auto& part : castle_art::parts) present[part.upper][part.material] = true;
+    return present;
+}();
+
 static_assert([] {
     std::size_t next_vertex = 0;
     for (const auto& part : castle_art::parts) {
@@ -154,10 +160,11 @@ void StoneKeep::prepare_commands() {
     }
 
     for (const bool upper : {false, true}) {
-        for (const bool textured : {false, true}) {
-            const auto slot = static_cast<unsigned>(upper) * 2U + static_cast<unsigned>(textured);
+        for (unsigned material = 0; material < material_count; ++material) {
+            if (!part_materials[upper][material]) continue;
+            const auto slot = static_cast<unsigned>(upper) * material_count + material;
             rspq_block_begin();
-            draw_geometry(upper, textured);
+            draw_geometry(upper, material);
             geometry_[slot] = rspq_block_end();
         }
     }
@@ -190,10 +197,10 @@ void StoneKeep::clear() {
     roof_lift_ = 0;
 }
 
-void StoneKeep::draw_geometry(bool upper, bool textured) const {
+void StoneKeep::draw_geometry(bool upper, unsigned material) const {
     if (indices_.empty()) return;
     for (const auto& part : castle_art::parts) {
-        if (part.masonry != textured || part.upper != upper) continue;
+        if (part.material != material || part.upper != upper) continue;
         t3d_vert_load(vertices_ + part.first / 2U, 0, part.count);
         for (std::size_t index = 0; index < part.index_count; index += 3U) {
             const auto first = part.index_first + index;
@@ -235,18 +242,17 @@ void StoneKeep::animate(std::uint32_t tick, bool enabled, std::int16_t roof_lift
 
 void StoneKeep::draw(std::uint8_t roof_alpha) const {
     if (!active_) return;
+    const std::array<sprite_t*, material_count> swatches{masonry_, wood_, detail_, nullptr};
     const auto draw_subset = [&](bool upper_only, std::uint8_t alpha) {
         const bool translucent = alpha < 255U;
-        for (const bool textured : {true, false}) {
-            // The lower pass loaded TILE0 with the same repeat settings.
-            // Its flat geometry leaves the texels and palette in TMEM, but
-            // changes the palette mode. Restore CI8 mode before the roof.
-            const bool reuse_masonry = upper_only && textured &&
-                sprite_get_format(masonry_) == FMT_CI8 && sprite_get_lod_count(masonry_) == 1;
+        for (unsigned material = 0; material < material_count; ++material) {
+            if (!part_materials[upper_only][material]) continue;
+            auto* swatch = swatches[material];
+            const bool textured = swatch != nullptr;
             rdpq_mode_begin();
                 rdpq_mode_zbuf(true, !translucent);
                 rdpq_mode_antialias(translucent ? AA_NONE : AA_REDUCED);
-                rdpq_mode_tlut(reuse_masonry ? TLUT_RGBA16 : TLUT_NONE);
+                rdpq_mode_tlut(TLUT_NONE);
                 if (translucent) {
                     if (textured) {
                         rdpq_mode_combiner(RDPQ_COMBINER1(
@@ -266,20 +272,19 @@ void StoneKeep::draw(std::uint8_t roof_alpha) const {
                 rdpq_mode_fog(translucent ? 0 : RDPQ_FOG_STANDARD);
             rdpq_mode_end();
             if (translucent) rdpq_set_prim_color({255, 255, 255, alpha});
-            if (textured && !reuse_masonry) {
+            if (textured) {
                 rdpq_texparms_t repeat{};
                 repeat.s.repeats = REPEAT_INFINITE;
                 repeat.t.repeats = REPEAT_INFINITE;
-                if (masonry_ && masonry_->width >= 64) repeat.s.scale_log = -1;
-                rdpq_sprite_upload(TILE0, masonry_, &repeat);
+                if (swatch->width >= 64) repeat.s.scale_log = -1;
+                rdpq_sprite_upload(TILE0, swatch, &repeat);
             }
             t3d_fog_set_enabled(!translucent);
             t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_DEPTH |
-                (textured ? T3D_FLAG_TEXTURED : 0)));
-            const auto slot = static_cast<unsigned>(upper_only) * 2U +
-                static_cast<unsigned>(textured);
+                (textured ? T3D_FLAG_TEXTURED : 0) | (material == 3 ? T3D_FLAG_NO_LIGHT : 0)));
+            const auto slot = static_cast<unsigned>(upper_only) * material_count + material;
             if (geometry_[slot]) rspq_block_run(geometry_[slot]);
-            else draw_geometry(upper_only, textured);
+            else draw_geometry(upper_only, material);
         }
     };
     draw_subset(false, 255U);

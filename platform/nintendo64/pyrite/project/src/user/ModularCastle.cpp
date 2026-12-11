@@ -126,11 +126,10 @@ bool ModularCastle::finish() {
                  model_id <= settlement_art::model_visual_cover; ++model_id) {
                 const unsigned slot = model_id - settlement_art::model_castle_wall_horizontal;
                 const auto& model = settlement_art::models[model_id];
-                for (unsigned pass = 0U; pass < 2U; ++pass) {
-                    const bool textured = pass == 0U;
+                for (unsigned pass = 0U; pass < material_count; ++pass) {
                     bool present = false;
                     for (unsigned p = 0; p < model.count; ++p) {
-                        if ((settlement_art::batches[model.first + p].material == 0U) == textured) {
+                        if (settlement_art::batches[model.first + p].material == pass) {
                             present = true;
                             break;
                         }
@@ -139,7 +138,7 @@ bool ModularCastle::finish() {
                     rspq_block_begin();
                     for (unsigned p = 0; p < model.count; ++p) {
                         const auto& part = settlement_art::batches[model.first + p];
-                        if ((part.material == 0U) != textured) continue;
+                        if (part.material != pass) continue;
                         part_idx.resize(part.index_count);
                         if (part.index_count) {
                             dfs_seek(art_fp, static_cast<int>(indices_base + part.index_first), SEEK_SET);
@@ -200,8 +199,9 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
         }
     }
     // Pyrite has already reserved the model slot above the view matrix.
-    for (unsigned pass = 0U; pass < 2U; ++pass) {
-        sprite_t* swatch = pass == 0U ? masonry_ : wood_;
+    const std::array<sprite_t*, material_count> swatches{masonry_, wood_, detail_, nullptr};
+    for (unsigned pass = 0U; pass < material_count; ++pass) {
+        auto* swatch = swatches[pass];
         const bool textured = swatch != nullptr;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true, true);
