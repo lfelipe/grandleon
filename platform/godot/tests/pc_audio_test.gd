@@ -17,8 +17,7 @@ func _init() -> void:
 
 
 func _run() -> void:
-	var audio = PCAudioScript.new()
-	root.add_child(audio)
+	var audio := root.get_node("PCAudio")
 	await process_frame
 	var expected := [
 		"ability", "arcane", "attack", "blade", "bow", "cancel", "confirm", "defeat", "dialogue",
@@ -121,13 +120,10 @@ func _run() -> void:
 	left.queue_free()
 	right.queue_free()
 	recorder.queue_free()
-	audio.queue_free()
 	await process_frame
-	# Let the audio mixer consume pending start/stop commands before shutdown.
-	await create_timer(0.15).timeout
 	if failures == 0:
 		print("PC audio integration smoke passed")
-	quit(1 if failures > 0 else 0)
+	audio.request_quit(1 if failures > 0 else 0)
 
 
 func _expect(label: String, actual: Variant, expected: Variant) -> void:

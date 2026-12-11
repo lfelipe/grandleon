@@ -131,6 +131,7 @@ func _release_playback() -> void:
 			player.stream = null
 	if _music_fade != null and _music_fade.is_valid():
 		_music_fade.kill()
+	_music_fade = null
 	for music: AudioStreamPlayer in [_music_player, _outgoing_music]:
 		if is_instance_valid(music):
 			music.stop()
