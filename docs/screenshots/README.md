@@ -31,25 +31,28 @@ sheets by `platform/godot/scripts/generate-art-roster.sh`. The historical Androi
 
 ## Gate Village on three players
 
-The `gate-village-*.mp4` recordings show the one-player opening sweep of the
-18×12 Gate Village map. For the Godot clip, the script compiles a temporary
-copy of Steel and Cedar with Gate Village as its entry stage. The production
-camera plays the complete opening, and the capture checks the encounter state
-before and after the sweep. The console emulators ran independently. The
-PlayStation footage samples the stage-overview probe; all three presentation
-clips are silent. To record another pass, start a one-player Gate Village
-stage build and allow the whole camera sweep to finish.
+The `gate-village-*.webp` looping animated WebP recordings show the one-player
+opening sweep of the 18×12 Gate Village map and play inline on desktop and
+mobile browsers without external `.mp4` links. For the Godot clip, the script
+compiles a temporary copy of Steel and Cedar with Gate Village as its entry
+stage. The production camera plays the complete opening, and the capture checks
+the encounter state before and after the sweep. The console emulators ran
+independently. The PlayStation footage samples the stage-overview probe; all
+three presentation animations are silent. To record another pass, start a
+one-player Gate Village stage build and allow the whole camera sweep to finish.
 
 - **Nintendo 64.** The [ares runner](../../platform/nintendo64/ares/run-ares.sh) records emulator video using its checkpoint or controller film options. The capture log identifies Gate Village and the completed overview.
 - **PlayStation.** On a Gate Village stage build, run `PSN00BSDK_ROOT=/path/to/sdk platform/playstation/mipsync/tests/run-stage-overview-probe.sh BUILD_DIR NEW_OUTPUT_DIR`. The `full` sequence contains the unskipped view. The log records the map dimensions, one player and matching encounter hashes before and after the sweep.
 
-The 0.7 showcase footage regenerated on 10 December 2026 reflects the upgraded
-Godot, Nintendo 64 and PlayStation renderers (`ares` 4 MiB and `PCSX-Redux`).
+The 0.7 showcase animations regenerated on 10 December 2026 reflect the
+completed M1–M5 Nintendo 64 (`ares` 4 MiB) and PlayStation (`PCSX-Redux`)
+console renderer upgrades alongside the Godot renderer.
 
 | Output | SHA-256 |
 | --- | --- |
-| Nintendo 64 Gate Village (`gate-village-n64.mp4`) | `fae782751cc9291e98aa3da6119485e87e0e2cba2dce8255da711b07308f94ce` |
-| PlayStation Gate Village (`gate-village-ps1.mp4`) | `50087ef43d00a386292a688c8616be959558cad1d825b57aa54d5d67a5b03557` |
+| Godot Gate Village (`gate-village-godot.webp`) | `21edaa8e8c1b3eac4893200a86c69ad001fc89e2fcdbac943dbe4634714d513c` |
+| Nintendo 64 Gate Village (`gate-village-n64.webp`) | `4a7955019ec71a3565e76da21f7767dc1bd0c92782fe048349a423186be89e06` |
+| PlayStation Gate Village (`gate-village-ps1.webp`) | `4bb45bc94f9e43655015eebd87296b0e8df29ed7d88bd71df89618dfe48d1693` |
 
 The older [Godot](godot/gameplay.gif), [Nintendo 64](nintendo64-console-renderer.gif)
 and [PlayStation](playstation-console-renderer.gif) clips preserve a matched

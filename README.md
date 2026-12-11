@@ -47,12 +47,12 @@ devices. Steel and Cedar includes English, Spanish and Brazilian Portuguese.
 
 ## Platforms
 
-The Android screenshot shows the touch controls in **Bell Orchard**. Select a
-PC or console image to watch the opening camera sweep over **Gate Village**.
+The Android screenshot shows the touch controls in **Bell Orchard**. The PC and
+console animations show the opening camera sweep over **Gate Village**.
 
 | PC (Linux and Windows) | Android | Nintendo 64 | PlayStation |
 | --- | --- | --- | --- |
-| [![The party beside the well and houses of Gate Village on PC](docs/screenshots/showcase/gate-village-godot.webp)](docs/screenshots/showcase/gate-village-godot.mp4) | ![Bell Orchard with touch controls on an Android phone](docs/screenshots/android/phone-battle.webp) | [![Gate Village's market square in the Nintendo 64 player](docs/screenshots/showcase/gate-village-n64.webp)](docs/screenshots/showcase/gate-village-n64.mp4) | [![The same village in the PlayStation player](docs/screenshots/showcase/gate-village-ps1.webp)](docs/screenshots/showcase/gate-village-ps1.mp4) |
+| ![The party beside the well and houses of Gate Village on PC](docs/screenshots/showcase/gate-village-godot.webp) | ![Bell Orchard with touch controls on an Android phone](docs/screenshots/android/phone-battle.webp) | ![Gate Village's market square in the Nintendo 64 player](docs/screenshots/showcase/gate-village-n64.webp) | ![The same village in the PlayStation player](docs/screenshots/showcase/gate-village-ps1.webp) |
 | Create and play campaigns. | Create and play on phones and tablets. | Play cartridge images. | Play disc images. |
 
 The desktop editor can build both console formats with optional builders.
