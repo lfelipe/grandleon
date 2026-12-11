@@ -1195,8 +1195,8 @@ def write_textures(
             "orchard_dawn": ("art/combat_backdrops/medieval_bell_orchard/panorama_0.png", (1.04, 0.99, 0.92)),
             "keep_dusk": ("art/combat_backdrops/medieval_castle/panorama_0.png", (0.92, 0.88, 0.98)),
             "deepwood_mist": ("art/combat_backdrops/medieval_forest_gate/panorama_0.png", (0.90, 0.98, 0.96)),
-            "winter_pass": ("art/combat_backdrops/medieval_cedar_watch/panorama_0.png", (0.82, 0.92, 1.05)),
-            "ashland_eclipse": ("art/combat_backdrops/medieval_cedar_watch/panorama_1.png", (1.02, 0.72, 0.64)),
+            "winter_pass": ("art/combat_backdrops/generic_snow_pass/panorama_0.png", (0.96, 0.99, 1.04)),
+            "ashland_eclipse": ("art/combat_backdrops/generic_ashland_ruins/panorama_0.png", (1.04, 0.96, 0.94)),
         }
         rel_path, tint = vista_sources.get(title_backdrop_id, vista_sources["orchard_dawn"])
         src_img = backdrop_root / rel_path

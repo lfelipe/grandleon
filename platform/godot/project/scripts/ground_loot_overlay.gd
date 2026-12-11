@@ -35,15 +35,33 @@ func _draw() -> void:
 		if piles[cell] & 1: _item_badge(at + Vector2(-8 if mixed else 0, 0))
 		if piles[cell] & 2: _weapon_badge(at + Vector2(8 if mixed else 0, 0))
 
+var _item_icon: Texture2D
+var _weapon_icon: Texture2D
+
+
+func _icon(path: String) -> Texture2D:
+	return ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+
+
 func _item_badge(at: Vector2) -> void:
-	draw_circle(at, 9, Color("172730"), true, -1, true)
+	draw_circle(at, 11, Color("172730"), true, -1, true)
+	if _item_icon == null:
+		_item_icon = _icon("res://art/icons/item_potion.png")
+	if _item_icon != null:
+		draw_texture_rect(_item_icon, Rect2(at - Vector2(9, 9), Vector2(18, 18)), false)
+		return
 	var bottle := PackedVector2Array([at + Vector2(-2,-6), at + Vector2(2,-6), at + Vector2(2,-2),
 		at + Vector2(5,2), at + Vector2(4,6), at + Vector2(-4,6), at + Vector2(-5,2), at + Vector2(-2,-2)])
 	draw_colored_polygon(bottle, Color("a0e4c5"))
 	draw_line(at + Vector2(-3,-6), at + Vector2(3,-6), Color("ffdb93"), 2)
 
 func _weapon_badge(at: Vector2) -> void:
-	draw_circle(at, 9, Color("172730"), true, -1, true)
+	draw_circle(at, 11, Color("172730"), true, -1, true)
+	if _weapon_icon == null:
+		_weapon_icon = _icon("res://art/icons/weapon_sword.png")
+	if _weapon_icon != null:
+		draw_texture_rect(_weapon_icon, Rect2(at - Vector2(9, 9), Vector2(18, 18)), false)
+		return
 	draw_colored_polygon(PackedVector2Array([at + Vector2(-3,1), at + Vector2(3,-6),
 		at + Vector2(6,-7), at + Vector2(5,-3), at + Vector2(0,3)]), Color("d1e7ed"))
 	draw_line(at + Vector2(-5,-1), at + Vector2(1,5), Color("ffcf78"), 2, true)

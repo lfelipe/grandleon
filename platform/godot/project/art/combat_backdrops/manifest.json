@@ -4,7 +4,12 @@
   "colour_space": "srgb",
   "layer_roles": ["panorama", "transition", "midground", "props"],
   "story_plates": {
-    "open_sea": "res://art/story/open_sea.png"
+    "throne_hall": "res://art/story/throne_hall.png",
+    "night_camp": "res://art/story/night_camp.png",
+    "mountain_dusk": "res://art/story/mountain_dusk.png",
+    "open_sea": "res://art/story/open_sea.png",
+    "star_field": "res://art/story/star_field.png",
+    "crypt": "res://art/story/crypt.png"
   },
   "selector": {
     "neighborhood_fingerprint_fields": [
@@ -54,15 +59,7 @@
       "floor_strip_top": 1.0,
       "root": "res://art/combat_backdrops/medieval_forest_gate",
       "conversation": {
-        "authored_backdrops": ["deep_wood", "night_camp"],
-        "lighting": {
-          "night_camp": {
-            "ambient": [0.40, 0.54, 0.76],
-            "warm": [1.16, 0.78, 0.40],
-            "focus": [0.50, 0.65],
-            "radius": [0.29, 0.39]
-          }
-        }
+        "authored_backdrops": ["deep_wood"]
       },
       "filename_patterns": {
         "panorama": "panorama_{variant}.png",
@@ -165,6 +162,136 @@
         "panorama": "panorama_{variant}.png",
         "transition": "transition_paved_castle_{variant}.png",
         "midground": "midground_castle_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_grass_meadow",
+      "dominant_terrain": "grass",
+      "secondary_terrain": "hills",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_grass_meadow",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_grass_road_{variant}.png",
+        "midground": "midground_meadow_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_road_crossing",
+      "dominant_terrain": "road",
+      "secondary_terrain": "water",
+      "transition_terrain": "grass",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_road_crossing",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_road_water_{variant}.png",
+        "midground": "midground_crossing_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_snow_pass",
+      "dominant_terrain": "snow",
+      "secondary_terrain": "mountain",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_snow_pass",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_snow_mountain_{variant}.png",
+        "midground": "midground_snow_pass_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_ashland_ruins",
+      "dominant_terrain": "ruins",
+      "secondary_terrain": "mountain",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_ashland_ruins",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_ruins_ash_{variant}.png",
+        "midground": "midground_ashland_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_rocky_highlands",
+      "dominant_terrain": "mountain",
+      "secondary_terrain": "hills",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_rocky_highlands",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_mountain_hills_{variant}.png",
+        "midground": "midground_highlands_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_highland_hills",
+      "dominant_terrain": "hills",
+      "secondary_terrain": "mountain",
+      "transition_terrain": "grass",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_rocky_highlands",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_mountain_hills_{variant}.png",
+        "midground": "midground_highlands_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_scifi_relay",
+      "dominant_terrain": "paved",
+      "secondary_terrain": "sand",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_scifi_relay",
+      "compatibility": {
+        "stage_ids": ["f6e00724f59ad2a9"],
+        "map_ids": ["f6e00724f59ad2a9"]
+      },
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_paved_sand_{variant}.png",
+        "midground": "midground_relay_{variant}.png",
         "props": "props_{variant}.png"
       }
     }

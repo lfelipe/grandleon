@@ -128,12 +128,31 @@ func _label(value: String, heading := false) -> void:
 	label.add_theme_color_override("font_color", Color("ffca63") if heading else Color("dcebf0"))
 	rows.add_child(label)
 
-func _button(value: String, action: Callable, metadata: Dictionary = {}) -> Button:
+func _entry_icon(category: String, item_name: String) -> Texture2D:
+	var lowered := item_name.to_lower()
+	var path := "res://art/icons/item_potion.png"
+	if category == "weapon":
+		if lowered.contains("bow") or lowered.contains("sling") or lowered.contains("rifle") or lowered.contains("crossbow"):
+			path = "res://art/icons/weapon_bow.png"
+		elif lowered.contains("staff") or lowered.contains("wand") or lowered.contains("rod") or lowered.contains("tome") or lowered.contains("focus"):
+			path = "res://art/icons/weapon_staff.png"
+		elif lowered.contains("halberd") or lowered.contains("spear") or lowered.contains("lance") or lowered.contains("glaive") or lowered.contains("axe"):
+			path = "res://art/icons/weapon_polearm.png"
+		else:
+			path = "res://art/icons/weapon_sword.png"
+	return ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+
+
+func _button(value: String, action: Callable, metadata: Dictionary = {}, icon: Texture2D = null) -> Button:
 	var button := Button.new()
 	button.text = value
 	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	button.custom_minimum_size.y = maxf(54, 48 * _density())
 	button.add_theme_font_size_override("font_size", roundi(maxf(18.0, 16.0 * _density()) * text_scale))
+	if icon != null:
+		button.icon = icon
+		button.expand_icon = true
+		button.add_theme_constant_override("icon_max_width", roundi(28.0 * text_scale))
 	button.pressed.connect(action)
 	button.set_meta("pack_action", metadata)
 	rows.add_child(button)
@@ -198,7 +217,7 @@ func _rebuild() -> void:
 						pile_weapon_seen[pkey] = int(pile_weapon_seen.get(pkey, 0)) + 1
 						pnum = int(pile_weapon_seen[pkey])
 				var full: bool = actor.get("states_carry_capacity", false) and count >= int(actor.get("carry_capacity", 0))
-				_button(_text("choose_exchange" if full else "pickup", {"name": weapon_label(pile, pnum), "count": int(pile.count)}), _choose_ground.bind(int(pile.ground_item_id), full), {"kind": "ground", "ground": pile.ground_item_id})
+				_button(_text("choose_exchange" if full else "pickup", {"name": weapon_label(pile, pnum), "count": int(pile.count)}), _choose_ground.bind(int(pile.ground_item_id), full), {"kind": "ground", "ground": pile.ground_item_id}, _entry_icon(str(pile.get("category", "")), str(pile.get("name", ""))))
 		_label(_text("carrying"), true)
 		if held.is_empty(): _label(_text("empty"))
 		for index in held.size():
@@ -221,7 +240,7 @@ func _rebuild() -> void:
 				var label := forecast_label(_text("use", {"name": stack.name}), actor, forecast)
 				if unusable_now and int(actor.get("health", 0)) >= int(actor.get("maximum_health", 1)):
 					label += " · Full HP"
-				_button(label, _send.bind("item", 0, "item", int(stack.id)), {"kind": "item", "id": stack.id}).disabled = unusable_now
+				_button(label, _send.bind("item", 0, "item", int(stack.id)), {"kind": "item", "id": stack.id}, _entry_icon("item", str(stack.name))).disabled = unusable_now
 			_button(_text("drop", {"name": name}),
 				_send.bind("drop_carried", 0, str(stack.category), int(stack.id), copy),
 				{"kind": "drop_carried", "id": stack.id, "weapon_copy_id": copy})

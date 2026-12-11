@@ -273,7 +273,7 @@ func _build_interface() -> void:
 			identity.add_child(crest)
 	else:
 		var icon := TextureRect.new()
-		icon.texture = load("res://icon.svg")
+		icon.texture = load("res://icon.png")
 		icon.custom_minimum_size = Vector2(128, 128)
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -1204,7 +1204,7 @@ func _build_mobile_interface() -> void:
 		heading.add_child(crest)
 	else:
 		var icon := TextureRect.new()
-		icon.texture = load("res://icon.svg")
+		icon.texture = load("res://icon.png")
 		icon.custom_minimum_size = Vector2(126, 126)
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

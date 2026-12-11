@@ -2131,21 +2131,34 @@ func _build_ancient_grove(anchor: Vector2i) -> void:
 
 func _build_ancient_grove_cutout(centre: Vector3) -> bool:
 	var style: Dictionary = SceneryStyle.document().ancientGrove
-	var path := "res://" + str(style.drawing)
+	var default_path := "res://" + str(style.drawing)
+	var path := default_path
+	var dedicated_biome := false
+	if terrain_theme == 2 and ResourceLoader.exists("res://art/map_features/winter_pine_cluster_2x2.png"):
+		path = "res://art/map_features/winter_pine_cluster_2x2.png"
+		dedicated_biome = true
+	elif terrain_theme == 3 and ResourceLoader.exists("res://art/map_features/ashland_spires_2x2.png"):
+		path = "res://art/map_features/ashland_spires_2x2.png"
+		dedicated_biome = true
+	elif terrain.count(11) >= 4 and ResourceLoader.exists("res://art/map_features/bamboo_shrine_2x2.png"):
+		path = "res://art/map_features/bamboo_shrine_2x2.png"
+		dedicated_biome = true
 	if not ResourceLoader.exists(path):
 		return false
 	var resource: Resource = load(path)
 	if not resource is Texture2D:
 		return false
+	var tex := resource as Texture2D
 	var grove := Sprite3D.new()
-	grove.texture = resource as Texture2D
+	grove.texture = tex
 	grove.position = centre + Vector3(0, float(style.centreAboveGround) + 0.20, 0)
-	grove.pixel_size = float(style.pixelSize)
+	var base_height := 1086.0 * float(style.pixelSize)
+	grove.pixel_size = base_height / maxf(1.0, float(tex.get_height())) if dedicated_biome else float(style.pixelSize)
 	grove.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	grove.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	grove.shaded = true
 	grove.double_sided = true
-	if _natural_scenery != null:
+	if _natural_scenery != null and not dedicated_biome:
 		grove.material_override = _natural_scenery.seasonal_cutout(grove.texture)
 	grove.set_meta("landmark_style", "ancient_grove")
 	grove.set_meta("landmark_asset", path)

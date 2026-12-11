@@ -287,6 +287,10 @@ def _split_title_lines(title: str, max_lines: int = 2) -> List[str]:
     return [" ".join(words[:best_split]), " ".join(words[best_split:])]
 
 
+def _emblem_art_path(emblem: str) -> Path:
+    return Path(__file__).resolve().parents[1] / "godot" / "project" / "art" / "title" / "emblems" / f"{emblem}.png"
+
+
 def draw_emblem(
     canvas: Image.Image,
     emblem: str,
@@ -298,13 +302,28 @@ def draw_emblem(
     """Draw a crisp heraldic or genre crest centered at (cx, cy)."""
     if emblem == "none":
         return
+    r = float(radius)
+    emblem_path = _emblem_art_path(emblem)
+    if emblem_path.is_file():
+        side = max(8, int(round(r * 2.24)))
+        with Image.open(emblem_path) as src:
+            art = src.convert("RGBA").resize((side, side), Image.Resampling.LANCZOS)
+        left = int(round(cx - side * 0.5))
+        top = int(round(cy - side * 0.5))
+        shd_rgb = palette["outline"]
+        alpha = art.getchannel("A")
+        shadow_alpha = alpha.point(lambda a: int(a * 0.55))
+        shadow = Image.new("RGBA", (side, side), shd_rgb + (0,))
+        shadow.putalpha(shadow_alpha)
+        canvas.alpha_composite(shadow, (left + 2, top + 2))
+        canvas.alpha_composite(art, (left, top))
+        return
     draw = ImageDraw.Draw(canvas)
     pri = palette["emblem_primary"] + (255,)
     sec = palette["emblem_secondary"] + (255,)
     hi = palette["emblem_highlight"] + (255,)
     out = palette["outline"] + (255,)
     shd = palette["shadow"] + (220,)
-    r = float(radius)
 
     def poly(pts: List[Tuple[float, float]], fill: RGBA, outline: RGBA | None = out, width: int = 2) -> None:
         draw.polygon(pts, fill=fill)

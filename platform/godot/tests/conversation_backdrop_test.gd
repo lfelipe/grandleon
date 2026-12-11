@@ -69,13 +69,19 @@ func _run() -> void:
 	_expect("authored composition uses every pool layer", authored.layer_paths.size(), 4)
 	_expect("authored Deep Wood keeps the reviewed source floor", float(authored.floor_strip_top), 1.0)
 	var camp: Dictionary = resolver.resolve_for_conversation("watch_camp", 2, false)
-	_expect("night camp has an illustrated authored pack", camp.mode, "layers")
-	_expect("night camp uses a separate light treatment on the shared art", camp.lighting.has("warm"), true)
+	_expect("night camp uses its dedicated painted story plate", camp.mode, "plate")
+	_expect("night camp plate path matches manifest", camp.layer_paths, ["res://art/story/night_camp.png"])
 	var camp_over_board: Dictionary = resolver.resolve_for_conversation(
 		"watch_camp", 2, true, snapshot, terrain, [101]
 	)
-	_expect("an explicitly lit camp keeps its art over a daytime battle", camp_over_board, camp)
+	_expect("explicit night camp plate takes precedence over a daytime battle", camp_over_board, camp)
 	_expect("daytime forest remains ungraded", authored.lighting.is_empty(), true)
+	var throne: Dictionary = resolver.resolve_for_conversation("council", 1, false)
+	_expect("throne hall resolves its painted story plate", throne.mode, "plate")
+	_expect("throne hall plate path matches manifest", throne.layer_paths, ["res://art/story/throne_hall.png"])
+	var dusk: Dictionary = resolver.resolve_for_conversation("ridge_march", 4, false)
+	_expect("mountain dusk resolves its painted story plate", dusk.mode, "plate")
+	_expect("mountain dusk plate path matches manifest", dusk.layer_paths, ["res://art/story/mountain_dusk.png"])
 	var sea: Dictionary = resolver.resolve_for_conversation("distant_horizon", 5, false)
 	_expect("off-board open sea selects its authored plate", sea.mode, "plate")
 	_expect("the sea uses one painted layer", sea.layer_paths.size(), 1)
@@ -86,8 +92,13 @@ func _run() -> void:
 	var stars: Dictionary = resolver.resolve_for_conversation(
 		"stars", 6, false
 	)
-	_expect("the authored star field selects its sky", stars.mode, "stars")
-	var unsupported: Dictionary = resolver.resolve_for_conversation("crypt", 7, false)
+	_expect("the authored star field selects its painted plate", stars.mode, "plate")
+	_expect("star field plate path matches manifest", stars.layer_paths, ["res://art/story/star_field.png"])
+	var crypt: Dictionary = resolver.resolve_for_conversation("crypt", 7, false)
+	_expect("crypt selects its painted story plate", crypt.mode, "plate")
+	_expect("crypt plate path matches manifest", crypt.layer_paths, ["res://art/story/crypt.png"])
+	var empty_resolver = BackdropPackResolver.new({"packs": [], "story_plates": {}})
+	var unsupported: Dictionary = empty_resolver.resolve_for_conversation("crypt", 7, false)
 	_expect("unsupported authored art fails cleanly", unsupported.mode, "fallback")
 	_expect("fallback preserves the authored identity", unsupported.authored_backdrop, "crypt")
 
@@ -123,7 +134,12 @@ func _run() -> void:
 	_expect("the scrim stays under the touch panel", view._safe_scrim.get_rect(), touch_frame)
 	# Use identical layer identities to exercise the fast path across a tone change.
 	var graded := repeated.duplicate(true)
-	graded.lighting = camp.lighting
+	graded.lighting = {
+		"ambient": [0.40, 0.54, 0.76],
+		"warm": [1.16, 0.78, 0.40],
+		"focus": [0.50, 0.65],
+		"radius": [0.29, 0.39],
+	}
 	_expect("a lighting-only change rebuilds the live layers", view.present(graded), true)
 	_expect("night lighting is applied to the texture rather than the safe scrim",
 		view._layer_nodes[0].material is ShaderMaterial, true)
@@ -136,10 +152,13 @@ func _run() -> void:
 	_expect("the sea plate keeps the reading scrim", view._safe_scrim.get_rect(), touch_frame)
 	_expect("another line can present the same sea plate", view.present(sea), true)
 	_expect("another line retains the sea texture node", view._layer_nodes.front(), sea_texture)
-	_expect("the authored sky replaces layered art", view.present(stars), true)
+	_expect("the authored star field plate can be presented", view.present(stars), true)
+	var procedural_stars: Dictionary = empty_resolver.resolve_for_conversation("stars", 6, false)
+	_expect("procedural star field fallback still resolves", procedural_stars.mode, "stars")
+	_expect("the authored sky replaces layered art", view.present(procedural_stars), true)
 	_expect("the sky keeps the reading scrim", view.presentation_state().has_text_safe_scrim, true)
 	_expect("the authored stars display without requiring motion", view.presentation_state().has_starfield, true)
-	_expect("the star field reuses its original layer on the next line", view.present(stars), true)
+	_expect("the star field reuses its original layer on the next line", view.present(procedural_stars), true)
 	_expect("fallback removes stale art", view.present(unsupported), false)
 	_expect("fallback leaves no old layers visible", view.presentation_state().visible, false)
 	view.queue_free()

@@ -196,6 +196,11 @@ func _rebuild() -> void:
 		if not blocked.is_empty():
 			details.append(blocked)
 		var button := _button(offers_column, _t("buy", {"name":offer.name, "price":int(offer.price)}), _buy.bind(int(offer.offer_id), str(offer.name)))
+		var offer_icon := _offer_icon(category, str(offer.name))
+		if offer_icon != null:
+			button.icon = offer_icon
+			button.expand_icon = true
+			button.add_theme_constant_override("icon_max_width", roundi(28.0 * text_scale))
 		button.set_meta("offer_id", int(offer.offer_id))
 		button.set_meta("blocked", not blocked.is_empty())
 		button.disabled = not blocked.is_empty()
@@ -208,6 +213,21 @@ func _rebuild() -> void:
 		feedback.text = (_t("no_recipient") + "\n" if recipient.item_count == 0 else "") + _t("ready_wait")
 	_queue_layout()
 	_highlight_row()
+func _offer_icon(category: String, item_name: String) -> Texture2D:
+	var lowered := item_name.to_lower()
+	var path := "res://art/icons/item_potion.png"
+	if category == "weapon":
+		if lowered.contains("bow") or lowered.contains("sling") or lowered.contains("rifle") or lowered.contains("crossbow"):
+			path = "res://art/icons/weapon_bow.png"
+		elif lowered.contains("staff") or lowered.contains("wand") or lowered.contains("rod") or lowered.contains("tome") or lowered.contains("focus"):
+			path = "res://art/icons/weapon_staff.png"
+		elif lowered.contains("halberd") or lowered.contains("spear") or lowered.contains("lance") or lowered.contains("glaive") or lowered.contains("axe"):
+			path = "res://art/icons/weapon_polearm.png"
+		else:
+			path = "res://art/icons/weapon_sword.png"
+	return ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+
+
 func _buy(offer: int, offer_name := "") -> void:
 	if pending or ready_to_leave or not connected or member_id == 0: return
 	_last_action_kind = "buy"

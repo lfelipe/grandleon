@@ -198,19 +198,15 @@ const BACKDROP_ASSETS := {
 	},
 	"winter_pass": {
 		"layers": [
-			"res://art/combat_backdrops/medieval_cedar_watch/panorama_0.png",
-			"res://art/combat_backdrops/medieval_cedar_watch/midground_watch_0.png",
-			"res://art/combat_backdrops/medieval_cedar_watch/props_0.png",
+			"res://art/combat_backdrops/generic_snow_pass/panorama_0.png",
 		],
-		"tint": Color(0.82, 0.92, 1.05),
+		"tint": Color(0.96, 0.99, 1.04),
 	},
 	"ashland_eclipse": {
 		"layers": [
-			"res://art/combat_backdrops/medieval_cedar_watch/panorama_1.png",
-			"res://art/combat_backdrops/medieval_cedar_watch/midground_watch_1.png",
-			"res://art/combat_backdrops/medieval_cedar_watch/props_1.png",
+			"res://art/combat_backdrops/generic_ashland_ruins/panorama_0.png",
 		],
-		"tint": Color(1.02, 0.72, 0.64),
+		"tint": Color(1.04, 0.96, 0.94),
 	},
 }
 
@@ -295,6 +291,20 @@ static func display_font(typography: String) -> Font:
 	return ThemeDB.fallback_font
 
 
+static var _emblem_texture_cache: Dictionary = {}
+
+
+static func _emblem_texture(emblem: String) -> Texture2D:
+	if _emblem_texture_cache.has(emblem):
+		return _emblem_texture_cache[emblem] as Texture2D
+	var path := "res://art/title/emblems/%s.png" % emblem
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path, "Texture2D"):
+		tex = ResourceLoader.load(path, "Texture2D") as Texture2D
+	_emblem_texture_cache[emblem] = tex
+	return tex
+
+
 static func draw_emblem(
 	canvas: CanvasItem,
 	emblem: String,
@@ -311,6 +321,14 @@ static func draw_emblem(
 	var shd := Color(out.r, out.g, out.b, 0.68)
 	var r := radius
 	var c := center
+
+	var tex := _emblem_texture(emblem)
+	if tex != null:
+		var side := r * 2.24
+		var rect := Rect2(c - Vector2(side, side) * 0.5, Vector2(side, side))
+		canvas.draw_texture_rect(tex, Rect2(rect.position + Vector2(2.0, 3.0), rect.size), false, Color(out.r, out.g, out.b, 0.52))
+		canvas.draw_texture_rect(tex, rect, false, Color.WHITE)
+		return
 
 	canvas.draw_circle(c + Vector2(2.0, 3.0), r * 0.96, shd)
 

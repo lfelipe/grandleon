@@ -69,7 +69,13 @@
       "projectile": "ffca63",
       "magic": "b58cff",
       "restore": "75e7a0",
-      "textures": {}
+      "textures": {
+        "slash": "res://art/vfx/slash.png",
+        "projectile": "res://art/vfx/projectile.png",
+        "magic": "res://art/vfx/magic.png",
+        "aura": "res://art/vfx/aura.png",
+        "impact": "res://art/vfx/impact.png"
+      }
     },
     "palette": {
       "water": "236f91",
