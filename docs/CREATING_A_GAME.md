@@ -54,6 +54,16 @@ road. Run **Play Adventure 1P** to see the opening and the transition between
 stages together. For shops, hidden items, role growth, choices and branching
 routes, use the [campaign design reference](CAMPAIGN_DESIGN.md).
 
+## Customize your title screen
+
+Open **Game Settings** from your project hub to give your game its own main menu under **Title Screen & Branding**:
+
+- Set your **Game Title**, optional **Subtitle / Tagline**, and **Credit / Footer Line** (useful for studio credits or a demo URL).
+- Pick an **Emblem**, **Typography** style (classic serif, engraved gold, clean sci-fi, or brush & seal), **Color Palette**, **Backdrop Vista**, and **Title Music**.
+- Toggle the **Live Preview** between **PC 16:9** and **Console 4:3** to check framing before exporting.
+
+Your choices carry automatically into standalone PC builds, Android playable packages, Nintendo 64 `.z64` ROMs (rendered as a beveled CI4 title logo), and PlayStation `.bin`/`.cue` discs (rendered as a 4bpp title logo).
+
 ## Share a playable game
 
 Open **Finish & Export** and choose what your recipient needs.

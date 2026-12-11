@@ -64,6 +64,15 @@ PlayStation produces a `.bin` and matching `.cue`.
 - [See the map and hardware limits while creating a game](CAMPAIGN_DESIGN.md#console-map-limits)
 
 Nintendo 64 uses Pyrite/Tiny3D. PlayStation uses Mipsync. Both use art adapted
-from the Godot player and target 30 FPS. PlayStation can still scroll slowly
-on large boards, particularly around dense castle scenery. Test on your
-intended hardware before sharing a campaign.
+from the Godot player and target 30 FPS. When you export, your authored **Title
+Screen & Branding** settings (game name, subtitle, emblem, typography, palette,
+backdrop, title music, and footer credit line) are rasterized automatically into
+a beveled console title logo (`256×64` CI4 on N64, `256×64` 4bpp on PS1) so
+renaming a project or starting a new game updates the console main menu with no
+manual image conversion.
+
+Nintendo 64 runs on a standard 4 MiB console and automatically enables an extra
+sky-rim light and denser ambient particles when an 8 MiB Expansion Pak is
+detected. PlayStation can still scroll slowly on large boards, particularly
+around dense castle scenery. Test on your intended hardware before sharing a
+campaign.
