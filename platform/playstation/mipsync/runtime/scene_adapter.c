@@ -602,16 +602,24 @@ static void draw_close_fighters(uint32_t* ot, char** next, const char* end,
         const int hp = age < 0 ? fighter.hp.health : fighter.hp.after;
         const int trail = age >= 0 && age < 12 && !state->reduced_motion
             ? hp + (fighter.hp.health - hp) * (12 - age) / 12 : hp;
-        draw_box_depth(ot, next, end, x, y, 140, 33, 14, 23, 38, 3);
-        draw_box(ot, next, end, x, y, 140, 2, 181, 149, 86);
-        draw_short_name(ot, next, end, x + 7, y + 5, fighter.name);
-        draw_number(ot, next, end, x + 7, y + 19, hp, 247, 239, 209);
+        const int hit_flash = (age >= 0 && age < 5 && !state->reduced_motion);
+        /* Translucent hardware Gouraud slate-glass fighter nameplate with team
+         * heraldic accent bar and brief crimson/gold border flash on impact. */
+        draw_panel(ot, next, end, x, y, 140, 34);
+        draw_box(ot, next, end, side ? x + 135 : x + 1, y + 2, 4, 30,
+                 side ? 214 : 68, side ? 86 : 162, side ? 72 : 228);
+        if (hit_flash) {
+            draw_box(ot, next, end, x, y, 140, 2, 255, 224, 128);
+            draw_box(ot, next, end, x, y + 32, 140, 2, 255, 224, 128);
+        }
+        draw_short_name(ot, next, end, x + 9, y + 5, fighter.name);
+        draw_number(ot, next, end, x + 9, y + 19, hp, 247, 239, 209);
         for (int quarter = 1; quarter <= 3; ++quarter)
-            draw_box_depth(ot, next, end, x + 49 + 83 * quarter / 4, y + 26,
+            draw_box_depth(ot, next, end, x + 49 + 82 * quarter / 4, y + 26,
                            1, 2, 14, 23, 38, 0);
-        draw_box(ot, next, end, x + 49, y + 22, 83, 6, 38, 53, 67);
+        draw_box(ot, next, end, x + 49, y + 22, 82, 6, 38, 53, 67);
         if (fighter.hp.maximum > 0)
-            draw_health_change(ot, next, end, x + 49, y + 22, 83, 6, 1,
+            draw_health_change(ot, next, end, x + 49, y + 22, 82, 6, 1,
                                trail, fighter.hp.maximum, hp);
     }
 }
@@ -631,6 +639,116 @@ static void draw_additive_flare(uint32_t* ot, char** next, const char* end,
     addPrim(ot + depth, flare);
     *next = (char*)(flare + 1);
     emit_abr_tpage(ot, next, end, depth, 1, 1);
+}
+
+/* 3D-projected spinning ground magic ring using PS1 hardware ABR=1 additive Gouraud strips. */
+static void draw_magic_ring(uint32_t* ot, char** next, const char* end,
+                            int32_t wx, int32_t wy, int32_t wz,
+                            int radius_q16, int spin_step,
+                            uint8_t r, uint8_t g, uint8_t b) {
+    /* 16-entry Q8 unit circle table for smooth spinning octagram ring. */
+    static const int16_t kCos16[16] = {
+        256, 236, 181, 98, 0, -98, -181, -236,
+        -256, -236, -181, -98, 0, 98, 181, 236
+    };
+    const int32_t inner_r = radius_q16 * 3 / 4;
+    int emitted = 0;
+    for (int s = 0; s < 8; ++s) {
+        if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) > end) break;
+        const int a0 = (s * 2 + spin_step) & 15;
+        const int a1 = (a0 + 2) & 15;
+        const int32_t ox0 = wx + (radius_q16 * kCos16[a0] >> 8);
+        const int32_t oz0 = wz + (radius_q16 * kCos16[(a0 + 12) & 15] >> 8);
+        const int32_t ox1 = wx + (radius_q16 * kCos16[a1] >> 8);
+        const int32_t oz1 = wz + (radius_q16 * kCos16[(a1 + 12) & 15] >> 8);
+        const int32_t ix0 = wx + (inner_r * kCos16[a0] >> 8);
+        const int32_t iz0 = wz + (inner_r * kCos16[(a0 + 12) & 15] >> 8);
+        const int32_t ix1 = wx + (inner_r * kCos16[a1] >> 8);
+        const int32_t iz1 = wz + (inner_r * kCos16[(a1 + 12) & 15] >> 8);
+        int16_t px[4], py[4];
+        int32_t d;
+        if (!ps1_render_project_world(ox0, wy, oz0, &px[0], &py[0], &d) ||
+            !ps1_render_project_world(ox1, wy, oz1, &px[1], &py[1], &d) ||
+            !ps1_render_project_world(ix0, wy, iz0, &px[2], &py[2], &d) ||
+            !ps1_render_project_world(ix1, wy, iz1, &px[3], &py[3], &d)) continue;
+        POLY_G4* seg = (POLY_G4*)*next;
+        setPolyG4(seg);
+        setXY4(seg, px[0], py[0], px[1], py[1], px[2], py[2], px[3], py[3]);
+        setRGB0(seg, r, g, b);
+        setRGB1(seg, r, g, b);
+        setRGB2(seg, r >> 2, g >> 2, b >> 2);
+        setRGB3(seg, r >> 2, g >> 2, b >> 2);
+        setSemiTrans(seg, 1);
+        addPrim(ot + 4, seg);
+        *next = (char*)(seg + 1);
+        emitted = 1;
+    }
+    if (emitted) emit_abr_tpage(ot, next, end, 4, 1, 1);
+}
+
+/* Tall rising translucent ABR=1 energy pillar for spells and healing rites. */
+static void draw_light_pillar(uint32_t* ot, char** next, const char* end,
+                              int x, int base_y, int half_w, int height,
+                              uint8_t r, uint8_t g, uint8_t b) {
+    if (half_w <= 0 || height <= 4) return;
+    if ((const char*)(*next + sizeof(POLY_G4) * 2u + sizeof(DR_TPAGE)) > end) return;
+    const int top_y = base_y - height < 0 ? 0 : base_y - height;
+    POLY_G4* outer = (POLY_G4*)*next;
+    setPolyG4(outer);
+    setXY4(outer, x - half_w, top_y, x + half_w, top_y, x - half_w, base_y, x + half_w, base_y);
+    setRGB0(outer, 0, 0, 0);
+    setRGB1(outer, 0, 0, 0);
+    setRGB2(outer, r, g, b);
+    setRGB3(outer, r, g, b);
+    setSemiTrans(outer, 1);
+    addPrim(ot + 4, outer);
+    *next = (char*)(outer + 1);
+    if (half_w >= 3) {
+        const int cw = half_w / 2;
+        POLY_G4* core = (POLY_G4*)*next;
+        setPolyG4(core);
+        setXY4(core, x - cw, top_y, x + cw, top_y, x - cw, base_y, x + cw, base_y);
+        setRGB0(core, r >> 3, g >> 3, b >> 3);
+        setRGB1(core, r >> 3, g >> 3, b >> 3);
+        setRGB2(core, 224, 240, 255);
+        setRGB3(core, 224, 240, 255);
+        setSemiTrans(core, 1);
+        addPrim(ot + 4, core);
+        *next = (char*)(core + 1);
+    }
+    emit_abr_tpage(ot, next, end, 4, 1, 1);
+}
+
+/* Curved 4-segment sweeping blade slash crescent using ABR=1 additive ribbons. */
+static void draw_slash_ribbon(uint32_t* ot, char** next, const char* end,
+                              int cx, int cy, int age, int dir,
+                              uint8_t r, uint8_t g, uint8_t b) {
+    static const int8_t kArcX[5] = {-16, -9, 0, 9, 15};
+    static const int8_t kArcY[5] = {-14, -5, 2, 7, 13};
+    static const int8_t kThick[5] = {1, 4, 6, 4, 1};
+    int emitted = 0;
+    const int max_seg = age < 3 ? age + 2 : 4;
+    for (int s = 0; s < max_seg && s < 4; ++s) {
+        if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) > end) break;
+        const int x0 = cx + kArcX[s] * dir;
+        const int y0 = cy + kArcY[s];
+        const int x1 = cx + kArcX[s + 1] * dir;
+        const int y1 = cy + kArcY[s + 1];
+        const int t0 = kThick[s];
+        const int t1 = kThick[s + 1];
+        POLY_G4* seg = (POLY_G4*)*next;
+        setPolyG4(seg);
+        setXY4(seg, x0, y0 - t0, x1, y1 - t1, x0 - dir * t0, y0 + t0, x1 - dir * t1, y1 + t1);
+        setRGB0(seg, 245, 248, 225);
+        setRGB1(seg, 245, 248, 225);
+        setRGB2(seg, r, g, b);
+        setRGB3(seg, r, g, b);
+        setSemiTrans(seg, 1);
+        addPrim(ot + 4, seg);
+        *next = (char*)(seg + 1);
+        emitted = 1;
+    }
+    if (emitted) emit_abr_tpage(ot, next, end, 4, 1, 1);
 }
 
 static void draw_heal_cross(uint32_t* ot, char** next, const char* end, int x, int y) {
@@ -719,14 +837,36 @@ static void draw_battle_impact(uint32_t* ot, char** next, const char* end,
         draw_number(ot, next, end, left + (impact.amount > 0 ? 9 : 2), top, impact.amount,
                     impact.amount > 0 ? 153 : 252, impact.amount > 0 ? 244 : 183,
                     impact.amount > 0 ? 164 : 116);
-        if (!reduced_motion && age < 6) {
-            if (impact.amount > 0) draw_heal_cross(ot, next, end, x + 5 + age, y + 8 - age);
-            else {
-                const int bloom = 10 + age * 2;
-                const uint8_t bright = (uint8_t)(220 - age * 28);
-                draw_additive_flare(ot, next, end, x, y + 6, bloom, bloom, bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright / 2), 4);
-                draw_box_depth(ot, next, end, x - 4 - age, y + 8, 5, 1, 255, 223, 150, 4);
-                draw_box_depth(ot, next, end, x + 4 + age, y + 3, 2, 3, 255, 242, 197, 4);
+        if (!reduced_motion && age < 11) {
+            const uint8_t bright = (uint8_t)(220 - age * 18);
+            const int32_t ring_y = impact.to[1] - GRANDLEON_BOARD_UNIT_SCALE_Y + 4096;
+            const int32_t ring_r = 44000 + age * 4600;
+            if (impact.amount > 0) {
+                /* Emerald-gold healing circle + rising sanctuary light pillar! */
+                draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
+                                ring_r, age, (uint8_t)(bright / 2), bright, (uint8_t)(bright * 3 / 4));
+                draw_light_pillar(ot, next, end, x, y + 18, 12 - age, 36 + age * 4,
+                                  (uint8_t)(bright * 3 / 5), bright, (uint8_t)(bright * 4 / 5));
+                if (age < 7) draw_heal_cross(ot, next, end, x + 5 + age, y + 6 - age);
+            } else if (impact.projectile == GRANDLEON_PROJECTILE_MAGIC) {
+                /* Violet-cyan arcane rune circle + rising astral beam! */
+                draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
+                                ring_r, age * 2, (uint8_t)(bright * 3 / 4), (uint8_t)(bright / 2), bright);
+                draw_light_pillar(ot, next, end, x, y + 18, 11 - age, 42 + age * 4,
+                                  (uint8_t)(bright * 2 / 3), (uint8_t)(bright * 3 / 4), bright);
+                draw_additive_flare(ot, next, end, x, y + 4, 12 + age * 2, 12 + age * 2,
+                                    (uint8_t)(bright * 3 / 4), (uint8_t)(bright * 4 / 5), bright, 4);
+            } else {
+                /* Sweeping curved blade slash ribbon + shockwave ring + sparks! */
+                const int dir = impact.from[0] <= impact.to[0] ? 1 : -1;
+                if (age < 7) {
+                    draw_slash_ribbon(ot, next, end, x, y + 6, age, dir,
+                                      bright, (uint8_t)(bright * 3 / 4), (uint8_t)(bright / 3));
+                    draw_magic_ring(ot, next, end, impact.to[0], ring_y, impact.to[2],
+                                    ring_r, age, bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright / 3));
+                    draw_additive_flare(ot, next, end, x, y + 6, 10 + age * 2, 10 + age * 2,
+                                        bright, (uint8_t)(bright * 4 / 5), (uint8_t)(bright / 2), 4);
+                }
             }
         }
     }
