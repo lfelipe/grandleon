@@ -147,7 +147,7 @@ void every_field_of_a_battle_is_folded() {
         terrain, movement_cost, drops, random, deployment_tiles, weapon_types,
         deploying, inventory_mode, ground_items, next_ground_item_id,
         collecting_loot, hidden_items, entry_areas, role_matchups,
-        battle_merchant, allied_sight_radius, player_sight, player_terrain
+        battle_merchant, allied_sight_radius, player_sight, player_terrain, undo_move_unit
     ] = battle;
 
     // Mutate one field, ask whether the hash noticed, put it back.
@@ -159,6 +159,9 @@ void every_field_of_a_battle_is_folded() {
         );
         battle = baseline;
     };
+    undo_move_unit = 123U;
+    expect(sim::canonical_hash(battle) == named, "the undo offer does not change legacy battle hashes");
+    battle = baseline;
 
     entry_areas = {{123U, {{1, 1}}, 456U, {}}};
     folded("a pending entry area");

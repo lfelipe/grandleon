@@ -1194,6 +1194,8 @@ struct EncounterSnapshot final {
     std::vector<std::uint64_t> player_terrain;
 #endif
 
+    // Derived from accepted commands and restored by checkpoint replay.
+    UnitId undo_move_unit{};
 };
 
 #ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
@@ -1301,7 +1303,7 @@ enum class CommandType : std::uint8_t {
     // The campaign host authorizes payment and stock. The battle resolves the
     // authored offer, adjacency, action cost and delivery into the live pack.
     receive_purchase,
-
+    undo_move,
 };
 
 struct Command final {
@@ -2251,6 +2253,17 @@ public:
 private:
     explicit Encounter(EncounterSnapshot state);
     friend CreateResult create_encounter(const EncounterDefinition&);
+
+    [[nodiscard]] CommandResult apply_command(const Command& command);
+    struct ReversibleMove {
+        UnitId unit{};
+        UnitId previous_actor{};
+        Position origin{};
+        std::uint16_t waypoint{};
+        std::uint8_t spent_points{};
+        std::uint8_t remaining_points{};
+    };
+    ReversibleMove reversible_move_{};
 
     [[nodiscard]] bool reachable(
         Position origin,

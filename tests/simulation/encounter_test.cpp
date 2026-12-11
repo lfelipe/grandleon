@@ -208,6 +208,31 @@ void moves_and_alternates_sides() {
     );
 }
 
+void undo_restores_a_move_until_the_unit_commits() {
+    auto open = definition();
+    open.units[1].action_points = 2;
+    auto created = sim::create_encounter(open);
+    expect(static_cast<bool>(created), "undo encounter is valid");
+    if (!created) return;
+    auto& encounter = created.encounter;
+    const auto before = encounter.canonical_hash();
+    const sim::Command move{sim::CommandType::move, 10, {1, 1}};
+    const sim::Command undo{sim::CommandType::undo_move, 10};
+    expect(static_cast<bool>(encounter.apply(move)), "the unit takes its first step");
+    expect(encounter.snapshot().undo_move_unit == 10, "the open move can be undone");
+    expect(!encounter.apply({sim::CommandType::undo_move, 20}), "a different unit cannot undo it");
+    expect(static_cast<bool>(encounter.apply(undo)), "undo succeeds after a refused command");
+    expect(encounter.canonical_hash() == before, "undo restores the authoritative state");
+    expect(!encounter.apply(undo), "undo is available once per move");
+
+    expect(static_cast<bool>(encounter.apply(move)), "the restored unit can move again");
+    expect(static_cast<bool>(encounter.apply({sim::CommandType::wait, 10})), "waiting commits the move");
+    expect(!encounter.apply(undo), "a committed action prevents undo");
+    auto one_point = make_encounter();
+    expect(static_cast<bool>(one_point.apply(move)), "a one-point move closes the turn");
+    expect(!one_point.apply(undo), "a closed turn prevents undo");
+}
+
 void rejected_commands_are_atomic() {
     auto encounter = make_encounter();
     const auto before = encounter.canonical_hash();
@@ -7790,6 +7815,7 @@ int main() {
     validates_definition_atomically();
     a_stat_that_would_wrap_the_damage_is_refused();
     moves_and_alternates_sides();
+    undo_restores_a_move_until_the_unit_commits();
     rejected_commands_are_atomic();
     resolves_combat_and_objective();
     enforces_attack_rules_and_minimum_damage();

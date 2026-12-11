@@ -15,6 +15,12 @@ public:
     }
 
     [[nodiscard]] simulation::UnitId pinned() const { return pinned_; }
+    [[nodiscard]] bool showing_all() const { return all_; }
+
+    void toggle_all() {
+        all_ = !all_;
+        invalidate();
+    }
     [[nodiscard]] const std::vector<simulation::Position>& tiles() const {
         return tiles_;
     }
@@ -22,6 +28,7 @@ public:
     void invalidate() {
         target_ = 0U;
         tiles_.clear();
+        all_current_ = false;
     }
 
     template <typename IsVisible>
@@ -43,6 +50,20 @@ public:
                 target = pinned_;
             }
         }
+        if (all_) {
+            if (all_current_) return false;
+            all_current_ = true;
+            for (const auto& enemy : snapshot.units) {
+                if (enemy.side != simulation::Side::second || !simulation::on_board(enemy) ||
+                    !is_visible(enemy.position)) continue;
+                const auto reach = simulation::unit_threat_tiles(snapshot, enemy.id, weapons, abilities);
+                for (const auto tile : reach) {
+                    if (is_visible(tile) && std::find(tiles_.begin(), tiles_.end(), tile) == tiles_.end())
+                        tiles_.push_back(tile);
+                }
+            }
+            return true;
+        }
         if (target == target_) return false;
         target_ = target;
         if (target == 0U) tiles_.clear();
@@ -53,6 +74,8 @@ public:
 private:
     simulation::UnitId pinned_{};
     simulation::UnitId target_{};
+    bool all_{};
+    bool all_current_{};
     std::vector<simulation::Position> tiles_;
 };
 
