@@ -26,6 +26,13 @@ from stone_keep import write_n64_header
 from keep_motion import write_n64_motion_header
 from surface_bake import bake_tiles, channel_axis
 from dialogue_backdrops import BACKDROP_NAMES, authored_plates
+from title_logo import (
+    quantize_title_logo_ci4,
+    render_title_logo_rgba,
+    resolve_backdrop,
+    resolve_music_index,
+    resolve_palette,
+)
 
 # The pinned builder uses Pillow 9.0; filter values are unchanged across APIs.
 RESAMPLING = getattr(Image, "Resampling", Image)
@@ -695,13 +702,16 @@ def draw_surface_detail(path: Path) -> None:
 
 
 def draw_combat_vfx(path: Path) -> None:
-    """Compact 64x32 I8 atlas (2 KiB) for textured close-combat VFX.
+    """Compact 64x64 I8 atlas (4 KiB = exact 1-upload TMEM fit) for 3D & 2D VFX.
 
-    Left half (0..31, 0..31): curved tapered blade slash arc.
+    Top-left (0..31, 0..31): curved tapered blade slash arc.
     Top-right (32..63, 0..15): 8-ray impact / arcane starburst.
-    Bottom-right (32..63, 16..31): feathered arrow / bolt flare.
+    Mid-right (32..63, 16..31): feathered arrow / bolt flare.
+    Bottom-left (0..31, 32..63): arcane / sanctuary rune ring.
+    Bottom-right (32..63, 32..63): feathered vertical energy / lightning beam.
     """
-    image = Image.new("L", (64, 32), 0)
+    import math
+    image = Image.new("L", (64, 64), 0)
     pixels = image.load()
     # Curved blade slash arc (0..31, 0..31)
     for y in range(32):
@@ -739,17 +749,38 @@ def draw_combat_vfx(path: Path) -> None:
             lx = x - 32
             ly = abs(y - 23.5)
             val = 0.0
-            # Shaft & bright head
             if 3 <= lx <= 29 and ly <= 1.2:
                 val = max(val, (1.0 - ly / 1.4) * (0.65 + 0.35 * lx / 29.0))
             if 22 <= lx <= 30:
                 tip = (30.5 - lx) * 0.48
                 if ly <= tip:
                     val = max(val, (1.0 - ly / max(0.5, tip)) * 1.0)
-            # Fletching / trail
             if 1 <= lx <= 9 and ly <= (10 - lx) * 0.45:
                 val = max(val, 0.72 * (1.0 - abs(ly - (10 - lx) * 0.25) / 3.0))
             pixels[x, y] = round(max(0.0, min(1.0, val)) * 255)
+    # Arcane / sanctuary rune ring (0..31, 32..63) centered at (15.5, 47.5)
+    for y in range(32, 64):
+        for x in range(32):
+            dx = (x - 15.5) / 14.0
+            dy = (y - 47.5) / 14.0
+            r = (dx * dx + dy * dy) ** 0.5
+            ang = math.atan2(dy, dx)
+            outer = max(0.0, 1.0 - abs(r - 0.84) / 0.14)
+            inner = max(0.0, 1.0 - abs(r - 0.56) / 0.11) * 0.75
+            notches = max(0.0, math.cos(ang * 8.0)) if 0.52 <= r <= 0.90 else 0.0
+            runes = notches * 0.65 * max(0.0, 1.0 - abs(r - 0.70) / 0.16)
+            glow = max(0.0, 1.0 - abs(r - 0.72) / 0.28) * 0.25
+            pixels[x, y] = round(max(0.0, min(1.0, outer + inner + runes + glow)) * 255)
+    # Feathered vertical energy / lightning column (32..63, 32..63)
+    for y in range(32, 64):
+        ly = (y - 32.0) / 31.0
+        v_fade = math.sin(ly * math.pi) ** 0.45
+        for x in range(32, 64):
+            dx = abs((x - 47.5) / 14.5)
+            core = max(0.0, 1.0 - dx * 2.4) ** 1.3
+            halo = max(0.0, 1.0 - dx * 1.15) ** 2.0 * 0.62
+            wisp = 0.22 * max(0.0, math.cos((x - 47.5) * 0.75 + ly * 8.0)) * max(0.0, 1.0 - dx * 1.2)
+            pixels[x, y] = round(max(0.0, min(1.0, (core + halo + wisp) * v_fade)) * 255)
     image.save(path)
 
 
@@ -1014,6 +1045,67 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     first_encounter = str(encounters[0].get("id"))
     scroll = any(int(value.get("width", 0)) > 8 or int(value.get("height", 0)) > 6 for value in maps)
 
+    # Render build-time beveled title logo (256x64 CI4 = ~8 KiB) & optional scenic title backdrop.
+    repo_root = Path(__file__).resolve().parents[4]
+    theme_name = str(project.get("themeId") or "temperate")
+    char_style_name = str(project.get("characterStyleId") or "medieval")
+    ts_cfg = project.get("titleScreen") if isinstance(project.get("titleScreen"), dict) else {}
+    ts_emblem = str(ts_cfg.get("emblemId", "auto"))
+    ts_typo = str(ts_cfg.get("typographyStyle", "classic_serif"))
+    ts_palette_id = str(ts_cfg.get("paletteId", "auto"))
+    ts_backdrop_id = resolve_backdrop(ts_cfg.get("backdropId", "auto_stage"), theme_name)
+    ts_music_track = resolve_music_index(ts_cfg.get("titleMusicId", "cedar_overture"))
+    ts_subtitle = str(ts_cfg.get("subtitle", "")).strip()
+    ts_credit = str(ts_cfg.get("creditLine", "")).strip()
+    ts_palette = resolve_palette(ts_palette_id, theme_name)
+
+    logo_rgba = render_title_logo_rgba(
+        repo_root, title, emblem_id=ts_emblem, typography_id=ts_typo,
+        palette_id=ts_palette_id, theme_id=theme_name, character_style=char_style_name,
+        width=256, height=64,
+    )
+    logo_indices, logo_pal = quantize_title_logo_ci4(logo_rgba)
+    logo_indexed = Image.new("P", (256, 64))
+    flat_pal = [c for rgb in logo_pal for c in rgb] + [0] * (768 - len(logo_pal) * 3)
+    logo_indexed.putpalette(flat_pal)
+    logo_indexed.putdata(logo_indices)
+    logo_indexed.info["transparency"] = 0
+    logo_indexed.save(assets / "title_logo.png", transparency=0)
+    write_asset_config(assets / "title_logo.png.conf", "title_logo", 4)
+
+    title_backdrop_cpp = "nullptr"
+    if ts_backdrop_id != "auto_stage":
+        vista_sources = {
+            "orchard_dawn": ("art/combat_backdrops/medieval_bell_orchard/panorama_0.png", (1.04, 0.99, 0.92)),
+            "keep_dusk": ("art/combat_backdrops/medieval_castle/panorama_0.png", (0.92, 0.88, 0.98)),
+            "deepwood_mist": ("art/combat_backdrops/medieval_forest_gate/panorama_0.png", (0.90, 0.98, 0.96)),
+            "winter_pass": ("art/combat_backdrops/medieval_cedar_watch/panorama_0.png", (0.82, 0.92, 1.05)),
+            "ashland_eclipse": ("art/combat_backdrops/medieval_cedar_watch/panorama_1.png", (1.02, 0.72, 0.64)),
+        }
+        rel_path, tint = vista_sources.get(ts_backdrop_id, vista_sources["orchard_dawn"])
+        src_img = art_root / rel_path
+        if src_img.is_file():
+            with Image.open(src_img) as panorama:
+                rgb = panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS)
+                r_ch, g_ch, b_ch = rgb.split()
+                r_ch = r_ch.point(lambda v: min(255, int(v * tint[0])))
+                g_ch = g_ch.point(lambda v: min(255, int(v * tint[1])))
+                b_ch = b_ch.point(lambda v: min(255, int(v * tint[2])))
+                Image.merge("RGB", (r_ch, g_ch, b_ch)).quantize(
+                    colors=256, method=QUANTIZE.MEDIANCUT
+                ).convert("RGBA").save(assets / "title_backdrop.png")
+            write_asset_config(assets / "title_backdrop.png.conf", "title_backdrop", 3)
+            staged_sprites.append("filesystem/title_backdrop.sprite")
+            title_backdrop_cpp = cpp_string("rom:/title_backdrop.sprite")
+
+    # Keep project.p64proj's canonical ROM header identity ('Grandleon Pyrite Gam')
+    # untouched so release/export cutover verification passes; in-ROM branding is
+    # rendered via title_logo.sprite + GeneratedProject.hpp.
+
+    def _rgb_lit(key: str) -> str:
+        r, g, b = ts_palette[key]
+        return f"{{{r}U, {g}U, {b}U}}"
+
     header = f"""// Generated from the selected authored project. Do not edit.
 #pragma once
 #include <array>
@@ -1021,6 +1113,28 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
 #include <cstdint>
 
 inline constexpr char grandleon_project_title[] = {cpp_string(title)};
+inline constexpr char grandleon_title_subtitle[] = {cpp_string(ts_subtitle)};
+inline constexpr char grandleon_title_credit[] = {cpp_string(ts_credit)};
+inline constexpr unsigned grandleon_title_music_track = {ts_music_track}U;
+inline constexpr const char* grandleon_title_backdrop_path = {title_backdrop_cpp};
+struct GrandleonTitlePalette final {{
+    std::uint8_t panel_top[3];
+    std::uint8_t panel_bottom[3];
+    std::uint8_t panel_border[3];
+    std::uint8_t accent[3];
+    std::uint8_t text_ivory[3];
+    std::uint8_t subtitle[3];
+    std::uint8_t wash[3];
+}};
+inline constexpr GrandleonTitlePalette grandleon_title_palette{{
+    {_rgb_lit('panel_top')},
+    {_rgb_lit('panel_bottom')},
+    {_rgb_lit('panel_border')},
+    {_rgb_lit('accent')},
+    {_rgb_lit('text_ivory')},
+    {_rgb_lit('subtitle_tint')},
+    {_rgb_lit('wash')},
+}};
 inline constexpr bool grandleon_project_review_driver = {'true' if review_driver else 'false'};
 inline constexpr char grandleon_project_game_id[] = {cpp_string(game_id)};
 inline constexpr char grandleon_project_campaign_source[] = {cpp_string(campaign_id)};

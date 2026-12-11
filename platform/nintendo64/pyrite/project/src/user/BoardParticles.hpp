@@ -40,6 +40,10 @@ public:
     void spawn_dust(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_water_splash(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_burst(std::int16_t x, std::int16_t y, std::int16_t z, bool heal);
+    void spawn_style_burst(std::int16_t x, std::int16_t y, std::int16_t z,
+                           std::uint8_t r, std::uint8_t g, std::uint8_t b,
+                           int count, Shape shape = Shape::star, bool rise = false);
+    void spawn_miss_whoosh(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_defeat_embers(std::int16_t x, std::int16_t y, std::int16_t z);
     void spawn_projectile(std::int16_t x0, std::int16_t y0, std::int16_t z0,
                           std::int16_t x1, std::int16_t y1, std::int16_t z1,
@@ -61,6 +65,7 @@ private:
         std::uint8_t r{}, g{}, b{};
         std::uint8_t life{}, max_life{}, radius{};
         Shape shape{Shape::orb};
+        bool additive{false};
     };
     struct Projectile {
         float x0{}, y0{}, z0{};
@@ -81,6 +86,7 @@ private:
     T3DVertPacked* vertices_{};
     sprite_t* texture_{};
     std::size_t active_count_{};
+    std::size_t alpha_count_{};
     AmbientStyle style_{AmbientStyle::none};
     bool dense_{false};
     int min_x_{-160}, max_x_{160}, min_z_{-120}, max_z_{120};

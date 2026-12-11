@@ -392,7 +392,7 @@ void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, floa
                 rdpq_mode_antialias(AA_REDUCED);
                 rdpq_mode_tlut(TLUT_NONE);
                 rdpq_mode_filter(FILTER_BILINEAR);
-                rdpq_mode_dithering(DITHER_SQUARE_NONE);
+                rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
                 rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
                 rdpq_mode_alphacompare(0);
                 rdpq_mode_blender(0);
@@ -457,7 +457,7 @@ void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, floa
         rdpq_mode_antialias(AA_NONE);
         rdpq_mode_tlut(TLUT_RGBA16);
         rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_dithering(DITHER_SQUARE_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
         rdpq_mode_mipmap(MIPMAP_NONE, 0);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
         rdpq_mode_alphacompare(1);

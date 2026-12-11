@@ -267,7 +267,7 @@ void StoneKeep::draw(std::uint8_t roof_alpha) const {
                     rdpq_mode_blender(0);
                 }
                 rdpq_mode_filter(FILTER_BILINEAR);
-                rdpq_mode_dithering(DITHER_SQUARE_NONE);
+                rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
                 rdpq_mode_alphacompare(0);
                 rdpq_mode_fog(translucent ? 0 : RDPQ_FOG_STANDARD);
             rdpq_mode_end();

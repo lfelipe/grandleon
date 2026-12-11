@@ -105,6 +105,12 @@ filesystem/combat_vfx.sprite: assets/combat_vfx.png
 filesystem/combat_backdrop.sprite: assets/combat_backdrop.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/title_logo.sprite: assets/title_logo.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI4 -c 0 -o $(dir $@) "$<"
+filesystem/title_backdrop.sprite: assets/title_backdrop.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
 
 filesystem/ambience.wav64: assets/ambience.wav
 	@mkdir -p $(dir $@)
@@ -155,6 +161,7 @@ GRANDLEON_DFS_INPUTS := \
 	filesystem/castle_masonry.sprite \
 	filesystem/combat_vfx.sprite \
 	filesystem/combat_backdrop.sprite \
+	filesystem/title_logo.sprite \
 	filesystem/ambience.wav64 \
 	filesystem/ui_cue.wav64 \
 	filesystem/impact_cue.wav64 \

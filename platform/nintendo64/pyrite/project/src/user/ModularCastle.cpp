@@ -210,7 +210,7 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
             rdpq_mode_tlut(TLUT_NONE);
             rdpq_mode_combiner(textured ? RDPQ_COMBINER_TEX_SHADE : RDPQ_COMBINER_SHADE);
             rdpq_mode_filter(FILTER_BILINEAR);
-            rdpq_mode_dithering(DITHER_SQUARE_NONE);
+            rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
             rdpq_mode_blender(0);
             rdpq_mode_alphacompare(0);
             rdpq_mode_fog(RDPQ_FOG_STANDARD);
