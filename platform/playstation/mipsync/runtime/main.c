@@ -47,6 +47,7 @@ static volatile int s_pending_overview, s_image_tick;
 static volatile unsigned s_overview_presentations, s_overview_latest_hold;
 static uint8_t s_pad_buffers[2][34];
 static volatile uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
+static uint32_t s_dir_repeat_at[2];
 /* A campaign stage loads a fresh executable while the pads can still be held. */
 static uint8_t s_pads_waiting_for_neutral = 0x03u;
 static volatile uint8_t s_pad_sampling_paused;
@@ -57,6 +58,8 @@ static void sample_pad_events(void) {
     if (s_pad_sampling_paused) return;
 
     uint16_t pressed[2] = {0, 0};
+    const unsigned now = (unsigned)VSync(-1);
+    const uint16_t directions = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT;
     for (unsigned i = 0; i < 2; ++i) {
         const volatile PADTYPE* pad = (const volatile PADTYPE*)s_pad_buffers[i];
         const uint8_t port = (uint8_t)(1u << i);
@@ -86,6 +89,13 @@ static void sample_pad_events(void) {
             continue;
         }
         pressed[i] = s_last_buttons[i] & (uint16_t)~buttons;
+        const uint16_t held = (uint16_t)~buttons & directions;
+        if ((s_last_buttons[i] ^ buttons) & directions) {
+            s_dir_repeat_at[i] = now + 12u;
+        } else if (held && (int32_t)(now - s_dir_repeat_at[i]) >= 0) {
+            pressed[i] |= held;
+            s_dir_repeat_at[i] = now + 4u;
+        }
         s_last_buttons[i] = buttons;
     }
 
@@ -701,7 +711,7 @@ static uint16_t s_water_clut[16];
 static unsigned s_water_phase = 32u;
 static void update_water_texture(uint32_t frame) {
     TIM_IMAGE tim;
-    const unsigned phase = (frame / 8u) & 31u;
+    const unsigned phase = (frame / 4u) & 31u;
     const unsigned index = GRANDLEON_WATER_TEXTURE_INDEX;
     if (phase == s_water_phase || index > g_ps1_texture_count ||
         GetTimInfo(g_ps1_textures[index - 1u].tim, &tim) ||
@@ -716,8 +726,8 @@ static void update_water_texture(uint32_t frame) {
     if (tim.crect && tim.caddr && tim.crect->w == 16 && tim.crect->h == 1) {
         const uint16_t* src_clut = (const uint16_t*)tim.caddr;
         static const int8_t wave[8] = {0, 1, 2, 1, 0, -1, -1, 0};
-        const int delta = wave[phase & 7u];
         for (unsigned c = 0; c < 16u; ++c) {
+            const int delta = wave[(phase + (c & 1u) * 3u) & 7u];
             uint16_t entry = src_clut[c];
             if (c >= 11u && entry != 0u && delta != 0) {
                 int r = (int)(entry & 31u) + delta;

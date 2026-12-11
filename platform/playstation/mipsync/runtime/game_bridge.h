@@ -241,6 +241,12 @@ typedef struct grandleon_ui_state {
     uint8_t wear_kind;
     int8_t combat_pan_x;
     uint16_t weapon_uses, counter_uses;
+    const char* toast;
+    int8_t yaw_step;
+    int16_t sky_parallax_x;
+    uint8_t card_present, story_line, story_count;
+    uint8_t board_width, board_height;
+    const char* combat_callout;
 } grandleon_ui_state;
 
 typedef struct grandleon_health_preview {
@@ -251,6 +257,7 @@ typedef struct grandleon_close_fighter {
     const char* name;
     grandleon_health_preview hp;
     int8_t impact_age;
+    unsigned portrait_texture;
 } grandleon_close_fighter;
 
 enum grandleon_projectile { GRANDLEON_PROJECTILE_NONE, GRANDLEON_PROJECTILE_ARROW,

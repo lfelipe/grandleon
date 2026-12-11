@@ -2318,9 +2318,9 @@ def write_meshes(
     combat_floor_vertices: list[tuple[int, int, int, int]] = []
     combat_floor_uvs: list[tuple[int, int]] = []
     combat_floor_triangles: list[tuple[int, int, int, int]] = []
-    combat_floor_columns = 4
-    combat_floor_rows = 6
-    combat_floor_cell = 192
+    combat_floor_columns = 6
+    combat_floor_rows = 8
+    combat_floor_cell = 144
     combat_floor_left = -(combat_floor_columns * combat_floor_cell) // 2
     combat_floor_front = (combat_floor_rows * combat_floor_cell) // 3
     for row in range(combat_floor_rows):
@@ -2824,6 +2824,11 @@ def write_scene(
     visibility = document["visual_visibility"]
     assert isinstance(visibility, dict)
     hidden_cells = [] if allied_sight else [int(value) for value in visibility["hidden_cells"]]
+    beacon_ids = {content_id("paved_signal_beacon"), content_id("road_signal_beacon")}
+    beacon_tiles = [] if allied_sight else [
+        index for index, identity in enumerate(document.get("terrain_ids", []))
+        if int(identity) in beacon_ids and index not in hidden_cells
+    ][:16]
     map_covered = range(width * height) if allied_sight else hidden_cells
     map_columns, map_rows, map_runs = overview_map(document["terrain"], map_covered, width, height)
     legacy_cover = bool(hidden_cells) and not per_cell_roofs
@@ -3082,6 +3087,8 @@ def write_scene(
             )
         ) + "};",
         "const unsigned int g_grandleon_tile_light_count = sizeof(g_grandleon_tile_light);",
+        "const uint16_t g_grandleon_beacon_tiles[] = {" + ",".join(map(str, beacon_tiles or [0])) + "};",
+        f"const unsigned int g_grandleon_beacon_count = {len(beacon_tiles)}u;",
         "ps1_entity* grandleon_scene_mutable_entity(unsigned int index) {",
         "    return index < g_ps1_scene.entity_count ? &k_ps1_entities[index] : 0;",
         "}", ""))
@@ -3107,6 +3114,8 @@ extern const uint64_t g_grandleon_unit_ids[];
 extern const uint8_t g_grandleon_overview_runs[];
 extern const uint8_t g_grandleon_tile_light[];
 extern const unsigned int g_grandleon_tile_light_count;
+extern const uint16_t g_grandleon_beacon_tiles[];
+extern const unsigned int g_grandleon_beacon_count;
 extern const uint64_t g_grandleon_speaker_unit_type_ids[];
 extern const unsigned int g_grandleon_speaker_texture_indices[];
 extern const unsigned int g_grandleon_speaker_count;
