@@ -7,6 +7,7 @@ const StoneKeep = preload("res://scripts/stone_keep.gd")
 var console_detail := false
 var materials := {}
 var meshes := {}
+var patterned_textures := {}
 
 func build(parent: Node3D, kind: String, variation: int) -> Node3D:
 	var root := Node3D.new()
@@ -27,10 +28,25 @@ func _material(name: String, colour: String, masonry := false) -> StandardMateri
 	value.albedo_color = Color(colour)
 	value.roughness = 0.96
 	if masonry:
-		value.albedo_texture = StoneKeep.masonry_texture()
+		StoneKeep.apply_masonry(value)
 		value.uv1_scale = Vector3(2, 2, 1)
+	elif name.contains("roof") or name.contains("wood") or name == "bucket":
+		value.albedo_texture = _patterned_texture(name.contains("roof"))
 	materials[name] = value
 	return value
+
+func _patterned_texture(roof: bool) -> ImageTexture:
+	if not patterned_textures.has(roof):
+		var image := Image.create(64, 64, false, Image.FORMAT_RGB8)
+		for y in 64:
+			for x in 64:
+				var seam := (y % 8 == 0 or posmod(x + (y / 8 % 2) * 8, 16) == 0) if roof else x % 16 == 0
+				var grain := float(posmod(x * 13 + y * 29, 11)) * 0.009
+				var shade := 0.63 + grain if seam else 0.85 + grain
+				image.set_pixel(x, y, Color(shade, shade, shade))
+		image.generate_mipmaps()
+		patterned_textures[roof] = ImageTexture.create_from_image(image)
+	return patterned_textures[roof]
 
 func _box(parent: Node3D, at: Vector3, dimensions: Vector3, material: Material) -> MeshInstance3D:
 	var node := MeshInstance3D.new()

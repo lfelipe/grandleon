@@ -58,6 +58,7 @@ var terrain_theme := 0
 var seats: Array = []
 var selected_units: Array[int] = [0, 0]
 var action_modes: Array[String] = ["move", "move"]
+var initiative_preview_unit := 0
 var highlight_styles: Array[String] = ["move", "move"]
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
@@ -1156,6 +1157,7 @@ func _process(delta: float) -> void:
 	for id: Variant in _pending_unit_removal.keys():
 		if now_msec >= int(_pending_unit_removal[id]):
 			_remove_unit(int(id))
+	var active_unit := int(snapshot.get("active_unit_id", 0))
 	for id: Variant in _unit_nodes.keys():
 		var node: Node3D = _unit_nodes[id]
 		var target: Vector3 = _unit_targets.get(id, node.position)
@@ -1218,7 +1220,7 @@ func _process(delta: float) -> void:
 			material.set_shader_parameter("acted", unit.get("has_acted", false) and unit.get("on_board", false))
 		var halo := node.get_node_or_null("SelectionHalo") as MeshInstance3D
 		if halo != null:
-			halo.visible = int(id) in selected_units or int(id) == int(snapshot.get("active_unit_id", 0))
+			halo.visible = int(id) in selected_units or int(id) == initiative_preview_unit or int(id) == active_unit
 			if halo.visible and _ambient_motion_enabled:
 				halo.scale = Vector3.ONE * (1.0 + sin(_pulse * 4.0) * 0.06)
 	# Follow the rendered unit, not its already-accepted destination. The keep
@@ -1325,6 +1327,7 @@ func _rebuild_terrain() -> void:
 		_terrain_root.add_child(ground)
 	if _natural_scenery != null:
 		_natural_scenery.flush_grass(_terrain_root)
+		_natural_scenery.flush_border_trees(_terrain_root)
 	_build_cluster_landmarks()
 	_build_castle_landmark()
 	_build_biome_atmosphere()
@@ -1532,7 +1535,7 @@ func _build_castle_landmark() -> void:
 	_terrain_root.add_child(_castle_roof)
 	_castle_roof_material = StandardMaterial3D.new()
 	_castle_roof_material.albedo_color = Color("aaa191")
-	_castle_roof_material.albedo_texture = StoneKeep.masonry_texture()
+	StoneKeep.apply_masonry(_castle_roof_material)
 	_castle_roof_material.roughness = 0.92
 	_castle_roof_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	_castle_roof_material.cull_mode = BaseMaterial3D.CULL_BACK
@@ -1674,7 +1677,7 @@ func _configure_visual_visibility() -> void:
 		var modular_roof := _castle_roof == null and _terrain_feature_at(x, y) in ["castle_floor", "castle_dais"]
 		if modular_roof:
 			material.albedo_color = Color("aaa191")
-			material.albedo_texture = StoneKeep.masonry_texture()
+			StoneKeep.apply_masonry(material)
 			material.set_meta("visibility_opacity", 1.0)
 			_modular_castle_roof_count += 1
 		var cover := _box(
@@ -2091,7 +2094,9 @@ func _prepare_natural_terrain(width: int, height: int, depth: int) -> void:
 			else:
 				kind = _surrounding_kind(x, y, outside_index)
 				outside_index += 1
-			_natural_ground.cells[Vector2i(x, y)] = 0 if _river_crossing_axis(x, y) else (9 if kind == 255 else kind)
+			var cell := Vector2i(x, y)
+			if _landmark_cells.get(cell, "") == "ancient_grove": kind = 2
+			_natural_ground.cells[cell] = 0 if _river_crossing_axis(x, y) else (9 if kind == 255 else kind)
 			var feature := _terrain_feature_at(x, y)
 			if not feature.is_empty() and feature not in ["orchard_tree", "none"]:
 				for dz in range(-1, 2):
@@ -2102,6 +2107,7 @@ func _prepare_natural_terrain(width: int, height: int, depth: int) -> void:
 
 
 func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void:
+	if _landmark_cells.get(Vector2i(x, y), "") == "ancient_grove": kind = 2
 	var cell := Node3D.new()
 	cell.set_meta("terrain_family", _natural_terrain_family())
 	cell.set_meta("terrain_kind", kind)
@@ -2117,7 +2123,9 @@ func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void
 		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 		batches[key] = builder
 	var surface: SurfaceTool = batches[key]
-	var divisions := 4 if OS.has_feature("android") else 6
+	var mobile := OS.has_feature("android")
+	var outside := x < 0 or y < 0 or x >= int(snapshot.width) or y >= int(snapshot.height)
+	var divisions := (2 if outside else 4) if mobile else 6
 	surface.append_from(_natural_ground.mesh_for(Vector2i(x, y), divisions), 0, Transform3D(Basis.IDENTITY, cell.position))
 	var top: float = _natural_ground.height_at(Vector2i(x, y))
 	if crossing:
@@ -2163,7 +2171,10 @@ func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void
 			if int(cluster.family_neighbours) <= 1 and variation % 5 == 0:
 				_natural_scenery.grass(cell, variation, top, false, height_sampler)
 				return
-			var tree: Node3D = _natural_scenery.tree(cell, variation, false, int(cluster.family_neighbours))
+			var tree: Node3D = _natural_scenery.tree(cell, variation, false, int(cluster.family_neighbours),
+				top if mobile and outside else NAN)
+			if tree == null:
+				return
 			tree.position.y = top
 			_scenery_occluders.append({"node": tree, "alpha": 1.0, "blocked": false, "materials": []})
 			_register_ambient_terrain(tree, kind)
@@ -2276,7 +2287,13 @@ func _update_scenery_occlusion(delta: float) -> void:
 		var prop: Node3D = entry.node
 		var cutout := prop as Sprite3D
 		if refresh:
-			entry.blocked = _cutout_blocks_rays(cutout, entry.mask, rays) if cutout else _scenery_blocks_rays(prop, rays)
+			var nearby := rays
+			if OS.has_feature("android") and prop.has_meta("ambient_tree"):
+				nearby = rays.filter(func(ray: Array) -> bool:
+					var distance: Vector3 = ray[1] - prop.global_position
+					return absf(distance.x) + absf(distance.z) <= 3.5
+				)
+			entry.blocked = _cutout_blocks_rays(cutout, entry.mask, nearby) if cutout else _scenery_blocks_rays(prop, nearby)
 		var target := 0.42 if bool(entry.blocked) else 1.0
 		var alpha := move_toward(float(entry.alpha), target, delta * 3.5)
 		if is_equal_approx(alpha, float(entry.alpha)):
@@ -2350,8 +2367,8 @@ func _build_medieval_castle_cell(
 	match feature:
 		"castle_wall":
 			parent.set_meta("landmark_style", "medieval_castle_wall")
-			stone.albedo_texture = StoneKeep.masonry_texture()
-			stone_light.albedo_texture = StoneKeep.masonry_texture()
+			StoneKeep.apply_masonry(stone)
+			StoneKeep.apply_masonry(stone_light)
 			var cell := Vector2i(_cell_from_world(parent.position))
 			var local := cell - _castle_bounds.position
 			if _castle_bounds.size != Vector2i(6, 6):
@@ -2385,8 +2402,8 @@ func _build_medieval_castle_cell(
 			var cell := Vector2i(_cell_from_world(parent.position))
 			if _terrain_feature_at(cell.x, cell.y - 1) == "castle_door":
 				return
-			stone.albedo_texture = StoneKeep.masonry_texture()
-			stone_light.albedo_texture = StoneKeep.masonry_texture()
+			StoneKeep.apply_masonry(stone)
+			StoneKeep.apply_masonry(stone_light)
 			for offset in [-0.45, 1.45]:
 				StoneKeep.box(parent, Vector3(0, top + 0.66, offset), Vector3(0.48, 1.32, 0.18), stone)
 			for i in 9:

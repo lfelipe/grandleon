@@ -12,6 +12,7 @@ var grass_mesh: ArrayMesh
 var motion_enabled := true
 var theme := 0
 var _grass_chunks: Dictionary = {}
+var _border_tree_chunks: Dictionary = {}
 const LEAF_TONES := [
 	[Color("547443"), Color("627b43"), Color("426b49"), Color("647e4c")],
 	[Color("b46c38"), Color("a87e3e"), Color("93533b"), Color("b58a4d")],
@@ -98,7 +99,7 @@ func _material(key: String, colour: Color, bark := false) -> StandardMaterial3D:
 	return materials[key]
 
 
-func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material: Material) -> void:
+func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material: Material, shadows := true) -> void:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.mesh = mesh
@@ -108,15 +109,13 @@ func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = multimesh
 	instance.material_override = material
-	if mesh == grass_mesh:
+	if mesh == grass_mesh or not shadows:
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 
 
-func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours := 2) -> Node3D:
-	var tree_root := Node3D.new()
-	tree_root.set_meta("ambient_tree", true)
-	parent.add_child(tree_root)
+func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours := 2,
+		border_height := NAN) -> Node3D:
 	var variation := posmod(seed_value, 4)
 	var phase := float(posmod(seed_value * 73, 360)) * PI / 180.0
 	var scale_value := 0.88 + float(posmod(seed_value * 19, 29)) * 0.01
@@ -126,7 +125,7 @@ func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours
 		crown = [0.80, 1.18, 0.92, 1.05][variation]
 		stature = [1.11, 0.90, 1.23, 1.02][variation]
 		stature *= 0.76 if woodland_neighbours <= 1 else 1.10 if woodland_neighbours >= 4 else 1.0
-	tree_root.scale = Vector3(crown, stature, crown) * scale_value
+	var tree_scale := Vector3(crown, stature, crown) * scale_value
 	var branches: Array[Transform3D] = []
 	var leaves: Array[Transform3D] = []
 	var height := 0.68 if orchard else 0.83
@@ -159,10 +158,45 @@ func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours
 		leaves.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.48, 0.45, 0.44) if orchard else Vector3(0.30, 0.42, 0.28)), Vector3(0, 0.87 if orchard else 1.12, 0)))
 	var tones: Array = LEAF_TONES[theme]
 	var bark: Color = [Color("65503b"), Color("65503b"), Color("646663"), Color("47413b")][theme]
+	if not is_nan(border_height):
+		var world := parent.transform * Transform3D(Basis.from_scale(tree_scale), Vector3.UP * border_height)
+		_queue_border_tree(world, 0, branches, bark)
+		if not leaves.is_empty():
+			_queue_border_tree(world, variation + 1, leaves, tones[variation])
+		return null
+	var tree_root := Node3D.new()
+	tree_root.set_meta("ambient_tree", true)
+	tree_root.scale = tree_scale
+	parent.add_child(tree_root)
 	_batch(tree_root, branch_mesh, branches, _material("bark", bark, true))
 	if not leaves.is_empty():
 		_batch(tree_root, snow_mesh if theme == 2 else leaf_mesh, leaves, _material("leaves_%d" % variation, tones[variation]))
 	return tree_root
+
+
+func _queue_border_tree(world: Transform3D, palette: int, parts: Array[Transform3D], colour: Color) -> void:
+	var page := Vector3i(floori(world.origin.x / 6.0), floori(world.origin.z / 6.0), palette)
+	var key := "border_tree_%d" % palette
+	if not materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/border_trees.gdshader")
+		material.set_shader_parameter("tree_colour", colour)
+		material.set_shader_parameter("grain", bark_texture if palette == 0 else foliage_texture)
+		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
+		materials[key] = material
+	if not _border_tree_chunks.has(page):
+		var batch: Array[Transform3D] = []
+		_border_tree_chunks[page] = batch
+	var batch: Array[Transform3D] = _border_tree_chunks[page]
+	for part in parts:
+		batch.append(world * part)
+
+
+func flush_border_trees(parent: Node3D) -> void:
+	for page: Vector3i in _border_tree_chunks:
+		var mesh: Mesh = branch_mesh if page.z == 0 else snow_mesh if theme == 2 else leaf_mesh
+		_batch(parent, mesh, _border_tree_chunks[page], materials["border_tree_%d" % page.z], false)
+	_border_tree_chunks.clear()
 
 
 func seasonal_cutout(texture: Texture2D, season := -1) -> ShaderMaterial:

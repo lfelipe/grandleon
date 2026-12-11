@@ -4,6 +4,7 @@ extends SceneTree
 const KINDS := ["village_house", "abandoned_cart", "village_well", "watchtower", "walled_garden", "town_wall", "town_wall_join"]
 var models := {}
 const BOARD_SOURCE := "res://scripts/board_view_3d.gd"
+const StoneKeep = preload("res://scripts/stone_keep.gd")
 
 func _init() -> void:
 	call_deferred("_run")
@@ -171,4 +172,4 @@ func _collect_mesh(source_mesh: Mesh, transform: Transform3D, material: Standard
 		uv_values.append([snappedf(uvs[index].x, 0.00001), snappedf(uvs[index].y, 0.00001)])
 	parts.append({"vertices": points, "indices": Array(clean_indices), "uvs": uv_values,
 		"colour": [roundi(colour.r * 255), roundi(colour.g * 255), roundi(colour.b * 255)],
-		"masonry": material.albedo_texture != null and not vegetation})
+		"masonry": material.albedo_texture == StoneKeep.masonry_texture() and not vegetation})

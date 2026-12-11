@@ -235,7 +235,7 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
     light_pixels = light.load()
     has_shade = light.getbbox() is not None
     warm_route = 1.95 + max(0, height - 9) * .23
-    water = channel_water(32 if n64 else side) if n64 and water_axis else None
+    water = channel_water(32) if n64 else None
     if water is not None and water_axis == "horizontal":
         water = water.transpose(Image.Transpose.TRANSPOSE)
 
