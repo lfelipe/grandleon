@@ -141,7 +141,19 @@ func mesh_for(cell: Vector2i, divisions := 6, extent := 1.0, lift := 0.0) -> Arr
 			surface_details.append(Vector2(road_connections, shore))
 			var edge_colour: Color = corners[0].lerp(corners[1], uv.x).lerp(corners[2].lerp(corners[3], uv.x), uv.y)
 			var distance_to_edge := minf(minf(uv.x, 1.0 - uv.x), minf(uv.y, 1.0 - uv.y))
-			vertex_colours.append(edge_colour.lerp(colours[kind], smoothstep(0.0, 0.22, distance_to_edge)))
+			var col := edge_colour.lerp(colours[kind], smoothstep(0.0, 0.22, distance_to_edge))
+			# Bake subtle diorama contact AO into vertex alpha (recessed cliff bases, forest canopies, ruins).
+			var ao := 1.0
+			if kind == 2 or kind == 11:
+				ao -= 0.16 * (1.0 - smoothstep(0.0, 0.45, Vector2(uv.x - 0.5, uv.y - 0.5).length()))
+			elif kind == 8:
+				ao -= 0.10
+			var corner_max := maxf(maxf(corner_heights[0], corner_heights[1]), maxf(corner_heights[2], corner_heights[3]))
+			var drop := maxf(0.0, corner_max - height)
+			if drop > 0.08:
+				ao -= minf(0.24, drop * 0.55)
+			col.a = clampf(ao, 0.62, 1.0)
+			vertex_colours.append(col)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for y in divisions:

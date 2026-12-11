@@ -12,6 +12,7 @@ uniform bool acted = false;
 uniform vec3 flash_colour : source_color = vec3(1.0);
 uniform float flash_amount = 0.0;
 uniform float visibility = 1.0;
+uniform float dissolve_amount : hint_range(0.0, 1.0) = 0.0;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -45,6 +46,15 @@ void fragment() {
 	if (visibility < 1.0 && fract(dot(floor(FRAGCOORD.xy), vec2(0.5, 0.25))) >= visibility) {
 		discard;
 	}
+	float dissolve_edge = 0.0;
+	if (dissolve_amount > 0.001) {
+		float noise_v = fract(sin(dot(floor(UV * 64.0), vec2(127.1, 311.7))) * 43758.5453);
+		float threshold = dissolve_amount * 1.12;
+		if (noise_v < threshold) {
+			discard;
+		}
+		dissolve_edge = 1.0 - smoothstep(0.0, 0.14, noise_v - threshold);
+	}
 	vec3 colour = source.rgb;
 	if (tinted) {
 		vec4 mask = pixel_art ? texelFetch(team_mask, texel, 0) : texture(team_mask, UV);
@@ -63,11 +73,19 @@ void fragment() {
 		colour = mix(colour, vec3(dot(colour, LUMA)), 0.65) * vec3(0.56, 0.63, 0.72);
 	}
 	float row_top = size.y >= 256 ? floor(UV.y * 2.0) * 0.5 + 0.001 : 0.0;
-	vec2 rim_uv = vec2(UV.x, max(UV.y - 2.0 / float(size.y), row_top));
+	vec2 texel_step = vec2(2.0 / float(size.x), 2.0 / float(size.y));
+	vec2 rim_uv = vec2(max(0.0, UV.x - texel_step.x), max(UV.y - texel_step.y, row_top));
+	vec2 opp_uv = vec2(min(1.0, UV.x + texel_step.x), min(1.0, UV.y + texel_step.y));
 	float top_edge = max(0.0, source.a - texture(sheet, rim_uv).a);
+	float opp_edge = max(0.0, source.a - texture(sheet, opp_uv).a);
+	// Crisp subtle silhouette separation + procedural sun-aligned bevel normal.
+	if (pixel_art && (top_edge > 0.35 || opp_edge > 0.35)) {
+		colour *= 0.84;
+	}
+	vec3 ember_glow = vec3(1.0, 0.56, 0.18) * dissolve_edge * 2.2;
 	ALBEDO = mix(colour, flash_colour, flash_amount);
-	EMISSION = vec3(1.0, 0.86, 0.68) * top_edge * 0.05 + flash_colour * flash_amount * 0.70;
-	ROUGHNESS = 0.92;
-	SPECULAR = 0.08;
-	NORMAL = normalize(vec3(0.0, 0.22, 0.975));
+	EMISSION = vec3(1.0, 0.88, 0.68) * top_edge * 0.11 + vec3(0.45, 0.62, 0.86) * opp_edge * 0.04 + flash_colour * flash_amount * 0.72 + ember_glow;
+	ROUGHNESS = 0.90;
+	SPECULAR = 0.10;
+	NORMAL = normalize(vec3((opp_edge - top_edge) * 0.28, 0.24 + top_edge * 0.14, 0.94));
 }

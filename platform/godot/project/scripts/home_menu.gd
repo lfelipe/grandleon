@@ -4,6 +4,7 @@ extends Control
 const ControlProfile = preload("res://scripts/control_profile.gd")
 const PresentationSettings = preload("res://scripts/presentation_settings.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const TitleBranding = preload("res://scripts/title_branding.gd")
 const GRAPHICS_PROFILES := ["voxel-sprites"]
 const INCLUDED_GAMES_PATH := "res://content/included_games.json"
 const INSTALLED_PAGE_SIZE := 12
@@ -77,7 +78,10 @@ func _ready() -> void:
 	stick_mode = String(stored_settings.get("stick_mode", "deliberate"))
 	PCAudio.set_effects_level(float(stored_settings.get("effects_level", 1.0)))
 	PCAudio.set_music_level(float(stored_settings.get("music_level", 0.45)))
-	PCAudio.play_music()
+	var title_branding := _resolve_home_branding()
+	PCAudio.play_music(str(title_branding.get("music_id", "cedar_overture")))
+	if not creator_enabled and DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_title(_home_title_text())
 	PCNavigation.configure(
 		controls.stick_press_threshold(),
 		controls.stick_release_threshold(),
@@ -235,19 +239,22 @@ func _build_interface() -> void:
 	if OS.has_feature("android"):
 		_build_mobile_interface()
 		return
-	var background := ColorRect.new()
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("07111b")
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
+	var branding := _resolve_home_branding()
+	var pal: Dictionary = branding.palette
+	_install_title_backdrop(branding)
 
 	var frame := PanelContainer.new()
 	home_frame = frame
 	frame.position = Vector2(360, 40)
 	frame.size = Vector2(1200, 1000)
-	frame.add_theme_stylebox_override(
-		"panel", _panel(Color("0a1823"), 28, Color(0.18, 0.52, 0.66, 0.55), 40)
-	)
+	if not creator_enabled:
+		frame.add_theme_stylebox_override(
+			"panel", _panel(pal.panel_top, 28, pal.panel_border, 40)
+		)
+	else:
+		frame.add_theme_stylebox_override(
+			"panel", _panel(Color(0.04, 0.09, 0.14, 0.88), 28, Color(0.77, 0.62, 0.34, 0.55), 40)
+		)
 	add_child(frame)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 14)
@@ -256,17 +263,36 @@ func _build_interface() -> void:
 	var identity := HBoxContainer.new()
 	identity.add_theme_constant_override("separation", 26)
 	column.add_child(identity)
-	var icon := TextureRect.new()
-	icon.texture = load("res://icon.svg")
-	icon.custom_minimum_size = Vector2(128, 128)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	identity.add_child(icon)
+	if not creator_enabled:
+		var emblem_name := str(branding.get("emblem", "sword_crest"))
+		if emblem_name != "none":
+			var crest := TitleBranding.EmblemView.new()
+			crest.emblem_id = emblem_name
+			crest.palette = pal
+			crest.custom_minimum_size = Vector2(128, 128)
+			identity.add_child(crest)
+	else:
+		var icon := TextureRect.new()
+		icon.texture = load("res://icon.svg")
+		icon.custom_minimum_size = Vector2(128, 128)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		identity.add_child(icon)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	identity.add_child(words)
-	words.add_child(_label(_home_title_text(), 48, Color("f2f7f9")))
-	words.add_child(_label(_home_tagline_text(), 22, Color("8ba5b3")))
+	var title_lbl := _label(_home_title_text(), 50 if not creator_enabled else 48, pal.title_top if not creator_enabled else Color("f7efda"))
+	var display_font := TitleBranding.display_font(str(branding.get("typography", "classic_serif")))
+	title_lbl.add_theme_font_override("font", display_font)
+	title_lbl.add_theme_color_override("font_shadow_color", Color(0.03, 0.05, 0.08, 0.90))
+	title_lbl.add_theme_constant_override("shadow_offset_x", 2)
+	title_lbl.add_theme_constant_override("shadow_offset_y", 3)
+	words.add_child(title_lbl)
+	var rule := ColorRect.new()
+	rule.custom_minimum_size = Vector2(0, 2)
+	rule.color = pal.rule if not creator_enabled else Color(0.84, 0.69, 0.37, 0.65)
+	words.add_child(rule)
+	words.add_child(_label(_home_tagline_text(), 22, pal.subtitle if not creator_enabled else Color("b4c7d6")))
 	var language_column := VBoxContainer.new()
 	language_column.custom_minimum_size.x = 300
 	language_column.add_theme_constant_override("separation", 6)
@@ -345,10 +371,17 @@ func _build_interface() -> void:
 	column.add_child(status_label)
 	var hint := _label(
 		_t("home.controls_hint", {"confirm": controls.label("confirm")}),
-		16, Color("718896")
+		16, Color("8ba3b3")
 	)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(hint)
+	if not creator_enabled:
+		var credit_text := str(branding.get("credit_line", ""))
+		if credit_text.is_empty():
+			credit_text = "Powered by Grandleon"
+		var credit_lbl := _label(credit_text, 14, pal.subtitle)
+		credit_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		column.add_child(credit_lbl)
 
 
 func _schedule_audio_save() -> void:
@@ -389,6 +422,43 @@ func _inspect_default_package() -> Dictionary:
 	return info if info.get("ok", false) else {}
 
 
+func _resolve_home_branding() -> Dictionary:
+	if not creator_enabled and included_games.is_empty():
+		var info := _inspect_default_package()
+		var ts_val: Variant = info.get("title_screen", {})
+		var ts: Dictionary = ts_val if ts_val is Dictionary else {}
+		return TitleBranding.resolve(ts, info.get("theme", 0), "medieval")
+	return TitleBranding.resolve({}, "temperate", "medieval")
+
+
+func _install_title_backdrop(branding: Dictionary) -> void:
+	var pal: Dictionary = branding.palette
+	var base := ColorRect.new()
+	base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	base.color = Color(pal.panel_bottom.r, pal.panel_bottom.g, pal.panel_bottom.b, 1.0)
+	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(base)
+	var asset: Dictionary = branding.get("backdrop", {})
+	var tint: Color = asset.get("tint", Color.WHITE)
+	for path: String in asset.get("layers", []):
+		if ResourceLoader.exists(path):
+			var tex := ResourceLoader.load(path)
+			if tex is Texture2D:
+				var layer := TextureRect.new()
+				layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				layer.texture = tex
+				layer.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				layer.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				layer.modulate = tint
+				layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				add_child(layer)
+	var wash := ColorRect.new()
+	wash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	wash.color = pal.wash if not creator_enabled else Color(0.03, 0.06, 0.11, 0.68)
+	wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(wash)
+
+
 func _home_title_text() -> String:
 	if not creator_enabled and included_games.is_empty():
 		var info := _inspect_default_package()
@@ -400,6 +470,10 @@ func _home_title_text() -> String:
 
 func _home_tagline_text() -> String:
 	if not creator_enabled:
+		var branding := _resolve_home_branding()
+		var sub := str(branding.get("subtitle", "")).strip_edges()
+		if not sub.is_empty():
+			return sub
 		return _t("home.play.heading")
 	return _t("home.tagline")
 
@@ -1094,14 +1168,20 @@ func _notification(what: int) -> void:
 
 
 func _build_mobile_interface() -> void:
-	var background := ColorRect.new()
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("07111b")
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
+	var branding := _resolve_home_branding()
+	var pal: Dictionary = branding.palette
+	_install_title_backdrop(branding)
 	var frame := PanelContainer.new()
 	home_frame = frame
-	frame.add_theme_stylebox_override("panel", _panel(Color("0a1823"), 24, Color("235568"), 24))
+	frame.add_theme_stylebox_override(
+		"panel",
+		_panel(
+			pal.panel_top if not creator_enabled else Color(0.04, 0.09, 0.14, 0.88),
+			24,
+			pal.panel_border if not creator_enabled else Color(0.77, 0.62, 0.34, 0.65),
+			24
+		)
+	)
 	add_child(frame)
 	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	frame.offset_left = 24
@@ -1114,17 +1194,26 @@ func _build_mobile_interface() -> void:
 	var heading := HBoxContainer.new()
 	heading.add_theme_constant_override("separation", 24)
 	column.add_child(heading)
-	var icon := TextureRect.new()
-	icon.texture = load("res://icon.svg")
-	icon.custom_minimum_size = Vector2(126, 126)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	heading.add_child(icon)
+	if not creator_enabled and str(branding.get("emblem", "sword_crest")) != "none":
+		var crest := TitleBranding.EmblemView.new()
+		crest.emblem_id = str(branding.emblem)
+		crest.palette = pal
+		crest.custom_minimum_size = Vector2(126, 126)
+		heading.add_child(crest)
+	else:
+		var icon := TextureRect.new()
+		icon.texture = load("res://icon.svg")
+		icon.custom_minimum_size = Vector2(126, 126)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		heading.add_child(icon)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(words)
-	words.add_child(_label(_home_title_text(), 54, Color("f2f7f9")))
-	words.add_child(_label(_home_tagline_text(), 38, Color("8ba5b3")))
+	var mtitle := _label(_home_title_text(), 54, pal.title_top if not creator_enabled else Color("f7efda"))
+	mtitle.add_theme_font_override("font", TitleBranding.display_font(str(branding.get("typography", "classic_serif"))))
+	words.add_child(mtitle)
+	words.add_child(_label(_home_tagline_text(), 38, pal.subtitle if not creator_enabled else Color("b4c7d6")))
 	mobile_settings_button = _button(_t("player.session.settings"))
 	mobile_settings_button.custom_minimum_size = Vector2(260, 126)
 	mobile_settings_button.pressed.connect(_show_mobile_settings.bind(true))

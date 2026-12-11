@@ -227,6 +227,13 @@ func export_player(project_id: String, campaign_id := "") -> Dictionary:
 	) or not _write_text(staging.path_join("DEFAULT-CAMPAIGN"), campaign_id + "\n"):
 		_remove_tree(staging)
 		return _failure("write_failed", "The player launch metadata could not be written.")
+	var godot_cfg_path := staging.path_join("project/project.godot")
+	var authored_title := str(project.get("title", "")).strip_edges()
+	if not authored_title.is_empty() and FileAccess.file_exists(godot_cfg_path):
+		var cfg_text := FileAccess.get_file_as_string(godot_cfg_path)
+		var safe_title := authored_title.replace("\\", "\\\\").replace("\"", "\\\"")
+		cfg_text = cfg_text.replace("config/name=\"Grandleon PC\"", "config/name=\"%s\"" % safe_title)
+		_write_text(godot_cfg_path, cfg_text)
 	var digest := _sha256(compiled.package)
 	var info := _export_build_info(
 		FileAccess.get_file_as_string(staging.path_join("BUILD-INFO.txt")),

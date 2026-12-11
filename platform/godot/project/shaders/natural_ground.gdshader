@@ -51,29 +51,52 @@ void fragment() {
 	float detail = grain(p * 19.0);
 	float fine_weight = 1.0 - smoothstep(0.27, 0.66, footprint * 73.0);
 	float fine = !mobile && fine_weight > 0.001 ? mix(0.5, grain(p * 73.0), fine_weight) : 0.5;
-	vec3 colour = COLOR.rgb * (0.83 + broad * 0.20 + detail * 0.14 + fine * 0.055);
+	// Baked diorama contact AO in COLOR.a (cliff bases, canopies, structures).
+	float contact_ao = clamp(COLOR.a, 0.58, 1.0);
+	vec3 colour = COLOR.rgb * (0.84 + broad * 0.19 + detail * 0.14 + fine * 0.055) * contact_ao;
+	// Subtle drifting world-space cloud shadows on Desktop for living HD-2D atmosphere.
+	if (!mobile && motion_strength > 0.01) {
+		float cloud = grain(p * 0.14 + vec2(animation_time * 0.045, animation_time * 0.022));
+		colour *= mix(0.93, 1.04, smoothstep(0.32, 0.72, cloud));
+	}
 	if (terrain_kind == 2 || terrain_kind == 9) {
 		colour += vec3(0.065, 0.035, -0.035) * (broad - 0.5)
 			+ vec3(-0.025, 0.035, 0.025) * (detail - 0.5);
 	}
-	float shore = 1.0 - smoothstep(0.025, 0.26 + broad * 0.065, UV2.y);
+	float shore = 1.0 - smoothstep(0.02, 0.30 + broad * 0.075, UV2.y);
 	vec2 slope = vec2(0.0);
 	if (terrain_kind == 0) {
 		float t = animation_time * motion_strength;
-		float a = p.x * 12.0 + p.y * 5.0 + t * 0.6;
-		float b = p.y * 17.0 - t * 0.48;
+		float a = p.x * 11.5 + p.y * 4.8 + t * 0.68;
+		float b = p.y * 16.5 - p.x * 3.2 - t * 0.52;
 		float wave = sin(a) * sin(b);
-		slope = vec2(12.0 * cos(a) * sin(b), 5.0 * cos(a) * sin(b) + 17.0 * sin(a) * cos(b)) * 0.018;
-		colour *= 0.92 + wave * 0.07;
-		colour += vec3(0.05, 0.08, 0.09) * pow(max(0.0, wave), 10.0);
-		colour = mix(colour, colour * vec3(1.13, 1.17, 0.90) + vec3(0.015, 0.024, 0.01), shore * 0.73);
-		float foam_edge = UV2.y + (broad - 0.5) * 0.032;
-		float foam = (1.0 - smoothstep(0.015, 0.052, abs(foam_edge - 0.064 - 0.022 * sin(t * 1.6 + detail * 2.0))));
-		float caustic = pow(max(0.0, sin(p.x * 18.0 + sin(p.y * 8.0 + t)) *
-			cos(p.y * 19.0 - sin(p.x * 8.0 - t * 0.7))), 4.0);
-		colour += vec3(0.18, 0.27, 0.25) * foam * 0.70 + vec3(0.07, 0.13, 0.11) * caustic * shore;
-		ROUGHNESS = mix(0.18, 0.08, 0.5 + wave * 0.5);
-		SPECULAR = 0.65;
+		float wave2 = sin(p.x * 7.2 - p.y * 9.4 + t * 0.42);
+		slope = vec2(
+			11.5 * cos(a) * sin(b) + 7.2 * cos(p.x * 7.2 - p.y * 9.4 + t * 0.42) * 0.45,
+			4.8 * cos(a) * sin(b) + 16.5 * sin(a) * cos(b)
+		) * 0.022;
+		// Beer-Lambert depth absorption: translucent teal-amber shallows -> deep indigo center.
+		vec3 deep_water = colour * vec3(0.62, 0.78, 1.06);
+		vec3 shallow_water = colour * vec3(1.18, 1.24, 0.96) + vec3(0.022, 0.038, 0.028);
+		colour = mix(deep_water, shallow_water, shore * 0.84);
+		colour *= 0.92 + (wave * 0.055 + wave2 * 0.035);
+		// Analytical Fresnel sky gradient + sun sparkle glint.
+		float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float fresnel = pow(1.0 - ndotv, 3.0);
+		vec3 sky_refl = vec3(0.42, 0.58, 0.74);
+		colour = mix(colour, sky_refl, fresnel * 0.34);
+		float glint = pow(max(0.0, wave * 0.7 + wave2 * 0.3), 8.0);
+		colour += vec3(0.22, 0.28, 0.26) * glint;
+		// Dual surging shoreline foam ribbons + dual-scrolling shallow caustics.
+		float foam_edge = UV2.y + (broad - 0.5) * 0.036;
+		float foam1 = 1.0 - smoothstep(0.014, 0.054, abs(foam_edge - 0.062 - 0.024 * sin(t * 1.65 + detail * 2.2)));
+		float foam2 = (1.0 - smoothstep(0.012, 0.044, abs(foam_edge - 0.135 - 0.018 * cos(t * 1.25 - broad * 3.0)))) * 0.52;
+		float c1 = sin(p.x * 16.0 + sin(p.y * 7.5 + t * 0.9)) * cos(p.y * 17.5 - sin(p.x * 7.5 - t * 0.7));
+		float c2 = sin((p.x - p.y) * 12.0 - t * 0.85) * cos((p.x + p.y) * 13.0 + t * 0.65);
+		float caustic = pow(max(0.0, c1 * 0.65 + c2 * 0.45), 3.6);
+		colour += vec3(0.24, 0.34, 0.33) * (foam1 * 0.78 + foam2) + vec3(0.11, 0.19, 0.16) * caustic * shore;
+		ROUGHNESS = mix(0.16, 0.06, 0.5 + wave * 0.5);
+		SPECULAR = 0.78;
 	} else {
 		if (terrain_kind == 12 || terrain_kind == 8) {
 			float rows = terrain_kind == 12 ? 1.55 : 1.25;
@@ -98,8 +121,16 @@ void fragment() {
 				0.12 * road_track(UV - vec2(0.5), int(round(UV2.x)), footprint, broad);
 		}
 		colour *= mix(vec3(1.0), vec3(0.76, 0.79, 0.80), shore * 0.63);
-		float slope_band = 1.0 - smoothstep(0.65, 0.88, world_normal.y);
-		colour *= mix(1.0, 0.83 + 0.17 * sin(world_position.y * 42.0 + broad * 0.7), slope_band);
+		// World-space triplanar stratified cliff rock + mossy upper overhang lip.
+		float slope_band = 1.0 - smoothstep(0.62, 0.86, world_normal.y);
+		if (slope_band > 0.01) {
+			float cliff_u = abs(world_normal.x) > abs(world_normal.z) ? world_position.z : world_position.x;
+			float strata = grain(vec2(cliff_u * 4.5, world_position.y * 16.0 + broad * 1.4));
+			float crack = grain(vec2(cliff_u * 14.0, world_position.y * 28.0));
+			vec3 rock_col = vec3(0.38, 0.36, 0.34) * (0.72 + strata * 0.38 + crack * 0.16);
+			float moss_lip = smoothstep(0.58, 0.82, world_normal.y) * smoothstep(0.35, 0.75, broad);
+			colour = mix(colour, mix(rock_col, colour * 0.88, moss_lip), slope_band * 0.82);
+		}
 		ROUGHNESS = mix(terrain_kind == 6 ? 0.65 : 0.94, 0.53, shore * 0.64);
 		SPECULAR = 0.25;
 	}

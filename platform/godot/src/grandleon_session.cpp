@@ -1139,7 +1139,17 @@ gd::Dictionary GrandleonSession::package_presentation(
         return result;
     }
     result["ok"] = true;
+    result["theme"] = static_cast<int>(presentation.presentation.theme);
     result["battle_closeups"] = presentation.presentation.battle_closeups;
+    gd::Dictionary title_screen;
+    title_screen["emblem"] = static_cast<int>(presentation.presentation.title_screen.emblem);
+    title_screen["typography"] = static_cast<int>(presentation.presentation.title_screen.typography);
+    title_screen["palette"] = static_cast<int>(presentation.presentation.title_screen.palette);
+    title_screen["backdrop"] = static_cast<int>(presentation.presentation.title_screen.backdrop);
+    title_screen["title_music"] = static_cast<int>(presentation.presentation.title_screen.title_music);
+    title_screen["subtitle"] = text(presentation.presentation.title_screen.subtitle);
+    title_screen["credit_line"] = text(presentation.presentation.title_screen.credit_line);
+    result["title_screen"] = title_screen;
     return result;
 }
 
@@ -1243,6 +1253,16 @@ gd::Dictionary GrandleonSession::inspect_campaign(
     result["inventoryMode"] = checked.definition.inventory_mode == sim::InventoryMode::carried ? "carried" : "legacy";
     result["languages"] = languages;
     result["title"] = text(pr::content_name(loaded.package, pf::SectionType::manifest, pf::manifest_title_record_id));
+    result["theme"] = static_cast<int>(art.theme);
+    gd::Dictionary title_screen;
+    title_screen["emblem"] = static_cast<int>(art.title_screen.emblem);
+    title_screen["typography"] = static_cast<int>(art.title_screen.typography);
+    title_screen["palette"] = static_cast<int>(art.title_screen.palette);
+    title_screen["backdrop"] = static_cast<int>(art.title_screen.backdrop);
+    title_screen["title_music"] = static_cast<int>(art.title_screen.title_music);
+    title_screen["subtitle"] = text(art.title_screen.subtitle);
+    title_screen["credit_line"] = text(art.title_screen.credit_line);
+    result["title_screen"] = title_screen;
     return result;
 }
 

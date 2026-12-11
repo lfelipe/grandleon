@@ -276,8 +276,12 @@ func _house(root: Node3D, variation: int) -> void:
 		var tile := _box(root, Vector3(side * 0.40, 1.49, 0), Vector3(0.94, 0.08, 1.55), roof)
 		tile.rotation.z = -side * 0.48
 	_box(root, Vector3(-0.29, 0.30, 0.65), Vector3(0.27, 0.58, 0.04), timber)
+	var hearth_win := _material("window", "a87c42")
+	hearth_win.emission_enabled = true
+	hearth_win.emission = Color("ffb854")
+	hearth_win.emission_energy_multiplier = 0.75
 	for x in [-0.31, 0.31]:
-		_box(root, Vector3(x, 0.98, 0.65), Vector3(0.22, 0.26, 0.04), _material("window", "374747"))
+		_box(root, Vector3(x, 0.98, 0.65), Vector3(0.22, 0.26, 0.04), hearth_win)
 	_box(root, Vector3(0.39, 1.62, -0.28), Vector3(0.21, 0.62, 0.23), _material("chimney", "9b917d", true))
 	# The fixed console cameras see the opposite facade to Godot's cutouts.
 	# Give every visible wall architectural detail instead of a blank box.
@@ -286,7 +290,7 @@ func _house(root: Node3D, variation: int) -> void:
 	for y in [0.10, 0.68, 1.27]:
 		_box(root, Vector3(0, y, -0.635), Vector3(1.42, 0.065, 0.05), timber)
 	for x in [-0.31, 0.31]:
-		_box(root, Vector3(x, 0.98, -0.65), Vector3(0.22, 0.26, 0.04), _material("window", "374747"))
+		_box(root, Vector3(x, 0.98, -0.65), Vector3(0.22, 0.26, 0.04), hearth_win)
 	for side in [-1.0, 1.0]:
-		_box(root, Vector3(side * 0.72, 0.96, 0.15), Vector3(0.04, 0.26, 0.22), _material("window", "374747"))
+		_box(root, Vector3(side * 0.72, 0.96, 0.15), Vector3(0.04, 0.26, 0.22), hearth_win)
 		_box(root, Vector3(side * 0.72, 0.68, 0), Vector3(0.04, 0.06, 1.24), timber)

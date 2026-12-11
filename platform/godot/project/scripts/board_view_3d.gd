@@ -552,6 +552,7 @@ func update_snapshot(value: Dictionary) -> void:
 
 func present_events(events: Array, action := "", content_id := 0) -> void:
 	var now := Time.get_ticks_msec()
+	var seen_strikes: Array[Vector2i] = []
 	for event: Dictionary in events:
 		var kind := String(event.get("kind", ""))
 		var unit_id := int(event.get("unit_id", 0))
@@ -566,31 +567,42 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 					"duration_msec": roundi(float(event.get("duration_msec", 0)) / battle_speed),
 				}
 			"unit_damaged":
+				var is_counter := seen_strikes.has(Vector2i(unit_id, related_id))
+				var delay_ms := roundi(240.0 / maxf(0.5, battle_speed)) if (is_counter and _ambient_motion_enabled) else 0
+				seen_strikes.append(Vector2i(related_id, unit_id))
 				_face_unit_toward(related_id, unit_id)
 				_play_unit_animation(
 					related_id, "ability" if action == "ability" else "attack",
 					480 if action == "ability" else 430, true
 				)
 				_play_unit_animation(unit_id, "hurt", 300, true)
-				_spawn_combat_effect(related_id, unit_id, action, content_id, true)
-				if action == "attack":
-					_start_lunge(related_id, unit_id, now)
-				_flash_unit(unit_id, Color("ff776f"), now + 260)
+				_spawn_combat_effect(related_id, unit_id, action, content_id, true, delay_ms)
+				if action in ["attack", "ability"]:
+					_start_lunge(related_id, unit_id, now + delay_ms)
+				_flash_unit(unit_id, Color("ff776f"), now + delay_ms + 260)
 				_spawn_impact(unit_id, Color("ff776f"), 440)
-				_shake_camera(220, 0.035)
+				if action == "ability" and _unit_nodes.has(unit_id):
+					_spawn_energy_pillar(_unit_nodes[unit_id].position, Color("9ec6ff"), now + delay_ms + 90, 420)
+				_shake_camera(240, 0.042 if int(event.get("amount", 0)) >= 8 else 0.035)
 			"attack_missed":
+				var is_counter := seen_strikes.has(Vector2i(unit_id, related_id))
+				var delay_ms := roundi(240.0 / maxf(0.5, battle_speed)) if (is_counter and _ambient_motion_enabled) else 0
+				seen_strikes.append(Vector2i(related_id, unit_id))
 				_face_unit_toward(related_id, unit_id)
 				_play_unit_animation(
 					related_id, "ability" if action == "ability" else "attack",
 					480 if action == "ability" else 430, true
 				)
-				_spawn_combat_effect(related_id, unit_id, action, content_id, false)
+				_spawn_combat_effect(related_id, unit_id, action, content_id, false, delay_ms)
+				_start_dodge(related_id, unit_id, now + delay_ms)
 			"unit_restored":
 				_face_unit_toward(related_id, unit_id)
 				_play_unit_animation(related_id, "ability", 480, true)
 				_spawn_combat_effect(related_id, unit_id, action, content_id, true)
 				_flash_unit(unit_id, Color("75e7a0"), now + 360)
 				_spawn_impact(unit_id, Color("75e7a0"), 520)
+				if _unit_nodes.has(unit_id):
+					_spawn_energy_pillar(_unit_nodes[unit_id].position, Color("75f0a8"), now + 60, 520)
 			"item_used":
 				_play_unit_animation(unit_id, "ability", 420, true)
 			"unit_talked":
@@ -3436,34 +3448,84 @@ func _start_lunge(actor: int, target: int, now: int) -> void:
 		return
 	var angle := (_unit_nodes[target].position - _unit_nodes[actor].position) as Vector3
 	angle.y = 0.0
-	if angle.length() > 1.45:
+	if angle.length() > 2.45 or angle.length() < 0.05:
 		return
 	var direction := angle.normalized()
-	_unit_lunge_states[actor] = {"direction": direction, "start": now, "recoil": false}
-	_unit_lunge_states[target] = {"direction": direction, "start": now, "recoil": true}
+	_unit_lunge_states[actor] = {"direction": direction, "start": now, "recoil": false, "dodge": false}
+	_unit_lunge_states[target] = {"direction": direction, "start": now, "recoil": true, "dodge": false}
+
+
+func _start_dodge(actor: int, target: int, now: int) -> void:
+	if not _ambient_motion_enabled or not _unit_nodes.has(actor) or not _unit_nodes.has(target):
+		return
+	var angle := (_unit_nodes[target].position - _unit_nodes[actor].position) as Vector3
+	angle.y = 0.0
+	if angle.length() < 0.05:
+		return
+	var perp := Vector3(-angle.z, 0.0, angle.x).normalized()
+	_unit_lunge_states[target] = {"direction": perp, "start": now, "recoil": false, "dodge": true}
+	_spawn_impact(target, Color("a8d2e8"), 280)
 
 
 func _sample_lunge(id: int, now: int) -> Vector3:
 	var record: Dictionary = _unit_lunge_states[id]
 	var time := float(now - int(record.start)) * battle_speed
+	if time < 0.0:
+		return Vector3.ZERO
 	if time > 350.0:
 		_unit_lunge_states.erase(id)
 		return Vector3.ZERO
 	var distance := 0.0
-	if record.recoil:
+	if bool(record.get("dodge", false)):
+		var u := clampf(time / 280.0, 0.0, 1.0)
+		distance = 0.34 * sin(u * PI)
+	elif record.recoil:
 		var recoil := maxf(0.0, time - 125.0) * 0.001
-		distance = 0.22 * sin(recoil * 27.0) * exp(-recoil * 12.0)
+		distance = 0.24 * sin(recoil * 27.0) * exp(-recoil * 12.0)
 	elif time < 52.0:
 		distance = -0.10 * smoothstep(0.0, 52.0, time)
 	elif time < 123.0:
-		distance = lerpf(-0.10, 0.28, smoothstep(52.0, 123.0, time))
+		distance = lerpf(-0.10, 0.32, smoothstep(52.0, 123.0, time))
 	else:
-		distance = 0.28 * (1.0 - smoothstep(178.0, 350.0, time))
+		distance = 0.32 * (1.0 - smoothstep(178.0, 350.0, time))
 	return Vector3(record.direction) * distance
 
 
+func _spawn_energy_pillar(world_pos: Vector3, colour: Color, start: int, duration_msec: int) -> void:
+	if _effect_root == null or not _ambient_motion_enabled:
+		return
+	var mesh_node := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.14
+	cyl.bottom_radius = 0.32
+	cyl.height = 2.4
+	cyl.radial_segments = 12
+	mesh_node.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.no_depth_test = false
+	mat.albedo_color = Color(colour.r * 1.45, colour.g * 1.45, colour.b * 1.45, 0.72)
+	mesh_node.material_override = mat
+	var origin := world_pos + Vector3(0.0, 1.15, 0.0)
+	mesh_node.position = origin
+	_effect_root.add_child(mesh_node)
+	_effects.append({
+		"kind": "pillar",
+		"node": mesh_node,
+		"material": mat,
+		"origin": origin,
+		"destination": origin,
+		"colour": colour,
+		"start": start,
+		"end": start + maxi(240, duration_msec),
+	})
+
+
 func _spawn_combat_effect(
-	actor_id: int, target_id: int, action: String, content_id: int, landed: bool
+	actor_id: int, target_id: int, action: String, content_id: int, landed: bool, delay_ms := 0
 ) -> void:
 	if not _unit_nodes.has(actor_id) or not _unit_nodes.has(target_id):
 		return
@@ -3507,7 +3569,7 @@ func _spawn_combat_effect(
 		sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
 	sprite.position = destination if kind in ["slash", "aura"] else origin
 	_effect_root.add_child(sprite)
-	var start := Time.get_ticks_msec()
+	var start := Time.get_ticks_msec() + delay_ms
 	_effects.append({
 		"kind": kind,
 		"node": sprite,
@@ -3521,6 +3583,53 @@ func _spawn_combat_effect(
 	})
 	if kind == "magic":
 		_spawn_cast_aura(origin, colour, start)
+		if _ambient_motion_enabled and RenderQuality.effective() != "low":
+			for orb_i in [1, 2]:
+				var orb := _effect_sprite(_magic_texture_value(), colour.lightened(0.2), pixel_size * 0.65)
+				orb.position = origin
+				_effect_root.add_child(orb)
+				_effects.append({
+					"kind": "magic",
+					"node": orb,
+					"origin": origin + Vector3(0.0, 0.08 * float(orb_i), 0.0),
+					"destination": destination,
+					"colour": colour.lightened(0.15),
+					"landed": landed,
+					"content_id": content_id,
+					"start": start + orb_i * 55,
+					"end": start + duration + orb_i * 55,
+				})
+	elif kind == "projectile" and _ambient_motion_enabled and RenderQuality.effective() != "low":
+		var wake := _effect_sprite(_projectile_texture_value(), colour.lightened(0.25), pixel_size * 0.72)
+		wake.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		wake.position = origin
+		_effect_root.add_child(wake)
+		_effects.append({
+			"kind": "projectile",
+			"node": wake,
+			"origin": origin,
+			"destination": destination,
+			"colour": colour.lightened(0.2),
+			"landed": landed,
+			"content_id": content_id,
+			"start": start + 42,
+			"end": start + duration + 42,
+		})
+	elif kind == "slash" and _ambient_motion_enabled:
+		var cross := _effect_sprite(texture, colour.lightened(0.22), pixel_size * 0.85)
+		cross.position = destination
+		_effect_root.add_child(cross)
+		_effects.append({
+			"kind": "slash_alt",
+			"node": cross,
+			"origin": origin,
+			"destination": destination,
+			"colour": colour.lightened(0.18),
+			"landed": landed,
+			"content_id": content_id,
+			"start": start + 55,
+			"end": start + duration + 55,
+		})
 
 
 func _spawn_cast_aura(origin: Vector3, colour: Color, start: int) -> void:
@@ -3757,12 +3866,16 @@ func _make_impact_texture() -> ImageTexture:
 func _update_effects(now_msec: int) -> void:
 	for index in range(_effects.size() - 1, -1, -1):
 		var effect: Dictionary = _effects[index]
-		var node: Sprite3D = effect.node
+		var node: Node3D = effect.node
 		if now_msec >= int(effect.end) or not is_instance_valid(node):
 			if is_instance_valid(node):
 				node.queue_free()
 			_effects.remove_at(index)
 			continue
+		if now_msec < int(effect.start):
+			node.visible = false
+			continue
+		node.visible = true
 		var progress := clampf(
 			float(now_msec - int(effect.start)) /
 			float(maxi(1, int(effect.end) - int(effect.start))),
@@ -3774,6 +3887,16 @@ func _update_effects(now_msec: int) -> void:
 			light.light_energy = 1.5 * pow(1.0 - progress, 3.0)
 		var origin := Vector3(effect.origin)
 		var destination := Vector3(effect.get("destination", origin))
+		if kind == "pillar":
+			var sx := lerpf(1.25, 0.22, progress)
+			var sy := lerpf(0.25, 1.35, minf(1.0, progress * 3.0))
+			node.scale = Vector3(sx, sy, sx)
+			node.rotation.y = progress * 4.5
+			var pmat: StandardMaterial3D = effect.get("material")
+			if pmat != null:
+				var pcol: Color = effect.colour
+				pmat.albedo_color = Color(pcol.r * 1.45, pcol.g * 1.45, pcol.b * 1.45, 0.72 * (1.0 - progress))
+			continue
 		if kind in ["projectile", "magic"]:
 			node.position = origin.lerp(destination, progress)
 			node.position.y += sin(progress * PI) * (0.45 if kind == "projectile" else 0.72)
@@ -3793,6 +3916,10 @@ func _update_effects(now_msec: int) -> void:
 			node.position = destination
 			node.scale = Vector3.ONE * lerpf(0.52, 1.34, minf(1.0, progress * 2.4))
 			node.rotation.z = lerpf(-0.72, 0.68, progress)
+		elif kind == "slash_alt":
+			node.position = destination
+			node.scale = Vector3.ONE * lerpf(0.48, 1.24, minf(1.0, progress * 2.4))
+			node.rotation.z = lerpf(0.84, -0.58, progress)
 		elif kind in ["aura", "cast"]:
 			node.position = destination + Vector3(0, progress * 0.24, 0)
 			node.scale = Vector3.ONE * lerpf(
@@ -3804,12 +3931,13 @@ func _update_effects(now_msec: int) -> void:
 		else:
 			node.position = origin + Vector3(0, progress * 0.18, 0)
 			node.scale = Vector3.ONE * lerpf(0.45, 1.45, progress)
-		var colour: Color = effect.colour
-		colour.a = (
-			1.0 - progress if kind in ["impact", "slash", "aura", "cast"]
-			else 1.0 - maxf(0.0, progress - 0.76) / 0.24
-		)
-		node.modulate = colour
+		if node is Sprite3D:
+			var colour: Color = effect.colour
+			colour.a = (
+				1.0 - progress if kind in ["impact", "slash", "slash_alt", "aura", "cast"]
+				else 1.0 - maxf(0.0, progress - 0.76) / 0.24
+			)
+			(node as Sprite3D).modulate = colour
 
 
 func _shake_camera(duration_msec: int, strength: float) -> void:

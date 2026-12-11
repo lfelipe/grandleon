@@ -3,6 +3,7 @@ extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
+const TitleBranding = preload("res://scripts/title_branding.gd")
 const HISTORY_LIMIT := 64
 const TURN_ORDERS := [
 	{
@@ -45,6 +46,18 @@ var end_statistics_toggle: CheckButton
 var battle_retry_toggle: CheckButton
 var revision_label: Label
 var revision_input: LineEdit
+var game_title_input: LineEdit
+var subtitle_input: LineEdit
+var credit_line_input: LineEdit
+var emblem_select: OptionButton
+var typography_select: OptionButton
+var palette_select: OptionButton
+var backdrop_select: OptionButton
+var title_music_select: OptionButton
+var title_preview: Control
+var preview_aspect_console := false
+var preview_pc_button: Button
+var preview_console_button: Button
 var battle_list: VBoxContainer
 var battle_selects: Dictionary = {}
 var unsaved_dialog: Dictionary = {}
@@ -135,9 +148,93 @@ func _refresh_form() -> void:
 	end_statistics_toggle.button_pressed = bool(project.get("showEndStatistics", false))
 	battle_retry_toggle.button_pressed = bool(project.get("allowBattleRetry", false))
 	revision_label.text = str(project.get("contentRevision", "0.1.0"))
+	_refresh_branding_form()
 	_refresh_battles()
 	refreshing = false
 	_update_actions()
+
+
+func _refresh_branding_form() -> void:
+	if game_title_input == null:
+		return
+	var title_text := str(project.get("title", ""))
+	if game_title_input.text != title_text:
+		game_title_input.text = title_text
+	var ts_value: Variant = project.get("titleScreen", {})
+	var ts: Dictionary = ts_value if ts_value is Dictionary else {}
+	var sub := str(ts.get("subtitle", ""))
+	if subtitle_input.text != sub:
+		subtitle_input.text = sub
+	var cred := str(ts.get("creditLine", ""))
+	if credit_line_input.text != cred:
+		credit_line_input.text = cred
+	_select_metadata(emblem_select, str(ts.get("emblemId", "auto")))
+	_select_metadata(typography_select, str(ts.get("typographyStyle", "classic_serif")))
+	_select_metadata(palette_select, str(ts.get("paletteId", "auto")))
+	_select_metadata(backdrop_select, str(ts.get("backdropId", "auto_stage")))
+	_select_metadata(title_music_select, str(ts.get("titleMusicId", "cedar_overture")))
+	_refresh_title_preview()
+
+
+func _refresh_title_preview() -> void:
+	if title_preview == null:
+		return
+	var ts_value: Variant = project.get("titleScreen", {})
+	var ts: Dictionary = ts_value if ts_value is Dictionary else {}
+	var resolved := TitleBranding.resolve(
+		ts,
+		str(project.get("themeId", "temperate")),
+		str(project.get("characterStyleId", "medieval"))
+	)
+	title_preview.configure(str(project.get("title", "Grandleon")), resolved, preview_aspect_console)
+
+
+func _apply_title_branding(field: String, value: String, status_text: String) -> void:
+	if refreshing:
+		return
+	var candidate := project.duplicate(true)
+	if field == "title":
+		var clean := value.strip_edges()
+		if clean.is_empty():
+			return
+		if clean == str(candidate.get("title", "")):
+			return
+		candidate["title"] = clean
+	else:
+		var ts_value: Variant = candidate.get("titleScreen", {})
+		var ts: Dictionary = ts_value.duplicate(true) if ts_value is Dictionary else {}
+		var defaults := {
+			"subtitle": "",
+			"creditLine": "",
+			"emblemId": "auto",
+			"typographyStyle": "classic_serif",
+			"paletteId": "auto",
+			"backdropId": "auto_stage",
+			"titleMusicId": "cedar_overture",
+		}
+		var clean := value.strip_edges() if field in ["subtitle", "creditLine"] else value
+		if clean == str(defaults.get(field, "")):
+			ts.erase(field)
+		else:
+			ts[field] = clean
+		if ts.is_empty():
+			candidate.erase("titleScreen")
+		else:
+			candidate["titleScreen"] = ts
+	if _accept_candidate(candidate, status_text):
+		title_label.text = _t("settings.project_title", {
+			"project": str(project.get("title", _t("settings.untitled_game"))).to_upper(),
+		})
+		_refresh_title_preview()
+
+
+func _set_preview_aspect(is_console: bool) -> void:
+	preview_aspect_console = is_console
+	if preview_pc_button != null:
+		preview_pc_button.disabled = not is_console
+	if preview_console_button != null:
+		preview_console_button.disabled = is_console
+	_refresh_title_preview()
 
 
 func _change_default_turn_order(_index: int) -> void:
@@ -639,6 +736,95 @@ func _build_interface() -> void:
 	statistics_help.text = _t("settings.end_statistics_help") + " Battle retry lets players restart a defeated battle from its opening formation or continue along the defeat route."
 	statistics_column.add_child(statistics_help)
 
+	var branding_section := _settings_panel()
+	column.add_child(branding_section)
+	var branding_col: VBoxContainer = branding_section.get_child(0)
+	branding_col.add_child(_label("TITLE SCREEN & BRANDING (PC, ANDROID, N64, PS1)", 15, Color("69d9ff")))
+	var branding_split := HBoxContainer.new()
+	branding_split.add_theme_constant_override("separation", 18)
+	branding_col.add_child(branding_split)
+
+	var branding_form := VBoxContainer.new()
+	branding_form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	branding_form.add_theme_constant_override("separation", 8)
+	branding_split.add_child(branding_form)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(name_row)
+	var name_box := VBoxContainer.new()
+	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_box.add_child(_label("GAME TITLE", 13, Color("a9bdc9")))
+	game_title_input = LineEdit.new()
+	game_title_input.placeholder_text = "Game name"
+	game_title_input.max_length = 120
+	game_title_input.custom_minimum_size = Vector2(220, 44)
+	game_title_input.text_submitted.connect(func(v: String) -> void: _apply_title_branding("title", v, "Updated game title."))
+	game_title_input.focus_exited.connect(func() -> void: _apply_title_branding("title", game_title_input.text, "Updated game title."))
+	name_box.add_child(game_title_input)
+	name_row.add_child(name_box)
+
+	var sub_box := VBoxContainer.new()
+	sub_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sub_box.add_child(_label("SUBTITLE / TAGLINE", 13, Color("a9bdc9")))
+	subtitle_input = LineEdit.new()
+	subtitle_input.placeholder_text = "Optional subtitle shown under title"
+	subtitle_input.max_length = 120
+	subtitle_input.custom_minimum_size = Vector2(220, 44)
+	subtitle_input.text_submitted.connect(func(v: String) -> void: _apply_title_branding("subtitle", v, "Updated title subtitle."))
+	subtitle_input.focus_exited.connect(func() -> void: _apply_title_branding("subtitle", subtitle_input.text, "Updated title subtitle."))
+	sub_box.add_child(subtitle_input)
+	name_row.add_child(sub_box)
+
+	var style_row := HBoxContainer.new()
+	style_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(style_row)
+	emblem_select = _branding_option_box(style_row, "EMBLEM", TitleBranding.EMBLEMS, func(v: String) -> void: _apply_title_branding("emblemId", v, "Updated title emblem."))
+	typography_select = _branding_option_box(style_row, "TYPOGRAPHY", TitleBranding.TYPOGRAPHY_STYLES, func(v: String) -> void: _apply_title_branding("typographyStyle", v, "Updated title typography."))
+
+	var mood_row := HBoxContainer.new()
+	mood_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(mood_row)
+	palette_select = _branding_option_box(mood_row, "COLOR PALETTE", TitleBranding.PALETTES, func(v: String) -> void: _apply_title_branding("paletteId", v, "Updated title palette."))
+	backdrop_select = _branding_option_box(mood_row, "BACKDROP VISTA", TitleBranding.BACKDROPS, func(v: String) -> void: _apply_title_branding("backdropId", v, "Updated title backdrop."))
+
+	var audio_row := HBoxContainer.new()
+	audio_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(audio_row)
+	title_music_select = _branding_option_box(audio_row, "TITLE MUSIC", TitleBranding.TITLE_MUSIC, func(v: String) -> void: _apply_title_branding("titleMusicId", v, "Updated title music."))
+	var cred_box := VBoxContainer.new()
+	cred_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cred_box.add_child(_label("CREDIT / FOOTER LINE", 13, Color("a9bdc9")))
+	credit_line_input = LineEdit.new()
+	credit_line_input.placeholder_text = "Optional author or studio line"
+	credit_line_input.max_length = 120
+	credit_line_input.custom_minimum_size = Vector2(220, 44)
+	credit_line_input.text_submitted.connect(func(v: String) -> void: _apply_title_branding("creditLine", v, "Updated credit line."))
+	credit_line_input.focus_exited.connect(func() -> void: _apply_title_branding("creditLine", credit_line_input.text, "Updated credit line."))
+	cred_box.add_child(credit_line_input)
+	audio_row.add_child(cred_box)
+
+	var preview_col := VBoxContainer.new()
+	preview_col.custom_minimum_size = Vector2(400, 260)
+	preview_col.add_theme_constant_override("separation", 6)
+	branding_split.add_child(preview_col)
+	var preview_bar := HBoxContainer.new()
+	preview_bar.add_theme_constant_override("separation", 8)
+	preview_bar.add_child(_label("LIVE PREVIEW", 13, Color("a9bdc9")))
+	preview_pc_button = _button("PC 16:9", 108, 34)
+	preview_pc_button.disabled = true
+	preview_pc_button.pressed.connect(_set_preview_aspect.bind(false))
+	preview_bar.add_child(preview_pc_button)
+	preview_console_button = _button("Console 4:3", 128, 34)
+	preview_console_button.pressed.connect(_set_preview_aspect.bind(true))
+	preview_bar.add_child(preview_console_button)
+	preview_col.add_child(preview_bar)
+	title_preview = TitleBranding.TitlePreviewCard.new()
+	title_preview.custom_minimum_size = Vector2(390, 224)
+	title_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview_col.add_child(title_preview)
+
 	column.add_child(_label(_t("settings.battle_turn_order"), 15, Color("69d9ff")))
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 220
@@ -670,6 +856,29 @@ func _build_interface() -> void:
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	footer.add_child(status_label)
+
+
+func _branding_option_box(
+	parent: HBoxContainer,
+	caption: String,
+	choices: Array,
+	on_change: Callable
+) -> OptionButton:
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(_label(caption, 13, Color("a9bdc9")))
+	var select := OptionButton.new()
+	select.custom_minimum_size = Vector2(200, 44)
+	select.add_theme_font_size_override("font_size", 15)
+	for entry: Dictionary in choices:
+		select.add_item(str(entry.label))
+		select.set_item_metadata(select.item_count - 1, str(entry.id))
+	select.item_selected.connect(func(idx: int) -> void:
+		on_change.call(str(select.get_item_metadata(idx)))
+	)
+	box.add_child(select)
+	parent.add_child(box)
+	return select
 
 
 func _settings_panel() -> PanelContainer:

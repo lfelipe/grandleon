@@ -14,13 +14,22 @@ void fragment() {
 	float blur_mask = max(top_band, bot_band);
 	vec3 col;
 	if (blur_mask > 0.001 && blur_strength > 0.001) {
-		vec2 px = SCREEN_PIXEL_SIZE * (1.2 + blur_mask * blur_strength * 2.2);
-		vec3 acc = texture(screen_texture, uv).rgb * 0.32;
-		acc += texture(screen_texture, uv + vec2(px.x, 0.0)).rgb * 0.17;
-		acc += texture(screen_texture, uv - vec2(px.x, 0.0)).rgb * 0.17;
-		acc += texture(screen_texture, uv + vec2(0.0, px.y)).rgb * 0.17;
-		acc += texture(screen_texture, uv - vec2(0.0, px.y)).rgb * 0.17;
-		col = acc;
+		vec2 px = SCREEN_PIXEL_SIZE * (1.25 + blur_mask * blur_strength * 2.4);
+		// 9-tap circular disc bokeh kernel with gentle highlight bloom weighting.
+		vec3 acc = texture(screen_texture, uv).rgb * 0.20;
+		float wsum = 0.20;
+		const vec2 TAPS[8] = vec2[](
+			vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+			vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707)
+		);
+		for (int i = 0; i < 8; i++) {
+			vec3 s = texture(screen_texture, uv + TAPS[i] * px).rgb;
+			float luma = dot(s, vec3(0.299, 0.587, 0.114));
+			float w = 0.10 * (1.0 + smoothstep(0.65, 1.0, luma) * 0.45);
+			acc += s * w;
+			wsum += w;
+		}
+		col = acc / wsum;
 	} else {
 		col = texture(screen_texture, uv).rgb;
 	}
