@@ -199,6 +199,40 @@ def modular_castle_placements(identities, width, height, hidden_cells, content_i
     return result
 
 
+def _batch_material(kind: str, part: dict) -> int:
+    """Classify each settlement part into one of four N64 material textures.
+
+    0 = castle_masonry (stone walls, towers, ruins, wells)
+    1 = bridge_wood    (carts, bell frames, well roofs, beacon timber, doors)
+    2 = tree_detail    (orchard trees, garden hedges/foliage)
+    3 = surface_detail (metal bells, stone/iron accents, visual covers)
+    """
+    if part.get("masonry"):
+        return 0
+    r, g, b = part.get("colour", (160, 160, 160))
+    if kind.startswith("orchard_tree_") or (kind == "walled_garden" and g > r + 8 and g > b + 6):
+        return 2
+    if kind in ("abandoned_cart", "orchard_bell", "castle_door") or (
+        kind in ("village_well", "walled_garden") and r > b + 14
+    ):
+        return 1
+    if kind.startswith("signal_beacon_") and r > b + 16 and g < 200:
+        return 1
+    if kind.startswith(("town_wall", "watchtower", "watch_ruin_", "castle_wall", "castle_dais", "castle_roof")):
+        return 0
+    return 3
+
+
+def _box_uv(point: list[float], normal: tuple[float, float, float]) -> tuple[float, float]:
+    px, py, pz = point
+    nx, ny, nz = abs(normal[0]), abs(normal[1]), abs(normal[2])
+    if ny >= nx and ny >= nz:
+        return (px * 1.15, pz * 1.15)
+    if nx >= nz:
+        return (pz * 1.15, -py * 1.15)
+    return (px * 1.15, -py * 1.15)
+
+
 def write_n64_header(repo: Path, output: Path, theme: int = 0, binary_output: Path | None = None) -> None:
     models = load_models(repo, theme)
     vertices, indices, batches, descriptors = [], [], [], []
@@ -206,6 +240,9 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0, binary_output: Pa
         batch_start = len(batches)
         for part in models[kind]:
             points, source_indices = part["vertices"], part["indices"]
+            material = _batch_material(kind, part)
+            source_uvs = part["uvs"]
+            has_authored_uvs = any(abs(u) > 1e-4 or abs(v) > 1e-4 for u, v in source_uvs)
             # Keep each RSP load even-aligned and within its 32-vertex cache.
             remap, local_vertices, local_indices = {}, [], []
             def flush():
@@ -216,24 +253,32 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0, binary_output: Pa
                 count = len(local_vertices)
                 if count & 1:
                     vertices.append(local_vertices[-1])
-                batches.append((first, count + (count & 1), len(indices), len(local_indices), part["masonry"]))
+                batches.append((first, count + (count & 1), len(indices), len(local_indices), material))
                 indices.extend(local_indices)
                 remap.clear(); local_vertices.clear(); local_indices.clear()
             for offset in range(0, len(source_indices), 3):
                 face = source_indices[offset:offset + 3]
-                colour = lit_colour(part["colour"], face_normal(points, face))
+                normal = face_normal(points, face)
+                colour = lit_colour(part["colour"], normal)
                 keys = []
                 for old in face:
                     r, g, b = shade_model(kind, points[old], colour)
-                    keys.append((old, (r << 24) | (g << 16) | (b << 8) | 255))
+                    uv = source_uvs[old] if has_authored_uvs else _box_uv(points[old], normal)
+                    if material == 2:
+                        # Map foliage onto rows 0..23 of tree_detail.sprite (avoids bark band).
+                        u_q = round((uv[0] % 1.0) * 992)
+                        v_q = round((uv[1] % 1.0) * 680)
+                    else:
+                        u_q = round(uv[0] * 1024)
+                        v_q = round(uv[1] * 1024)
+                    keys.append((old, (r << 24) | (g << 16) | (b << 8) | 255, u_q, v_q))
                 if len(remap) + sum(key not in remap for key in keys) > 32:
                     flush()
                 for key in keys:
-                    old, rgba = key
+                    old, rgba, u_q, v_q = key
                     if key not in remap:
                         remap[key] = len(local_vertices)
-                        uv = part["uvs"][old]
-                        local_vertices.append((*[round(v * 52) for v in points[old]], round(uv[0]*1024), round(uv[1]*1024), rgba))
+                        local_vertices.append((*[round(v * 52) for v in points[old]], u_q, v_q, rgba))
                     local_indices.append(remap[key])
             flush()
         descriptors.append((batch_start, len(batches) - batch_start))
@@ -241,7 +286,7 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0, binary_output: Pa
              "namespace grandleon::nintendo64::pyrite::settlement_art {",
              "struct Vertex { std::int16_t x,y,z,u,v,pad; std::uint32_t colour; };",
              "static_assert(sizeof(Vertex) == 16U);",
-             "struct Batch { std::uint16_t first; std::uint8_t count; std::uint16_t index_first,index_count; bool masonry; };",
+             "struct Batch { std::uint16_t first; std::uint8_t count; std::uint16_t index_first,index_count; std::uint8_t material; };",
              "struct Model { std::uint16_t first,count; };",
              f"inline constexpr std::size_t vertex_count = {len(vertices)}U;",
              f"inline constexpr std::size_t index_count = {len(indices)}U;"]

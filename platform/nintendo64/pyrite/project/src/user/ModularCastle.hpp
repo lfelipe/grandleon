@@ -12,6 +12,7 @@ namespace grandleon::nintendo64::pyrite {
 class ModularCastle final {
 public:
     void begin();
+    void set_wood(sprite_t* wood) { wood_ = wood; }
     void add(std::uint8_t model, std::uint16_t cell,
              std::int16_t x, std::int16_t y, std::int16_t z, bool roof = false);
     bool finish();
@@ -33,5 +34,6 @@ private:
     T3DMat4FP* matrices_{};
     std::size_t matrix_capacity_{};
     sprite_t* masonry_{};
+    sprite_t* wood_{};
 };
 }

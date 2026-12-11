@@ -480,6 +480,144 @@ def draw_bridge_wood(path: Path) -> None:
     image.save(path)
 
 
+def draw_cottage_wall(path: Path) -> None:
+    """Two-panel 64x32 RGBA16 half-timbered medieval cottage wall (full 4 KiB TMEM).
+
+    Left half (0..31, 0..31):  side/back wall with stone plinth, oak timber beams,
+                               plaster stucco, and warm glowing mullioned window.
+    Right half (32..63, 0..31): front entrance facade with stone plinth, timber
+                               framing, arched oak door, iron hinges & lantern glow.
+    """
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    for y in range(32):
+        for x in range(64):
+            lx = x & 31
+            is_front = x >= 32
+            grain = ((x * 17 + y * 29) % 13) - 6
+            # Base warm cream stucco plaster (neutral-high so vertex family tints work)
+            r, g, b = 226 + grain, 218 + grain, 200 + grain
+            # Fieldstone plinth along bottom rows (y = 24..31)
+            if y >= 24:
+                course = (y - 24) // 4
+                jx = (lx + course * 5) % 8
+                stone_var = (((lx + course * 5) // 8) * 19 + course * 11) % 25 - 12
+                val = 152 + stone_var + grain
+                if y == 24 or (y - 24) % 4 == 0 or jx == 0:
+                    val -= 44
+                elif (y - 24) % 4 == 1:
+                    val += 16
+                r, g, b = val + 6, val + 2, val - 4
+            else:
+                # Heavy dark oak half-timber frame: top eaves beam, mid sill, corner posts, diagonal braces
+                beam = (
+                    y <= 2 or y in (12, 13) or y == 23 or
+                    lx <= 2 or lx >= 29 or
+                    (not is_front and abs(lx - 15) <= 0 and y < 8) or
+                    (y < 12 and (abs(lx - (y + 3)) <= 1 or abs((31 - lx) - (y + 3)) <= 1))
+                )
+                if beam:
+                    wgrain = ((x * 7 + y * 19) % 11) - 5
+                    r, g, b = 108 + wgrain, 76 + wgrain, 48 + wgrain
+                    if y == 0 or lx == 0:
+                        r -= 20; g -= 16; b -= 12
+                elif not is_front:
+                    # Warm glowing mullioned window with dark wooden shutters (lx=10..21, y=7..19)
+                    if 7 <= lx <= 24 and 6 <= y <= 20:
+                        if lx in (7, 8, 9, 22, 23, 24) and 7 <= y <= 19:
+                            # Wooden shutters with slat lines
+                            slat = -14 if (y % 2 == 0) else 8
+                            r, g, b = 122 + slat, 84 + slat, 52 + slat
+                        elif lx in (10, 21) or y in (6, 20):
+                            # Window timber casing
+                            r, g, b = 96, 66, 40
+                        elif lx == 15 or lx == 16 or y == 13:
+                            # Lead mullions
+                            r, g, b = 82, 62, 42
+                        else:
+                            # Warm golden hearth-lit leaded glass panes
+                            glow = 22 - abs(lx - 15) * 2 - abs(y - 13) * 2
+                            r = min(255, 246 + glow)
+                            g = min(255, 198 + glow)
+                            b = min(255, 108 + glow // 2)
+                else:
+                    # Front wall: arched oak doorway (lx=10..21, y=10..31) + warm wall lantern
+                    in_door = (10 <= lx <= 21 and y >= 13) or (
+                        11 <= lx <= 20 and y == 12
+                    ) or (12 <= lx <= 19 and y == 11)
+                    if in_door:
+                        if lx in (10, 21) or (y == 11 and 12 <= lx <= 19):
+                            # Stone/timber door surround
+                            r, g, b = 112, 86, 62
+                        else:
+                            plank = -16 if (lx % 3 == 0) else 6
+                            r, g, b = 126 + plank, 84 + plank, 48 + plank
+                            # Iron strap hinges & latch handle
+                            if y in (16, 22) and 11 <= lx <= 16:
+                                r, g, b = 56, 58, 64
+                            elif lx == 19 and y in (19, 20):
+                                r, g, b = 224, 194, 112
+                    elif 24 <= lx <= 27 and 11 <= y <= 16:
+                        # Small glowing brass lantern beside the doorway
+                        if y in (11, 16) or lx in (24, 27):
+                            r, g, b = 84, 68, 44
+                        else:
+                            r, g, b = 255, 224, 128
+                    elif 4 <= lx <= 8 and 8 <= y <= 14:
+                        # Small side casement window
+                        if lx in (4, 8) or y in (8, 14):
+                            r, g, b = 96, 66, 40
+                        else:
+                            r, g, b = 248, 204, 118
+            # Extend door down through stone plinth rows on front panel
+            if is_front and 11 <= lx <= 20 and y >= 24:
+                if y == 31:
+                    r, g, b = 166, 162, 152  # stone doorstep
+                else:
+                    plank = -16 if (lx % 3 == 0) else 6
+                    r, g, b = 122 + plank, 80 + plank, 46 + plank
+                    if y == 27 and 11 <= lx <= 16:
+                        r, g, b = 56, 58, 64
+            pixels[x, y] = (max(36, min(255, r)), max(36, min(255, g)), max(32, min(255, b)))
+    image.save(path)
+
+
+def draw_cottage_roof(path: Path) -> None:
+    """Neutral-bright 64x32 RGBA16 overlapping roof shingle swatch (full 4 KiB TMEM).
+
+    Designed for rich vertex-colour roof tinting (terracotta, cedar, slate, thatch)
+    with staggered courses, deep overlap shadows, sunlit bevels, and ridge cap.
+    """
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    for y in range(32):
+        course = y // 6
+        cy = y % 6
+        for x in range(64):
+            sx = (x + (course & 1) * 4) % 8
+            tile_var = (((x + (course & 1) * 4) // 8) * 23 + course * 17) % 27 - 13
+            grain = ((x * 13 + y * 31) % 11) - 5
+            val = 212 + tile_var + grain
+            if y <= 2:
+                # Heavy ridge cap beam along roof peak
+                val = 236 - y * 12 + (grain // 2)
+            elif cy == 0:
+                val -= 66  # deep overlap shadow under previous shingle course
+            elif cy == 1:
+                val += 24  # sunlit top bevel of shingle
+            elif cy == 5:
+                val -= 20
+            if y > 2 and sx == 0:
+                val -= 44  # vertical shingle gap
+            # Subtle mossy variation on occasional weathered shingles
+            moss = ((x // 8) * 7 + course * 13) % 11 == 0 and cy >= 3
+            r = max(68, min(255, val + (0 if not moss else -14)))
+            g = max(68, min(255, val + (0 if not moss else 12)))
+            b = max(64, min(255, val + (0 if not moss else -18)))
+            pixels[x, y] = (r, g, b)
+    image.save(path)
+
+
 def draw_particle_atlas(path: Path) -> None:
     """Four-quadrant 64x64 I8 particle shape atlas (full 4 KiB TMEM).
 
@@ -792,6 +930,10 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     write_asset_config(assets / "cliff_rock.png.conf", "cliff_rock", 0)
     draw_bridge_wood(assets / "bridge_wood.png")
     write_asset_config(assets / "bridge_wood.png.conf", "bridge_wood", 0)
+    draw_cottage_wall(assets / "cottage_wall.png")
+    write_asset_config(assets / "cottage_wall.png.conf", "cottage_wall", 0)
+    draw_cottage_roof(assets / "cottage_roof.png")
+    write_asset_config(assets / "cottage_roof.png.conf", "cottage_roof", 0)
     draw_particle_atlas(assets / "particle_atlas.png")
     write_asset_config(assets / "particle_atlas.png.conf", "particle_atlas", 5)
     draw_combat_vfx(assets / "combat_vfx.png")

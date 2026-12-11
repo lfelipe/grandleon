@@ -18,7 +18,7 @@ void SettlementScenery::begin() {
         }
     }
     groups_.clear();
-    has_pass_[0] = has_pass_[1] = false;
+    for (unsigned p = 0U; p < kMaterialCount; ++p) has_pass_[p] = false;
     if (indices_) free_uncached(indices_);
     indices_ = nullptr;
     for (auto* page : vertex_pages_) free_uncached(page);
@@ -70,6 +70,7 @@ bool SettlementScenery::finish() {
     if (page_vertices && !allocate_page()) return false;
     if (required && !masonry_) masonry_ = sprite_load("rom:/castle_masonry.sprite");
     if (required && !masonry_) return false;
+    materials_[0] = masonry_;
     const int art_fp = required ? dfs_open("/settlement_art.bin") : -1;
     if (required && art_fp < 0) return false;
     const std::size_t indices_base = settlement_art::vertex_count * sizeof(settlement_art::Vertex);
@@ -219,7 +220,7 @@ bool SettlementScenery::finish() {
         const bool split = batches_.size() >= 8U;
         const unsigned bucket_count = split ? 4U : 1U;
         for (unsigned bucket = 0U; bucket < bucket_count; ++bucket) {
-            SpatialGroup group{{32767, 32767, 32767}, {-32768, -32768, -32768}, {nullptr, nullptr}};
+            SpatialGroup group{{32767, 32767, 32767}, {-32768, -32768, -32768}, {}};
             bool any_in_bucket = false;
             for (const auto& batch : batches_) {
                 const int cx = (static_cast<int>(batch.min[0]) + static_cast<int>(batch.max[0])) / 2;
@@ -233,14 +234,13 @@ bool SettlementScenery::finish() {
                 }
             }
             if (!any_in_bucket) continue;
-            for (unsigned pass = 0U; pass < 2U; ++pass) {
-                const bool textured = pass == 0U;
+            for (unsigned pass = 0U; pass < kMaterialCount; ++pass) {
                 bool present = false;
                 for (const auto& batch : batches_) {
                     const int cx = (static_cast<int>(batch.min[0]) + static_cast<int>(batch.max[0])) / 2;
                     const int cz = (static_cast<int>(batch.min[2]) + static_cast<int>(batch.max[2])) / 2;
                     const unsigned b = split ? ((cx >= mid_x ? 1U : 0U) | (cz >= mid_z ? 2U : 0U)) : 0U;
-                    if (b == bucket && settlement_art::batches[batch.source].masonry == textured) {
+                    if (b == bucket && settlement_art::batches[batch.source].material == pass) {
                         present = true;
                         break;
                     }
@@ -254,7 +254,7 @@ bool SettlementScenery::finish() {
                     const unsigned b = split ? ((cx >= mid_x ? 1U : 0U) | (cz >= mid_z ? 2U : 0U)) : 0U;
                     if (b != bucket) continue;
                     const auto& part = settlement_art::batches[batch.source];
-                    if (part.masonry != textured) continue;
+                    if (part.material != pass) continue;
                     t3d_vert_load(vertex_pages_[batch.page] + batch.first / 2U, 0, part.count);
                     if (part.index_count)
                         t3d_tri_draw_strip_and_sync(indices_ + batch.index_word, part.index_count);
@@ -271,11 +271,10 @@ bool SettlementScenery::finish() {
 void SettlementScenery::draw() const {
     if (groups_.empty()) return;
     const auto& frustum = t3d_viewport_get()->viewFrustum;
-    for (const bool textured : {true,false}) {
-        const unsigned pass = textured ? 0U : 1U;
-        // There is no material consumer when the textured command block is
-        // absent. The final untextured pass still establishes the same state.
-        if (textured && !has_pass_[0]) continue;
+    for (unsigned pass = 0U; pass < kMaterialCount; ++pass) {
+        if (!has_pass_[pass]) continue;
+        sprite_t* swatch = materials_[pass] ? materials_[pass] : masonry_;
+        const bool textured = swatch != nullptr;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true,true);
             rdpq_mode_antialias(AA_REDUCED);
@@ -290,8 +289,9 @@ void SettlementScenery::draw() const {
         if (textured) {
             rdpq_texparms_t repeat{};
             repeat.s.repeats=REPEAT_INFINITE; repeat.t.repeats=REPEAT_INFINITE;
-            if (masonry_ && masonry_->width >= 64) repeat.s.scale_log = -1;
-            rdpq_sprite_upload(TILE0,masonry_,&repeat);
+            if (swatch->width >= 64) repeat.s.scale_log = -1;
+            if (swatch->height >= 64) repeat.t.scale_log = -1;
+            rdpq_sprite_upload(TILE0, swatch, &repeat);
         }
         t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED|T3D_FLAG_DEPTH|(textured ? T3D_FLAG_TEXTURED : 0)));
         for (const auto& group : groups_) {

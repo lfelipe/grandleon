@@ -87,6 +87,12 @@ filesystem/cliff_rock.sprite: assets/cliff_rock.png
 filesystem/bridge_wood.sprite: assets/bridge_wood.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/cottage_wall.sprite: assets/cottage_wall.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/cottage_roof.sprite: assets/cottage_roof.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
 filesystem/particle_atlas.sprite: assets/particle_atlas.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
@@ -137,6 +143,8 @@ GRANDLEON_DFS_INPUTS := \
 	filesystem/tree_detail.sprite \
 	filesystem/cliff_rock.sprite \
 	filesystem/bridge_wood.sprite \
+	filesystem/cottage_wall.sprite \
+	filesystem/cottage_roof.sprite \
 	filesystem/particle_atlas.sprite \
 	filesystem/castle_masonry.sprite \
 	filesystem/combat_vfx.sprite \

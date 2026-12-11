@@ -130,7 +130,7 @@ bool ModularCastle::finish() {
                     const bool textured = pass == 0U;
                     bool present = false;
                     for (unsigned p = 0; p < model.count; ++p) {
-                        if (settlement_art::batches[model.first + p].masonry == textured) {
+                        if ((settlement_art::batches[model.first + p].material == 0U) == textured) {
                             present = true;
                             break;
                         }
@@ -139,7 +139,7 @@ bool ModularCastle::finish() {
                     rspq_block_begin();
                     for (unsigned p = 0; p < model.count; ++p) {
                         const auto& part = settlement_art::batches[model.first + p];
-                        if (part.masonry != textured) continue;
+                        if ((part.material == 0U) != textured) continue;
                         part_idx.resize(part.index_count);
                         if (part.index_count) {
                             dfs_seek(art_fp, static_cast<int>(indices_base + part.index_first), SEEK_SET);
@@ -200,8 +200,9 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
         }
     }
     // Pyrite has already reserved the model slot above the view matrix.
-    for (const bool textured : {true, false}) {
-        const unsigned pass = textured ? 0U : 1U;
+    for (unsigned pass = 0U; pass < 2U; ++pass) {
+        sprite_t* swatch = pass == 0U ? masonry_ : wood_;
+        const bool textured = swatch != nullptr;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true, true);
             rdpq_mode_antialias(AA_REDUCED);
@@ -216,8 +217,8 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
         if (textured) {
             rdpq_texparms_t repeat{};
             repeat.s.repeats = REPEAT_INFINITE; repeat.t.repeats = REPEAT_INFINITE;
-            if (masonry_ && masonry_->width >= 64) repeat.s.scale_log = -1;
-            rdpq_sprite_upload(TILE0, masonry_, &repeat);
+            if (swatch->width >= 64) repeat.s.scale_log = -1;
+            rdpq_sprite_upload(TILE0, swatch, &repeat);
         }
         t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_DEPTH |
             (textured ? T3D_FLAG_TEXTURED : 0)));

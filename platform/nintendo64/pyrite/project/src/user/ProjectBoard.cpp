@@ -695,6 +695,9 @@ std::string conversation_speaker;
 CameraPose current_camera{kTacticalCamera};
 std::optional<gp::BoardCameraWindow> board_camera_focus;
 unsigned board_zoom = 1U;
+int camera_yaw_step = 0;
+float camera_yaw_rad = 0.0F;
+int camera_pitch_mode = 0;
 constexpr std::array<float, 3> kBoardZoomScale{0.8F, 1.0F, 1.2F};
 grandleon::view::StageOverview stage_overview{};
 CameraPose overview_from{}, overview_to{};
@@ -1173,6 +1176,9 @@ void adjust_volume(unsigned row, int direction) {
 void adjust_board_zoom(int direction) {
     board_zoom = (board_zoom + (direction < 0 ? 2U : 1U)) % kBoardZoomScale.size();
     board_camera_focus.reset();
+    camera_yaw_step = 0;
+    camera_yaw_rad = 0.0F;
+    camera_pitch_mode = 0;
     save_user_settings();
     debugf("PYRITE_BOARD_ZOOM zoom=%u\n", board_zoom);
 }
@@ -1346,6 +1352,23 @@ CameraPose camera_for_window(const gp::BoardCameraWindow& window) {
     result.eye_z += offset_z;
     result.target_z += offset_z;
     result.ortho *= kBoardZoomScale[board_zoom];
+    if (camera_yaw_step != 0 || camera_pitch_mode != 0 || std::fabs(camera_yaw_rad) > 0.0005F) {
+        float dx = result.eye_x - result.target_x;
+        float dy = result.eye_y - result.target_y;
+        float dz = result.eye_z - result.target_z;
+        if (camera_pitch_mode == 1) {
+            dy *= 0.62F;
+            dz *= 1.24F;
+        } else if (camera_pitch_mode == 2) {
+            dy *= 1.28F;
+            dz *= 0.72F;
+        }
+        const float c = std::cos(camera_yaw_rad);
+        const float s = std::sin(camera_yaw_rad);
+        result.eye_x = result.target_x + dx * c + dz * s;
+        result.eye_y = result.target_y + dy;
+        result.eye_z = result.target_z - dx * s + dz * c;
+    }
     return result;
 }
 
@@ -1383,6 +1406,19 @@ void update_tactical_camera() {
             window.focus_y = board_camera_focus->focus_y;
     }
     board_camera_focus = window;
+    // Smoothly orbit camera yaw toward the active 90-degree quadrant.
+    {
+        constexpr float kPi = 3.14159265F;
+        const float target_yaw = static_cast<float>(camera_yaw_step) * (kPi * 0.5F);
+        float diff = target_yaw - camera_yaw_rad;
+        while (diff > kPi) diff -= 2.0F * kPi;
+        while (diff < -kPi) diff += 2.0F * kPi;
+        if (combat.reduced_motion || std::fabs(diff) < 0.002F) {
+            camera_yaw_rad = target_yaw;
+        } else {
+            camera_yaw_rad += diff * 0.22F;
+        }
+    }
     const CameraPose wanted = camera_for_window(window);
     const bool large_jump = std::abs(wanted.target_x - current_camera.target_x) > 3.6F * scale ||
         std::abs(wanted.target_z - current_camera.target_z) > 2.6F * scale;
@@ -4211,6 +4247,8 @@ void load_runtime_board() {
     assert(board.terrain && board.surface_detail && board.tree_detail &&
            board.cliff_rock && board.bridge_wood && board.particle_atlas &&
            board.combat_backdrop && board.combat_shadow);
+    board.settlement.set_materials(board.bridge_wood, board.tree_detail, board.surface_detail);
+    board.modular_castle.set_wood(board.bridge_wood);
     board.loaded = true;
     debugf(
         "GRANDLEON_RENDERER identity=pyrite-tiny3d fallback=none "
@@ -4613,6 +4651,9 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
     board.discovery = {};
     camera_configured = false;
     board_camera_focus.reset();
+    camera_yaw_step = 0;
+    camera_yaw_rad = 0.0F;
+    camera_pitch_mode = 0;
     restore_checkpoint_delay = 0U;
     board.keep_roof_reveal = 0U;
     board.popups = {};
@@ -7655,6 +7696,9 @@ bool physical_input_for(
                 board.retry_votes = 0U;
                 camera_configured = false;
                 board_camera_focus.reset();
+    camera_yaw_step = 0;
+    camera_yaw_rad = 0.0F;
+    camera_pitch_mode = 0;
                 queue_battle_moments(pr::MomentTrigger::stage_opens, 0U, true);
                 (void)load_battle_moment_dialogue();
                 debugf("CHECKPOINT PYRITE_BATTLE_RETRY\n");
@@ -7674,15 +7718,34 @@ bool physical_input_for(
         replay.user_took_over = true;
         return true;
     }
+    if (pressed.c_left || pressed.c_right) {
+        camera_yaw_step = (camera_yaw_step + (pressed.c_right ? 1 : 3)) & 3;
+        play_ui_cue();
+        replay.user_took_over = true;
+        return true;
+    }
+    if (pressed.c_down) {
+        camera_pitch_mode = (camera_pitch_mode + 1) % 3;
+        play_ui_cue();
+        replay.user_took_over = true;
+        return true;
+    }
     if (!pressed.d_left && !pressed.d_right && !pressed.d_up &&
         !pressed.d_down && !pressed.a && !pressed.b && !pressed.z && !pressed.r) {
         return false;
     }
     replay.user_took_over = true;
-    if (pressed.d_left) return issue(gp::GameplaySlice::Action::left, player);
-    if (pressed.d_right) return issue(gp::GameplaySlice::Action::right, player);
-    if (pressed.d_up) return issue(gp::GameplaySlice::Action::up, player);
-    if (pressed.d_down) return issue(gp::GameplaySlice::Action::down, player);
+    constexpr gp::GameplaySlice::Action kRotatedDir[4][4] = {
+        {gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::down},
+        {gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::right},
+        {gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::left, gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::up},
+        {gp::GameplaySlice::Action::up, gp::GameplaySlice::Action::down, gp::GameplaySlice::Action::right, gp::GameplaySlice::Action::left},
+    };
+    const auto& dir_map = kRotatedDir[camera_yaw_step & 3];
+    if (pressed.d_left) return issue(dir_map[0], player);
+    if (pressed.d_right) return issue(dir_map[1], player);
+    if (pressed.d_up) return issue(dir_map[2], player);
+    if (pressed.d_down) return issue(dir_map[3], player);
     if (can_preview_threat()) {
         const auto selected = board.game.selected(player);
         const auto enemy = hovered_enemy(player);
@@ -10950,11 +11013,11 @@ void onScenePreDraw3D() {
     board.settlement.draw();
     board.keep.draw(roof_alpha);
     board.modular_castle.draw(board.visibility_revealed.data(), board.content->terrain.size());
-    if (active_lights > 1) t3d_light_set_count(1);
-    draw_trees(active_lights);
     board.scenery_sprites.draw(current_camera.eye_x, current_camera.eye_y, current_camera.eye_z,
         current_camera.target_x, current_camera.target_y, current_camera.target_z,
         current_camera.ortho, P64::Renderer::getRenderScale());
+    if (active_lights > 1) t3d_light_set_count(1);
+    draw_trees(active_lights);
     if (!board.game.sight()) draw_visual_visibility();
     t3d_fog_set_enabled(false);
     board.shadows.draw();
