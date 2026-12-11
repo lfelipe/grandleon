@@ -38,6 +38,8 @@ var _movement_routes := [[], []]
 var _ability_areas := [[], []]
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
+var global_threat_tiles: Array = []
+var battle_speed := 1.0
 var _threat_cells := {}
 var camera_impulse_enabled := true
 var _ambient_motion_enabled := true
@@ -222,11 +224,14 @@ func set_movement_route(seat: int, cells: Array[Vector2i]) -> void:
 		_movement_routes[seat] = cells
 		queue_redraw()
 
-func set_threat_tiles(value: Array) -> void:
-	if threat_tiles == value:
+func set_threat_tiles(value: Array, global_tiles: Array = []) -> void:
+	if threat_tiles == value and global_threat_tiles == global_tiles:
 		return
 	threat_tiles = value
+	global_threat_tiles = global_tiles
 	_threat_cells.clear()
+	for tile: Dictionary in global_tiles:
+		_threat_cells[Vector2i(tile.x, tile.y)] = false
 	for tile: Dictionary in threat_tiles:
 		_threat_cells[Vector2i(tile.x, tile.y)] = true
 	queue_redraw()
@@ -244,7 +249,7 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 		if kind == "unit_moved":
 			_pending_motion_records[unit_id] = {
 				"route": event.get("route", []).duplicate(true),
-				"duration_msec": int(event.get("duration_msec", 0)),
+				"duration_msec": roundi(float(event.get("duration_msec", 0)) / battle_speed),
 			}
 		elif kind == "unit_damaged":
 			_face_unit_toward(related_id, unit_id)
@@ -807,8 +812,9 @@ func _neighbour_mask(x: int, y: int, kind: int, width: int, height: int) -> int:
 func _draw_selected_tiles() -> void:
 	for cell: Vector2i in _threat_cells:
 		var area := Rect2(origin + Vector2(cell) * tile_size, Vector2.ONE * tile_size)
-		draw_rect(area, Color(0.96, 0.36, 0.33, 0.21), true)
-		_draw_tile_border(area, cell, _threat_cells, Color("f97763"), 2.0)
+		var focused: bool = _threat_cells[cell]
+		draw_rect(area, Color(0.96, 0.36, 0.33, 0.30 if focused else 0.16), true)
+		_draw_tile_border(area, cell, _threat_cells, Color("f97763"), 2.0 if focused else 1.0)
 	for seat in min(2, selected_units.size()):
 		var style := highlight_styles[seat]
 		var glyph := style in ["attack", "ability", "restore", "talk"]

@@ -31,7 +31,6 @@ const DEFAULT_TEAM_COLOURS := {
 	"amber": Color("bc8325"),
 	"bone": Color("9e9886"),
 }
-const TEAM_TEXTURE_CACHE_LIMIT := 96
 const STYLE_NAMES := [
 	"medieval", "scifi", "mythical", "nature", "sengoku", "undead",
 	"pirates"
@@ -39,11 +38,10 @@ const STYLE_NAMES := [
 
 static var _shared_team_textures: Dictionary = {}
 static var _shared_team_texture_order: Array[String] = []
+static var _team_mask_uses_alpha: Dictionary = {}
 
 var _manifest: Dictionary = {}
 var _textures: Dictionary = {}
-var _team_textures: Dictionary = {}
-var _team_texture_order: Array[String] = []
 var _directional_cache: Dictionary = {}
 var _team_colours: Dictionary = DEFAULT_TEAM_COLOURS.duplicate()
 var _mask_to_variant: Array = []
@@ -96,9 +94,8 @@ func character_texture(unit: Dictionary) -> Texture2D:
 	return character_frame_texture(character_frame(unit, "idle"))
 
 
-# Masked sheets are recoloured once and shared by the 2D board, Sprite3D
-# figures, creator previews and portraits. This avoids four renderer-specific
-# material paths while preserving the same Texture2D contract everywhere.
+# Canvas previews and portraits still use a Texture2D. The 3D board samples
+# the imported sheet and mask separately and never calls this fallback.
 func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var path := String(frame.get("path", ""))
 	var source := texture(path)
@@ -110,15 +107,15 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var cache_key := "%s|%s|%s" % [
 		path, mask_path, colour.to_html(false),
 	]
+	var tree := Engine.get_main_loop() as SceneTree
+	var settings := tree.root.get_node_or_null(^"RenderQuality") if tree != null else null
+	var cache_limit := 16 if settings != null and settings.effective() == "low" else 24
+	while _shared_team_texture_order.size() > cache_limit:
+		_shared_team_textures.erase(_shared_team_texture_order.pop_front())
 	if _shared_team_textures.has(cache_key):
 		_shared_team_texture_order.erase(cache_key)
 		_shared_team_texture_order.append(cache_key)
-		_team_textures[cache_key] = _shared_team_textures[cache_key]
 		return _shared_team_textures[cache_key]
-	if _team_textures.has(cache_key):
-		_team_texture_order.erase(cache_key)
-		_team_texture_order.append(cache_key)
-		return _team_textures[cache_key]
 	var mask := texture(mask_path)
 	if mask == null:
 		return source
@@ -132,20 +129,29 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var recoloured := _recolour_image(source_image, mask_image, colour)
 	if recoloured == null:
 		return source
+	var cell: Vector2i = frame.get("cell_size", Vector2i.ZERO)
+	if cell.y >= 128:
+		recoloured.generate_mipmaps()
 	var result := ImageTexture.create_from_image(recoloured)
-	while _shared_team_texture_order.size() >= TEAM_TEXTURE_CACHE_LIMIT:
-		var evicted: String = _shared_team_texture_order.pop_front()
-		_shared_team_textures.erase(evicted)
-		_team_textures.erase(evicted)
+	while _shared_team_texture_order.size() >= cache_limit:
+		_shared_team_textures.erase(_shared_team_texture_order.pop_front())
 	_shared_team_textures[cache_key] = result
 	_shared_team_texture_order.append(cache_key)
-	_team_textures[cache_key] = result
-	_team_texture_order.append(cache_key)
 	return result
 
 
 func team_colour(name: String) -> Color:
 	return _team_colours.get(name, Color.WHITE)
+
+
+func team_mask_uses_alpha(path: String) -> bool:
+	if not _team_mask_uses_alpha.has(path):
+		var mask := texture(path)
+		var image := mask.get_image() if mask != null and mask.has_alpha() else null
+		if image != null and image.is_compressed() and image.decompress() != OK:
+			image = null
+		_team_mask_uses_alpha[path] = image != null and image.detect_alpha() != Image.ALPHA_NONE
+	return _team_mask_uses_alpha[path]
 
 
 func character_frame(
@@ -215,8 +221,6 @@ func configure_profile(config: Dictionary) -> void:
 	_character_sprite_entries.clear()
 	_directional_cache.clear()
 	_textures.clear()
-	_team_textures.clear()
-	_team_texture_order.clear()
 	_team_colours = DEFAULT_TEAM_COLOURS.duplicate()
 	var sprite_value: Variant = config.get("sprite", {})
 	if sprite_value is Dictionary:
@@ -380,6 +384,10 @@ func _recolour_image(
 	# Work on copied base levels so the cached source and mask are untouched.
 	var source := source_value.duplicate()
 	var mask := mask_value.duplicate()
+	if source.is_compressed() and source.decompress() != OK:
+		return null
+	if mask.is_compressed() and mask.decompress() != OK:
+		return null
 	source.convert(Image.FORMAT_RGBA8)
 	mask.convert(Image.FORMAT_RGBA8)
 	source.clear_mipmaps()

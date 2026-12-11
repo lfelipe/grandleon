@@ -11,6 +11,7 @@ var materials: Dictionary = {}
 var grass_mesh: ArrayMesh
 var motion_enabled := true
 var theme := 0
+var _grass_chunks: Dictionary = {}
 const LEAF_TONES := [
 	[Color("547443"), Color("627b43"), Color("426b49"), Color("647e4c")],
 	[Color("b46c38"), Color("a87e3e"), Color("93533b"), Color("b58a4d")],
@@ -27,7 +28,12 @@ func set_theme(value: int) -> void:
 
 
 func _init() -> void:
-	leaf_mesh = _weathered_sphere(0.12, 713)
+	var mobile := OS.has_feature("android")
+	var tree := Engine.get_main_loop() as SceneTree
+	var settings := tree.root.get_node_or_null(^"RenderQuality") if tree != null else null
+	var low: bool = mobile and settings != null and settings.effective() == "low"
+	leaf_mesh = _weathered_sphere(0.12, 713, 8 if low else 10 if mobile else 16,
+		4 if low else 5 if mobile else 8)
 	snow_mesh = _weathered_sphere(0.08, 713, 8, 4)
 	rock_mesh = _weathered_sphere(0.29, 491)
 	branch_mesh = CylinderMesh.new()
@@ -102,6 +108,8 @@ func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = multimesh
 	instance.material_override = material
+	if mesh == grass_mesh:
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 
 
@@ -157,13 +165,15 @@ func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours
 	return tree_root
 
 
-func seasonal_cutout(texture: Texture2D) -> ShaderMaterial:
-	var key := "seasonal_cutout_%d" % texture.get_instance_id()
+func seasonal_cutout(texture: Texture2D, season := -1) -> ShaderMaterial:
+	if season < 0:
+		season = theme
+	var key := "seasonal_cutout_%d_%d" % [texture.get_instance_id(), season]
 	if not materials.has(key):
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/seasonal_cutout.gdshader")
 		material.set_shader_parameter("source_texture", texture)
-		material.set_shader_parameter("season", theme)
+		material.set_shader_parameter("season", season)
 		materials[key] = material
 	return materials[key]
 
@@ -206,7 +216,22 @@ func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sa
 		material.set_shader_parameter("blade_colour", crop_tones[theme] if crop else grass_tones[theme])
 		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
 		materials[key] = material
-	_batch(parent, grass_mesh, transforms, materials[key])
+	if not OS.has_feature("android"):
+		_batch(parent, grass_mesh, transforms, materials[key])
+		return
+	var page := Vector3i(floori(parent.position.x / 6.0), floori(parent.position.z / 6.0), int(crop))
+	if not _grass_chunks.has(page):
+		var batch: Array[Transform3D] = []
+		_grass_chunks[page] = batch
+	var batch: Array[Transform3D] = _grass_chunks[page]
+	for transform in transforms:
+		batch.append(parent.transform * transform)
+
+
+func flush_grass(parent: Node3D) -> void:
+	for page: Vector3i in _grass_chunks:
+		_batch(parent, grass_mesh, _grass_chunks[page], materials["crop_blades" if page.z else "grass_blades"])
+	_grass_chunks.clear()
 
 
 func bamboo(parent: Node3D, seed_value: int, top: float, height_sampler := Callable()) -> void:

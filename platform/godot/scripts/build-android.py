@@ -244,6 +244,8 @@ def main():
     shutil.copytree(ROOT / 'platform/godot/project', stage,
                     ignore=shutil.ignore_patterns('.godot', '*.so', '*.dll'))
     shutil.copytree(ROOT / 'tools/placeholder_art/assets/modern', stage / 'assets', dirs_exist_ok=True)
+    run('cmake', f'-DPROJECT_DIR={stage}', '-DANDROID_TEXTURES=ON', '-P',
+        ROOT / 'platform/godot/scripts/prepare-character-imports.cmake')
     shutil.copytree(ROOT / 'platform/console_art/natural_materials',
                     stage / 'assets/natural_materials')
     shutil.copy2(host_library, stage / 'bin/libgrandleon_godot.so')
@@ -341,7 +343,7 @@ def main():
                    'splash_screen/icon="res://android_icon.svg"\n'
                    'splash_screen/background_color=Color(0.027451, 0.066667, 0.105882, 1)\n'
                    'splash_screen/disable_godot_boot_splash=true\n'
-                   'permissions/internet=true\npermissions/change_wifi_multicast_state=true\npermissions/access_wifi_state=true\npermissions/read_external_storage=false\npermissions/write_external_storage=false\n'
+                   'permissions/internet=true\npermissions/change_wifi_multicast_state=true\npermissions/access_wifi_state=true\npermissions/vibrate=true\npermissions/read_external_storage=false\npermissions/write_external_storage=false\n'
                    'screen/support_small=true\nscreen/support_normal=true\nscreen/support_large=true\nscreen/support_xlarge=true\n'
                    'texture_format/s3tc_bptc=false\ntexture_format/etc2_astc=true\n')
     run_godot(godot, '--headless', '--editor', '--import', '--quit', '--path', stage, cwd=ROOT, env=env)

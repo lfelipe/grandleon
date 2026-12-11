@@ -2,6 +2,7 @@
 extends RefCounted
 
 const SHADER = preload("res://shaders/natural_ground.gdshader")
+static var _mobile_grain: ImageTexture
 const SIDES := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const COLOURS := [
 	Color("47798b"), Color("78644e"), Color("526c4d"), Color("68655f"),
@@ -163,6 +164,14 @@ func material_for(kind: int) -> ShaderMaterial:
 		material.shader = SHADER
 		material.set_shader_parameter("terrain_kind", kind)
 		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
+		if OS.has_feature("android"):
+			if _mobile_grain == null:
+				var noise := FastNoiseLite.new()
+				noise.seed = 917
+				noise.frequency = 0.22
+				_mobile_grain = ImageTexture.create_from_image(noise.get_seamless_image(128, 128))
+			material.set_shader_parameter("mobile", true)
+			material.set_shader_parameter("mobile_grain", _mobile_grain)
 		materials[kind] = material
 	return materials[kind]
 

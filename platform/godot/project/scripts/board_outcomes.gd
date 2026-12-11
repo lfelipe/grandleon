@@ -58,7 +58,7 @@ func _outcome(event: Dictionary, translate: Callable) -> Dictionary:
 			return {"text": endured, "colour": Color("ffe18d")}
 		"unit_defeated":
 			var defeated := String(translate.call("player.cinematic.defeated")) if translate.is_valid() else "DEFEATED"
-			return {"text": defeated, "colour": Color("ff6b7b")}
+			return {"text": defeated, "colour": Color("ff856c"), "emphasis": true}
 	return {}
 
 
@@ -92,8 +92,11 @@ func _draw() -> void:
 		stacks[cell] = line + 1
 		var progress := clampf(float(now - int(label.started)) / LIFE_MSEC, 0.0, 1.0)
 		var pop := 1.0 if _reduced_motion else (1.0 + 0.18 * sin(minf(1.0, progress * 5.0) * PI))
+		if label.get("emphasis", false):
+			pop *= 1.35
 		var draw_size := roundi(float(font_size) * pop)
-		var rise := 0.0 if _reduced_motion else 20.0 * (1.0 - (1.0 - progress) ** 2)
+		var bounce := clampf(progress * 2.2, 0.0, 1.0)
+		var rise := 0.0 if _reduced_motion else 20.0 * progress + 25.0 * bounce * (1.0 - bounce) * 4.0
 		var alpha := 1.0 if _reduced_motion else 1.0 - smoothstep(0.72, 1.0, progress)
 		var text := String(label.text)
 		var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, draw_size).x

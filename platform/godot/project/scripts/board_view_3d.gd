@@ -18,6 +18,14 @@ const TerrainMarkerShader = preload("res://shaders/terrain_marker.gdshader")
 const SettlementGroundShader = preload("res://shaders/settlement_ground.gdshader")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const MobileLayout = preload("res://scripts/mobile_layout.gd")
+const UnitSpriteShader = preload("res://shaders/unit_sprite.gdshader")
+const ContactShadowShader = preload("res://shaders/contact_shadow.gdshader")
+const SEASONAL_LIGHT := [
+	[Color("f6dfb8"), Color("6bbbd2"), Color("a2b4a0"), -54.0, 0.0035],
+	[Color("ffc67d"), Color("6a78b8"), Color("b68c65"), -38.0, 0.0048],
+	[Color("e6f2ff"), Color("85a8c4"), Color("a6bdce"), -47.0, 0.0056],
+	[Color("d99268"), Color("5e5664"), Color("6c5655"), -42.0, 0.0077],
+]
 const CURSOR_COLOURS := [Color("69d9ff"), Color("ffca63")]
 const DEFAULT_DECORATIVE_DEPTH := 3
 const BRIDGE_DECK_HEIGHT := 0.12
@@ -53,14 +61,23 @@ var action_modes: Array[String] = ["move", "move"]
 var highlight_styles: Array[String] = ["move", "move"]
 var highlight_tiles: Array = [[], []]
 var threat_tiles: Array = []
+var global_threat_tiles: Array = []
 var _threat_cells := {}
+var _destination_previews: Array[Node3D] = [null, null]
+var _destination_keys := ["", ""]
 var camera_impulse_enabled := true
+var battle_speed := 1.0
 
 var _viewport: SubViewport
 var _world: Node3D
 var _camera: Camera3D
 var _environment: Environment
 var _key_light: DirectionalLight3D
+var _fill_light: DirectionalLight3D
+var _camera_quarter_turns := 0
+var _camera_yaw := 0.0
+var _camera_yaw_target := 0.0
+var _pan_velocity := Vector2.ZERO
 var _terrain_root: Node3D
 var _marker_root: Node3D
 var _cursor_root: Node3D
@@ -74,6 +91,7 @@ var _unit_nodes: Dictionary = {}
 var _unit_targets: Dictionary = {}
 var _unit_authoritative_positions: Dictionary = {}
 var _unit_motion_states: Dictionary = {}
+var _unit_lunge_states: Dictionary = {}
 var _pending_motion_records: Dictionary = {}
 var _unit_stride_distances: Dictionary = {}
 var _unit_sprites: Dictionary = {}
@@ -144,6 +162,7 @@ var _overview_from := Vector3.ZERO
 var _overview_to := Vector3.ZERO
 var _pulse := 0.0
 var _ambient_motion_enabled := true
+var _biome_particles: CPUParticles3D
 var _scenery_occluders: Array[Dictionary] = []
 var _scenery_cutout_masks: Dictionary = {}
 var _watch_ruin_topology: Dictionary[Vector2i, Array] = {}
@@ -162,6 +181,8 @@ func is_unit_moving(unit_id: int) -> bool:
 
 func set_ambient_motion_enabled(value: bool) -> void:
 	_ambient_motion_enabled = value
+	if is_instance_valid(_biome_particles):
+		_biome_particles.emitting = value and RenderQuality.effective() != "low"
 	_health_trails.enabled = value
 	if not value:
 		for record: Dictionary in _health_trails.active.values():
@@ -211,7 +232,8 @@ func _ready() -> void:
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport.transparent_bg = false
 	add_child(_viewport)
-	_update_mobile_render_scale()
+	resized.connect(_resize_board_viewport)
+	get_viewport().size_changed.connect(_update_mobile_render_scale)
 
 	_world = Node3D.new()
 	_viewport.add_child(_world)
@@ -247,20 +269,43 @@ func _update_mobile_render_scale() -> void:
 	if _viewport == null:
 		return
 	var to_screen := get_viewport().get_screen_transform() * get_global_transform_with_canvas()
-	var native_scale := MobileLayout.native_3d_scale(to_screen) if OS.has_feature("android") else 1.0
-	var render_scale := native_scale * float(RenderQuality.profile(RenderQuality.effective()).scale)
+	var level: String = RenderQuality.effective()
+	var render_scale := float(RenderQuality.profile(level).scale)
+	if OS.has_feature("android"):
+		var native_scale := MobileLayout.native_3d_scale(to_screen, 1.35 if level == "high" else 1.0)
+		var short_edge := maxf(1.0, minf(size.x, size.y))
+		var floor_scale := (720.0 if level == "high" else 540.0) / short_edge
+		render_scale = minf(native_scale, maxf(render_scale * native_scale, floor_scale))
 	if not is_equal_approx(_viewport.scaling_3d_scale, render_scale):
 		_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		_viewport.scaling_3d_scale = render_scale
+
+
+func _resize_board_viewport() -> void:
+	if _viewport == null:
+		return
+	_viewport.size = Vector2i(Vector2(maxf(size.x, 2.0), maxf(size.y, 2.0)))
+	_update_mobile_render_scale()
+	for seat: Dictionary in seats:
+		if seat.get("active", false):
+			_focus_tactical_camera(Vector2i(seat.get("cursor", Vector2i.ZERO)))
+			break
 
 
 func _apply_render_quality() -> void:
 	_update_mobile_render_scale()
 	if _key_light == null: return
 	var quality: Dictionary = RenderQuality.profile(RenderQuality.effective())
+	_viewport.msaa_3d = quality.msaa
 	_key_light.shadow_enabled = bool(quality.shadows)
-	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if RenderQuality.effective() == "medium" else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_key_light.directional_shadow_max_distance = float(quality.shadow_distance)
+	_environment.glow_enabled = RenderQuality.effective() == "high"
+	if is_instance_valid(_biome_particles):
+		_biome_particles.emitting = _ambient_motion_enabled and bool(quality.shadows)
+	for light: Node in get_tree().get_nodes_in_group(&"board_point_lights"):
+		if _world.is_ancestor_of(light):
+			light.visible = bool(quality.shadows)
 
 
 func _create_environment() -> void:
@@ -273,6 +318,13 @@ func _create_environment() -> void:
 	_environment.ambient_light_color = _configured_colour(lighting, "ambient", Color("7693a1"))
 	_environment.ambient_light_energy = float(lighting.get("ambientEnergy", 0.42))
 	_environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_environment.glow_intensity = 0.25
+	_environment.glow_bloom = 0.04
+	_environment.glow_hdr_threshold = 1.05
+	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	_environment.adjustment_enabled = true
+	_environment.adjustment_contrast = 1.06
+	_environment.adjustment_saturation = 1.08
 	world_environment.environment = _environment
 	_world.add_child(world_environment)
 	_update_surrounding_background()
@@ -283,9 +335,12 @@ func _create_environment() -> void:
 	key.light_color = _configured_colour(lighting, "key", Color("f1d7ad"))
 	key.light_energy = float(lighting.get("keyEnergy", 1.08))
 	key.shadow_enabled = true
+	key.shadow_blur = 1.6
+	key.shadow_normal_bias = 1.5
 	_world.add_child(key)
 
 	var fill := DirectionalLight3D.new()
+	_fill_light = fill
 	fill.rotation_degrees = _configured_vector(lighting.get("fillRotation", []), Vector3(-35, 142, 0))
 	fill.light_color = _configured_colour(lighting, "fill", Color("6bbbd2"))
 	fill.light_energy = float(lighting.get("fillEnergy", 0.30))
@@ -305,6 +360,25 @@ func _create_environment() -> void:
 	_camera_base_position = _camera.position
 	_camera.look_at(_camera_focus_current, Vector3.UP)
 	_camera.make_current()
+	_apply_seasonal_lighting()
+
+
+func _apply_seasonal_lighting() -> void:
+	if _key_light == null:
+		return
+	var lighting: Dictionary = profile_config.get("lighting", {})
+	var season: Array = SEASONAL_LIGHT[clampi(terrain_theme, 0, SEASONAL_LIGHT.size() - 1)]
+	_key_light.light_color = _configured_colour(lighting, "key", season[0]).lerp(season[0], 0.85)
+	_fill_light.light_color = _configured_colour(lighting, "fill", season[1]).lerp(season[1], 0.85)
+	var rotation := _configured_vector(lighting.get("keyRotation", []), Vector3(-54, -38, 0))
+	rotation.x += float(season[3]) + 54.0
+	_key_light.rotation_degrees = rotation
+	var authored_ambient := _configured_colour(lighting, "ambient", Color("7693a1"))
+	_environment.ambient_light_color = authored_ambient.lerp(season[1], 0.40)
+	_environment.fog_enabled = true
+	_environment.fog_light_color = season[2]
+	_environment.fog_density = season[4]
+	_environment.fog_sky_affect = 0.0
 
 
 func configure(
@@ -322,6 +396,7 @@ func configure(
 	terrain_features = new_snapshot.get("sight_terrain_features", new_terrain_features).duplicate()
 	route_identity = new_route_identity.duplicate(true)
 	terrain_theme = new_theme
+	_apply_seasonal_lighting()
 	surroundings = new_surroundings.duplicate(true)
 	_update_surrounding_background()
 	_rebuild_terrain()
@@ -445,7 +520,7 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 			"unit_moved":
 				_pending_motion_records[unit_id] = {
 					"route": event.get("route", []).duplicate(true),
-					"duration_msec": int(event.get("duration_msec", 0)),
+					"duration_msec": roundi(float(event.get("duration_msec", 0)) / battle_speed),
 				}
 			"unit_damaged":
 				_face_unit_toward(related_id, unit_id)
@@ -455,6 +530,8 @@ func present_events(events: Array, action := "", content_id := 0) -> void:
 				)
 				_play_unit_animation(unit_id, "hurt", 300, true)
 				_spawn_combat_effect(related_id, unit_id, action, content_id, true)
+				if action == "attack":
+					_start_lunge(related_id, unit_id, now)
 				_flash_unit(unit_id, Color("ff776f"), now + 260)
 				_spawn_impact(unit_id, Color("ff776f"), 440)
 				_shake_camera(220, 0.035)
@@ -612,21 +689,66 @@ func _route_triangle(mesh: ImmediateMesh, a: Vector3, b: Vector3, c: Vector3, co
 	mesh.surface_add_vertex(c)
 
 
-func set_threat_tiles(value: Array) -> void:
-	if threat_tiles == value or _threat_root == null:
+func set_threat_tiles(value: Array, global_tiles: Array = []) -> void:
+	if (threat_tiles == value and global_threat_tiles == global_tiles) or _threat_root == null:
 		return
 	threat_tiles = value
+	global_threat_tiles = global_tiles
 	_threat_root.hide()
 	_threat_root.queue_free()
 	_threat_root = Node3D.new()
 	_world.add_child(_threat_root)
-	_threat_cells = _marker_cells(threat_tiles)
+	var focus := _marker_cells(threat_tiles)
+	var danger := _marker_cells(global_tiles)
+	_threat_cells = danger.duplicate()
+	_threat_cells.merge(focus, true)
 	for seat in _route_renderers.size():
 		if not _movement_routes[seat].is_empty():
 			_rebuild_movement_route(seat)
-	for cell: Vector2i in _threat_cells:
-		_marker_at(cell.x, cell.y, Color("f97763"), 0.23, 1.0, false, _threat_root,
-			_marker_edges(cell, _threat_cells))
+	for cell: Vector2i in danger:
+		if not focus.has(cell):
+			_marker_at(cell.x, cell.y, Color("f97763"), 0.16, 1.0, false, _threat_root,
+				_marker_edges(cell, danger))
+	for cell: Vector2i in focus:
+		_marker_at(cell.x, cell.y, Color("f97763"), 0.30, 1.0, false, _threat_root,
+			_marker_edges(cell, focus))
+
+
+func set_destination_preview(seat: int, unit: Dictionary, cell: Vector2i, tiles: Array, cost: String) -> void:
+	var key := str([unit.get("id", 0), cell, tiles, cost])
+	if _destination_keys[seat] == key:
+		return
+	_destination_keys[seat] = key
+	if is_instance_valid(_destination_previews[seat]):
+		_destination_previews[seat].hide()
+		_destination_previews[seat].queue_free()
+	_destination_previews[seat] = null
+	if unit.is_empty():
+		return
+	var preview := Node3D.new()
+	_world.add_child(preview)
+	_destination_previews[seat] = preview
+	for tile: Dictionary in tiles:
+		_marker_at(int(tile.x), int(tile.y), Color("ed9567"), 0.22, 0.92, true, preview)
+	var destination := _cell_position(cell.x, cell.y) + Vector3.UP * _surface_height(cell.x, cell.y)
+	var source := _unit_sprites.get(int(unit.id)) as Sprite3D
+	if source != null:
+		var ghost := source.duplicate() as Sprite3D
+		var material := source.material_override.duplicate() as ShaderMaterial
+		material.set_shader_parameter("visibility", 0.46)
+		ghost.material_override = material
+		ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ghost.position += destination
+		preview.add_child(ghost)
+	var label := Label3D.new()
+	label.text = cost
+	label.font_size = 45
+	label.outline_size = 10
+	label.modulate = Color("fff2bd")
+	label.pixel_size = 0.0045
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = destination + Vector3.UP * 1.45
+	preview.add_child(label)
 
 
 func cell_at(screen_position: Vector2) -> Vector2i:
@@ -891,9 +1013,27 @@ func _clamp_view_focus(point: Vector3) -> Vector3:
 func rotate_view(quarter_turns: int) -> void:
 	if _camera == null or _combat_camera_active or stage_overview_active() or snapshot.is_empty():
 		return
-	var angle := float(quarter_turns) * PI * 0.5
-	_camera_tactical_offset = _camera_tactical_offset.rotated(Vector3.UP, angle)
+	_camera_quarter_turns = posmod(_camera_quarter_turns + quarter_turns, 4)
+	_camera_yaw_target += float(quarter_turns) * PI * 0.5
 	_update_tactical_camera(0)
+
+
+func screen_direction_to_grid(direction: Vector2i) -> Vector2i:
+	match _camera_quarter_turns:
+		1: return Vector2i(direction.y, -direction.x)
+		2: return -direction
+		3: return Vector2i(-direction.y, direction.x)
+		_: return direction
+
+
+func camera_quarter_turns() -> int:
+	return _camera_quarter_turns
+
+
+func set_render_suspended(value: bool) -> void:
+	var mode := SubViewport.UPDATE_DISABLED if value else SubViewport.UPDATE_ALWAYS
+	if _viewport.render_target_update_mode != mode:
+		_viewport.render_target_update_mode = mode
 
 
 func pan_view(screen_delta: Vector2) -> void:
@@ -910,11 +1050,27 @@ func pan_view(screen_delta: Vector2) -> void:
 	_update_tactical_camera(0)
 
 
+func fling_view(velocity: Vector2) -> void:
+	_pan_velocity = velocity if _ambient_motion_enabled else Vector2.ZERO
+
+
 func zoom_view(factor: float) -> void:
+	zoom_view_at(factor, global_position + size * 0.5)
+
+
+func zoom_view_at(factor: float, screen_position: Vector2) -> void:
 	if _camera == null or _combat_camera_active or stage_overview_active() or snapshot.is_empty() or factor <= 0:
 		return
-	_camera.size = clampf(_camera.size / factor, 3.0, 14.0)
-	_camera_focus_target = _clamp_view_focus(_camera_focus_target)
+	var at := screen_position - global_position
+	var before_size := _camera.size
+	var ground := Plane(Vector3.UP, 0)
+	var anchor: Variant = ground.intersects_ray(_camera.project_ray_origin(at), _camera.project_ray_normal(at))
+	_camera.size = clampf(before_size / factor, 3.0, 14.0)
+	var focus := _camera_focus_target
+	if anchor != null:
+		var offset := Vector3(anchor) - _camera_focus_current
+		focus += offset * (1.0 - _camera.size / before_size)
+	_camera_focus_target = _clamp_view_focus(focus)
 	_camera_focus_current = _camera_focus_target
 	_update_tactical_camera(0)
 
@@ -989,6 +1145,9 @@ func _process(delta: float) -> void:
 	for record: Dictionary in _health_trails.active.values():
 		_update_health_bar(record.unit)
 	_update_effects(now_msec)
+	if _pan_velocity.length_squared() > 9.0:
+		pan_view(_pan_velocity * delta)
+		_pan_velocity *= exp(-delta * 8.0)
 	_update_tactical_camera(delta)
 	_update_camera_shake(now_msec)
 	if _materials.has("relay_glow"):
@@ -1014,7 +1173,11 @@ func _process(delta: float) -> void:
 				float(_unit_motion_states[id].get("stride_origin", 0.0))
 				+ float(sampled.get("distance", 0.0))
 			)
+			var previous_stride := float(_unit_stride_distances.get(id, 0.0))
 			_unit_stride_distances[id] = stride_distance
+			if moving and floori(previous_stride) != floori(stride_distance) and visible:
+				PCAudio.play_cue("move")
+				_spawn_footstep(settled)
 			var direction := Vector2(sampled.direction)
 			travel = Vector3(direction.x, 0, direction.y)
 			if sampled.done:
@@ -1029,6 +1192,8 @@ func _process(delta: float) -> void:
 			)
 		if moving:
 			settled.y += float(gait.bob)
+		if _unit_lunge_states.has(id):
+			settled += _sample_lunge(int(id), now_msec)
 		if moving and _authored_units.has(id) and not animation_locked:
 			_play_unit_animation(int(id), "move")
 			_sync_unit_stride_animation(int(id), float(gait.animation_time))
@@ -1046,12 +1211,16 @@ func _process(delta: float) -> void:
 					stride_distance if moving else -1.0
 				)
 			sprite.rotation.z = float(gait.sway) if moving else 0.0
-			if now_msec < int(_unit_flash_until.get(id, 0)):
-				sprite.modulate = _unit_flash_colours.get(id, Color.WHITE)
-			elif not unit.is_empty() and bool(unit.get("has_acted", false)) and bool(unit.get("on_board", false)):
-				sprite.modulate = Color(0.68, 0.72, 0.76)
-			else:
-				sprite.modulate = Color.WHITE
+			var material := sprite.material_override as ShaderMaterial
+			var remaining := int(_unit_flash_until.get(id, 0)) - now_msec
+			material.set_shader_parameter("flash_amount", clampf(float(remaining) / 120.0, 0.0, 0.76))
+			material.set_shader_parameter("flash_colour", _unit_flash_colours.get(id, Color.WHITE))
+			material.set_shader_parameter("acted", unit.get("has_acted", false) and unit.get("on_board", false))
+		var halo := node.get_node_or_null("SelectionHalo") as MeshInstance3D
+		if halo != null:
+			halo.visible = int(id) in selected_units or int(id) == int(snapshot.get("active_unit_id", 0))
+			if halo.visible and _ambient_motion_enabled:
+				halo.scale = Vector3.ONE * (1.0 + sin(_pulse * 4.0) * 0.06)
 	# Follow the rendered unit, not its already-accepted destination. The keep
 	# therefore opens as the character crosses the doorway during locomotion,
 	# while the board, camera, and unit continue their existing paths unchanged.
@@ -1059,16 +1228,6 @@ func _process(delta: float) -> void:
 	_update_castle_reveal(delta)
 	_update_castle_unit_presentation()
 	_update_scenery_occlusion(delta)
-	_update_mobile_render_scale()
-	if _viewport and _viewport.size != Vector2i(size):
-		_viewport.size = Vector2i(size)
-		# A resized gameplay area changes the orthographic footprint. Re-clamp
-		# against the authored board immediately; decorative ground never enters
-		# this calculation.
-		for seat: Dictionary in seats:
-			if seat.get("active", false):
-				_focus_tactical_camera(Vector2i(seat.get("cursor", Vector2i.ZERO)))
-				break
 
 
 func _update_tactical_camera(delta: float) -> void:
@@ -1082,6 +1241,12 @@ func _update_tactical_camera(delta: float) -> void:
 	else:
 		var blend := 1.0 - exp(-maxf(0.0, delta) * 7.5)
 		_camera_focus_current = _camera_focus_current.lerp(_camera_focus_target, blend)
+	var yaw_blend := 1.0 - exp(-maxf(0.0, delta) * 10.0) if _ambient_motion_enabled else 1.0
+	var yaw := lerpf(_camera_yaw, _camera_yaw_target, yaw_blend)
+	if absf(yaw - _camera_yaw_target) < 0.001:
+		yaw = _camera_yaw_target
+	_camera_tactical_offset = _camera_tactical_offset.rotated(Vector3.UP, yaw - _camera_yaw)
+	_camera_yaw = yaw
 	_camera_base_position = _camera_focus_current + _camera_tactical_offset
 	_camera.position = _camera_base_position
 	_camera.look_at(_camera_focus_current, Vector3.UP)
@@ -1117,6 +1282,8 @@ func _rebuild_terrain() -> void:
 		),
 		_material("foundation", _palette("foundation", Color("0d1820")), 1.0)
 	)
+	if _uses_natural_terrain() and not snapshot.has("player_sight"):
+		_build_terrain_skirt(width, height, depth)
 	var ring_index := 0
 	for outside_y in range(-depth, height + depth):
 		for outside_x in range(-depth, width + depth):
@@ -1154,9 +1321,115 @@ func _rebuild_terrain() -> void:
 		ground.name = "NaturalGround"
 		ground.mesh = natural_batches[key].commit()
 		ground.material_override = _natural_ground.material_for(key.z)
+		ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_terrain_root.add_child(ground)
+	if _natural_scenery != null:
+		_natural_scenery.flush_grass(_terrain_root)
 	_build_cluster_landmarks()
 	_build_castle_landmark()
+	_build_biome_atmosphere()
+
+
+func _build_terrain_skirt(width: int, height: int, depth: int) -> void:
+	var builder := SurfaceTool.new()
+	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var left := -depth
+	var right := width + depth
+	var top := -depth
+	var bottom := height + depth
+	var corners := [Vector2i(left, top), Vector2i(right, top), Vector2i(right, bottom), Vector2i(left, bottom)]
+	var surface := Color("73644f").lerp(Color(SEASONAL_LIGHT[terrain_theme][2]), 0.33)
+	for side in corners.size():
+		var start: Vector2i = corners[side]
+		var end: Vector2i = corners[(side + 1) % 4]
+		var step := Vector2i((end - start).sign())
+		var count := absi(end.x - start.x) + absi(end.y - start.y)
+		var normal := Vector3(step.y, 0, -step.x)
+		for offset in count:
+			var a := start + step * offset
+			var b := a + step
+			var point_a := _cell_position(a.x, a.y) - Vector3(0.5, 0, 0.5)
+			var point_b := _cell_position(b.x, b.y) - Vector3(0.5, 0, 0.5)
+			point_a.y = _natural_ground.corner_height(a)
+			point_b.y = _natural_ground.corner_height(b)
+			for layer in 3:
+				var t0 := float(layer) / 3.0
+				var t1 := float(layer + 1) / 3.0
+				var a0 := point_a + normal * t0 * 0.28 - Vector3.UP * t0 * 0.78
+				var b0 := point_b + normal * t0 * 0.28 - Vector3.UP * t0 * 0.78
+				var a1 := point_a + normal * t1 * 0.28 - Vector3.UP * t1 * 0.78
+				var b1 := point_b + normal * t1 * 0.28 - Vector3.UP * t1 * 0.78
+				var colour := surface.darkened(t0 * 0.38 + float(posmod(offset * 11 + layer * 5, 8)) * 0.012)
+				for point: Vector3 in [a0, b0, a1, a1, b0, b1]:
+					builder.set_color(colour)
+					builder.add_vertex(point)
+	builder.generate_normals()
+	var skirt := MeshInstance3D.new()
+	skirt.mesh = builder.commit()
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.roughness = 1.0
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	skirt.material_override = material
+	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_terrain_root.add_child(skirt)
+
+
+func _build_biome_atmosphere() -> void:
+	if snapshot.has("player_sight") or not _uses_natural_terrain():
+		return
+	var colours := [Color("e0cf8390"), Color("ce763fbb"), Color("ebf4ffff"), Color("dc843bbb")]
+	var motes := _make_particles(_terrain_root, colours[terrain_theme], 0.045 if terrain_theme == 1 else 0.028)
+	_biome_particles = motes
+	motes.position.y = 2.5
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	motes.emission_box_extents = Vector3(float(snapshot.width) * 0.5, 0.7, float(snapshot.height) * 0.5)
+	motes.amount = 22 if OS.has_feature("android") else 48
+	motes.lifetime = 5.5
+	motes.gravity = Vector3(0.016, -0.048 if terrain_theme in [1, 2] else 0.012, 0.008)
+	motes.initial_velocity_min = 0.03
+	motes.initial_velocity_max = 0.14
+	motes.angle_min = -180.0
+	motes.angle_max = 180.0
+	motes.angular_velocity_min = -20.0
+	motes.angular_velocity_max = 20.0
+	motes.emitting = _ambient_motion_enabled and RenderQuality.effective() != "low"
+
+
+func _make_particles(parent: Node3D, colour: Color, radius: float) -> CPUParticles3D:
+	var particles := CPUParticles3D.new()
+	particles.emitting = false
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * radius
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colour
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	quad.material = material
+	particles.mesh = quad
+	parent.add_child(particles)
+	return particles
+
+
+func _spawn_footstep(at: Vector3) -> void:
+	if not _ambient_motion_enabled or RenderQuality.effective() == "low":
+		return
+	var cell := Vector2i(_cell_from_world(at).round())
+	if not outcome_cell_is_visible(cell):
+		return
+	var kind: int = _natural_ground.kind_at(cell) if _natural_ground != null else 9
+	var dust := _make_particles(_effect_root, Color(_terrain_colour(kind).lightened(0.45), 0.46), 0.065)
+	dust.position = at + Vector3.UP * 0.04
+	dust.amount = 5
+	dust.lifetime = 0.35
+	dust.one_shot = true
+	dust.explosiveness = 1.0
+	dust.gravity = Vector3.UP * 0.2
+	dust.initial_velocity_max = 0.20
+	dust.finished.connect(dust.queue_free)
+	dust.emitting = true
 
 
 func _uses_natural_terrain() -> bool:
@@ -1332,6 +1605,14 @@ func _update_castle_unit_presentation() -> void:
 			var tint := sprite.modulate
 			tint.a = alpha
 			sprite.modulate = tint
+			(sprite.material_override as ShaderMaterial).set_shader_parameter("visibility", alpha)
+			var unit_root := _unit_nodes[id] as Node3D
+			for decal_name in ["ContactShadow", "SelectionHalo"]:
+				var decal := unit_root.get_node_or_null(decal_name) as MeshInstance3D
+				if decal != null and alpha < 0.5:
+					decal.hide()
+				elif decal != null and decal_name == "ContactShadow":
+					decal.show()
 			sprite.no_depth_test = foreground
 			sprite.render_priority = 2 if foreground else 0
 		elif _unit_nodes.has(id):
@@ -1663,12 +1944,16 @@ func _build_house_cutout(centre: Vector3, variation: int, mirror := false, famil
 	house.flip_h = mirror
 	house.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	house.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	house.shaded = false
+	house.shaded = true
 	house.double_sided = true
 	house.set_meta("landmark_style", family)
 	house.set_meta("landmark_variation", variation)
 	house.set_meta("landmark_asset", path)
 	_terrain_root.add_child(house)
+	if _natural_scenery != null:
+		house.material_override = _natural_scenery.seasonal_cutout(house.texture, 0)
+	var contact := _ground_decal(_terrain_root, side * 0.85, 0, Color("151d196a"))
+	contact.position = centre + Vector3.UP * 0.22
 	_register_scenery_cutout(house)
 	return true
 
@@ -1696,13 +1981,15 @@ func _build_ancient_grove_cutout(centre: Vector3) -> bool:
 	grove.pixel_size = float(style.pixelSize)
 	grove.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	grove.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	grove.shaded = false
+	grove.shaded = true
 	grove.double_sided = true
-	if _uses_natural_terrain() and terrain_theme > 0:
+	if _natural_scenery != null:
 		grove.material_override = _natural_scenery.seasonal_cutout(grove.texture)
 	grove.set_meta("landmark_style", "ancient_grove")
 	grove.set_meta("landmark_asset", path)
 	_terrain_root.add_child(grove)
+	var contact := _ground_decal(_terrain_root, 1.45, 0, Color("17271858"))
+	contact.position = centre + Vector3.UP * 0.22
 	_register_scenery_cutout(grove)
 	return true
 
@@ -1830,7 +2117,8 @@ func _build_natural_tile(x: int, y: int, kind: int, batches: Dictionary) -> void
 		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 		batches[key] = builder
 	var surface: SurfaceTool = batches[key]
-	surface.append_from(_natural_ground.mesh_for(Vector2i(x, y)), 0, Transform3D(Basis.IDENTITY, cell.position))
+	var divisions := 4 if OS.has_feature("android") else 6
+	surface.append_from(_natural_ground.mesh_for(Vector2i(x, y), divisions), 0, Transform3D(Basis.IDENTITY, cell.position))
 	var top: float = _natural_ground.height_at(Vector2i(x, y))
 	if crossing:
 		_build_river_bridge(cell, top, crossing)
@@ -2113,10 +2401,12 @@ func _build_medieval_castle_cell(
 			# marker or light spilling across the covered interior. These solid
 			# colours also survive the shared console geometry export.
 			var lantern_frame := _material("castle_gate_lantern_frame", Color("544a38"), 0.85)
-			var lantern_light := _material("castle_gate_lantern_light", Color("edb85c"), 0.75)
+			var lantern_light := _material("castle_gate_lantern_light", Color("edb85c"), 0.75, false, true)
+			lantern_light.emission_energy_multiplier = 1.6
 			for offset in [-0.45, 1.45]:
 				StoneKeep.box(parent, Vector3(-0.30, top + 0.88, offset), Vector3(0.16, 0.30, 0.22), lantern_frame)
 				StoneKeep.box(parent, Vector3(-0.39, top + 0.88, offset), Vector3(0.06, 0.19, 0.14), lantern_light)
+				_point_light(parent, Vector3(-0.52, top + 0.91, offset), Color("ff9b42"), 2.8, 0.62)
 			StoneKeep.box(parent, Vector3(-0.27, 1.46, 0.5), Vector3(0.08, 0.18, 0.16), lantern_light)
 			# The board camera can hide the arch beneath the terrace edge. A
 			# short gold pennant above it keeps the entrance readable from there.
@@ -2189,6 +2479,7 @@ func _build_medieval_signal_beacon(
 	var stone := _material("medieval_signal_stone", Color("736d62"), 1.0)
 	var iron := _material("medieval_signal_iron", Color("393733"), 0.88)
 	var ember := _material("medieval_signal_ember", Color("d67b2f"), 0.40, false, true)
+	ember.emission_energy_multiplier = 1.8
 	_box(beacon, Vector3(0, top + 0.07, 0), Vector3(0.30, 0.14, 0.30), stone)
 	for post: Vector3 in [Vector3(-0.09, top + 0.33, 0), Vector3(0.09, top + 0.33, 0)]:
 		_cylinder(beacon, post, 0.025, 0.52, iron, 7)
@@ -2200,7 +2491,21 @@ func _build_medieval_signal_beacon(
 	beacon.add_child(flame)
 	_cone(flame, Vector3(0, 0.12, 0), 0.10, 0.02, 0.30, ember, 8)
 	_sphere(flame, Vector3(0.03, 0.07, 0), Vector3(0.08, 0.13, 0.07), ember)
+	flame.set_meta("point_light", _point_light(flame, Vector3(0, 0.18, 0), Color("ff9b42"), 3.6, 0.85))
 	_register_ambient_terrain(flame, 8)
+
+
+func _point_light(parent: Node3D, at: Vector3, colour: Color, radius: float, energy: float) -> OmniLight3D:
+	var light := OmniLight3D.new()
+	light.position = at
+	light.light_color = colour
+	light.omni_range = radius
+	light.light_energy = energy
+	light.set_meta("base_energy", energy)
+	light.visible = RenderQuality.effective() != "low"
+	parent.add_child(light)
+	light.add_to_group(&"board_point_lights")
+	return light
 
 
 func _watch_ruin_edges(cell: Vector2i) -> Array:
@@ -2393,8 +2698,11 @@ func _create_unit(unit: Dictionary, target: Vector3) -> void:
 			command_material, 32, Vector3(1.0, 1.0, 0.70)
 		)
 	var shadow_colour := Color(0.01, 0.02, 0.025, float(sprite_config.get("shadowOpacity", 0.46)))
-	var shadow := _material("shadow", shadow_colour, 1.0, true)
-	_cylinder(root, Vector3(0, 0.015, 0), float(sprite_config.get("shadowRadius", 0.27)), 0.025, shadow, 24, Vector3(1.0, 1.0, 0.66))
+	var radius := float(sprite_config.get("shadowRadius", 0.27))
+	_ground_decal(root, radius * 3.1, 0.020, shadow_colour).name = "ContactShadow"
+	var halo := _ground_decal(root, 0.94, 0.029, Color("f8d57bb8"), true)
+	halo.name = "SelectionHalo"
+	halo.hide()
 	_create_health_bar(root, id)
 	_update_health_bar(unit)
 
@@ -2405,6 +2713,9 @@ func _create_sprite_figure(root: Node3D, unit: Dictionary, id: int) -> void:
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	sprite.shaded = true
+	var material := ShaderMaterial.new()
+	material.shader = UnitSpriteShader
+	sprite.material_override = material
 	root.add_child(sprite)
 	_unit_sprites[id] = sprite
 	_unit_sprite_facing_right[id] = true
@@ -2437,7 +2748,19 @@ func _apply_sprite_frame(
 	]
 	if _unit_sprite_frame_cache.get(id, "") != frame_sig:
 		_unit_sprite_frame_cache[id] = frame_sig
-		sprite.texture = art.character_frame_texture(info)
+		sprite.texture = art.texture(String(info.path))
+		var pixel := render_profile == "pixel" or Vector2i(info.cell_size).y < 128
+		sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if pixel else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		var material := sprite.material_override as ShaderMaterial
+		material.set_shader_parameter("sheet", sprite.texture)
+		material.set_shader_parameter("pixel_art", pixel)
+		var mask_path := String(info.team_mask_path)
+		material.set_shader_parameter("tinted", not mask_path.is_empty())
+		if not mask_path.is_empty():
+			var faction: Color = art.team_colour(String(info.team_colour))
+			material.set_shader_parameter("team_mask", art.texture(mask_path))
+			material.set_shader_parameter("alpha_mask", art.team_mask_uses_alpha(mask_path))
+			material.set_shader_parameter("faction", Vector3(faction.r, faction.g, faction.b))
 		sprite.hframes = int(info.columns)
 		sprite.vframes = int(info.rows)
 		sprite.frame = int(info.frame)
@@ -2468,6 +2791,22 @@ func _apply_sprite_frame(
 		var parent := sprite.get_parent() as Node3D
 		var billboard_up := parent.basis.inverse() * _camera.basis.y
 		sprite.position += billboard_up * (pivot.y - 0.5) * world_height * (idle.x - 1.0)
+
+
+func _ground_decal(parent: Node3D, width: float, lift: float, tint: Color, ring := false) -> MeshInstance3D:
+	var decal := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(width, width * 0.78)
+	decal.mesh = plane
+	decal.position.y = lift
+	decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material := ShaderMaterial.new()
+	material.shader = ContactShadowShader
+	material.set_shader_parameter("tint", tint)
+	material.set_shader_parameter("ring", 1.0 if ring else 0.0)
+	decal.material_override = material
+	parent.add_child(decal)
+	return decal
 
 
 func _create_health_bar(root: Node3D, id: int) -> void:
@@ -2955,6 +3294,37 @@ func _flash_unit(id: int, colour: Color, until: int) -> void:
 	_unit_flash_until[id] = until
 
 
+func _start_lunge(actor: int, target: int, now: int) -> void:
+	if not _ambient_motion_enabled or not _unit_nodes.has(actor) or not _unit_nodes.has(target):
+		return
+	var angle := (_unit_nodes[target].position - _unit_nodes[actor].position) as Vector3
+	angle.y = 0.0
+	if angle.length() > 1.45:
+		return
+	var direction := angle.normalized()
+	_unit_lunge_states[actor] = {"direction": direction, "start": now, "recoil": false}
+	_unit_lunge_states[target] = {"direction": direction, "start": now, "recoil": true}
+
+
+func _sample_lunge(id: int, now: int) -> Vector3:
+	var record: Dictionary = _unit_lunge_states[id]
+	var time := float(now - int(record.start)) * battle_speed
+	if time > 350.0:
+		_unit_lunge_states.erase(id)
+		return Vector3.ZERO
+	var distance := 0.0
+	if record.recoil:
+		var recoil := maxf(0.0, time - 125.0) * 0.001
+		distance = 0.22 * sin(recoil * 27.0) * exp(-recoil * 12.0)
+	elif time < 52.0:
+		distance = -0.10 * smoothstep(0.0, 52.0, time)
+	elif time < 123.0:
+		distance = lerpf(-0.10, 0.28, smoothstep(52.0, 123.0, time))
+	else:
+		distance = 0.28 * (1.0 - smoothstep(178.0, 350.0, time))
+	return Vector3(record.direction) * distance
+
+
 func _spawn_combat_effect(
 	actor_id: int, target_id: int, action: String, content_id: int, landed: bool
 ) -> void:
@@ -3173,11 +3543,25 @@ func _spawn_impact(id: int, colour: Color, duration_msec: int) -> void:
 	_effects.append({
 		"kind": "impact",
 		"node": sprite,
+		"light": _point_light(sprite, Vector3.ZERO, colour, 2.8, 1.5),
 		"origin": origin,
 		"colour": colour,
 		"start": start,
 		"end": start + duration_msec,
 	})
+	if _ambient_motion_enabled and RenderQuality.effective() != "low":
+		var sparks := _make_particles(_effect_root, colour.lightened(0.3), 0.043)
+		sparks.position = origin
+		sparks.amount = 12
+		sparks.lifetime = 0.37
+		sparks.one_shot = true
+		sparks.explosiveness = 1.0
+		sparks.spread = 180.0
+		sparks.gravity = Vector3.DOWN * 1.9
+		sparks.initial_velocity_min = 0.75
+		sparks.initial_velocity_max = 2.1
+		sparks.finished.connect(sparks.queue_free)
+		sparks.emitting = true
 
 
 func _make_impact_texture() -> ImageTexture:
@@ -3211,6 +3595,9 @@ func _update_effects(now_msec: int) -> void:
 			0.0, 1.0
 		)
 		var kind := String(effect.get("kind", "impact"))
+		var light: OmniLight3D = effect.get("light")
+		if is_instance_valid(light):
+			light.light_energy = 1.5 * pow(1.0 - progress, 3.0)
 		var origin := Vector3(effect.origin)
 		var destination := Vector3(effect.get("destination", origin))
 		if kind in ["projectile", "magic"]:
@@ -3285,6 +3672,7 @@ func _remove_unit(id: int) -> void:
 	_unit_targets.erase(id)
 	_unit_authoritative_positions.erase(id)
 	_unit_motion_states.erase(id)
+	_unit_lunge_states.erase(id)
 	_pending_motion_records.erase(id)
 	_unit_stride_distances.erase(id)
 	_unit_sprites.erase(id)
@@ -3386,6 +3774,9 @@ func _update_ambient_terrain() -> void:
 				flicker = sin(_pulse * 8.3 + phase) * 0.08 + sin(_pulse * 13.4 + phase) * 0.04
 			node.scale = Vector3(1.0 - flicker * 0.25, 1.0 + flicker, 1.0 - flicker * 0.25)
 			node.rotation = Vector3(prop.rotation) + Vector3(flicker * 0.22, 0, flicker * 0.45)
+			if node.has_meta("point_light"):
+				var light: OmniLight3D = node.get_meta("point_light")
+				light.light_energy = float(light.get_meta("base_energy")) * (1.0 + flicker * 2.0)
 		elif bool(prop.cloth):
 			node.rotation = Vector3(prop.rotation) + Vector3(breeze * 0.025, 0, breeze * 0.012)
 		elif bool(prop.tree):

@@ -167,6 +167,8 @@ add_custom_target(grandleon_godot_project ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/project"
             "${CMAKE_CURRENT_BINARY_DIR}/project/app"
+    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_DIR=${CMAKE_CURRENT_BINARY_DIR}/project/app"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare-character-imports.cmake"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_SOURCE_DIR}/tools/placeholder_art/assets/modern"
             "${CMAKE_CURRENT_BINARY_DIR}/project/app/assets"
