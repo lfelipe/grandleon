@@ -8,7 +8,7 @@ func expect(condition: bool, message: String) -> bool:
 	checks += 1
 	if not condition:
 		push_error("mobile player: " + message)
-		quit(1)
+		root.get_node("PCAudio").request_quit(1)
 	return condition
 func _init() -> void:
 	call_deferred("_run")
@@ -47,12 +47,18 @@ func _run() -> void:
 	# input before exercising selection and movement.
 	await process_frame
 	deadline = Time.get_ticks_msec() + 10000
-	while (player.stage_overview_pending or player._stage_overview_active()) and Time.get_ticks_msec() < deadline:
+	while (player.stage_overview_pending or player._stage_overview_active() or player._dialogue_visible()) and Time.get_ticks_msec() < deadline:
+		if player._dialogue_visible():
+			tap(Vector2(960, 850))
 		await process_frame
 	player._create_mobile_controls()
 	player._update_mobile_controls()
 	expect(player.mobile_buttons.menu.visible and player.mobile_buttons.end_turn.visible, "idle HUD offers Menu and End turn")
 	expect(not player.mobile_buttons.confirm.visible and not player.mobile_buttons.wait.visible, "idle HUD omits irrelevant actions")
+	var before_end_turn := int(player.next_request_id)
+	player._mobile_action("end_turn")
+	expect(player.mobile_turn_confirmation > 0 and player.next_request_id == before_end_turn,
+		"ending a turn with ready allies needs a second tap")
 	var rowan := 7543913367842920562
 	var target := 7878946346193111832
 	var board: Node = player.board
@@ -154,7 +160,7 @@ func _run() -> void:
 		if player._unit_owned_by_seat(ally, 0) and ally.get("on_board", false) and not ally.get("has_acted", false):
 			ally_id = int(ally.id)
 			var cell := Vector2i(int(ally.x), int(ally.y))
-			tap(_pick_cell(board, cell, board.screen_position_for_cell(cell)))
+			tap(_pick_cell(board, cell, board.screen_position_for_cell(cell), true))
 			break
 	expect(ally_id != 0 and player.selected_units[0] == ally_id, "remaining ally can be selected after attack")
 	var round_before := int(player.snapshot.get("round", 0))
@@ -176,10 +182,12 @@ func _run() -> void:
 	print("MOBILE_PLAYER_PASS checks=%d real_package=true real_screen_events=true native_move_wait=true background_guard=true" % checks)
 	root.get_node("PCAudio").request_quit()
 
-func _pick_cell(board: Node, cell: Vector2i, anchor: Vector2) -> Vector2:
+func _pick_cell(board: Node, cell: Vector2i, anchor: Vector2, avoid_hud := false) -> Vector2:
 	for y in range(-100, 101, 4):
 		for x in range(-60, 61, 4):
 			var at := anchor + Vector2(x, y)
+			if avoid_hud and (player._mobile_over_buttons(at) or player._pointer_cell(at, 0) != cell):
+				continue
 			if board.cell_at(at) == cell:
 				return at
 	return anchor

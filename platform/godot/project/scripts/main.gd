@@ -55,6 +55,7 @@ var mobile_host_resume_pending := false
 var mobile_previously_paused := false
 var mobile_top_panel: Control
 var mobile_dialogue_panel: Control
+var mobile_dialogue_skip: Button
 var mobile_session_panel: Control
 var mobile_session_column: VBoxContainer
 var mobile_session_pages: VBoxContainer
@@ -2601,14 +2602,19 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	)
 	dialogue_hint.visible = true
 	dialogue_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	words.add_child(dialogue_hint)
 	if OS.has_feature("android"):
-		var skip := Button.new()
-		skip.text = _ui("player.touch.skip") + " ››"
-		skip.size_flags_horizontal = Control.SIZE_SHRINK_END
-		_style_touch_button(skip, "cancel")
-		skip.pressed.connect(_skip_dialogue)
-		words.add_child(skip)
+		var footer := HBoxContainer.new()
+		words.add_child(footer)
+		dialogue_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dialogue_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		footer.add_child(dialogue_hint)
+		mobile_dialogue_skip = Button.new()
+		mobile_dialogue_skip.text = _ui("player.touch.skip") + " ››"
+		_style_touch_button(mobile_dialogue_skip, "cancel")
+		mobile_dialogue_skip.pressed.connect(_skip_dialogue)
+		footer.add_child(mobile_dialogue_skip)
+	else:
+		words.add_child(dialogue_hint)
 	talk_panel = load("res://scripts/map_conversation_panel.gd").new()
 	layer.add_child(talk_panel)
 	talk_panel.answered.connect(_submit_talk_answer)
@@ -4426,10 +4432,7 @@ func _handle_key(event: InputEventKey) -> void:
 
 
 func _skip_dialogue() -> void:
-	if not _dialogue_visible():
-		return
-	dialogue_index = dialogue_lines.size() - 1
-	_advance_dialogue()
+	_advance_dialogue(true)
 
 
 func _toggle_all_threats() -> void:
@@ -6231,10 +6234,10 @@ func _next_dialogue_page() -> bool:
 	return true
 
 
-func _advance_dialogue() -> void:
-	if not _dialogue_visible() or _next_dialogue_page():
+func _advance_dialogue(skip_remaining := false) -> void:
+	if not _dialogue_visible() or (not skip_remaining and _next_dialogue_page()):
 		return
-	dialogue_index += 1
+	dialogue_index = dialogue_lines.size() if skip_remaining else dialogue_index + 1
 	if dialogue_index >= dialogue_lines.size():
 		dialogue_lines.clear()
 		dialogue_index = -1
@@ -6528,6 +6531,9 @@ func _layout_mobile_controls() -> void:
 		mobile_dialogue_panel.position = Vector2(safe.position.x + 16, safe.end.y - dialogue_height - 16)
 		dialogue_portrait.custom_minimum_size = Vector2(80, 96) * density
 		dialogue_hint.visible = true
+		if mobile_dialogue_skip != null:
+			mobile_dialogue_skip.custom_minimum_size = Vector2(92, 48) * density
+			mobile_dialogue_skip.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
 		_update_dialogue_hint()
 	if help_panel != null:
 		help_panel.visible = false
@@ -6609,7 +6615,8 @@ func _update_mobile_controls() -> void:
 		mobile_context_key = key
 		_layout_mobile_controls()
 		if mobile_context_tween != null: mobile_context_tween.kill()
-		if mobile_bar.visible:
+		mobile_bar.modulate.a = 1.0
+		if mobile_bar.visible and cinematic_motion != "reduced":
 			mobile_bar.modulate.a = 0.65
 			mobile_context_tween = create_tween()
 			mobile_context_tween.tween_property(mobile_bar, "modulate:a", 1.0, 0.10)
@@ -6690,7 +6697,9 @@ func _mobile_over_buttons(position: Vector2) -> bool:
 		return true
 	if lan_status_panel != null and lan_status_panel.is_visible_in_tree() and lan_status_panel.get_global_rect().has_point(position):
 		return true
-	for panel: Control in [mobile_bar, mobile_menu_panel, unit_panel, mobile_top_panel, mobile_dialogue_panel]:
+	if mobile_dialogue_skip != null and mobile_dialogue_skip.is_visible_in_tree() and mobile_dialogue_skip.get_global_rect().has_point(position):
+		return true
+	for panel: Control in [mobile_bar, mobile_menu_panel, unit_panel, mobile_top_panel]:
 		if panel != null and panel.visible and panel.get_global_rect().has_point(position):
 			return true
 	for panel: PanelContainer in action_popup_panels:
