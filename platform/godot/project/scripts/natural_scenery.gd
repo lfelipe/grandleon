@@ -5,8 +5,8 @@ var leaf_mesh: ArrayMesh
 var snow_mesh: ArrayMesh
 var rock_mesh: ArrayMesh
 var branch_mesh: CylinderMesh
-var foliage_texture: ImageTexture
-var bark_texture: ImageTexture
+var foliage_texture: Texture2D
+var bark_texture: Texture2D
 var foliage_normal: ImageTexture
 var bark_normal: ImageTexture
 var grass_blades := 24
@@ -47,8 +47,8 @@ func _init() -> void:
 	branch_mesh.height = 1.0
 	branch_mesh.radial_segments = 10
 	branch_mesh.rings = 0
-	foliage_texture = _grain_texture(false)
-	bark_texture = _grain_texture(true)
+	foliage_texture = _authored_or_grain_texture("res://art/materials/foliage_canopy.png", false)
+	bark_texture = _authored_or_grain_texture("res://art/materials/tree_bark.png", true)
 	if not mobile:
 		foliage_normal = _grain_normal(foliage_texture)
 		bark_normal = _grain_normal(bark_texture)
@@ -81,6 +81,14 @@ func _weathered_sphere(strength: float, seed_value: int, segments := 16, rings :
 	return mesh
 
 
+func _authored_or_grain_texture(path: String, bark: bool) -> Texture2D:
+	if ResourceLoader.exists(path, "Texture2D"):
+		var loaded := ResourceLoader.load(path, "Texture2D")
+		if loaded is Texture2D:
+			return loaded as Texture2D
+	return _grain_texture(bark)
+
+
 func _grain_texture(bark: bool) -> ImageTexture:
 	var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
 	var noise := FastNoiseLite.new()
@@ -96,8 +104,13 @@ func _grain_texture(bark: bool) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-func _grain_normal(texture: ImageTexture) -> ImageTexture:
+func _grain_normal(texture: Texture2D) -> ImageTexture:
 	var height := texture.get_image()
+	if height == null:
+		return null
+	if height.is_compressed():
+		height = height.duplicate()
+		height.decompress()
 	height.bump_map_to_normal_map(2.0)
 	height.generate_mipmaps()
 	return ImageTexture.create_from_image(height)

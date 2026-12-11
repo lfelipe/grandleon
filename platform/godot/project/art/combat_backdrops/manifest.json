@@ -9,7 +9,13 @@
     "mountain_dusk": "res://art/story/mountain_dusk.png",
     "open_sea": "res://art/story/open_sea.png",
     "star_field": "res://art/story/star_field.png",
-    "crypt": "res://art/story/crypt.png"
+    "crypt": "res://art/story/crypt.png",
+    "tavern_hearth": "res://art/story/tavern_hearth.png",
+    "village_square": "res://art/story/village_square.png",
+    "war_tent": "res://art/story/war_tent.png",
+    "ancient_ruins": "res://art/story/ancient_ruins.png",
+    "desert_bazaar": "res://art/story/desert_bazaar.png",
+    "command_bridge": "res://art/story/command_bridge.png"
   },
   "selector": {
     "neighborhood_fingerprint_fields": [
@@ -292,6 +298,78 @@
         "panorama": "panorama_{variant}.png",
         "transition": "transition_paved_sand_{variant}.png",
         "midground": "midground_relay_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_coastal_water",
+      "dominant_terrain": "water",
+      "secondary_terrain": "sand",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_coastal_water",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_water_sand_{variant}.png",
+        "midground": "midground_coast_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_desert_sand",
+      "dominant_terrain": "sand",
+      "secondary_terrain": "road",
+      "transition_terrain": "hills",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_desert_sand",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_sand_road_{variant}.png",
+        "midground": "midground_desert_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_misty_swamp",
+      "dominant_terrain": "swamp",
+      "secondary_terrain": "forest",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_misty_swamp",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_swamp_forest_{variant}.png",
+        "midground": "midground_swamp_{variant}.png",
+        "props": "props_{variant}.png"
+      }
+    },
+    {
+      "id": "generic_bamboo_grove",
+      "dominant_terrain": "bamboo",
+      "secondary_terrain": "forest",
+      "transition_terrain": "road",
+      "variant_count": 2,
+      "floor_strip_top": 1.0,
+      "root": "res://art/combat_backdrops/generic_bamboo_grove",
+      "conversation": {
+        "authored_backdrops": []
+      },
+      "filename_patterns": {
+        "panorama": "panorama_{variant}.png",
+        "transition": "transition_bamboo_road_{variant}.png",
+        "midground": "midground_bamboo_{variant}.png",
         "props": "props_{variant}.png"
       }
     }

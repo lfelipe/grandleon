@@ -16,6 +16,8 @@ func _run() -> void:
 	var authored_names := [
 		"", "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
 		"open_sea", "star_field", "crypt",
+		"tavern_hearth", "village_square", "war_tent",
+		"ancient_ruins", "desert_bazaar", "command_bridge",
 	]
 	for index: int in authored_names.size():
 		_expect("built-in backdrop index %d" % index,

@@ -1015,7 +1015,7 @@ inline constexpr std::uint8_t default_theme = 0;
 inline constexpr std::uint8_t title_emblem_count = 10;
 inline constexpr std::uint8_t title_typography_count = 4;
 inline constexpr std::uint8_t title_palette_count = 7;
-inline constexpr std::uint8_t title_backdrop_count = 6;
+inline constexpr std::uint8_t title_backdrop_count = 11;
 inline constexpr std::uint8_t title_music_count = 6;
 
 [[nodiscard]] std::uint8_t title_emblem_index(std::string_view name) noexcept;
@@ -1056,7 +1056,7 @@ inline constexpr bool default_battle_closeups = true;
 //: How many backdrops the art library's scene backdrop menu holds. The source
 //: schema's `backgroundId` enumerates exactly these, in this order
 //: (tools/placeholder_art/placeholder_art/backdrops.py).
-inline constexpr std::uint8_t backdrop_count = 7;
+inline constexpr std::uint8_t backdrop_count = 13;
 
 //: The menu index of a backdrop name, or `backdrop_count` for a name the menu
 //: does not hold. There is deliberately no default beside it: a scene that

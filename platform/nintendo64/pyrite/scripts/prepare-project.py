@@ -353,9 +353,19 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
 def draw_tree_detail(path: Path) -> None:
     """Two-band 64x32 RGBA16 foliage & bark swatch using the full 4 KiB TMEM.
 
-    Rows 0..23 hold high-contrast sculpted leaf clusters with sunlit crowns and
-    deep shadowed pockets; rows 24..31 hold fissured vertical bark grain.
+    Rows 0..23 hold hand-painted leaf canopy clusters; rows 24..31 hold vertical bark grain.
     """
+    mat_dir = Path(__file__).resolve().parents[3] / "godot/project/art/materials"
+    canopy_src = mat_dir / "foliage_canopy.png"
+    bark_src = mat_dir / "tree_bark.png"
+    if canopy_src.is_file() and bark_src.is_file():
+        image = Image.new("RGB", (64, 32))
+        with Image.open(canopy_src) as canopy:
+            image.paste(canopy.convert("RGB").resize((64, 24), RESAMPLING.LANCZOS), (0, 0))
+        with Image.open(bark_src) as bark:
+            image.paste(bark.convert("RGB").resize((64, 8), RESAMPLING.LANCZOS), (0, 24))
+        image.save(path)
+        return
     image = Image.new("RGB", (64, 32))
     pixels = image.load()
     clusters = (
@@ -451,11 +461,12 @@ def draw_cliff_rock(path: Path) -> None:
 
 
 def draw_bridge_wood(path: Path) -> None:
-    """Weathered 64x32 RGBA16 timber plank swatch (full 4 KiB TMEM).
-
-    Horizontal oak planks with woodgrain fibers, recessed seam grooves, and
-    iron bolt heads near plank edges.
-    """
+    """Weathered 64x32 RGBA16 timber plank swatch (full 4 KiB TMEM)."""
+    plank_src = Path(__file__).resolve().parents[3] / "godot/project/art/materials/timber_planks.png"
+    if plank_src.is_file():
+        with Image.open(plank_src) as planks:
+            planks.convert("RGB").resize((64, 32), RESAMPLING.LANCZOS).save(path)
+        return
     image = Image.new("RGB", (64, 32))
     pixels = image.load()
     for y in range(32):
@@ -590,11 +601,12 @@ def draw_cottage_wall(path: Path) -> None:
 
 
 def draw_cottage_roof(path: Path) -> None:
-    """Neutral-bright 64x32 RGBA16 overlapping roof shingle swatch (full 4 KiB TMEM).
-
-    Designed for rich vertex-colour roof tinting (terracotta, cedar, slate, thatch)
-    with staggered courses, deep overlap shadows, sunlit bevels, and ridge cap.
-    """
+    """Neutral-bright 64x32 RGBA16 overlapping roof shingle swatch (full 4 KiB TMEM)."""
+    roof_src = Path(__file__).resolve().parents[3] / "godot/project/art/materials/roof_shingles.png"
+    if roof_src.is_file():
+        with Image.open(roof_src) as roof:
+            roof.convert("RGB").resize((64, 32), RESAMPLING.LANCZOS).save(path)
+        return
     image = Image.new("RGB", (64, 32))
     pixels = image.load()
     for y in range(32):
@@ -906,13 +918,32 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
 
     staged_sprites: list[str] = []
     drawing_rows: list[str] = []
+    art_root = Path(__file__).resolve().parents[3] / "godot/project"
+    style_names = ("medieval", "scifi", "mythical", "nature", "sengoku", "undead", "pirates")
+    archetype_names = ("knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast")
     for index, drawing in enumerate(drawings):
         directional = drawing["assets"].get("directional", {})
+        style_idx = int(drawing["style"])
+        figure_idx = int(drawing["figure"])
+        arch_idx = int(drawing["archetype"])
+        has_portrait = False
+        if 0 <= style_idx < len(style_names) and 0 <= arch_idx < len(archetype_names):
+            gender = "male" if figure_idx == 0 else "female"
+            portrait_src = art_root / f"art/portraits/{style_names[style_idx]}_{archetype_names[arch_idx]}_{gender}_portrait.png"
+            if portrait_src.is_file():
+                portrait_name = f"portrait_{index:02d}"
+                with Image.open(portrait_src) as portrait_im:
+                    portrait_im = portrait_im.convert("RGBA").resize((84, 84), RESAMPLING.LANCZOS)
+                    save_ci8_cutout(portrait_im, assets / f"{portrait_name}.png")
+                write_asset_config(assets / f"{portrait_name}.png.conf", portrait_name, 3)
+                staged_sprites.append(f"filesystem/{portrait_name}.sprite")
+                has_portrait = True
         drawing_rows.append(
-            "    {%dU,%dU,%dU,%dU,%s}," % (
-                int(drawing["style"]), int(drawing["figure"]),
-                int(drawing["archetype"]), int(drawing["colour"]),
+            "    {%dU,%dU,%dU,%dU,%s,%s}," % (
+                style_idx, figure_idx,
+                arch_idx, int(drawing["colour"]),
                 "true" if directional else "false",
+                "true" if has_portrait else "false",
             )
         )
         assets_by_view = drawing["assets"]
@@ -993,7 +1024,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     draw_backdrop(assets / "combat_backdrop.png", dominant)
     write_asset_config(assets / "combat_backdrop.png.conf", "combat_backdrop", 3)
     backdrop_paths = []
-    art_root = Path(__file__).resolve().parents[3] / "godot/project"
+    backdrop_hq_paths = []
     backdrop_manifest = json.loads((art_root / "art/combat_backdrops/manifest.json").read_text())
     for index, encounter in enumerate(encounters):
         encounter_hash = f"{stable_id(str(encounter.get('mapId'))):016x}"
@@ -1007,17 +1038,25 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             pack = next((value for value in backdrop_manifest["packs"]
                          if not value.get("compatibility") and value.get("dominant_terrain") == dominant_name), None)
         name = f"combat_stage_{index:02d}"
+        hq_name = f"hq_combat_stage_{index:02d}"
         if pack is not None:
             variant = stable_id(encounter_hash) % int(pack["variant_count"])
             source = art_root / pack["root"].removeprefix("res://") / pack["filename_patterns"]["panorama"].format(variant=variant)
             with Image.open(source) as panorama:
-                panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS).quantize(
+                rgb_320 = panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS)
+                rgb_320.quantize(
                     colors=256, method=QUANTIZE.MEDIANCUT
                 ).convert("RGBA").save(assets / f"{name}.png")
+                rgb_320.convert("RGBA").save(assets / f"{hq_name}.png")
+            write_asset_config(assets / f"{hq_name}.png.conf", hq_name, 0)
+            staged_sprites.append(f"filesystem/{hq_name}.sprite")
+            backdrop_hq_paths.append(cpp_string(f"rom:/{hq_name}.sprite"))
         elif sight:
             draw_backdrop(assets / f"{name}.png", 9)
+            backdrop_hq_paths.append("nullptr")
         else:
             shutil.copyfile(assets / "combat_backdrop.png", assets / f"{name}.png")
+            backdrop_hq_paths.append("nullptr")
         write_asset_config(assets / f"{name}.png.conf", name, 3)
         backdrop_paths.append(f"rom:/{name}.sprite")
 
@@ -1031,11 +1070,18 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         if value.get("id") in dialogue_ids and value.get("backgroundId") in BACKDROP_NAMES
     }
     dialogue_plates = ["nullptr"] * len(BACKDROP_NAMES)
+    dialogue_hq_plates = ["nullptr"] * len(BACKDROP_NAMES)
     for index, plate in authored_plates(art_root, dialogue_backgrounds, (320, 240)):
         name = f"dialogue_{index}"
-        save_ci8_opaque(plate.convert("RGB"), assets / f"{name}.png")
+        hq_name = f"hq_dialogue_{index}"
+        rgb_plate = plate.convert("RGB")
+        save_ci8_opaque(rgb_plate, assets / f"{name}.png")
         write_asset_config(assets / f"{name}.png.conf", name, 3)
         dialogue_plates[index] = cpp_string(f"rom:/{name}.sprite")
+        rgb_plate.convert("RGBA").save(assets / f"{hq_name}.png")
+        write_asset_config(assets / f"{hq_name}.png.conf", hq_name, 0)
+        staged_sprites.append(f"filesystem/{hq_name}.sprite")
+        dialogue_hq_plates[index] = cpp_string(f"rom:/{hq_name}.sprite")
 
     campaign_id = str(campaign.get("id") or "")
     title = str(project.get("title") or campaign.get("name") or "Grandleon")
@@ -1074,6 +1120,7 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     write_asset_config(assets / "title_logo.png.conf", "title_logo", 4)
 
     title_backdrop_cpp = "nullptr"
+    title_backdrop_hq_cpp = "nullptr"
     if ts_backdrop_id != "auto_stage":
         vista_sources = {
             "orchard_dawn": ("art/combat_backdrops/medieval_bell_orchard/panorama_0.png", (1.04, 0.99, 0.92)),
@@ -1081,6 +1128,11 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             "deepwood_mist": ("art/combat_backdrops/medieval_forest_gate/panorama_0.png", (0.90, 0.98, 0.96)),
             "winter_pass": ("art/combat_backdrops/generic_snow_pass/panorama_0.png", (0.96, 0.99, 1.04)),
             "ashland_eclipse": ("art/combat_backdrops/generic_ashland_ruins/panorama_0.png", (1.04, 0.96, 0.94)),
+            "sengoku_moon": ("art/title/backdrops/sengoku_moon.png", (1.0, 1.0, 1.0)),
+            "pirate_harbor": ("art/title/backdrops/pirate_harbor.png", (1.0, 1.0, 1.0)),
+            "scifi_citadel": ("art/title/backdrops/scifi_citadel.png", (1.0, 1.0, 1.0)),
+            "mythical_sanctuary": ("art/title/backdrops/mythical_sanctuary.png", (1.0, 1.0, 1.0)),
+            "undead_citadel": ("art/title/backdrops/undead_citadel.png", (1.0, 1.0, 1.0)),
         }
         rel_path, tint = vista_sources.get(ts_backdrop_id, vista_sources["orchard_dawn"])
         src_img = art_root / rel_path
@@ -1091,12 +1143,17 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
                 r_ch = r_ch.point(lambda v: min(255, int(v * tint[0])))
                 g_ch = g_ch.point(lambda v: min(255, int(v * tint[1])))
                 b_ch = b_ch.point(lambda v: min(255, int(v * tint[2])))
-                Image.merge("RGB", (r_ch, g_ch, b_ch)).quantize(
+                tinted = Image.merge("RGB", (r_ch, g_ch, b_ch))
+                tinted.quantize(
                     colors=256, method=QUANTIZE.MEDIANCUT
                 ).convert("RGBA").save(assets / "title_backdrop.png")
+                tinted.convert("RGBA").save(assets / "hq_title_backdrop.png")
             write_asset_config(assets / "title_backdrop.png.conf", "title_backdrop", 3)
             staged_sprites.append("filesystem/title_backdrop.sprite")
             title_backdrop_cpp = cpp_string("rom:/title_backdrop.sprite")
+            write_asset_config(assets / "hq_title_backdrop.png.conf", "hq_title_backdrop", 0)
+            staged_sprites.append("filesystem/hq_title_backdrop.sprite")
+            title_backdrop_hq_cpp = cpp_string("rom:/hq_title_backdrop.sprite")
 
     # Keep project.p64proj's canonical ROM header identity ('Grandleon Pyrite Gam')
     # untouched so release/export cutover verification passes; in-ROM branding is
@@ -1117,6 +1174,7 @@ inline constexpr char grandleon_title_subtitle[] = {cpp_string(ts_subtitle)};
 inline constexpr char grandleon_title_credit[] = {cpp_string(ts_credit)};
 inline constexpr unsigned grandleon_title_music_track = {ts_music_track}U;
 inline constexpr const char* grandleon_title_backdrop_path = {title_backdrop_cpp};
+inline constexpr const char* grandleon_title_backdrop_hq_path = {title_backdrop_hq_cpp};
 struct GrandleonTitlePalette final {{
     std::uint8_t panel_top[3];
     std::uint8_t panel_bottom[3];
@@ -1153,8 +1211,14 @@ inline constexpr std::array<std::uint64_t, {len(encounters)}> grandleon_project_
 inline constexpr std::array<const char*, {len(encounters)}> grandleon_project_backdrop_paths{{{{
     {','.join(cpp_string(path) for path in backdrop_paths)}
 }}}};
+inline constexpr std::array<const char*, {len(encounters)}> grandleon_project_backdrop_hq_paths{{{{
+    {','.join(backdrop_hq_paths)}
+}}}};
 inline constexpr std::array<const char*, {len(dialogue_plates)}> grandleon_project_dialogue_plates{{{{
     {','.join(dialogue_plates)}
+}}}};
+inline constexpr std::array<const char*, {len(dialogue_hq_plates)}> grandleon_project_dialogue_hq_plates{{{{
+    {','.join(dialogue_hq_plates)}
 }}}};
 inline constexpr bool grandleon_project_requires_scroll = {'true' if scroll else 'false'};
 inline constexpr int grandleon_project_atlas_columns = {atlas_columns};
@@ -1167,6 +1231,7 @@ inline constexpr std::uint8_t grandleon_project_default_figure = {int(manifest['
 struct GrandleonProjectDrawing final {{
     std::uint8_t style, figure, archetype, colour;
     bool directional;
+    bool has_portrait;
 }};
 inline constexpr std::array<GrandleonProjectDrawing, {len(drawings)}> grandleon_project_drawings{{{{
 {chr(10).join(drawing_rows)}

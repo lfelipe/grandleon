@@ -48,12 +48,12 @@ Every campaign compiles into a single portable package driven by the same determ
     <td width="50%" align="center">
       <img src="docs/screenshots/showcase/gate-village-n64.webp" alt="Gate Village running on Nintendo 64" width="100%"><br>
       <strong>Nintendo 64</strong><br>
-      <sub>3D board and sprite close-ups built with Tiny3D/libdragon, running on a standard 4 MiB console.</sub>
+      <sub>3D board and sprite close-ups built with Tiny3D/libdragon — automatic <strong>8 MiB Expansion Pak Showcase</strong> (painted dialogue portraits, 16-bit true-color backdrops, 2.5× scenery caps, sky-rim lighting) with full 4 MiB base console support.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/showcase/gate-village-ps1.webp" alt="Gate Village running on PlayStation" width="100%"><br>
       <strong>PlayStation</strong><br>
-      <sub>Native 2 MiB PlayStation executable with CD audio, memory card saves, and full battle cinematics.</sub>
+      <sub>Native 2 MiB PlayStation disc image (<code>.bin</code>/<code>.cue</code>) with custom title branding, illustrated story plates, CD audio, memory card saves, and 2-controller couch co-op.</sub>
     </td>
   </tr>
 </table>
@@ -94,21 +94,31 @@ Grandleon is built around readable, turn-based maps where terrain, elevation, an
 
 ---
 
-## Make Your Own Game
+## What You Can Build in a Campaign
 
-Pick **Create / Edit Games → New Campaign** to open a working starter battle with two heroes, enemies, and an objective. Paint terrain, stamp landmarks, place solo and co-op formations, and hit **Test Battle** to play it immediately.
+Pick **Create / Edit Games → New Campaign** to open a working starter battle with two heroes, enemies, and an objective. Paint terrain, stamp landmarks, place solo and co-op formations, and hit **Test Battle** to play it immediately — no coding required.
 
 <p align="center">
   <img src="docs/screenshots/showcase/workshop.webp" alt="Map editor showing terrain painting, landmarks, 1P and 2P formations, and console budget counters" width="760">
 </p>
 
-- **Visual map & battle editor**: Brush, fill, rectangle, and landmark stamp tools (trees, bells, beacons, walls, ruins) with live 3D preview and N64/PS1 hardware budget counters.
-- **Full RPG campaign structure**: Connect battles with branching story scenes, optional detours, escort exits, mid-battle reinforcements, hidden map loot, pre-battle shops, and per-hero permadeath or retreat rules.
-- **Custom classes, weapons & growth**: Tune role matchups, personal weapon affinities, XP curves, and level-up stat growths.
-- **Custom title screen & branding**: Set your game's title, subtitle, credit line, emblem, typography, palette, backdrop, and title track in Game Settings with a live PC and console preview — carried automatically into standalone PC exports, N64 ROMs, and PS1 discs.
-- **Share & publish**: Export a playable standalone package, share an editable project file with a collaborator, or publish to a campaign catalog for **Browse Campaigns**.
+### Branching Paths, Secrets & Dynamic Battles
+- **Alternate paths & optional detours**: Branch your campaign flow using conversation choices, hidden discoveries, objective outcomes, or multi-exit escapes — rejoin the main plot later or lead into completely separate endings and bonus epilogue scenes.
+- **Hidden map objects & loot drops**: Hide secret weapons or items on any tile (with an optional map glint or completely unmarked) that unlock story flags or detour chapters, alongside enemy gold and gear drops rendered on the battlefield until collected.
+- **Five objective types & multi-goal stages**: Mix and match **Rout** (defeat all), **Defeat Leader**, **Protect Ally**, **Survive N Rounds**, and **Escort / Reach Exit Tiles** (up to 16 marked tiles per exit, with separate exits able to route to different chapters).
+- **Mid-battle triggers & reinforcements**: Author timed or repeating reinforcement waves, **entry-area ambushes** that fire dialogue or hold-back units when a hero steps inside, mid-battle story moments (on battle open, talk, or unit defeat — including 2P-only scenes), and AI stances (**Hold**, **Patrol** waypoints, **Pursue**).
 
-[Make your first battle](docs/CREATING_A_GAME.md) · [Campaign design reference](docs/CAMPAIGN_DESIGN.md) · [Choosing artwork](docs/ARTWORK.md) · [Console builders & controls](docs/CONSOLE_RENDERER.md)
+### Deep Tactical RPG Systems
+- **Custom classes, abilities & traversal**: Author 11-stat classes with flying, water, and height traversal, **Canto** (act/move after attacking), custom weapon range bands, physical/magical **AoE abilities** (`single`, `cross`, `diamond`), weapon-triangle or role matchups, and personal weapon affinities.
+- **Progression, economy & stakes**: Configure XP curves, percentage stat growth rates, enemy level scaling, **pre-battle shops** with gold wallets and limited stock (including shared-wallet co-op shopping), personal carry packs, **per-hero permadeath vs. withdraw rules**, optional battle retries, end-of-campaign statistics, and three turn-order systems (**Alternating**, **Side Blocks**, **Initiative**).
+- **Co-op & cross-platform LAN play**: Design distinct 1P and 2P starting formations, 2P-only allies/enemies/waves/story beats, two-controller couch co-op (PC, N64, PS1), and host-authoritative **PC ↔ Android LAN co-op**.
+
+### Ready-to-Use Artwork, Custom Branding & Publishing
+- **Rich built-in art library**: Mix and match **7 visual styles** (Medieval, Sengoku, Mythical, Sci-Fi, Nature, Undead, Pirates) with **112 painted hero portraits**, **8 class/role icons**, **18 terrain types** across **4 seasons**, **31 placeable landmarks** (7 themed house families, 12 thematic buildings, 5 biome 2×2 centerpieces, and cutaway Stone Keep interiors), **13 painted story backdrops**, and **16 biome combat arenas**.
+- **Custom title screen & branding**: Set your game's title, subtitle, credit/URL line, **8 emblems**, **4 typography styles**, **6 color palettes**, **10 genre backdrop vistas**, and **6 title tracks** in Game Settings with live **PC 16:9 / Console 4:3** previews — carried automatically into standalone PC builds, N64 ROMs, and PS1 discs.
+- **Share & publish anywhere**: Export playable **`.grandleon.game.zip` / `.gpk`** packages for PC & Android, editable **`.grandleon.zip`** project backups, standalone desktop builds, native **N64 `.z64`** / **PS1 `.bin`+`.cue`** images, or publish to a [downloadable campaign catalog](https://github.com/lfelipe/grandleon-campaigns) for in-app **Browse Campaigns**.
+
+[Make your first battle](docs/CREATING_A_GAME.md) · [Campaign design reference](docs/CAMPAIGN_DESIGN.md) · [Built-in artwork library](docs/ARTWORK.md) · [Console builders & controls](docs/CONSOLE_RENDERER.md)
 
 ---
 

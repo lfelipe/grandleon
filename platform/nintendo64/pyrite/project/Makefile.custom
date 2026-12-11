@@ -111,6 +111,12 @@ filesystem/title_logo.sprite: assets/title_logo.png
 filesystem/title_backdrop.sprite: assets/title_backdrop.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/hq_%.sprite: assets/hq_%.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 1 -o $(dir $@) "$<"
+filesystem/portrait_%.sprite: assets/portrait_%.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
 
 filesystem/ambience.wav64: assets/ambience.wav
 	@mkdir -p $(dir $@)

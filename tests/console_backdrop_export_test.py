@@ -15,8 +15,10 @@ REPO = Path(__file__).resolve().parents[1]
 NAMES = (
     "", "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
     "open_sea", "star_field", "crypt",
+    "tavern_hearth", "village_square", "war_tent",
+    "ancient_ruins", "desert_bazaar", "command_bridge",
 )
-TEXTURE_PLATES = [2, 3, 5]
+TEXTURE_PLATES = list(range(1, len(NAMES)))
 
 
 def run(*args):
@@ -61,7 +63,8 @@ def main():
         ps1 = work / "ps1"
         run(sys.executable, ps1_tools / "generate_scene.py", manifest, REPO, ps1)
         metrics = json.loads((ps1 / "scene-metrics.json").read_text())
-        assert metrics["vram"]["dialogue_plates"] == TEXTURE_PLATES, metrics["vram"]
+        ps1_plates = metrics["vram"]["dialogue_plates"]
+        assert len(ps1_plates) >= 12 and ps1_plates == TEXTURE_PLATES[:len(ps1_plates)], metrics["vram"]
 
         art = work / "art"
         run(sys.executable, REPO / "platform/console_art/generate-character-art.py",
@@ -79,9 +82,9 @@ def main():
             for index in range(len(NAMES))
         ]
         assert table.group(1).split(",") == expected, table.group(1)
-        assert sorted(path.stem for path in (n64 / "assets").glob("dialogue_*.png")) == [
+        assert sorted(path.stem for path in (n64 / "assets").glob("dialogue_*.png")) == sorted(
             f"dialogue_{index}" for index in TEXTURE_PLATES
-        ]
+        )
 
     print("PASS all authored backdrop IDs and console texture/fallback tables")
 

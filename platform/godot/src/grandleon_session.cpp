@@ -93,6 +93,18 @@ const char* terrain_feature_name(std::uint64_t terrain_id) {
         {core::stable_content_id_v1("mountain_village_well"), "village_well"},
         {core::stable_content_id_v1("mountain_watchtower"), "watchtower"},
         {core::stable_content_id_v1("mountain_walled_garden"), "walled_garden"},
+        {core::stable_content_id_v1("mountain_smithy"), "smithy"},
+        {core::stable_content_id_v1("mountain_windmill"), "windmill"},
+        {core::stable_content_id_v1("mountain_chapel"), "chapel"},
+        {core::stable_content_id_v1("mountain_lighthouse"), "lighthouse"},
+        {core::stable_content_id_v1("mountain_shrine_gate"), "shrine_gate"},
+        {core::stable_content_id_v1("mountain_crystal_obelisk"), "crystal_obelisk"},
+        {core::stable_content_id_v1("mountain_bunker_turret"), "bunker_turret"},
+        {core::stable_content_id_v1("mountain_harbor_tavern"), "harbor_tavern"},
+        {core::stable_content_id_v1("mountain_desert_oasis"), "desert_oasis"},
+        {core::stable_content_id_v1("mountain_swamp_cypress"), "swamp_cypress"},
+        {core::stable_content_id_v1("mountain_pirate_shipwreck"), "pirate_shipwreck"},
+        {core::stable_content_id_v1("mountain_scifi_relay_array"), "scifi_relay_array"},
     };
     for (const Feature& feature : settlement_features) {
         if (terrain_id == feature.id) return feature.name;

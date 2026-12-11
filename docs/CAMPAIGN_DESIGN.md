@@ -35,7 +35,14 @@ across stages. Each creator preview starts fresh and leaves installed saves
 alone.
 
 Ordinary enemies can be placed from reusable archetypes; they do not need
-their own hero or class definition.
+their own hero or class definition. Open **Tune Role** to configure all 11 base
+stats, Action Points, **movement traversal** (flying, water, or heights), and
+**act after attacking (Canto)**. You can also add per-hero stat modifiers and
+weapon range bonuses, or mark a hero as **player-nameable** so players can rename
+them on PC, Android, or via the console controller keyboard. Open **Gear** to
+author custom weapons (power, accuracy, minimum/maximum range bands), restorative
+items, and custom physical or magical **AoE abilities** (`single`, `cross`, or
+`diamond` areas).
 
 New campaigns give each archetype five pack slots. A weapon or item copy uses
 one slot, including the weapon in hand; gold uses none. **Hero Choices**
@@ -43,17 +50,19 @@ can give a named hero their own pack size, which stays with them when their
 role changes. Existing projects keep their old inventory behavior until you
 choose **Use Personal Packs in This Campaign**. Equipment found in battle stays
 on the map until a character collects it. A full pack lets you leave it or
-exchange an older item. Gold goes to the campaign wallet.
+exchange an older item. Gold goes to the campaign wallet. *(Advanced campaign
+files also support tracked weapon uses/durability, mid-battle map merchants, and
+fog-of-war sight radius in the portable schema and runtime.)*
 
 ## Maps and formations
 
-Open **Edit Terrain and Rooms** from the Battle Guide. **Brush**, **Fill** and **Rectangle** paint terrain;
-**Undo** makes experimentation safe. Choose a landmark such as a house,
-orchard tree, bell, beacon, ruin or wall, then click or tap its top-left tile.
+Open **Edit Terrain and Rooms** from the Battle Guide. **Brush**, **Fill** and **Rectangle** paint terrain across 18 terrain types;
+**Undo** makes experimentation safe. Choose from **31 built-in landmarks** — including 7 style-themed house families, 12 thematic buildings (watchtowers, windmills, chapels, smithies, shrine gates, lighthouses, bunker turrets, and more), 5 biome 2×2 centerpieces, orchard/beacon/ruin pieces, and modular Stone Keep masonry ([full artwork library](ARTWORK.md)) — then click or tap the top-left tile.
 The whole footprint is placed in one step. **Remove** clears the complete
 landmark from any of its tiles. Castle doorways also place both tiles in one
 step. **Interior Visibility** covers a room using two corners and reveals
-nearby floor as characters explore it.
+nearby floor as characters explore it. Use **Deployment** to paint optional
+pre-battle deployment zones and party size caps.
 
 Open **Look** to choose a season. The terrain swatches preview how the ground
 will look in that season.
@@ -77,7 +86,7 @@ the map to compare and edit each formation. Moving a unit in 2P keeps its
 If a 2P test needs an ally for the second player, use **Assign Player 2** in
 the Battle Guide to open the correct formation. In **Battle Setup**, use
 **2P-Only Units** to make a Player 2 ally or an enemy appear only in co-op.
-Battle Setup also has reinforcements and patrol routes. For a repeating
+Battle Setup also has reinforcements, AI stances (**Hold**, **Patrol** with up to 32 waypoints, and **Pursue**), and **Player Mode** (`1P`, `2P`, or `Choice`). For a repeating
 wave, enter the first arrival round, the interval and the total number of
 waves. The preview shows the schedule before you apply it.
 **Pack & Drops**, beside an enemy archetype, sets its pack size and the gold,
@@ -133,8 +142,16 @@ above level 1. **Enemy Levels** then shows the resulting ranges.
 
 Open **Edit Objective** from the Battle Guide. **This Battle** lists active
 goals. **Reuse** lets you attach an existing one, and **Create** lets you
-write a new rule. A target goal asks you to pick a character. A survival
-goal asks how many rounds players must hold. A battle can have several goals.
+write a new rule. Battles can combine multiple goals (for either side), marked on
+the board with flags, shields, and target reticles:
+
+| Objective Kind | How it works |
+| --- | --- |
+| **Defeat all opponents** | Win by routing every enemy on the map. |
+| **Defeat a target** | Win when a chosen boss or officer falls. |
+| **Protect an ally** | Lose immediately if the protected character falls. |
+| **Survive N rounds** | Hold out until the chosen round counter completes. |
+| **Escort / Reach tiles** | Win when the chosen character reaches any of up to 16 marked exit tiles. |
 
 ### Escort a character to safety
 
@@ -176,10 +193,11 @@ shop disabled to go straight into play.
 
 ![Adding stages and connecting a campaign](screenshots/native-guide/04-build-the-campaign.gif)
 
-Story scenes are optional. Add an opening, conversations or an ending when
+Story scenes are optional. Add an opening, conversations, mid-campaign **recruits**, or an ending when
 they help explain what happens. **Write Story** follows the selected battle;
 choose a scene when several lead into it, or create one where none exists.
-You can also attach an existing scene without changing the campaign's routes.
+Pick from **13 built-in painted backdrops** and link speakers to unit types so their
+painted portraits appear automatically. You can also attach an existing scene without changing the campaign's routes, or add **mid-battle story moments** (triggered when a battle opens, when a character talks, or when a character falls — including **2P-only co-op moments**).
 
 ### Give a conversation a choice
 
@@ -191,8 +209,8 @@ question. Each answer can end the conversation or open a follow-up question.
 
 In **Map & Battle → Battle Setup → Hidden Items**, select a tile and choose a
 weapon or item from **Gear**. Leave the glint on to give players an occasional
-hint. An ally has to finish a move on the tile to make the discovery. If their
-pack is full, the item stays on that tile for them to pick up or exchange.
+hint, or turn it off for a pure secret tile. An ally has to finish a move on the tile to make the discovery. If their
+pack is full, the item stays on that tile as a collectible ground drop to pick up or exchange.
 Use **Move to Another Tile** to relocate a find and keep its routes intact.
 
 ### Trigger an event when an ally enters an area
@@ -218,6 +236,14 @@ to display a summary after a completed campaign or a campaign-ending defeat.
 Players see the battles they played, the percentage of enemies they defeated,
 allied falls, hidden finds, and conversations. The setting starts off for
 new games.
+
+### Turn order, default rules and title screen branding
+
+In **Game Settings**, you can also configure:
+
+- **Turn Order**: Choose **Alternating**, **Side Blocks**, or **Initiative** as your campaign default (and override it per battle).
+- **Default Character Loss & Battle Close-ups**: Set whether fallen heroes withdraw or suffer permanent death by default, and whether combat close-ups start on or off.
+- **Title Screen & Branding**: Customize the title, subtitle, credit/URL line, emblem, typography, palette, scenic backdrop vista, and title track with a live PC 16:9 / Console 4:3 preview ([details](CREATING_A_GAME.md#customize-your-title-screen)).
 
 ### Plan a detour
 

@@ -241,6 +241,7 @@ func _init() -> void:
 	_test_team_colour_support()
 	_test_relay_terrain_pack()
 	_test_terrain_scene_selector()
+	_test_portraits_and_role_icons()
 
 	if failures == 0:
 		print("art library smoke passed")
@@ -991,6 +992,34 @@ func _mesh_count(node: Node) -> int:
 	for child: Node in node.get_children():
 		count += _mesh_count(child)
 	return count
+
+
+func _test_portraits_and_role_icons() -> void:
+	var art = ArtLibrary.new()
+	for archetype_index in ArtLibrary.ARCHETYPE_NAMES.size():
+		var icon: Texture2D = art.archetype_icon_texture(archetype_index)
+		_expect(
+			"role icon %s loads" % ArtLibrary.ARCHETYPE_NAMES[archetype_index],
+			icon != null,
+			true
+		)
+	for style_index in ArtLibrary.STYLE_NAMES.size():
+		for archetype_index in ArtLibrary.ARCHETYPE_NAMES.size():
+			for figure_index in 2:
+				var portrait: Texture2D = art.character_portrait_texture({
+					"style": style_index,
+					"archetype": archetype_index,
+					"figure": figure_index,
+				})
+				_expect(
+					"portrait %s/%s/%d loads" % [
+						ArtLibrary.STYLE_NAMES[style_index],
+						ArtLibrary.ARCHETYPE_NAMES[archetype_index],
+						figure_index,
+					],
+					portrait != null,
+					true
+				)
 
 
 func _expect(label: String, actual: Variant, expected: Variant) -> void:

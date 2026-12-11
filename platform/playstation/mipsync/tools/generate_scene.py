@@ -1197,6 +1197,11 @@ def write_textures(
             "deepwood_mist": ("art/combat_backdrops/medieval_forest_gate/panorama_0.png", (0.90, 0.98, 0.96)),
             "winter_pass": ("art/combat_backdrops/generic_snow_pass/panorama_0.png", (0.96, 0.99, 1.04)),
             "ashland_eclipse": ("art/combat_backdrops/generic_ashland_ruins/panorama_0.png", (1.04, 0.96, 0.94)),
+            "sengoku_moon": ("art/title/backdrops/sengoku_moon.png", (1.0, 1.0, 1.0)),
+            "pirate_harbor": ("art/title/backdrops/pirate_harbor.png", (1.0, 1.0, 1.0)),
+            "scifi_citadel": ("art/title/backdrops/scifi_citadel.png", (1.0, 1.0, 1.0)),
+            "mythical_sanctuary": ("art/title/backdrops/mythical_sanctuary.png", (1.0, 1.0, 1.0)),
+            "undead_citadel": ("art/title/backdrops/undead_citadel.png", (1.0, 1.0, 1.0)),
         }
         rel_path, tint = vista_sources.get(title_backdrop_id, vista_sources["orchard_dawn"])
         src_img = backdrop_root / rel_path
@@ -1547,7 +1552,7 @@ def write_textures(
     )
     lines.append(f"const uint8_t g_grandleon_title_palette[7][3] = {{{pal_rows}}};")
     if any(dialogue_indices):
-        lines.append("const uint8_t g_grandleon_dialogue_plate_indices[8] = {" + ",".join(map(str, dialogue_indices)) + "};")
+        lines.append(f"const uint8_t g_grandleon_dialogue_plate_indices[{len(BACKDROP_NAMES)}] = {{" + ",".join(map(str, dialogue_indices)) + "};")
     (output / "textures_data.c").write_text("\n".join(lines), encoding="utf-8")
     occupied_vram_bytes = image_vram_bytes + (CLUT_COLOURS * 2 if palette_owner is not None else 0) + len(material_palettes) * 32 + 32 + (32 if title_logo_indices[0] else 0) + (32 if vfx_atlas_index else 0) + (512 if backdrop_indices else 0) + len(house_palettes) * 512
     if masonry_index >= 0:
@@ -3396,7 +3401,7 @@ extern const unsigned int g_grandleon_combat_plate_indices[4];
 extern const unsigned int g_grandleon_title_logo_indices[2];
 extern const unsigned int g_grandleon_vfx_texture_index;
 extern const uint8_t g_grandleon_title_palette[7][3];
-extern const uint8_t g_grandleon_dialogue_plate_indices[8];
+extern const uint8_t g_grandleon_dialogue_plate_indices[__DIALOGUE_PLATE_COUNT__];
 ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
 #ifdef __cplusplus
 }
@@ -3407,6 +3412,7 @@ ps1_entity* grandleon_scene_mutable_entity(unsigned int index);
         f"\n#define GRANDLEON_SIGHT_UNKNOWN_MESH {cursor_mesh_index + 1}u"
         f"\n#define GRANDLEON_SIGHT_REMEMBERED_MESH_START {remembered_mesh_start}u"
     ) if allied_sight else ""
+    header = header.replace("__DIALOGUE_PLATE_COUNT__", str(len(BACKDROP_NAMES)))
     header = header.replace("#define GRANDLEON_GENERATED_SCENE_H",
         f"#define GRANDLEON_GENERATED_SCENE_H\n#define GRANDLEON_WATER_TEXTURE_INDEX {water_texture_index}u"
         f"\n#define GRANDLEON_OVERVIEW_COLUMNS {map_columns}"

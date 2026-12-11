@@ -3,6 +3,25 @@ extends RefCounted
 
 const SHADER = preload("res://shaders/natural_ground.gdshader")
 static var _mobile_grain: ImageTexture
+static var _terrain_textures: Dictionary = {}
+const TERRAIN_TEXTURE_PATHS := {
+	1: "res://art/materials/terrain_road.png",
+	2: "res://art/materials/terrain_forest.png",
+	3: "res://art/materials/terrain_mountain.png",
+	4: "res://art/materials/terrain_sand.png",
+	5: "res://art/materials/terrain_snow.png",
+	6: "res://art/materials/terrain_swamp.png",
+	7: "res://art/materials/terrain_hills.png",
+	8: "res://art/materials/terrain_ruins.png",
+	9: "res://art/materials/terrain_grass.png",
+	10: "res://art/materials/terrain_farmland.png",
+	11: "res://art/materials/terrain_bamboo.png",
+	12: "res://art/materials/terrain_paved.png",
+}
+const TERRAIN_TEXTURE_SCALES := {
+	1: 0.60, 2: 0.55, 3: 0.55, 4: 0.55, 5: 0.55, 6: 0.55,
+	7: 0.55, 8: 0.62, 9: 0.52, 10: 0.68, 11: 0.60, 12: 0.62,
+}
 const SIDES := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const COLOURS := [
 	Color("47798b"), Color("78644e"), Color("526c4d"), Color("68655f"),
@@ -178,6 +197,11 @@ func material_for(kind: int) -> ShaderMaterial:
 		material.set_shader_parameter("terrain_kind", kind)
 		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
 		material.set_shader_parameter("quality_tier", quality_tier)
+		var tex := _terrain_texture_for(kind)
+		if tex != null:
+			material.set_shader_parameter("has_albedo_tex", true)
+			material.set_shader_parameter("albedo_tex", tex)
+			material.set_shader_parameter("tex_scale", float(TERRAIN_TEXTURE_SCALES.get(kind, 0.55)))
 		if OS.has_feature("android"):
 			if _mobile_grain == null:
 				var noise := FastNoiseLite.new()
@@ -205,3 +229,14 @@ func set_quality_tier(tier: int) -> void:
 func set_animation_time(seconds: float) -> void:
 	for material: ShaderMaterial in materials.values():
 		material.set_shader_parameter("animation_time", seconds)
+
+
+static func _terrain_texture_for(kind: int) -> Texture2D:
+	if _terrain_textures.has(kind):
+		return _terrain_textures[kind] as Texture2D
+	var path: String = str(TERRAIN_TEXTURE_PATHS.get(kind, ""))
+	var tex: Texture2D = null
+	if not path.is_empty() and ResourceLoader.exists(path, "Texture2D"):
+		tex = ResourceLoader.load(path, "Texture2D") as Texture2D
+	_terrain_textures[kind] = tex
+	return tex

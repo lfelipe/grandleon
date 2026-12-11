@@ -94,6 +94,32 @@ func character_texture(unit: Dictionary) -> Texture2D:
 	return character_frame_texture(character_frame(unit, "idle"))
 
 
+func character_portrait_texture(unit: Dictionary) -> Texture2D:
+	var archetype := _resolved_name(
+		ARCHETYPE_NAMES, int(unit.get("archetype", 0)), 0
+	)
+	var style_index := int(unit.get("style", 0))
+	if style_index < 0 or style_index >= STYLE_NAMES.size() or style_index == 255:
+		style_index = 0
+	var figure_index := int(unit.get("figure", 0))
+	if figure_index == 255:
+		figure_index = 0
+	var style: String = STYLE_NAMES[style_index]
+	var gender := "male" if figure_index == 0 else "female"
+	var path := "res://art/portraits/%s_%s_%s_portrait.png" % [style, archetype, gender]
+	if ResourceLoader.exists(path, "Texture2D"):
+		return texture(path)
+	return null
+
+
+func archetype_icon_texture(archetype_index: int) -> Texture2D:
+	var archetype := _resolved_name(ARCHETYPE_NAMES, archetype_index, 0)
+	var path := "res://art/icons/role_%s.png" % archetype
+	if ResourceLoader.exists(path, "Texture2D"):
+		return texture(path)
+	return null
+
+
 # Canvas previews and portraits still use a Texture2D. The 3D board samples
 # the imported sheet and mask separately and never calls this fallback.
 func character_frame_texture(frame: Dictionary) -> Texture2D:

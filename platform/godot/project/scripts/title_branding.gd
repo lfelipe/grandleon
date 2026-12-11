@@ -42,6 +42,11 @@ const BACKDROPS := [
 	{"id": "deepwood_mist", "label": "Deepwood Gate Mist"},
 	{"id": "winter_pass", "label": "Winter Watch Pass"},
 	{"id": "ashland_eclipse", "label": "Ashland Eclipse"},
+	{"id": "sengoku_moon", "label": "Sengoku Harvest Moon"},
+	{"id": "pirate_harbor", "label": "Pirate Cove Twilight"},
+	{"id": "scifi_citadel", "label": "Frontier Orbital Citadel"},
+	{"id": "mythical_sanctuary", "label": "Mythical Cloud Sanctuary"},
+	{"id": "undead_citadel", "label": "Gothic Moonlit Citadel"},
 ]
 
 const TITLE_MUSIC := [
@@ -208,6 +213,36 @@ const BACKDROP_ASSETS := {
 		],
 		"tint": Color(1.04, 0.96, 0.94),
 	},
+	"sengoku_moon": {
+		"layers": [
+			"res://art/title/backdrops/sengoku_moon.png",
+		],
+		"tint": Color(1.0, 1.0, 1.0),
+	},
+	"pirate_harbor": {
+		"layers": [
+			"res://art/title/backdrops/pirate_harbor.png",
+		],
+		"tint": Color(1.0, 1.0, 1.0),
+	},
+	"scifi_citadel": {
+		"layers": [
+			"res://art/title/backdrops/scifi_citadel.png",
+		],
+		"tint": Color(1.0, 1.0, 1.0),
+	},
+	"mythical_sanctuary": {
+		"layers": [
+			"res://art/title/backdrops/mythical_sanctuary.png",
+		],
+		"tint": Color(1.0, 1.0, 1.0),
+	},
+	"undead_citadel": {
+		"layers": [
+			"res://art/title/backdrops/undead_citadel.png",
+		],
+		"tint": Color(1.0, 1.0, 1.0),
+	},
 }
 
 
@@ -261,7 +296,21 @@ static func resolve(
 			"ashland":
 				backdrop_id = "ashland_eclipse"
 			_:
-				backdrop_id = "orchard_dawn"
+				match character_style:
+					"sengoku":
+						backdrop_id = "sengoku_moon"
+					"pirates":
+						backdrop_id = "pirate_harbor"
+					"scifi":
+						backdrop_id = "scifi_citadel"
+					"mythical":
+						backdrop_id = "mythical_sanctuary"
+					"undead":
+						backdrop_id = "undead_citadel"
+					"nature":
+						backdrop_id = "deepwood_mist"
+					_:
+						backdrop_id = "orchard_dawn"
 
 	var music_id := id_from_index(
 		TITLE_MUSIC,

@@ -43,7 +43,12 @@
     },
     "backgroundId": {
       "type": "string",
-      "enum": ["throne_hall", "night_camp", "deep_wood", "mountain_dusk", "open_sea", "star_field", "crypt"],
+      "enum": [
+        "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
+        "open_sea", "star_field", "crypt",
+        "tavern_hearth", "village_square", "war_tent",
+        "ancient_ruins", "desert_bazaar", "command_bridge"
+      ],
       "description": "What this scene is drawn against, chosen from the backdrops the art library provides. A backdrop is a run of flat horizontal bands rather than a picture, so it costs no client a texture; a client with too few colours for the bands draws the one colour the backdrop names as its wash. It belongs to the scene rather than to the story node, so a cutscene that moves from the hall to the wall names two. Presentation only: no rule reads it and it never enters the canonical state hash. Omit it and the scene is drawn on the flat fill each client already used, which is what a scene looked like before backdrops existed."
     },
     "scriptBindings": { "$ref": "common.schema.json#/$defs/scriptBindings" },

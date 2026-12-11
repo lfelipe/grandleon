@@ -15,6 +15,8 @@ const SCENE_TARGET_KINDS := ["story", "encounter", "terminal"]
 const BACKDROPS := [
 	"throne_hall", "night_camp", "deep_wood", "mountain_dusk",
 	"open_sea", "star_field", "crypt",
+	"tavern_hearth", "village_square", "war_tent",
+	"ancient_ruins", "desert_bazaar", "command_bridge",
 ]
 
 var library
@@ -617,6 +619,10 @@ func _refresh_scene_preview() -> void:
 		source, unit_type_id
 	)
 	if not resolved.ok:
+		return
+	var authored_portrait: Texture2D = art.character_portrait_texture(resolved)
+	if authored_portrait != null:
+		preview_portrait.texture = authored_portrait
 		return
 	var frame: Dictionary = art.character_frame(resolved, "idle")
 	var portrait := AtlasTexture.new()
@@ -1608,6 +1614,12 @@ func _backdrop_label(backdrop_id: String) -> String:
 		"open_sea": "story.backdrop.open_sea",
 		"star_field": "story.backdrop.star_field",
 		"crypt": "story.backdrop.crypt",
+		"tavern_hearth": "story.backdrop.tavern_hearth",
+		"village_square": "story.backdrop.village_square",
+		"war_tent": "story.backdrop.war_tent",
+		"ancient_ruins": "story.backdrop.ancient_ruins",
+		"desert_bazaar": "story.backdrop.desert_bazaar",
+		"command_bridge": "story.backdrop.command_bridge",
 	}.get(backdrop_id, ""))
 	return _t(message_id) if not message_id.is_empty() else backdrop_id.replace("_", " ").to_upper()
 

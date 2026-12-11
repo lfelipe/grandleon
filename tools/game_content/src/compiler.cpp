@@ -606,6 +606,8 @@ std::uint8_t title_backdrop_index(std::string_view name) noexcept {
     constexpr std::string_view menu[title_backdrop_count] = {
         "auto_stage", "orchard_dawn", "keep_dusk", "deepwood_mist",
         "winter_pass", "ashland_eclipse",
+        "sengoku_moon", "pirate_harbor", "scifi_citadel",
+        "mythical_sanctuary", "undead_citadel",
     };
     for (std::uint8_t index = 0; index < title_backdrop_count; ++index) {
         if (menu[index] == name) return index;
@@ -672,6 +674,12 @@ std::uint8_t backdrop_index(std::string_view name) noexcept {
         "open_sea",
         "star_field",
         "crypt",
+        "tavern_hearth",
+        "village_square",
+        "war_tent",
+        "ancient_ruins",
+        "desert_bazaar",
+        "command_bridge",
     };
     for (std::uint8_t index = 0; index < backdrop_count; ++index) {
         if (menu[index] == name) return index;

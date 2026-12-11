@@ -1,10 +1,7 @@
 # Play Grandleon
 
 [Download the release](https://github.com/lfelipe/grandleon/releases) and
-extract the archive for your system. For the published 0.5 Linux game, run
-`launch-pc.sh`. The same release includes Steel and Cedar for Nintendo 64 and
-PlayStation. Windows (`launch-pc.cmd`) and Android (APK) are part of the
-[0.6 development preview](../release/0.6.0/README.md).
+extract the archive for your system: run `launch-pc.sh` on Linux, `launch-pc.cmd` on Windows, or install the Android APK. Console releases also include **Steel and Cedar** for Nintendo 64 (`.z64`) and PlayStation (`.bin`/`.cue`).
 
 ## Play your first turn
 
@@ -55,6 +52,12 @@ is selected. On keyboard, press **T** to pin the enemy under the cursor or
 clear the current pin. On touch, tap an enemy with no ally selected to inspect
 them, then tap again to pin or unpin their range.
 
+### Loot, hidden glints, packs and shops
+
+- **Hidden map glints**: Some battlefields hide secret gear or story dispatches on a glinting tile (or an unmarked tile). End an ally's move on that tile to uncover it; discoveries can unlock optional detour battles or bonus endings.
+- **Battlefield drops & personal packs**: Defeated enemies can drop gold (added to your campaign wallet) or equipment shown on the ground as a chest or weapon silhouette. Move onto the tile to collect it, or swap items if a hero's pack is full. Heroes carrying multiple weapons can choose which weapon to attack with right from their action menu, and campaigns that track weapon durability show remaining uses in the attack forecast and pack screen.
+- **Pre-battle shops**: When a stage opens a shop, spend your campaign gold on weapons and supplies before deploying. In co-op, both players shop from the shared wallet and stock, then mark themselves ready.
+
 ![Bell Orchard on Android with large text and the Brazilian Portuguese end-turn button](screenshots/android/phone-battle.webp)
 
 ## Play with someone else
@@ -65,20 +68,21 @@ route while Akari and Ren take another. On consoles, connect two controllers.
 
 ![The two-player Bell Orchard opening, with both companies and an extra guard on the lower road](screenshots/showcase/bell-coop.webp)
 
-In the **0.6 preview**, two devices can play on the same network. Choose
+Two devices can also play co-op on the same network — including cross-platform **PC ↔ Android LAN play**. Choose
 **Host on LAN** on one PC or Android device. On the second device choose
 **Join a LAN game** and select the host. The host keeps the save, including
 progress in the current battle.
 
 ## Keep playing
 
-The 0.6 PC and Android player can resume a local battle when you reopen the
-campaign. Games that offer both 1p and 2p keep separate saves for each mode.
-Manual save slots hold between-battle checkpoints. In games played with an
-earlier build that shared those slots, choose 1p to find the old checkpoints.
-Nintendo 64 saves to SRAM, and PlayStation uses a memory card.
+PC and Android automatically resume a local battle when you reopen a
+campaign. Games that offer both 1P and 2P keep separate saves for each mode,
+and manual save slots hold between-battle checkpoints. Nintendo 64 saves to SRAM
+(and automatically enables its **8 MiB Expansion Pak Showcase** visuals when present),
+and PlayStation uses a memory card.
 
-Choose **Browse Campaigns** in the 0.6 player to install another game. Installed
-campaigns work offline. For an update that needs a fresh save, you can keep
+Choose **Browse Campaigns** to download and install additional community games that work
+offline, or choose **Open campaign file** to import a `.grandleon.game.zip` file shared
+directly by a friend. For an update that needs a fresh save, you can keep
 the installed version and continue your existing campaign.
 [Campaign catalogue](https://github.com/lfelipe/grandleon-campaigns) · [Steel and Cedar battle guide, including optional paths](../games/steel_and_cedar/README.md)

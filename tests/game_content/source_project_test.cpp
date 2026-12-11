@@ -2024,6 +2024,8 @@ void maps_a_scene_backdrop() {
     constexpr std::array<std::string_view, gc::backdrop_count> menu = {
         "throne_hall", "night_camp", "deep_wood", "mountain_dusk", "open_sea",
         "star_field", "crypt",
+        "tavern_hearth", "village_square", "war_tent",
+        "ancient_ruins", "desert_bazaar", "command_bridge",
     };
     bool claimed[gc::backdrop_count] = {};
     for (const auto& name : menu) {

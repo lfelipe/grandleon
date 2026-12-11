@@ -57,6 +57,11 @@ BACKDROP_NAMES: Tuple[str, ...] = (
     "deepwood_mist",
     "winter_pass",
     "ashland_eclipse",
+    "sengoku_moon",
+    "pirate_harbor",
+    "scifi_citadel",
+    "mythical_sanctuary",
+    "undead_citadel",
 )
 
 MUSIC_NAMES: Tuple[str, ...] = (

@@ -402,7 +402,7 @@ class HardwareCameraProjection(unittest.TestCase):
             struct { struct { std::vector<pr::UnitTypeColour> unit_types; } presentation;
                 struct { int package() const { return 0; } } runtime; } board;
             struct sprite_t {} sprite;
-            enum class VisualPose { close_idle };
+            enum class VisualPose { close_idle, portrait };
             unsigned last_type{}, blits{};
             sprite_t* sprite_for_unit(const sim::UnitSnapshot& unit, VisualPose) { last_type = unit.unit_type_id; return &sprite; }
             std::uint32_t frame_count{};

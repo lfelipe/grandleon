@@ -46,7 +46,7 @@ after a defeat. Both controllers must confirm in 2p.
 Confirm skips the opening stage sweep. The campaign supplies the initial
 **Battle Close-ups** setting. Toggle it and adjust
 **Music** and **Sound Effects** independently in **Settings**. You can enable
-the FPS counter from the in-game menu. In the 0.6 preview, **Board Zoom** changes your view of the battlefield. PlayStation uses the normal framing on maps where the wider view would exceed its drawing budget.
+the FPS counter from the in-game menu. **Board Zoom** changes your view of the battlefield. PlayStation uses the normal framing on maps where the wider view would exceed its drawing budget.
 
 Games that include translations offer **Language** in Settings. **Steel and
 Cedar** ships with English, Spanish and Brazilian Portuguese. When a campaign
@@ -71,8 +71,24 @@ a beveled console title logo (`256×64` CI4 on N64, `256×64` 4bpp on PS1) so
 renaming a project or starting a new game updates the console main menu with no
 manual image conversion.
 
-Nintendo 64 runs on a standard 4 MiB console and automatically enables an extra
-sky-rim light and denser ambient particles when an 8 MiB Expansion Pak is
-detected. PlayStation can still scroll slowly on large boards, particularly
-around dense castle scenery. Test on your intended hardware before sharing a
-campaign.
+### Nintendo 64: 4 MiB Base vs. 8 MiB Expansion Pak Showcase
+
+Every exported `.z64` ROM automatically detects console memory at boot and runs
+on both hardware tiers with deterministic rules parity:
+
+| Feature | Standard 4 MiB Console | 8 MiB Expansion Pak Showcase |
+| --- | --- | --- |
+| **Dialogue portraits** | Close-combat unit sprite cutout | **84×84 CI8 painted hero portrait busts** |
+| **Title, story & combat backdrops** | Compact 8-bit `CI8` plates | **16-bit `RGBA16` true-color backdrops** |
+| **3D scenery budget** | 176 trees / 384 terrain forms | **480 trees / 960 terrain forms** |
+| **Sprite streaming** | On-demand DFS streaming | **Pre-cached unit & close-up sprite bank** |
+| **Lighting & atmosphere** | Single sun light + base particles | **Extra cool sky-rim light + 2× denser ambient particles** |
+
+### PlayStation 1 (2 MiB Mipsync Disc Export)
+
+PlayStation exports pack a native `.bin`/`.cue` disc image with staged per-battle
+executables, CD-DA music tracks, SPU sound effects, memory card saves, 2-controller
+couch co-op, beveled `256×64` 4bpp title logos, `160×120` illustrated story plates,
+baked ground ambient occlusion, animated 2-band water CLUTs, and `64×64` 4bpp
+additive combat VFX. Large maps with dense castle scenery can still scroll more
+slowly on real hardware; test on your target hardware before sharing a campaign.

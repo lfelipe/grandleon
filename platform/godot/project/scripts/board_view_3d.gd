@@ -1628,7 +1628,11 @@ func _detect_cluster_landmarks() -> void:
 				str(terrain_features[anchor_index])
 				if anchor_index < terrain_features.size() else ""
 			)
-			if not SceneryStyle.is_house_kind(landmark_kind) and landmark_kind not in ["ancient_grove", "abandoned_cart", "village_well", "watchtower", "walled_garden"]:
+			if (
+				not SceneryStyle.is_house_kind(landmark_kind)
+				and not SceneryStyle.is_cutout_landmark(landmark_kind)
+				and landmark_kind not in ["ancient_grove", "abandoned_cart", "village_well", "watchtower", "walled_garden"]
+			):
 				continue
 			for cell: Vector2i in cells:
 				var index := cell.y * width + cell.x
@@ -1654,6 +1658,8 @@ func _build_cluster_landmarks() -> void:
 			_build_ancient_grove(anchor)
 		elif SceneryStyle.is_house_kind(str(_landmark_anchors[anchor])):
 			_build_village_house(anchor, str(_landmark_anchors[anchor]))
+		elif SceneryStyle.is_cutout_landmark(str(_landmark_anchors[anchor])):
+			_build_landmark_cutout(anchor, str(_landmark_anchors[anchor]))
 		else:
 			var kind := str(_landmark_anchors[anchor])
 			var prop: Node3D = _settlement_scenery.build(_terrain_root, kind, _village_house_variation(anchor))
@@ -2120,6 +2126,38 @@ func _build_house_cutout(centre: Vector3, variation: int, mirror := false, famil
 	return true
 
 
+func _build_landmark_cutout(anchor: Vector2i, kind: String) -> void:
+	var entry := SceneryStyle.landmark_entry(kind)
+	if entry.is_empty():
+		return
+	var path := "res://" + str(entry.get("drawing", ""))
+	if not ResourceLoader.exists(path):
+		return
+	var resource: Resource = load(path)
+	if not resource is Texture2D:
+		return
+	var centre := _landmark_centre(anchor)
+	var sprite := Sprite3D.new()
+	sprite.texture = resource as Texture2D
+	var side := float(entry.get("portableCanvasSide", 2.0))
+	var up_y := absf(_camera.global_basis.y.y) if _camera != null else cos(deg_to_rad(40.0))
+	sprite.position = centre + Vector3(0, 0.20 + side * 0.5 * up_y, 0)
+	sprite.pixel_size = side / maxf(1.0, float(sprite.texture.get_height()))
+	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	sprite.shaded = true
+	sprite.double_sided = true
+	sprite.set_meta("landmark_style", kind)
+	sprite.set_meta("landmark_asset", path)
+	_terrain_root.add_child(sprite)
+	if _natural_scenery != null:
+		sprite.material_override = _natural_scenery.seasonal_cutout(sprite.texture, 0)
+	var contact := _ground_decal(_terrain_root, side * 0.80, 0, Color("151d196a"))
+	contact.position = centre + Vector3.UP * 0.22
+	_build_house_foundation(anchor, centre)
+	_register_scenery_cutout(sprite)
+
+
 func _build_ancient_grove(anchor: Vector2i) -> void:
 	var centre := _landmark_centre(anchor)
 	if _build_ancient_grove_cutout(centre):
@@ -2142,6 +2180,18 @@ func _build_ancient_grove_cutout(centre: Vector3) -> bool:
 		dedicated_biome = true
 	elif terrain.count(11) >= 4 and ResourceLoader.exists("res://art/map_features/bamboo_shrine_2x2.png"):
 		path = "res://art/map_features/bamboo_shrine_2x2.png"
+		dedicated_biome = true
+	elif terrain.count(4) >= 6 and ResourceLoader.exists("res://art/map_features/desert_oasis_2x2.png"):
+		path = "res://art/map_features/desert_oasis_2x2.png"
+		dedicated_biome = true
+	elif terrain.count(6) >= 6 and ResourceLoader.exists("res://art/map_features/swamp_cypress_2x2.png"):
+		path = "res://art/map_features/swamp_cypress_2x2.png"
+		dedicated_biome = true
+	elif _landmark_visual_style("village_house") == "scifi" and ResourceLoader.exists("res://art/map_features/scifi_relay_array_2x2.png"):
+		path = "res://art/map_features/scifi_relay_array_2x2.png"
+		dedicated_biome = true
+	elif _landmark_visual_style("village_house") == "pirates" and ResourceLoader.exists("res://art/map_features/pirate_shipwreck_2x2.png"):
+		path = "res://art/map_features/pirate_shipwreck_2x2.png"
 		dedicated_biome = true
 	if not ResourceLoader.exists(path):
 		return false
@@ -2646,10 +2696,15 @@ func _build_medieval_orchard_bell(parent: Node3D, top: float) -> void:
 	# put both posts on cell centres and forced every legal east/west walk
 	# visibly through the wood and hanging bell.
 	bell.position = Vector3(0.5, 0, -0.38)
-	var timber := _material("medieval_orchard_bell_timber", Color("66452d"), 1.0)
-	var timber_light := _material("medieval_orchard_bell_beam", Color("825b39"), 0.98)
-	var stone := _material("medieval_orchard_bell_stone", Color("817869"), 1.0)
-	var bronze := _material("medieval_orchard_bell_bronze", Color("aa7537"), 0.74)
+	var timber := _material("medieval_orchard_bell_timber", Color("7a5337"), 0.96)
+	var timber_light := _material("medieval_orchard_bell_beam", Color("966c45"), 0.94)
+	var stone := _material("medieval_orchard_bell_stone", Color("918878"), 0.96)
+	var bronze := _material("medieval_orchard_bell_bronze", Color("b8833e"), 0.62)
+	if ResourceLoader.exists("res://art/materials/timber_planks.png", "Texture2D"):
+		var plank_tex := ResourceLoader.load("res://art/materials/timber_planks.png", "Texture2D") as Texture2D
+		timber.albedo_texture = plank_tex
+		timber_light.albedo_texture = plank_tex
+	StoneKeep.apply_masonry(stone)
 	for post_x in [-0.90, 0.90]:
 		_box(bell, Vector3(post_x, top + 0.10, 0), Vector3(0.24, 0.16, 0.18), stone)
 		_box(bell, Vector3(post_x, top + 0.92, 0), Vector3(0.12, 1.60, 0.12), timber)
@@ -2746,8 +2801,9 @@ func _build_medieval_watch_ruin(
 	var ruin := _medieval_landmark(parent, "watch_ruin")
 	var stone := _material(
 		"medieval_watch_stone_%d" % (variation % 2),
-		Color("776f62") if variation % 2 == 0 else Color("847a6b"), 1.0
+		Color("888072") if variation % 2 == 0 else Color("968c7c"), 0.96
 	)
+	StoneKeep.apply_masonry(stone)
 	for edge: int in edges:
 		var horizontal := edge < 2
 		var side := -0.34 if edge % 2 == 0 else 0.34
@@ -2848,8 +2904,12 @@ func _build_river_bridge(parent: Node3D, top: float, axis: int) -> void:
 	bridge.set_meta("river_crossing_axis", axis)
 	if axis == 2: bridge.rotation.y = PI * 0.5
 	parent.add_child(bridge)
-	var wood := _material("river_bridge_wood", Color("93663b"), 0.94)
-	var rail := _material("river_bridge_rail", Color("664c32"), 0.94)
+	var wood := _material("river_bridge_wood", Color("a87747"), 0.92)
+	var rail := _material("river_bridge_rail", Color("7c5d3d"), 0.92)
+	if ResourceLoader.exists("res://art/materials/timber_planks.png", "Texture2D"):
+		var plank_tex := ResourceLoader.load("res://art/materials/timber_planks.png", "Texture2D") as Texture2D
+		wood.albedo_texture = plank_tex
+		rail.albedo_texture = plank_tex
 	for step in 6:
 		_box(bridge, Vector3(-0.445 + step * 0.178, top + BRIDGE_DECK_HEIGHT * 0.5, 0),
 			Vector3(0.168, BRIDGE_DECK_HEIGHT, BRIDGE_DECK_WIDTH), wood)

@@ -117,7 +117,7 @@ struct UnitTypeCharacterFigure final {
 inline constexpr std::uint8_t title_emblem_count = 10;
 inline constexpr std::uint8_t title_typography_count = 4;
 inline constexpr std::uint8_t title_palette_count = 7;
-inline constexpr std::uint8_t title_backdrop_count = 6;
+inline constexpr std::uint8_t title_backdrop_count = 11;
 inline constexpr std::uint8_t title_music_count = 6;
 
 struct TitleScreenPresentation final {

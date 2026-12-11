@@ -628,7 +628,12 @@ func _run() -> void:
 	await process_frame
 	_expect("grove placement and removal undo to the original source", editor.source, original_landmark_source)
 	_expect("landmark round trips leave no undo history", editor.undo_stack.size(), 0)
-	for kind: String in ["abandoned_cart", "village_well", "watchtower", "walled_garden", "sengoku_house", "pirates_house", "scifi_house", "mythical_house", "nature_house", "undead_house"]:
+	for kind: String in [
+		"abandoned_cart", "village_well", "watchtower", "walled_garden",
+		"sengoku_house", "pirates_house", "scifi_house", "mythical_house", "nature_house", "undead_house",
+		"smithy", "windmill", "chapel", "lighthouse", "shrine_gate", "crystal_obelisk", "bunker_turret", "harbor_tavern",
+		"desert_oasis", "swamp_cypress", "pirate_shipwreck", "scifi_relay_array",
+	]:
 		var tool := "landmark_" + kind
 		_expect("the editor offers %s as one stamp" % kind, editor.tool_buttons.has(tool), true)
 		if kind.ends_with("_house"):

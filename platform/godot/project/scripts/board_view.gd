@@ -9,6 +9,7 @@ const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const PresentationFacing = preload("res://scripts/presentation_facing.gd")
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const TerrainSceneSelector = preload("res://scripts/terrain_scene_selector.gd")
+const SceneryStyle = preload("res://scripts/scenery_style.gd")
 const TILE_SOURCE := 32
 const BLOB_COLUMNS := 8
 const CURSOR_COLOURS := [Color("69d9ff"), Color("ffca63")]
@@ -660,7 +661,10 @@ func _draw_cluster_landmarks() -> void:
 				str(terrain_features[anchor_index])
 				if anchor_index < terrain_features.size() else ""
 			)
-			if landmark_kind not in ["village_house", "ancient_grove"]:
+			if (
+				landmark_kind not in ["village_house", "ancient_grove"]
+				and not SceneryStyle.is_cutout_landmark(landmark_kind)
+			):
 				continue
 			for cell: Vector2i in cells:
 				var index := cell.y * width + cell.x
@@ -679,6 +683,12 @@ func _draw_cluster_landmarks() -> void:
 				origin + Vector2(x, y) * tile_size,
 				Vector2(tile_size * 2.0, tile_size * 2.0)
 			).grow(-tile_size * 0.08)
+			if SceneryStyle.is_cutout_landmark(landmark_kind):
+				var entry := SceneryStyle.landmark_entry(landmark_kind)
+				var tex: Texture2D = art.texture("res://" + str(entry.get("drawing", "")))
+				if tex != null:
+					draw_texture_rect(tex, bounds, false)
+					continue
 			if landmark_kind == "ancient_grove":
 				var trunk := bounds.get_center() + Vector2(0, tile_size * 0.18)
 				draw_rect(Rect2(trunk - Vector2(tile_size * 0.15, tile_size * 0.55), Vector2(tile_size * 0.30, tile_size * 0.90)), Color("654733"), true)

@@ -40,6 +40,16 @@ Both detours rejoin the main story. The ledger and the witness each add a
 scene to the ending. The end screen shows the battles you played,
 the share of enemies defeated, allied falls, hidden finds, and conversations.
 
+## What this demo showcases
+
+Creators exploring `games/steel_and_cedar/source/project.json` can see live examples of:
+
+- **Split 1P & 2P co-op authoring**: Separate formations, 2P-only forces/waves, and co-op story moments.
+- **Two different detour triggers**: A **hidden map glint** (`Orchard Storehouse`) and an in-battle **talk conversation choice** (`Courier Ford`), plus hidden supply caches in mid/late battles.
+- **All five objective types**: Rout (`Bell Orchard`, `Cedar Deepwood`), 12-round survival with timed waves (`Cedar Watch`), protect commander, defeat boss (`Gate Village`, `Twin Gate Keep`), and dual-bridge escort (`Courier Ford`).
+- **RPG systems**: Role matchups against Gate Shields, guaranteed and random enemy drops, personal packs, pre-battle shops (`Cedar Deepwood` & `Twin Gate Keep`), AoE boss attacks (`Gatefall`), and a cutaway Stone Keep interior.
+- **Presentation & localization**: Illustrated story backdrops, custom title branding, end-of-campaign statistics, and complete English, Spanish, and Brazilian Portuguese catalogs.
+
 A separate [castle study](prototypes/README.md) explores a 32×24 layout for
 Twin Gate Keep with three hidden chambers and split co-op approaches.
 
@@ -58,8 +68,11 @@ with separate approaches.
 Both consoles use the Godot house and grove drawings, simplified branching
 orchard trees, bell, watch details, village props and stone keep. The PS1 floor
 continues across the whole map independently of its nearby scenery pages.
-Nintendo 64 uses a stronger ground palette and textured surrounding terrain.
-The console versions still need visual and performance refinement.
+Nintendo 64 runs on a standard 4 MiB console and automatically enables its
+**8 MiB Expansion Pak Showcase** (painted dialogue portraits, 16-bit RGBA16
+backdrops, denser scenery, and extra sky-rim lighting) when detected. See
+[console builds and controls](../../docs/CONSOLE_RENDERER.md) and the
+[port parity review](../../docs/PORT_PARITY.md) for current hardware details.
 
 Twin Gate's connected 6×6 keep covers a playable chamber. Entering reveals that
 room without moving the board or units; it stays open once explored.

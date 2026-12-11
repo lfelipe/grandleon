@@ -7,6 +7,9 @@ uniform float animation_time = 0.0;
 uniform bool mobile = false;
 uniform int quality_tier = 2;
 uniform sampler2D mobile_grain : filter_linear, repeat_enable;
+uniform bool has_albedo_tex = false;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform float tex_scale = 0.55;
 varying vec3 world_position;
 varying vec3 world_normal;
 
@@ -55,6 +58,29 @@ void fragment() {
 	// Baked diorama contact AO in COLOR.a (cliff bases, canopies, structures).
 	float contact_ao = clamp(COLOR.a, 0.58, 1.0);
 	vec3 colour = COLOR.rgb * (0.84 + broad * 0.19 + detail * 0.14 + fine * 0.055) * contact_ao;
+	vec2 tex_slope = vec2(0.0);
+	if (has_albedo_tex && terrain_kind != 0) {
+		vec2 uv_tex = p * tex_scale;
+		vec3 tex_rgb = texture(albedo_tex, uv_tex).rgb;
+		float tex_luma = dot(tex_rgb, vec3(0.299, 0.587, 0.114));
+		float color_luma = max(0.14, dot(COLOR.rgb, vec3(0.299, 0.587, 0.114)));
+		float color_sat = max(COLOR.r, max(COLOR.g, COLOR.b)) - min(COLOR.r, min(COLOR.g, COLOR.b));
+		// Keep sculpted snow/sand micro-contrast without clipping highlights, and respect desaturated Winter/Ashland themes.
+		float detail_mod = terrain_kind == 5
+			? clamp(0.66 + (tex_luma - 0.65) * 1.15, 0.48, 1.04)
+			: clamp(0.58 + tex_luma * 0.84, 0.44, 1.32);
+		vec3 seasonal_mod = COLOR.rgb * detail_mod;
+		vec3 painted_tinted = tex_rgb * mix(vec3(1.0), COLOR.rgb / vec3(color_luma), 0.48)
+			* clamp(color_luma / max(0.32, tex_luma * 0.68 + 0.24), 0.62, 1.18);
+		float hue_mix = terrain_kind == 5 ? 0.35 : mix(0.18, 0.48, smoothstep(0.05, 0.22, color_sat));
+		colour = mix(seasonal_mod, painted_tinted, hue_mix) * (0.91 + broad * 0.14) * contact_ao;
+		if (!mobile && quality_tier >= 1) {
+			float eps = 0.006;
+			float lx = dot(texture(albedo_tex, uv_tex + vec2(eps, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
+			float ly = dot(texture(albedo_tex, uv_tex + vec2(0.0, eps)).rgb, vec3(0.299, 0.587, 0.114));
+			tex_slope = vec2(lx - tex_luma, ly - tex_luma) * 1.45;
+		}
+	}
 	// Subtle drifting world-space cloud shadows on Desktop High/Medium for living HD-2D atmosphere.
 	if (!mobile && quality_tier >= 1 && motion_strength > 0.01) {
 		float cloud = grain(p * 0.14 + vec2(animation_time * 0.045, animation_time * 0.022));
@@ -105,7 +131,8 @@ void fragment() {
 		ROUGHNESS = mix(0.16, 0.06, 0.5 + wave * 0.5);
 		SPECULAR = 0.78;
 	} else {
-		if (terrain_kind == 12 || terrain_kind == 8) {
+		slope = tex_slope;
+		if (!has_albedo_tex && (terrain_kind == 12 || terrain_kind == 8)) {
 			float rows = terrain_kind == 12 ? 1.55 : 1.25;
 			vec2 stone = fract(vec2(p.x * rows + mod(floor(p.y * rows), 2.0) * 0.5, p.y * rows));
 			float edge = min(min(stone.x, 1.0 - stone.x), min(stone.y, 1.0 - stone.y));
@@ -114,17 +141,17 @@ void fragment() {
 				(1.0 - smoothstep(0.045, 0.12, footprint * rows));
 			colour *= 1.0 - 0.30 * mortar;
 			slope = (stone - 0.5) * (1.0 - mortar) * 0.38;
-		} else if (terrain_kind == 10) {
+		} else if (!has_albedo_tex && terrain_kind == 10) {
 			float ridge = p.x * 24.0 + grain(p * 2.0) * 0.35;
 			float row = sin(ridge);
 			colour *= 0.87 + row * 0.13 * (1.0 - smoothstep(0.4, 1.5, footprint * 24.0));
 			slope.x = cos(ridge) * 0.22;
-		} else if (terrain_kind == 4 || terrain_kind == 5) {
+		} else if (!has_albedo_tex && (terrain_kind == 4 || terrain_kind == 5)) {
 			float ripple = p.x * 14.0 + grain(p * 0.7) * 7.0;
 			colour *= 0.96 + sin(ripple) * 0.035;
 			slope.x = cos(ripple) * 0.13;
 		} else if (terrain_kind == 1) {
-			colour *= 0.93 + grain(p * 3.0) * 0.11 -
+			colour *= 0.96 + grain(p * 3.0) * 0.07 -
 				0.12 * road_track(UV - vec2(0.5), int(round(UV2.x)), footprint, broad);
 		}
 		colour *= mix(vec3(1.0), vec3(0.76, 0.79, 0.80), shore * 0.63);

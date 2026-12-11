@@ -2,57 +2,43 @@
 
 [ext_resource type="FontFile" path="res://theme/fonts/NotoSans-Regular.ttf" id="1"]
 [ext_resource type="FontFile" path="res://theme/fonts/NotoSerif-Bold.ttf" id="2"]
+[ext_resource type="Texture2D" path="res://art/ui/button_normal.png" id="3"]
+[ext_resource type="Texture2D" path="res://art/ui/button_focus.png" id="4"]
+[ext_resource type="Texture2D" path="res://art/ui/panel_frame.png" id="5"]
 
-[sub_resource type="StyleBoxFlat" id="Normal"]
+[sub_resource type="StyleBoxTexture" id="Normal"]
 content_margin_left = 12.0
 content_margin_top = 6.0
 content_margin_right = 12.0
 content_margin_bottom = 6.0
-bg_color = Color(0.085, 0.13, 0.18, 0.98)
-border_width_left = 1
-border_width_top = 2
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.62, 0.51, 0.34, 0.85)
-corner_radius_top_left = 7
-corner_radius_top_right = 7
-corner_radius_bottom_left = 7
-corner_radius_bottom_right = 7
-shadow_color = Color(0.015, 0.02, 0.035, 0.45)
-shadow_size = 3
-shadow_offset = Vector2(0, 2)
+texture = ExtResource("3")
+texture_margin_left = 20.0
+texture_margin_top = 20.0
+texture_margin_right = 20.0
+texture_margin_bottom = 20.0
 
-[sub_resource type="StyleBoxFlat" id="Hover"]
+[sub_resource type="StyleBoxTexture" id="Hover"]
 content_margin_left = 12.0
 content_margin_top = 6.0
 content_margin_right = 12.0
 content_margin_bottom = 6.0
-bg_color = Color(0.16, 0.22, 0.28, 0.98)
-border_width_left = 1
-border_width_top = 2
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.91, 0.75, 0.46, 0.95)
-corner_radius_top_left = 7
-corner_radius_top_right = 7
-corner_radius_bottom_left = 7
-corner_radius_bottom_right = 7
+texture = ExtResource("4")
+texture_margin_left = 20.0
+texture_margin_top = 20.0
+texture_margin_right = 20.0
+texture_margin_bottom = 20.0
 
-[sub_resource type="StyleBoxFlat" id="Pressed"]
+[sub_resource type="StyleBoxTexture" id="Pressed"]
 content_margin_left = 12.0
 content_margin_top = 6.0
 content_margin_right = 12.0
 content_margin_bottom = 6.0
-bg_color = Color(0.25, 0.22, 0.16, 0.98)
-border_width_left = 1
-border_width_top = 2
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.95, 0.78, 0.46, 0.95)
-corner_radius_top_left = 7
-corner_radius_top_right = 7
-corner_radius_bottom_left = 7
-corner_radius_bottom_right = 7
+texture = ExtResource("4")
+texture_margin_left = 20.0
+texture_margin_top = 20.0
+texture_margin_right = 20.0
+texture_margin_bottom = 20.0
+modulate_color = Color(0.92, 0.84, 0.72, 1.0)
 
 [sub_resource type="StyleBoxFlat" id="Focus"]
 bg_color = Color(0.0, 0.0, 0.0, 0.0)
@@ -86,24 +72,16 @@ corner_radius_top_right = 7
 corner_radius_bottom_left = 7
 corner_radius_bottom_right = 7
 
-[sub_resource type="StyleBoxFlat" id="Panel"]
-content_margin_left = 12.0
-content_margin_top = 10.0
-content_margin_right = 12.0
-content_margin_bottom = 10.0
-bg_color = Color(0.05, 0.085, 0.125, 0.94)
-border_width_left = 1
-border_width_top = 2
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.68, 0.56, 0.36, 0.88)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_left = 8
-corner_radius_bottom_right = 8
-shadow_color = Color(0.0, 0.0, 0.0, 0.48)
-shadow_size = 6
-shadow_offset = Vector2(0, 3)
+[sub_resource type="StyleBoxTexture" id="Panel"]
+content_margin_left = 14.0
+content_margin_top = 12.0
+content_margin_right = 14.0
+content_margin_bottom = 12.0
+texture = ExtResource("5")
+texture_margin_left = 28.0
+texture_margin_top = 28.0
+texture_margin_right = 28.0
+texture_margin_bottom = 28.0
 
 [sub_resource type="StyleBoxFlat" id="Input"]
 content_margin_left = 10.0

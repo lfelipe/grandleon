@@ -206,6 +206,7 @@ var inspected_unit := 0
 var unit_panel: PanelContainer
 var unit_portrait: TextureRect
 var unit_portrait_id := 0
+var unit_role_icon: TextureRect
 var help_panel: PanelContainer
 var unit_name: Label
 var unit_stats: RichTextLabel
@@ -2393,6 +2394,14 @@ func _create_interface() -> void:
 	unit_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	unit_portrait.hide()
 	identity.add_child(unit_portrait)
+	unit_role_icon = TextureRect.new()
+	unit_role_icon.custom_minimum_size = Vector2(26, 26)
+	unit_role_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	unit_role_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	unit_role_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	unit_role_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	unit_role_icon.hide()
+	identity.add_child(unit_role_icon)
 	unit_name = _label("", 19, Color("f2f7f9"))
 	unit_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	unit_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2574,7 +2583,20 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(170, 680)
 	panel.size = Vector2(1580, 300)
-	panel.add_theme_stylebox_override("panel", _panel(Color(0.018, 0.032, 0.052, 0.98), 22, Color(0.30, 0.76, 0.92, 0.55)))
+	if ResourceLoader.exists("res://art/ui/dialogue_frame.png", "Texture2D"):
+		var dialogue_box := StyleBoxTexture.new()
+		dialogue_box.texture = ResourceLoader.load("res://art/ui/dialogue_frame.png", "Texture2D") as Texture2D
+		dialogue_box.texture_margin_left = 36.0
+		dialogue_box.texture_margin_top = 36.0
+		dialogue_box.texture_margin_right = 36.0
+		dialogue_box.texture_margin_bottom = 36.0
+		dialogue_box.content_margin_left = 24.0
+		dialogue_box.content_margin_top = 20.0
+		dialogue_box.content_margin_right = 24.0
+		dialogue_box.content_margin_bottom = 20.0
+		panel.add_theme_stylebox_override("panel", dialogue_box)
+	else:
+		panel.add_theme_stylebox_override("panel", _panel(Color(0.018, 0.032, 0.052, 0.98), 22, Color(0.30, 0.76, 0.92, 0.55)))
 	dialogue_layer.add_child(panel)
 	conversation_backdrop.set_reading_frame(panel.get_rect())
 	panel.item_rect_changed.connect(func() -> void: conversation_backdrop.set_reading_frame(panel.get_rect()))
@@ -2588,9 +2610,35 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var portrait_border := PanelContainer.new()
-	portrait_border.add_theme_stylebox_override("panel", _panel(Color("151e28"), 10, Color("d5b775"), 5))
+	portrait_border.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var has_portrait_frame := ResourceLoader.exists("res://art/ui/portrait_frame.png", "Texture2D")
+	if has_portrait_frame:
+		var dark_bg := StyleBoxFlat.new()
+		dark_bg.bg_color = Color("0e1722")
+		dark_bg.corner_radius_top_left = 10
+		dark_bg.corner_radius_top_right = 10
+		dark_bg.corner_radius_bottom_left = 10
+		dark_bg.corner_radius_bottom_right = 10
+		portrait_border.add_theme_stylebox_override("panel", dark_bg)
+	else:
+		portrait_border.add_theme_stylebox_override("panel", _panel(Color("111b26"), 10, Color("d5b775"), 4))
 	row.add_child(portrait_border)
-	portrait_border.add_child(dialogue_portrait)
+	var portrait_inset := MarginContainer.new()
+	var inset_px := 12 if has_portrait_frame else 0
+	portrait_inset.add_theme_constant_override("margin_left", inset_px)
+	portrait_inset.add_theme_constant_override("margin_top", inset_px)
+	portrait_inset.add_theme_constant_override("margin_right", inset_px)
+	portrait_inset.add_theme_constant_override("margin_bottom", inset_px)
+	portrait_border.add_child(portrait_inset)
+	portrait_inset.add_child(dialogue_portrait)
+	if has_portrait_frame:
+		var frame_overlay := TextureRect.new()
+		frame_overlay.texture = ResourceLoader.load("res://art/ui/portrait_frame.png", "Texture2D") as Texture2D
+		frame_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		frame_overlay.stretch_mode = TextureRect.STRETCH_SCALE
+		frame_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		frame_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		portrait_border.add_child(frame_overlay)
 	dialogue_portrait.visibility_changed.connect(func(): portrait_border.visible = dialogue_portrait.visible)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5619,6 +5667,7 @@ func _scout_cell(seat: int) -> void:
 	unit_panel.show()
 	inspected_unit = 0
 	if unit_portrait != null: unit_portrait.hide()
+	if unit_role_icon != null: unit_role_icon.hide()
 	if inspect_button != null: inspect_button.hide()
 	var index := cell.y * int(snapshot.width) + cell.x
 	var kind := int(battle_terrain[index]) if index >= 0 and index < battle_terrain.size() else -1
@@ -5718,6 +5767,10 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 		inspect_button.visible = true
 		inspect_button.text = _ui("player.hud.inspect") + (" [I]" if not OS.has_feature("android") else "")
 	unit_name.text = String(unit.get("name", _ui("player.unit.unnamed")))
+	if unit_role_icon != null:
+		var role_tex: Texture2D = art.archetype_icon_texture(int(unit.get("archetype", 0)))
+		unit_role_icon.texture = role_tex
+		unit_role_icon.visible = role_tex != null
 	var heading_colour := "#ff8a9a"
 	if String(unit.get("side", "")) == "first":
 		var player := clampi(int(unit.get("player", 1)), 1, 2)
@@ -5870,7 +5923,11 @@ func _inspect_details(unit: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-func _unit_bust(unit: Dictionary) -> AtlasTexture:
+func _unit_bust(unit: Dictionary) -> Texture2D:
+	if graphics_profile != "pixel":
+		var authored_portrait: Texture2D = art.character_portrait_texture(unit)
+		if authored_portrait != null:
+			return authored_portrait
 	var frame := art.character_frame(unit)
 	var bust := AtlasTexture.new()
 	bust.atlas = art.character_frame_texture(frame)
@@ -5889,6 +5946,7 @@ func _show_no_selection(seat: int) -> void:
 	inspect_expanded = false
 	if inspect_button != null: inspect_button.hide()
 	unit_name.text = ""
+	if unit_role_icon != null: unit_role_icon.hide()
 	unit_stats.text = ""
 	if board != null:
 		board.set_attack_forecast({})
@@ -6215,15 +6273,23 @@ func _show_dialogue_line() -> void:
 	)
 	_set_dialogue_backdrop(int(line.get("backdrop", 0)), layered)
 	if line.has("archetype"):
-		var portrait_frame := art.character_frame(line, "idle")
-		var portrait := AtlasTexture.new()
-		portrait.atlas = art.character_frame_texture(portrait_frame)
-		var portrait_size: Vector2i = portrait_frame.cell_size
-		portrait.region = Rect2(Vector2.ZERO, Vector2(portrait_size))
-		if portrait.atlas != null:
-			dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if portrait_size.y >= 128 and graphics_profile != "pixel" else CanvasItem.TEXTURE_FILTER_NEAREST
-			dialogue_portrait.texture = portrait
+		var authored_portrait: Texture2D = (
+			art.character_portrait_texture(line) if graphics_profile != "pixel" else null
+		)
+		if authored_portrait != null:
+			dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			dialogue_portrait.texture = authored_portrait
 			dialogue_portrait.show()
+		else:
+			var portrait_frame := art.character_frame(line, "idle")
+			var portrait := AtlasTexture.new()
+			portrait.atlas = art.character_frame_texture(portrait_frame)
+			var portrait_size: Vector2i = portrait_frame.cell_size
+			portrait.region = Rect2(Vector2.ZERO, Vector2(portrait_size))
+			if portrait.atlas != null:
+				dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if portrait_size.y >= 128 and graphics_profile != "pixel" else CanvasItem.TEXTURE_FILTER_NEAREST
+				dialogue_portrait.texture = portrait
+				dialogue_portrait.show()
 
 
 func _draw_reward_cell(value: String, tint: Color) -> void:
@@ -6621,7 +6687,8 @@ func _layout_mobile_controls() -> void:
 		var dialogue_height := minf(safe.size.y * 0.46, maxf(160 * density, 280))
 		mobile_dialogue_panel.size = Vector2(safe.size.x - 32, dialogue_height)
 		mobile_dialogue_panel.position = Vector2(safe.position.x + 16, safe.end.y - dialogue_height - 16)
-		dialogue_portrait.custom_minimum_size = Vector2(80, 96) * density
+		var portrait_side := clampf(dialogue_height - 72.0, 96.0 * density, 204.0 * density)
+		dialogue_portrait.custom_minimum_size = Vector2(portrait_side, portrait_side)
 		dialogue_hint.visible = true
 		if mobile_dialogue_skip != null:
 			mobile_dialogue_skip.custom_minimum_size = Vector2(92, 48) * density

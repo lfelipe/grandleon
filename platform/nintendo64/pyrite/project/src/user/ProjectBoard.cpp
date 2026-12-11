@@ -105,10 +105,10 @@ constexpr std::size_t kGroundVertexCount = 4U;
 constexpr std::size_t kMaxApronCells = 800U;
 constexpr std::size_t kTreeVertexCount = 20U;
 constexpr std::size_t kBaseTrees = 176U;
-constexpr std::size_t kMaxTrees = 320U;
+constexpr std::size_t kMaxTrees = 480U;
 constexpr std::size_t kTerrainFormVertexCount = 8U;
 constexpr std::size_t kBaseTerrainForms = 384U;
-constexpr std::size_t kMaxTerrainForms = 640U;
+constexpr std::size_t kMaxTerrainForms = 960U;
 constexpr std::size_t kUnitVertexCount = 4U;
 constexpr std::size_t kMaxUnits = 48U;
 constexpr std::int16_t kBoardFigureHalfWidth = 26;
@@ -127,6 +127,7 @@ enum class VisualPose : std::uint8_t {
     close_idle,
     attack,
     hurt,
+    portrait,
 };
 
 struct UnitArt final {
@@ -134,6 +135,7 @@ struct UnitArt final {
     std::array<sprite_t*, 2> directional_idle{};
     std::array<sprite_t*, 3> close{};
     std::array<sprite_t*, 5> walk{};
+    sprite_t* portrait{};
 };
 
 enum class WalkDirection : std::uint8_t {
@@ -3277,6 +3279,8 @@ void unload_close_art(sprite_t** keep_left = nullptr, sprite_t** keep_right = nu
     }
 }
 
+sprite_t* portrait_art_for(UnitArt& art);
+
 sprite_t* sprite_for_unit(
     const sim::UnitSnapshot& unit,
     VisualPose pose = VisualPose::idle,
@@ -3308,8 +3312,24 @@ sprite_t* sprite_for_unit(
         case VisualPose::attack:
         case VisualPose::hurt:
             return close_art_for(*art, pose);
+        case VisualPose::portrait:
+            if (sprite_t* bust = portrait_art_for(*art)) return bust;
+            return close_art_for(*art, VisualPose::close_idle);
     }
     return nullptr;
+}
+
+sprite_t* portrait_art_for(UnitArt& art) {
+    if (!board.has_expansion_pak) return nullptr;
+    const auto index = static_cast<std::size_t>(&art - board.art.data());
+    if (index >= grandleon_project_drawings.size() || !grandleon_project_drawings[index].has_portrait) {
+        return nullptr;
+    }
+    if (art.portrait) return art.portrait;
+    char path[64]{};
+    std::snprintf(path, sizeof(path), "rom:/portrait_%02u.sprite", static_cast<unsigned>(index));
+    art.portrait = sprite_load(path);
+    return art.portrait;
 }
 
 void precache_expansion_art() {
@@ -3334,6 +3354,7 @@ void precache_expansion_art() {
         }
         for (const auto pose : {VisualPose::close_idle, VisualPose::attack, VisualPose::hurt})
             (void)close_art_for(*art, pose);
+        (void)portrait_art_for(*art);
     }
 }
 bool close_combat_phase() {
@@ -4356,9 +4377,36 @@ void load_combat_backdrop(const char* path) {
     board.combat_backdrop_path = path;
 }
 
+const char* resolved_stage_backdrop_path(std::size_t stage_index) {
+    if (board.has_expansion_pak && stage_index < grandleon_project_backdrop_hq_paths.size() &&
+        grandleon_project_backdrop_hq_paths[stage_index] != nullptr) {
+        return grandleon_project_backdrop_hq_paths[stage_index];
+    }
+    return grandleon_project_backdrop_paths[stage_index];
+}
+
+const char* resolved_dialogue_plate_path(std::size_t backdrop) {
+    if (board.has_expansion_pak && backdrop < grandleon_project_dialogue_hq_plates.size() &&
+        grandleon_project_dialogue_hq_plates[backdrop] != nullptr) {
+        return grandleon_project_dialogue_hq_plates[backdrop];
+    }
+    if (backdrop < grandleon_project_dialogue_plates.size()) {
+        return grandleon_project_dialogue_plates[backdrop];
+    }
+    return nullptr;
+}
+
+const char* resolved_title_backdrop_path() {
+    if (board.has_expansion_pak && grandleon_title_backdrop_hq_path != nullptr) {
+        return grandleon_title_backdrop_hq_path;
+    }
+    return grandleon_title_backdrop_path;
+}
+
 void reserve_combat_backdrop() {
     // Query the in-place decode size before gameplay can fragment the heap.
-    // All stages, title art, and 320x240 CI8 story backdrops share this buffer.
+    // On 8 MiB Expansion Pak, stream 16-bit RGBA16 true-color backdrops;
+    // on base 4 MiB consoles, keep compact 8-bit CI8 backdrops.
     const auto consider = [](const char* path) {
         if (!path) return;
         int size = dfs_rom_size(path + sizeof("rom:") - 1U);
@@ -4369,19 +4417,23 @@ void reserve_combat_backdrop() {
         std::fclose(file);
         board.combat_backdrop_capacity = std::max(board.combat_backdrop_capacity, required);
     };
-    for (const char* path : grandleon_project_backdrop_paths) consider(path);
-    for (const char* path : grandleon_project_dialogue_plates) consider(path);
-    if (grandleon_title_backdrop_path != nullptr) consider(grandleon_title_backdrop_path);
+    for (std::size_t i = 0U; i < grandleon_project_backdrop_paths.size(); ++i) {
+        consider(resolved_stage_backdrop_path(i));
+    }
+    for (std::size_t i = 0U; i < grandleon_project_dialogue_plates.size(); ++i) {
+        consider(resolved_dialogue_plate_path(i));
+    }
+    if (const char* title_bg = resolved_title_backdrop_path()) consider(title_bg);
     assert(board.combat_backdrop_capacity > 0);
     board.combat_backdrop_buffer = memalign(ASSET_ALIGNMENT_MIN, board.combat_backdrop_capacity);
     assertf(board.combat_backdrop_buffer, "Combat backdrop exceeds available Nintendo 64 memory");
-    debugf("GRANDLEON_N64_BACKDROP_BUFFER bytes=%d\n", board.combat_backdrop_capacity);
-    board.stage_combat_backdrop_path = grandleon_project_backdrop_paths.front();
-    load_combat_backdrop(
-        grandleon_title_backdrop_path != nullptr
-            ? grandleon_title_backdrop_path
-            : board.stage_combat_backdrop_path
-    );
+    debugf("GRANDLEON_N64_PROFILE mode=%s ram=%lu backdrop_bytes=%d\n",
+           board.has_expansion_pak ? "expansion_8mb" : "base_4mb",
+           static_cast<unsigned long>(get_memory_size()),
+           board.combat_backdrop_capacity);
+    board.stage_combat_backdrop_path = resolved_stage_backdrop_path(0U);
+    const char* initial_bg = resolved_title_backdrop_path();
+    load_combat_backdrop(initial_bg != nullptr ? initial_bg : board.stage_combat_backdrop_path);
 }
 
 void load_runtime_board() {
@@ -4608,6 +4660,7 @@ void release_stage_resources() {
         for (auto& pose : art.directional_idle) free_art_pose(pose);
         for (auto& pose : art.close) free_art_pose(pose);
         for (auto& pose : art.walk) free_art_pose(pose);
+        free_art_pose(art.portrait);
     }
     for (const auto& previous : board.ground_batches) {
         if (previous.image != board.terrain) sprite_free(previous.image);
@@ -4889,7 +4942,7 @@ client::SessionError configure_campaign_board(const pr::EncounterLoadResult& con
     GroundLighting ground_light(content.definition.width, content.definition.height,
         board.game.sight() ? 0 : std::min<int>(8, content.surroundings.depth));
     build_landmark_vertices(ground_light);
-    board.stage_combat_backdrop_path = grandleon_project_backdrop_paths[shell.stage_index];
+    board.stage_combat_backdrop_path = resolved_stage_backdrop_path(shell.stage_index);
     load_combat_backdrop(board.stage_combat_backdrop_path);
     build_cell_vertices();
     build_environment_vertices();
@@ -9455,7 +9508,7 @@ bool draw_speaker_portrait(
     if (type == 0U) return false;
     sim::UnitSnapshot represented{};
     represented.unit_type_id = type;
-    sprite_t* sprite = sprite_for_unit(represented, VisualPose::close_idle);
+    sprite_t* sprite = sprite_for_unit(represented, VisualPose::portrait);
     if (sprite == nullptr) return false;
     rdpq_mode_push();
     rdpq_mode_begin();
@@ -10557,8 +10610,9 @@ void draw_volume_slider(int x, int y, unsigned volume, int width = 180) {
 }
 
 void draw_title_backdrop_layer(bool dim_for_subscreen) {
-    const char* target_bg = grandleon_title_backdrop_path != nullptr
-        ? grandleon_title_backdrop_path
+    const char* title_bg = resolved_title_backdrop_path();
+    const char* target_bg = title_bg != nullptr
+        ? title_bg
         : board.stage_combat_backdrop_path;
     if (target_bg != nullptr && board.combat_backdrop_path != target_bg) {
         load_combat_backdrop(target_bg);
@@ -10700,13 +10754,10 @@ void update_dialogue_plate() {
     const auto backdrop = requested_dialogue_backdrop();
     if (board.loaded_dialogue_backdrop == backdrop) return;
     board.loaded_dialogue_backdrop = backdrop;
-    if (backdrop < grandleon_project_dialogue_plates.size()) {
-        const auto* path = grandleon_project_dialogue_plates[backdrop];
-        if (path) {
-            load_combat_backdrop(path);
-            board.dialogue_plate = board.combat_backdrop;
-            return;
-        }
+    if (const auto* path = resolved_dialogue_plate_path(backdrop)) {
+        load_combat_backdrop(path);
+        board.dialogue_plate = board.combat_backdrop;
+        return;
     }
     board.dialogue_plate = nullptr;
     if (board.stage_combat_backdrop_path && board.combat_backdrop_path != board.stage_combat_backdrop_path) {

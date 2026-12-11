@@ -32,9 +32,9 @@ class SceneryStyleTests(unittest.TestCase):
     def test_themed_house_choices_share_placement_but_never_mix_families(self):
         anchors = [(x, y) for y in range(0, 16, 3) for x in range(0, 16, 3)]
         for family, expected in [("medieval", {0, 1, 2, 3}),
-                                 ("sengoku", {4, 5}), ("pirates", {6, 7}),
-                                 ("scifi", {8, 9}), ("mythical", {10, 11}),
-                                 ("nature", {12, 13}), ("undead", {14, 15})]:
+                                 ("sengoku", {4, 5, 16, 17}), ("pirates", {6, 7, 18, 19}),
+                                 ("scifi", {8, 9, 20, 21}), ("mythical", {10, 11, 22, 23}),
+                                 ("nature", {12, 13, 24, 25}), ("undead", {14, 15, 26, 27})]:
             choices = [house_at(REPO, x, y, family) for x, y in anchors]
             self.assertEqual({c["drawing"] for c in choices}, expected)
             for (x, y), choice in zip(anchors, choices):
@@ -94,8 +94,9 @@ class SceneryStyleTests(unittest.TestCase):
             image = grove_image(REPO, 96, theme)
             self.assertEqual(image.size, (96, 96))
             self.assertEqual(image.getchannel('A').getextrema(), (0, 255))
-            # The wide original is padded rather than squashed into a square.
-            self.assertIsNone(image.crop((0, 0, 96, 24)).getbbox())
+            # Corners stay transparent while the canopy fills the square naturally.
+            alpha = image.getchannel('A')
+            self.assertEqual([alpha.getpixel(p) for p in ((0, 0), (95, 0), (0, 95), (95, 95))], [0, 0, 0, 0])
         self.assertNotEqual(grove_image(REPO, 96, 0).tobytes(), grove_image(REPO, 96, 1).tobytes())
 
     def test_n64_palette_restores_colour_separation_within_rgb_bounds(self):

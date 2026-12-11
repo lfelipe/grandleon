@@ -75,6 +75,7 @@ var empty_label: Label
 var editor_column: VBoxContainer
 var name_input: LineEdit
 var player_nameable_toggle: CheckButton
+var role_icon: TextureRect
 var role_label: Label
 var join_label: Label
 var customize_button: Button
@@ -528,13 +529,24 @@ func _refresh_member() -> void:
 		"when": str(member.get("join_label", _t("army.join.starting_company"))),
 	})
 	portrait.texture = null
+	if role_icon != null:
+		role_icon.texture = null
+		role_icon.visible = false
 	var preview: Dictionary = compiler.source_character_preview(source, unit_type_id)
 	if preview.ok:
-		var frame: Dictionary = art.character_frame(preview, "idle")
-		var image := AtlasTexture.new()
-		image.atlas = art.character_frame_texture(frame)
-		image.region = Rect2(Vector2.ZERO, Vector2(frame.cell_size))
-		portrait.texture = image
+		if role_icon != null:
+			var icon_tex: Texture2D = art.archetype_icon_texture(int(preview.get("archetype", 0)))
+			role_icon.texture = icon_tex
+			role_icon.visible = icon_tex != null
+		var authored_portrait: Texture2D = art.character_portrait_texture(preview)
+		if authored_portrait != null:
+			portrait.texture = authored_portrait
+		else:
+			var frame: Dictionary = art.character_frame(preview, "idle")
+			var image := AtlasTexture.new()
+			image.atlas = art.character_frame_texture(frame)
+			image.region = Rect2(Vector2.ZERO, Vector2(frame.cell_size))
+			portrait.texture = image
 	preview_label.text = str(member.get("name", _t("army.fallback.character"))).to_upper()
 	form_dirty = false
 	refreshing = false
@@ -2549,8 +2561,19 @@ func _build_interface() -> void:
 	player_nameable_toggle.tooltip_text = _t("army.player_nameable_tooltip")
 	player_nameable_toggle.toggled.connect(_set_player_nameable)
 	editor_column.add_child(player_nameable_toggle)
+	var role_row := HBoxContainer.new()
+	role_row.add_theme_constant_override("separation", 10)
+	editor_column.add_child(role_row)
+	role_icon = TextureRect.new()
+	role_icon.custom_minimum_size = Vector2(32, 32)
+	role_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	role_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	role_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	role_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	role_icon.hide()
+	role_row.add_child(role_icon)
 	role_label = _label(_t("army.kind.role"), 22, Color("f2f7f9"))
-	editor_column.add_child(role_label)
+	role_row.add_child(role_label)
 	join_label = _label(_t("army.joins"), 20, Color("72e08f"))
 	editor_column.add_child(join_label)
 	var role_actions := BoxContainer.new()

@@ -237,6 +237,96 @@ BACKDROPS: Tuple[Backdrop, ...] = (
             Band(3, _ramp("ash_char")[1]),
         ),
     ),
+    Backdrop(
+        name="tavern_hearth",
+        label="Tavern hearth",
+        summary=(
+            "Warm rafters, firelit timber walls, and dark floorboards for "
+            "frontier tavern gatherings and quiet briefings."
+        ),
+        bands=(
+            Band(6, _ramp("wood")[0]),
+            Band(5, _ramp("leather")[0]),
+            Band(5, _ramp("amber")[0]),
+            Band(6, _ramp("wood")[1]),
+            Band(6, _ramp("ink")[0]),
+        ),
+    ),
+    Backdrop(
+        name="village_square",
+        label="Village square",
+        summary=(
+            "A bright morning sky over timber eaves, market awnings, and a "
+            "cool cobblestone plaza."
+        ),
+        bands=(
+            Band(7, _ramp("blue")[1]),
+            Band(5, _ramp("bone")[0]),
+            Band(4, _ramp("wood")[1]),
+            Band(6, _ramp("rock")[1]),
+            Band(6, _ramp("rock")[0]),
+        ),
+    ),
+    Backdrop(
+        name="war_tent",
+        label="War tent",
+        summary=(
+            "Canvas walls, crimson standards, lantern light on map tables, "
+            "and packed earth beneath."
+        ),
+        bands=(
+            Band(6, _ramp("hide")[0]),
+            Band(5, _ramp("bone")[0]),
+            Band(5, _ramp("amber")[0]),
+            Band(6, _ramp("leather")[0]),
+            Band(6, _ramp("ink")[0]),
+        ),
+    ),
+    Backdrop(
+        name="ancient_ruins",
+        label="Ancient ruins",
+        summary=(
+            "Sunlit leaf canopy over mossy carved stone columns and weathered "
+            "flagstones."
+        ),
+        bands=(
+            Band(6, _ramp("foliage")[1]),
+            Band(5, _ramp("foliage")[2]),
+            Band(6, _ramp("rock")[1]),
+            Band(5, _ramp("rock")[0]),
+            Band(6, _ramp("muck")[0]),
+        ),
+    ),
+    Backdrop(
+        name="desert_bazaar",
+        label="Desert bazaar",
+        summary=(
+            "An azure desert sky above warm sandstone arches, spice stalls, "
+            "and shaded courtyard paving."
+        ),
+        bands=(
+            Band(6, _ramp("blue")[1]),
+            Band(5, _ramp("dirt")[0]),
+            Band(5, _ramp("amber")[0]),
+            Band(6, _ramp("leather")[0]),
+            Band(6, _ramp("wood")[0]),
+        ),
+    ),
+    Backdrop(
+        name="command_bridge",
+        label="Command bridge",
+        summary=(
+            "Observation glass onto deep space, glowing tactical consoles, "
+            "and a dark alloy deck."
+        ),
+        bands=(
+            Band(7, _ramp("ink")[0]),
+            Band(5, _ramp("blue")[0]),
+            Band(4, _ramp("water")[1]),
+            Band(6, _ramp("steel")[0]),
+            Band(6, _ramp("ink")[1]),
+        ),
+    ),
 )
 
 BACKDROPS_BY_NAME: Dict[str, Backdrop] = {

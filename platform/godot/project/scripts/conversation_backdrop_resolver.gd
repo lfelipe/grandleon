@@ -16,6 +16,8 @@ const TERRAIN_NAMES := [
 const AUTHORED_BACKDROPS := [
 	"", "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
 	"open_sea", "star_field", "crypt",
+	"tavern_hearth", "village_square", "war_tent",
+	"ancient_ruins", "desert_bazaar", "command_bridge",
 ]
 
 var _manifest: Dictionary = {}

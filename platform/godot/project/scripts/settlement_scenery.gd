@@ -35,8 +35,14 @@ func _material(name: String, colour: String, masonry := false) -> StandardMateri
 	materials[name] = value
 	return value
 
-func _patterned_texture(roof: bool) -> ImageTexture:
+func _patterned_texture(roof: bool) -> Texture2D:
 	if not patterned_textures.has(roof):
+		var path := "res://art/materials/roof_shingles.png" if roof else "res://art/materials/timber_planks.png"
+		if ResourceLoader.exists(path, "Texture2D"):
+			var loaded := ResourceLoader.load(path, "Texture2D")
+			if loaded is Texture2D:
+				patterned_textures[roof] = loaded
+				return loaded as Texture2D
 		var image := Image.create(64, 64, false, Image.FORMAT_RGB8)
 		for y in 64:
 			for x in 64:
