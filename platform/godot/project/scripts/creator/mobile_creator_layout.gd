@@ -218,13 +218,20 @@ static func keyboard_pan_delta(field: Rect2, keyboard_top: float, padding: float
 	return minf(raw, max_keep_top)
 
 
+func _refit_screen() -> void:
+	if screen.has_method("_fit_mobile_canvas"):
+		screen.call("_fit_mobile_canvas")
+	else:
+		MobileLayout.fit_canvas(screen)
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(screen) or not screen.is_inside_tree(): return
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): return
 	var height := DisplayServer.virtual_keyboard_get_height()
 	if height <= 0:
 		if last_keyboard_height > 0:
-			MobileLayout.fit_canvas(screen)
+			_refit_screen()
 			schedule()
 		last_keyboard_height = 0
 		return
@@ -234,7 +241,7 @@ func _process(_delta: float) -> void:
 	# Android's IME may overlay the window without a viewport resize. Recompute
 	# from the original safe canvas every frame, then pan only enough to keep
 	# the actual editing field above the keyboard. Do not accumulate offsets.
-	MobileLayout.fit_canvas(screen)
+	_refit_screen()
 	var viewport_size := screen.get_viewport().get_visible_rect().size
 	var window := Vector2(DisplayServer.window_get_size())
 	var stretch := minf(window.x / maxf(viewport_size.x, 1), window.y / maxf(viewport_size.y, 1))

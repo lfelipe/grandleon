@@ -326,5 +326,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cancel()
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(CreatorContext.project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_cancel()

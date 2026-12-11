@@ -14,8 +14,8 @@ const REQUIRED_SHELL_FILES := [
 ]
 const WINDOWS_SHELL_FILES := [
 	"BUILD-INFO.txt",
-	"Godot_v4.7.2-stable_win64.exe",
-	"Godot_v4.7.2-stable_win64_console.exe",
+	"Godot_v4.8-stable_win64.exe",
+	"Godot_v4.8-stable_win64_console.exe",
 	"launch-pc.cmd",
 	"project/project.godot",
 	"project/bin/grandleon_godot.dll",

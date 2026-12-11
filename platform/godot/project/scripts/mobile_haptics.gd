@@ -10,4 +10,5 @@ static func cue(kind: String, device := -1) -> void:
 	if OS.has_feature("android"):
 		Input.vibrate_handheld(duration)
 	if device >= 0 and kind in ["impact", "refuse"]:
-		Input.start_joy_vibration(device, 0.28, 0.5 if kind == "impact" else 0.0, float(duration) / 1000.0)
+		var pad_duration := 0.095 if kind == "impact" else 0.055
+		Input.start_joy_vibration(device, 0.32, 0.58 if kind == "impact" else 0.0, pad_duration)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 shader_type spatial;
-render_mode diffuse_lambert;
+render_mode diffuse_burley;
 uniform int terrain_kind = 9;
 uniform float motion_strength = 1.0;
 uniform float animation_time = 0.0;

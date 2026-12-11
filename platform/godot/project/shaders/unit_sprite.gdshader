@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert_wrap;
+render_mode cull_disabled, diffuse_lambert;
 
 uniform sampler2D sheet : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D team_mask : filter_linear_mipmap_anisotropic;
@@ -14,6 +14,14 @@ uniform float flash_amount = 0.0;
 uniform float visibility = 1.0;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+vec3 to_srgb(vec3 linear_rgb) {
+	return pow(max(linear_rgb, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
+vec3 to_linear(vec3 srgb_rgb) {
+	return pow(max(srgb_rgb, vec3(0.0)), vec3(2.2));
+}
 
 void vertex() {
 	vec3 scale = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz),
@@ -40,20 +48,26 @@ void fragment() {
 	vec3 colour = source.rgb;
 	if (tinted) {
 		vec4 mask = pixel_art ? texelFetch(team_mask, texel, 0) : texture(team_mask, UV);
-		float brightness = dot(source.rgb, LUMA);
-		float middle = dot(faction, LUMA);
-		vec3 dye = brightness <= middle
-			? faction * (brightness / max(middle, 0.0001))
-			: mix(faction, vec3(1.0), (brightness - middle) / max(1.0 - middle, 0.0001));
-		colour = mix(colour, dye, alpha_mask ? mask.a : dot(mask.rgb, LUMA));
+		// Match sprite_tint.cpp byte-space luminance curve in sRGB, then return to linear.
+		vec3 src_srgb = to_srgb(source.rgb);
+		vec3 fac_srgb = faction;
+		float brightness = dot(src_srgb, LUMA);
+		float middle = dot(fac_srgb, LUMA);
+		vec3 dye_srgb = brightness <= middle
+			? fac_srgb * (brightness / max(middle, 0.0001))
+			: mix(fac_srgb, vec3(1.0), (brightness - middle) / max(1.0 - middle, 0.0001));
+		float mask_weight = alpha_mask ? mask.a : dot(mask.rgb, LUMA);
+		colour = mix(colour, to_linear(dye_srgb), mask_weight);
 	}
 	if (acted) {
-		colour = mix(colour, vec3(dot(colour, LUMA)), 0.62) * vec3(0.60, 0.67, 0.76);
+		colour = mix(colour, vec3(dot(colour, LUMA)), 0.65) * vec3(0.56, 0.63, 0.72);
 	}
-	float top_edge = max(0.0, source.a - texture(sheet, UV - vec2(0.0, 2.0 / float(size.y))).a);
+	float row_top = size.y >= 256 ? floor(UV.y * 2.0) * 0.5 + 0.001 : 0.0;
+	vec2 rim_uv = vec2(UV.x, max(UV.y - 2.0 / float(size.y), row_top));
+	float top_edge = max(0.0, source.a - texture(sheet, rim_uv).a);
 	ALBEDO = mix(colour, flash_colour, flash_amount);
-	EMISSION = colour * 0.10 + vec3(1.0, 0.82, 0.58) * top_edge * 0.12
-		+ flash_colour * flash_amount * 0.42;
-	ROUGHNESS = 0.88;
-	NORMAL = normalize(vec3(0.0, 0.55, 1.0));
+	EMISSION = vec3(1.0, 0.86, 0.68) * top_edge * 0.05 + flash_colour * flash_amount * 0.70;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.08;
+	NORMAL = normalize(vec3(0.0, 0.22, 0.975));
 }

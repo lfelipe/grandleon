@@ -4,6 +4,11 @@ extends Node
 const PLAYER_COUNT := 10
 const MUSIC_THEMES := ["cedar_overture", "banners_afar", "willow_village",
 	"stone_and_shadow", "drums_at_the_gate", "first_light"]
+# Restrict pitch jitter to organic/physical SFX; keep UI chimes and musical fanfares pitch-true.
+const JITTER_CUES := {
+	"move": true, "impact": true, "blade": true, "bow": true,
+	"heavy": true, "arcane": true, "miss": true,
+}
 
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
@@ -32,7 +37,7 @@ func _ready() -> void:
 		music.bus = &"Master"
 		add_child(music)
 		music.finished.connect(func():
-			if music.stream != null and not _shutting_down:
+			if music == _music_player and music.stream != null and not _shutting_down:
 				music.play()
 		)
 	for unused in PLAYER_COUNT:
@@ -111,7 +116,20 @@ func request_quit(exit_code := 0) -> void:
 
 
 func _exit_tree() -> void:
+	_shutting_down = true
 	_release_playback()
+	_bound_buttons.clear()
+	_retiring_playbacks.clear()
+	for player: AudioStreamPlayer in _players:
+		if is_instance_valid(player):
+			player.free()
+	_players.clear()
+	if is_instance_valid(_music_player):
+		_music_player.free()
+		_music_player = null
+	if is_instance_valid(_outgoing_music):
+		_outgoing_music.free()
+		_outgoing_music = null
 
 
 func _remember_retiring_playback(player: AudioStreamPlayer) -> void:
@@ -215,14 +233,16 @@ func play_cue(cue: String) -> bool:
 	player.stop()
 	player.stream = _streams[cue]
 	player.volume_db = linear_to_db(_effects_level)
-	player.pitch_scale = randf_range(0.95, 1.05)
+	player.pitch_scale = randf_range(0.95, 1.05) if JITTER_CUES.has(cue) else 1.0
 	player.play()
 	return true
 
 
 func present_events(events: Array, action: String, content_id := 0,
-	definitions: Dictionary = {}, snapshot: Dictionary = {}) -> void:
+	definitions: Dictionary = {}, snapshot: Dictionary = {}, skip_move := false) -> void:
 	for cue: String in cues_for_events(events, action, content_id, definitions, snapshot):
+		if skip_move and cue == "move":
+			continue
 		play_cue(cue)
 
 

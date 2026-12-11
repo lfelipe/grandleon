@@ -699,8 +699,6 @@ func _update_labels() -> void:
 	else:
 		_result.text = _text("player.cinematic.miss")
 		_result.add_theme_color_override("font_color", Color("d8edf2"))
-	_hint.position = Vector2(viewport_size.x * 0.25, viewport_size.y - 72)
-	_hint.size = Vector2(viewport_size.x * 0.5, 40)
 	if _mobile_skip != null:
 		var safe := MobileLayout.current_rect(get_viewport())
 		var density := MobileLayout.units_per_dp(get_viewport())
@@ -709,6 +707,11 @@ func _update_labels() -> void:
 		_mobile_skip.size = Vector2(102, 48) * density
 		_mobile_skip.position = safe.end - _mobile_skip.size - Vector2(14, 14) * density
 		_mobile_skip.visible = not capture_hud_mode
+		_hint.position = Vector2(safe.position.x + 14 * density, safe.end.y - 54 * density)
+		_hint.size = Vector2(maxf(120.0, _mobile_skip.position.x - _hint.position.x - 12 * density), 40 * density)
+	else:
+		_hint.position = Vector2(viewport_size.x * 0.25, viewport_size.y - 72)
+		_hint.size = Vector2(viewport_size.x * 0.5, 40)
 	var label_alpha := 1.0
 	if _phase == PHASE_ENTERING:
 		label_alpha = smoothstep(0.52, 0.92, _transition_progress())
@@ -767,22 +770,16 @@ func _draw() -> void:
 	)
 	var ground: Color = TERRAIN_COLOURS[terrain_kind]
 	var sky: Color = ground.darkened(0.68).lerp(Color("13243b"), 0.48)
-	draw_rect(Rect2(Vector2.ZERO, viewport_size), sky)
-	if _capture_backdrop_layers.is_empty():
-		_draw_skyline(viewport_size, stage_context, terrain_kind)
-		_draw_floor(viewport_size, stage_context)
-	else:
-		_draw_capture_backdrop(viewport_size)
-		_draw_capture_floor_strip(viewport_size)
-		if render_state.ambient_motion:
-			BackdropMotes.draw_motes(self, viewport_size, _backdrop_elapsed)
 	var progress := _progress()
 	var actor_slot := String(render_state.actor_slot)
 	var target_slot := String(render_state.target_slot)
-	var left_at: Vector2 = render_state.left_ground
-	var right_at: Vector2 = render_state.right_ground
+	var left_home: Vector2 = render_state.left_ground
+	var right_home: Vector2 = render_state.right_ground
+	var left_at: Vector2 = left_home
+	var right_at: Vector2 = right_home
 	var struck := bool(beat.get("landed", false)) and not bool(beat.get("restored", false))
 	var defeated := bool(beat.get("defeated", false))
+	var stage_shake := Vector2.ZERO
 	if motion_mode == "full":
 		var direction := 1.0 if actor_slot == "left" else -1.0
 		var cue := String(beat.get("presentation_cue", ""))
@@ -797,20 +794,29 @@ func _draw() -> void:
 			right_at.x += dash * direction
 			left_at.x += recoil * direction
 		if struck and progress >= 0.48 and progress < 0.66:
-			var impulse := (1.0 - smoothstep(0.48, 0.66, progress)) * (13.0 if defeated else 8.0)
-			var shift := Vector2(cos(progress * 117.0), sin(progress * 88.0) * 0.45) * impulse
-			left_at += shift
-			right_at += shift
+			var impulse := (1.0 - smoothstep(0.48, 0.66, progress)) * (14.0 if defeated else 9.0)
+			stage_shake = Vector2(cos(progress * 117.0), sin(progress * 88.0) * 0.45) * impulse
+	draw_rect(Rect2(Vector2.ZERO, viewport_size), sky)
+	draw_set_transform(stage_shake, 0.0, Vector2.ONE)
+	if _capture_backdrop_layers.is_empty():
+		_draw_skyline(viewport_size, stage_context, terrain_kind)
+		_draw_floor(viewport_size, stage_context)
+	else:
+		_draw_capture_backdrop(viewport_size)
+		_draw_capture_floor_strip(viewport_size)
+		if render_state.ambient_motion:
+			BackdropMotes.draw_motes(self, viewport_size, _backdrop_elapsed)
 	_draw_actor(
-		_stage_left_unit, left_at, true, progress,
+		_stage_left_unit, left_at, left_home, true, progress,
 		actor_slot == "left", struck and target_slot == "left",
-		defeated and target_slot == "left"
+		defeated and target_slot == "left", stage_shake
 	)
 	_draw_actor(
-		_stage_right_unit, right_at, false, progress,
+		_stage_right_unit, right_at, right_home, false, progress,
 		actor_slot == "right", struck and target_slot == "right",
-		defeated and target_slot == "right"
+		defeated and target_slot == "right", stage_shake
 	)
+	draw_set_transform(stage_shake, 0.0, Vector2.ONE)
 	var actor_ground := left_at if actor_slot == "left" else right_at
 	var target_ground := left_at if target_slot == "left" else right_at
 	_draw_trajectory(viewport_size, beat, progress, actor_ground, target_ground)
@@ -818,6 +824,10 @@ func _draw() -> void:
 	if not bool(beat.get("landed", false)) and String(beat.get("presentation_cue", "")) in ["bow", "arcane"]:
 		impact_ground.y -= viewport_size.y * 0.095
 	_draw_impact(viewport_size, beat, progress, impact_ground)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if struck and motion_mode == "full" and progress >= 0.48 and progress < 0.54:
+		var flash_a := (1.0 - smoothstep(0.48, 0.54, progress)) * (0.24 if defeated else 0.12)
+		draw_rect(Rect2(Vector2.ZERO, viewport_size), Color(1.0, 0.94, 0.80, flash_a))
 	_draw_cinematic_frame(viewport_size)
 	if not capture_hud_mode:
 		_draw_fighter_health(_actor_name, _stage_left_unit, beat, target_slot == "left", progress)
@@ -842,18 +852,26 @@ func _draw_fighter_health(caption: Label, unit: Dictionary, beat: Dictionary, is
 	var bg := Color("111c25")
 	var tint := Color("ef8c81") if unit.get("side", "") != "first" else (
 		Color("efc86d") if int(unit.get("player", 1)) == 2 else Color("79d2e4"))
-	draw_rect(Rect2(at - Vector2.ONE * 3, Vector2(width + 6, height + 6)), Color("a48b60"))
+	draw_rect(Rect2(at - Vector2(2, 2), Vector2(width + 6, height + 7)), Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(at - Vector2.ONE * 3, Vector2(width + 6, height + 6)), Color("c5a25d"))
 	draw_rect(Rect2(at - Vector2.ONE * 2, Vector2(width + 4, height + 4)), bg)
-	draw_rect(Rect2(at, Vector2(width, height)), Color("36434c"))
+	draw_rect(Rect2(at, Vector2(width, height)), Color("26333d"))
 	var before := int(unit.get("health", hp))
 	if is_target and before > hp and progress < 0.87:
 		var trail := lerpf(float(before), float(hp), smoothstep(0.64, 0.87, progress))
 		draw_rect(Rect2(at, Vector2(width * trail / maximum, height)), Color("ffdda4"))
 	if hp > 0:
-		draw_rect(Rect2(at, Vector2(maxf(1, width * hp / maximum), height)), tint)
-	var font := ThemeDB.fallback_font
+		var fill_w := maxf(1, width * hp / maximum)
+		draw_rect(Rect2(at, Vector2(fill_w, height)), tint)
+		draw_rect(Rect2(at, Vector2(fill_w, maxf(2.0, height * 0.28))), tint.lightened(0.35))
+	var font := caption.get_theme_font("font") if caption != null else ThemeDB.fallback_font
+	if font == null:
+		font = ThemeDB.fallback_font
 	var font_size := roundi(clampf(width * 0.10, 13, 24))
 	var text := "%d / %d" % [hp, maximum]
+	var role_mod := int(beat.get("role_damage", 0))
+	if not is_target and role_mod != 0:
+		text += "  %+d ADV" % role_mod
 	var baseline := at + Vector2(0, -4)
 	draw_string_outline(font, baseline, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, 4, bg)
 	draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, Color.WHITE)
@@ -987,8 +1005,8 @@ func _draw_capture_floor_strip(size: Vector2) -> void:
 
 
 func _draw_actor(
-	unit: Dictionary, ground: Vector2, faces_right: bool, progress: float,
-	is_actor: bool, struck: bool, defeated: bool
+	unit: Dictionary, ground: Vector2, home_ground: Vector2, faces_right: bool, progress: float,
+	is_actor: bool, struck: bool, defeated: bool, stage_shake: Vector2 = Vector2.ZERO
 ) -> void:
 	var state := "idle"
 	var state_elapsed := 0.0
@@ -1020,7 +1038,8 @@ func _draw_actor(
 		cell_size.x, cell_size.y
 	)
 	var viewport_size := get_viewport_rect().size
-	var span := minf(560.0, minf(viewport_size.y * 0.52, absf(viewport_size.x * 0.5 - ground.x) * 1.9))
+	# Compute fighter scale from fixed home anchor so melee lunge never shrinks the attacker.
+	var span := minf(560.0, minf(viewport_size.y * 0.52, absf(viewport_size.x * 0.5 - home_ground.x) * 1.9))
 	var scale := span / maxf(1.0, maxf(cell_size.x, cell_size.y))
 	var dimensions := cell_size * scale
 	var pivot := Vector2(info.pivot)
@@ -1036,14 +1055,17 @@ func _draw_actor(
 	var alpha := 1.0
 	if defeated and progress >= 0.76:
 		alpha = 1.0 - clampf((progress - 0.76) / 0.24, 0.0, 0.82)
+	var world_ground := ground + stage_shake
 	_draw_oval(
-		ground + Vector2(0, span * 0.007), Vector2(dimensions.x * 0.30, span * 0.04),
+		world_ground + Vector2(0, span * 0.007), Vector2(dimensions.x * 0.30, span * 0.04),
 		Color(0.01, 0.02, 0.025, 0.48 * alpha)
 	)
-	draw_set_transform(ground, lean, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
+	draw_set_transform(world_ground, lean, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
 	var destination := Rect2(-pivot * dimensions, dimensions)
-	var light := 1.0 + (0.6 * (1.0 - smoothstep(0.48, 0.58, progress)) if struck and progress >= 0.48 else 0.0)
-	draw_texture_rect_region(texture, destination, source, Color(light, light, light, alpha))
+	var hit_flash := (1.0 - smoothstep(0.48, 0.58, progress)) if struck and progress >= 0.48 else 0.0
+	draw_texture_rect_region(texture, destination, source, Color(1.0 + hit_flash * 0.9, 1.0 + hit_flash * 0.85, 1.0 + hit_flash * 0.75, alpha))
+	if hit_flash > 0.05:
+		draw_circle(Vector2(0, -dimensions.y * 0.48), dimensions.x * 0.26 * hit_flash, Color(1.0, 0.94, 0.78, 0.42 * hit_flash))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 

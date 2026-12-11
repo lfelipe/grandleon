@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 extends Control
 
+const DISPLAY_FONT := preload("res://theme/fonts/NotoSerif-Bold.ttf")
 const LIFE_MSEC := 980
 const MAX_VISIBLE := 12
 
@@ -47,7 +48,12 @@ func _outcome(event: Dictionary, translate: Callable) -> Dictionary:
 			var hp_lost := int(event.get("hp_lost", event.get("amount", 0)))
 			if hp_lost == 0:
 				return {"text": "0", "colour": Color("d9e9f1")}
-			return {"text": "−%d" % hp_lost, "colour": Color("ffb47e")}
+			var big := hp_lost >= 8 or int(event.get("advantage", 0)) > 0
+			return {
+				"text": "−%d" % hp_lost,
+				"colour": Color("ffd36e") if big else Color("ffb47e"),
+				"emphasis": big,
+			}
 		"unit_restored":
 			return {"text": "+%d" % int(event.get("amount", 0)), "colour": Color("94f5b3")}
 		"attack_missed":
@@ -74,7 +80,7 @@ func _draw() -> void:
 	if not is_instance_valid(_board) or not _board.is_visible_in_tree():
 		return
 	var now := Time.get_ticks_msec()
-	var font := ThemeDB.fallback_font
+	var font: Font = DISPLAY_FONT if DISPLAY_FONT != null else ThemeDB.fallback_font
 	var font_size := roundi(24.0 * _text_scale)
 	var to_local := get_global_transform().affine_inverse()
 	var stacks := {}

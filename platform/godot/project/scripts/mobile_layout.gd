@@ -20,6 +20,8 @@ static func current_rect(viewport: Viewport) -> Rect2:
 static func units_per_dp(viewport: Viewport) -> float:
 	var size := viewport.get_visible_rect().size
 	var window := Vector2(DisplayServer.window_get_size())
+	if DisplayServer.get_name() == "headless" or window.x < 100.0 or window.y < 100.0:
+		return 1.0
 	var stretch := minf(window.x / maxf(1.0, size.x), window.y / maxf(1.0, size.y))
 	return maxf(0.75, float(DisplayServer.screen_get_dpi()) / 160.0 / maxf(0.1, stretch))
 

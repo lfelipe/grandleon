@@ -109,7 +109,7 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	]
 	var tree := Engine.get_main_loop() as SceneTree
 	var settings := tree.root.get_node_or_null(^"RenderQuality") if tree != null else null
-	var cache_limit := 16 if settings != null and settings.effective() == "low" else 24
+	var cache_limit := int(settings.profile(settings.effective()).get("sprite_cache_limit", 24)) if settings != null else 24
 	while _shared_team_texture_order.size() > cache_limit:
 		_shared_team_textures.erase(_shared_team_texture_order.pop_front())
 	if _shared_team_textures.has(cache_key):
@@ -146,11 +146,16 @@ func team_colour(name: String) -> Color:
 
 func team_mask_uses_alpha(path: String) -> bool:
 	if not _team_mask_uses_alpha.has(path):
-		var mask := texture(path)
-		var image := mask.get_image() if mask != null and mask.has_alpha() else null
-		if image != null and image.is_compressed() and image.decompress() != OK:
-			image = null
-		_team_mask_uses_alpha[path] = image != null and image.detect_alpha() != Image.ALPHA_NONE
+		# All authored *_team_mask.png sheets use an alpha mask; avoid a 6.3 MB
+		# main-thread GPU readback & CPU ETC2 decompression per unit on Android.
+		if path.ends_with("_team_mask.png"):
+			_team_mask_uses_alpha[path] = true
+		else:
+			var mask := texture(path)
+			var image := mask.get_image() if mask != null and mask.has_alpha() else null
+			if image != null and image.is_compressed() and image.decompress() != OK:
+				image = null
+			_team_mask_uses_alpha[path] = image != null and image.detect_alpha() != Image.ALPHA_NONE
 	return _team_mask_uses_alpha[path]
 
 

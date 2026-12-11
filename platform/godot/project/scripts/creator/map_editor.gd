@@ -952,7 +952,9 @@ func _refresh_palette() -> void:
 	):
 		selected_terrain = names[0]
 	for name: String in names:
-		var button := _button(_terrain_label(name), 250 if OS.has_feature("android") else 330, 54)
+		var button := _button(_terrain_label(name), 0 if OS.has_feature("android") else 330, 54)
+		if OS.has_feature("android"):
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.icon = _terrain_icon(name, 0)
 		button.tooltip_text = (
 			_t("map.terrain." + name + ".help") if name.contains("_castle_")
@@ -969,9 +971,12 @@ func _select_terrain(name: String) -> void:
 		mobile_pan_button.set_pressed_no_signal(false)
 		mobile_pan_mode = false
 		_update_mobile_pan_filters()
-		if mobile_map_zoom < 1.0:
-			mobile_map_zoom = 1.0
-			_refresh_grid()
+		if mobile_map_zoom < 0.6:
+			mobile_map_zoom = 0.6
+			_apply_mobile_zoom_in_place()
+	if drawer_button != null and drawer_button.visible and mobile_tools != null:
+		mobile_tools.visible = false
+		drawer_button.text = "☰  " + _terrain_label(name)
 	var landmark := _landmark_definition_for_source(name)
 	if not landmark.is_empty():
 		_select_tool(str(landmark.tool))
@@ -999,9 +1004,12 @@ func _select_tool(name: String) -> void:
 		mobile_pan_button.set_pressed_no_signal(false)
 		mobile_pan_mode = false
 		_update_mobile_pan_filters()
-		if mobile_map_zoom < 1.0:
-			mobile_map_zoom = 1.0
-			_refresh_grid()
+		if mobile_map_zoom < 0.6:
+			mobile_map_zoom = 0.6
+			_apply_mobile_zoom_in_place()
+	if drawer_button != null and drawer_button.visible and mobile_tools != null:
+		mobile_tools.visible = false
+		drawer_button.text = "☰  " + _terrain_label(name)
 	if deployment_editing and name != "deployment":
 		_reset_deployment_edit()
 	if patrol_editing and name != "patrol":
@@ -1166,7 +1174,8 @@ func _refresh_grid(focus_index := -1) -> void:
 	)
 	if OS.has_feature("android"):
 		var dp := float(load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport())) / maxf(scale.x, 0.1)
-		tile_size = roundi(maxf(36 * dp, maxf(48 * dp, 96) * mobile_map_zoom))
+		var min_tile := 18 * dp if mobile_pan_mode and mobile_map_zoom < 0.55 else 36 * dp
+		tile_size = roundi(maxf(min_tile, maxf(48 * dp, 96) * mobile_map_zoom))
 	var ring_index := 0
 	var manual_terrain: Array = outside.get("terrain", [])
 	for outer_y in range(-outside_depth, height + outside_depth):
@@ -8259,6 +8268,8 @@ func _layout_map_drawer() -> void:
 
 
 func _any_modal_visible() -> bool:
+	if drawer_button != null and drawer_button.visible and mobile_tools != null and mobile_tools.visible:
+		return true
 	for layer: Control in [dependency_layer, talk_layer, conversation_editor, hidden_item_layer, inventory_editor, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
 		if layer != null and layer.visible:
 			return true
@@ -8415,15 +8426,28 @@ func _mobile_set_pan(enabled: bool) -> void:
 	mobile_pan_pointer = -1
 	mobile_pan_mode = enabled
 	_update_mobile_pan_filters()
-	if not enabled and mobile_map_zoom < 1.0:
-		mobile_map_zoom = 1.0
+	if not enabled and mobile_map_zoom < 0.6:
+		mobile_map_zoom = 0.6
+		_apply_mobile_zoom_in_place()
+
+
+func _apply_mobile_zoom_in_place() -> void:
+	if grid == null or not OS.has_feature("android"):
 		_refresh_grid()
+		return
+	var dp := float(load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport())) / maxf(scale.x, 0.1)
+	var min_tile := 18 * dp if mobile_pan_mode and mobile_map_zoom < 0.55 else 36 * dp
+	var tile_size := roundi(maxf(min_tile, maxf(48 * dp, 96) * mobile_map_zoom))
+	var target := Vector2(tile_size, tile_size)
+	for child: Node in grid.get_children():
+		if child is Control:
+			child.custom_minimum_size = target
 
 
 func _mobile_zoom_map(factor: float) -> void:
 	_cancel_touch_brush()
 	mobile_map_zoom = clampf(mobile_map_zoom * factor, 0.6, 3.0)
-	_refresh_grid()
+	_apply_mobile_zoom_in_place()
 
 
 func _mobile_overview() -> void:
@@ -8534,11 +8558,15 @@ func _toggle_3d_preview() -> void:
 		return
 	var show := not board_preview_slot.visible
 	board_preview_slot.visible = show
-	mobile_board_scroll.visible = not show
+	if OS.has_feature("android"):
+		mobile_board_scroll.visible = not show
+	else:
+		# Desktop keeps the 2D painting grid visible alongside the live 3D board.
+		mobile_board_scroll.visible = true
 	board_preview_button.set_pressed_no_signal(show)
 	if show and board_preview == null:
 		board_preview = GrandleonBoardView3D.new()
-		board_preview.set_profile("diorama", GraphicsProfiles.new().profile("diorama"))
+		board_preview.set_profile("voxel-sprites", GraphicsProfiles.new().profile("voxel-sprites"))
 		board_preview_slot.add_child(board_preview)
 		board_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		board_preview.set_ambient_motion_enabled(false)

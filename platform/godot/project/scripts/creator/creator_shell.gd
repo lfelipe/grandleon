@@ -22,6 +22,17 @@ const TOAST_TIMER_META := "_creator_shell_toast_timer"
 const NAV_META := "_creator_shell_nav_bar"
 
 
+static func _text(key: String, fallback: String, args: Dictionary = {}) -> String:
+	var value := Localization.text(key, args)
+	if value.is_empty() or value == key or (value.begins_with("[") and value.ends_with("]")):
+		return fallback
+	return value
+
+
+static func _nav_label(item: Dictionary) -> String:
+	return _text("creator.nav." + str(item.id), str(item.label))
+
+
 static func install_nav_bar(
 	owner: Control, active_id: String, navigate_callback: Callable
 ) -> Control:
@@ -55,7 +66,9 @@ static func install_nav_bar(
 	var selected := 0
 	for index in NAV_ITEMS.size():
 		var item: Dictionary = NAV_ITEMS[index]
-		picker.add_item("Jump: %s" % str(item.label) if str(item.id) == active_id else str(item.label))
+		var label := _nav_label(item)
+		var jump_prefix := _text("creator.nav.jump", "Jump")
+		picker.add_item("%s: %s" % [jump_prefix, label] if str(item.id) == active_id else label)
 		picker.set_item_metadata(index, str(item.id))
 		if str(item.id) == active_id:
 			selected = index
@@ -70,16 +83,23 @@ static func install_nav_bar(
 		else:
 			open_destination(owner, target_id)
 	)
+	if OS.has_feature("android"):
+		OS.low_processor_usage_mode = true
 	var toolbar: Container
 	if OS.has_feature("android"):
 		var scroll := owner.get_node_or_null("MobileEditorToolbar")
-		if scroll != null:
+		if scroll != null and scroll.get_child_count() > 0:
 			toolbar = scroll.get_child(0) as Container
 		else:
 			for child: Node in owner.get_children():
 				if child is Container and child.get_meta("mobile_editor_toolbar", false):
 					toolbar = child
 					break
+				if child is ScrollContainer and child.get_child_count() > 0:
+					var inner := child.get_child(0)
+					if inner is Container and inner.get_meta("mobile_editor_toolbar", false):
+						toolbar = inner
+						break
 	if toolbar != null:
 		picker.z_index = 0
 		picker.custom_minimum_size.x = 340
@@ -89,8 +109,16 @@ static func install_nav_bar(
 		owner.add_child(picker)
 		picker.anchor_left = 1.0
 		picker.anchor_right = 1.0
-		picker.offset_left = -340.0
-		picker.offset_right = -20.0
+		if OS.has_feature("android"):
+			var density: float = load("res://scripts/mobile_layout.gd").units_per_dp(owner.get_viewport())
+			picker.offset_top = 12 * density
+			picker.offset_bottom = 52 * density
+			picker.offset_left = -220 * density
+			picker.offset_right = -12 * density
+			picker.add_theme_font_size_override("font_size", roundi(15 * density))
+		else:
+			picker.offset_left = -340.0
+			picker.offset_right = -20.0
 	owner.set_meta(NAV_META, picker)
 	return picker
 
@@ -168,11 +196,13 @@ static func show_toast(owner: Control, message: String, failure := false) -> voi
 		panel.add_child(label)
 		owner.add_child(panel)
 		if OS.has_feature("android"):
+			var density: float = load("res://scripts/mobile_layout.gd").units_per_dp(owner.get_viewport())
+			label.add_theme_font_size_override("font_size", roundi(16 * density))
 			panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-			panel.offset_left = 32
-			panel.offset_right = -32
-			panel.offset_top = -100
-			panel.offset_bottom = -20
+			panel.offset_left = 16 * density
+			panel.offset_right = -16 * density
+			panel.offset_top = -64 * density
+			panel.offset_bottom = -12 * density
 		owner.set_meta(TOAST_META, panel)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.16, 0.05, 0.07, 0.96) if failure else Color(0.05, 0.14, 0.19, 0.96)
@@ -277,12 +307,12 @@ static func create_unsaved_dialog(
 	column.add_theme_constant_override("separation", 18)
 	panel.add_child(column)
 	var heading := Label.new()
-	heading.text = "UNSAVED CHANGES"
+	heading.text = _text("creator.unsaved.title", "UNSAVED CHANGES")
 	heading.add_theme_font_size_override("font_size", 26)
 	heading.add_theme_color_override("font_color", Color("69d9ff"))
 	column.add_child(heading)
 	var body := Label.new()
-	body.text = "You have unsaved changes. Save before leaving, discard them, or stay on this screen."
+	body.text = _text("creator.unsaved.body", "You have unsaved changes. Save before leaving, discard them, or stay on this screen.")
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_font_size_override("font_size", 20)
@@ -292,7 +322,7 @@ static func create_unsaved_dialog(
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	var save_btn := Button.new()
-	save_btn.text = "SAVE & LEAVE"
+	save_btn.text = _text("creator.unsaved.save", "SAVE & LEAVE")
 	save_btn.custom_minimum_size = Vector2(0, 72)
 	save_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	save_btn.add_theme_font_size_override("font_size", 20)
@@ -303,7 +333,7 @@ static func create_unsaved_dialog(
 	)
 	actions.add_child(save_btn)
 	var discard_btn := Button.new()
-	discard_btn.text = "DISCARD"
+	discard_btn.text = _text("creator.unsaved.discard", "DISCARD")
 	discard_btn.custom_minimum_size = Vector2(0, 72)
 	discard_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	discard_btn.add_theme_font_size_override("font_size", 20)
@@ -315,7 +345,7 @@ static func create_unsaved_dialog(
 	)
 	actions.add_child(discard_btn)
 	var cancel_btn := Button.new()
-	cancel_btn.text = "STAY"
+	cancel_btn.text = _text("creator.unsaved.stay", "STAY")
 	cancel_btn.custom_minimum_size = Vector2(0, 72)
 	cancel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cancel_btn.add_theme_font_size_override("font_size", 20)

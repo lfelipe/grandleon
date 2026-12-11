@@ -2457,7 +2457,9 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and (dirty or line_form_dirty) and library != null:
+		if line_form_dirty:
+			_commit_visible_line(false)
 		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()

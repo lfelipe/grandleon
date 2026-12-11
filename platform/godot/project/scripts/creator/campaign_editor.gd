@@ -3476,6 +3476,8 @@ func _build_interface() -> void:
 		subtitle.hide()
 		hint.hide()
 		var toolbar_scroll := ScrollContainer.new()
+		toolbar_scroll.name = "MobileEditorToolbar"
+		toolbar.set_meta("mobile_editor_toolbar", true)
 		toolbar_scroll.position = Vector2(80, 106)
 		toolbar_scroll.size = Vector2(1760, 136)
 		toolbar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -3489,14 +3491,14 @@ func _build_interface() -> void:
 	panel.position = Vector2(80, 232)
 	panel.size = Vector2(1760, 760)
 	if OS.has_feature("android"):
-		panel.position.y = 260
-		panel.size.y = 748
+		panel.position.y = 252
+		panel.size.y = 780
 	panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
 	add_child(panel)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 12)
+	column.add_theme_constant_override("separation", 16 if OS.has_feature("android") else 12)
 	panel.add_child(column)
 	var explanation := _label(
 		_t("campaign.guidance"),
@@ -3595,7 +3597,7 @@ func _build_interface() -> void:
 		campaign_help.custom_minimum_size.x = 1640
 	route_filter = LineEdit.new()
 	route_filter.placeholder_text = _t("campaign.route.search")
-	route_filter.custom_minimum_size = Vector2(0, 46)
+	route_filter.custom_minimum_size = Vector2(0, 62 if OS.has_feature("android") else 46)
 	route_filter.add_theme_font_size_override("font_size", 17)
 	route_filter.tooltip_text = _t("campaign.route.search_tooltip")
 	route_filter.text_changed.connect(_filter_route)
@@ -3604,7 +3606,7 @@ func _build_interface() -> void:
 	column.add_child(route_actions)
 	route_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	route_actions.add_child(route_filter)
-	review_button = _button(_t("campaign.review.open"), 260, 54)
+	review_button = _button(_t("campaign.review.open"), 260, 62 if OS.has_feature("android") else 54)
 	review_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	review_button.disabled = true
 	review_button.pressed.connect(_review_campaign)

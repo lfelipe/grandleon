@@ -19,6 +19,7 @@ const SettlementGroundShader = preload("res://shaders/settlement_ground.gdshader
 const VisualVisibility = preload("res://scripts/visual_visibility.gd")
 const MobileLayout = preload("res://scripts/mobile_layout.gd")
 const UnitSpriteShader = preload("res://shaders/unit_sprite.gdshader")
+const TiltShiftShader = preload("res://shaders/tilt_shift.gdshader")
 const ContactShadowShader = preload("res://shaders/contact_shadow.gdshader")
 const SEASONAL_LIGHT := [
 	[Color("f6dfb8"), Color("6bbbd2"), Color("a2b4a0"), -54.0, 0.0035],
@@ -141,6 +142,7 @@ var _camera_base_position := Vector3.ZERO
 var _camera_tactical_offset := Vector3.ZERO
 var _camera_focus_current := Vector3(0, 0.15, 0)
 var _camera_focus_target := Vector3(0, 0.15, 0)
+var _camera_size_target := 8.4
 var _camera_shake_until := 0
 var _camera_shake_strength := 0.0
 var _camera_shake_offset := Vector3.ZERO
@@ -318,13 +320,13 @@ func _create_environment() -> void:
 	_environment.ambient_light_color = _configured_colour(lighting, "ambient", Color("7693a1"))
 	_environment.ambient_light_energy = float(lighting.get("ambientEnergy", 0.42))
 	_environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	_environment.glow_intensity = 0.25
-	_environment.glow_bloom = 0.04
-	_environment.glow_hdr_threshold = 1.05
-	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	_environment.glow_intensity = 0.28
+	_environment.glow_bloom = 0.0
+	_environment.glow_hdr_threshold = 1.15
+	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	_environment.adjustment_enabled = true
-	_environment.adjustment_contrast = 1.06
-	_environment.adjustment_saturation = 1.08
+	_environment.adjustment_contrast = 1.04
+	_environment.adjustment_saturation = 1.06
 	world_environment.environment = _environment
 	_world.add_child(world_environment)
 	_update_surrounding_background()
@@ -350,6 +352,7 @@ func _create_environment() -> void:
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	var camera_config: Dictionary = profile_config.get("camera", {})
 	_camera.size = float(camera_config.get("size", 8.4))
+	_camera_size_target = _camera.size
 	_world.add_child(_camera)
 	_camera.position = _configured_vector(camera_config.get("position", []), Vector3(7.7, 10.8, 8.8))
 	_camera_focus_current = _configured_vector(
@@ -374,11 +377,43 @@ func _apply_seasonal_lighting() -> void:
 	rotation.x += float(season[3]) + 54.0
 	_key_light.rotation_degrees = rotation
 	var authored_ambient := _configured_colour(lighting, "ambient", Color("7693a1"))
-	_environment.ambient_light_color = authored_ambient.lerp(season[1], 0.40)
+	_environment.ambient_light_color = authored_ambient.lerp(season[1], 0.22)
+	_environment.background_color = season[2].darkened(0.68)
 	_environment.fog_enabled = true
+	_environment.fog_mode = Environment.FOG_MODE_DEPTH
 	_environment.fog_light_color = season[2]
-	_environment.fog_density = season[4]
+	_environment.fog_depth_begin = 22.0
+	_environment.fog_depth_end = 44.0
+	_environment.fog_density = clampf(float(season[4]) * 95.0, 0.28, 0.65)
 	_environment.fog_sky_affect = 0.0
+	_ensure_tilt_shift_overlay()
+
+
+var _tilt_shift_rect: ColorRect
+var tilt_shift_enabled := true
+
+
+func set_tilt_shift_enabled(enabled: bool) -> void:
+	tilt_shift_enabled = enabled
+	_ensure_tilt_shift_overlay()
+
+
+func _ensure_tilt_shift_overlay() -> void:
+	if OS.has_feature("android"):
+		if _tilt_shift_rect != null:
+			_tilt_shift_rect.visible = false
+		return
+	if _tilt_shift_rect == null and is_inside_tree():
+		_tilt_shift_rect = ColorRect.new()
+		_tilt_shift_rect.name = "Hd2dTiltShift"
+		_tilt_shift_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_tilt_shift_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var mat := ShaderMaterial.new()
+		mat.shader = TiltShiftShader
+		_tilt_shift_rect.material = mat
+		add_child(_tilt_shift_rect)
+	if _tilt_shift_rect != null:
+		_tilt_shift_rect.visible = tilt_shift_enabled and _ambient_motion_enabled
 
 
 func configure(
@@ -468,6 +503,7 @@ func update_snapshot(value: Dictionary) -> void:
 	var present: Dictionary = {}
 	for unit: Dictionary in snapshot.get("units", []):
 		var id := int(unit.id)
+		var previous_unit: Dictionary = _units_by_id.get(id, {})
 		_units_by_id[id] = unit
 		if not unit.get("on_board", false):
 			if _unit_nodes.has(id):
@@ -483,15 +519,22 @@ func update_snapshot(value: Dictionary) -> void:
 			_create_unit(unit, target)
 		elif previous != destination:
 			var node: Node3D = _unit_nodes[id]
-			var visual_origin := _cell_from_world(node.position)
 			var record: Dictionary = _pending_motion_records.get(id, {})
-			var animation_config: Dictionary = profile_config.get("animation", {})
-			var motion_state := MotionPath.begin(
-				visual_origin, previous, destination, record, now_msec,
-				float(animation_config.get("moveSpeed", 10.0))
-			)
-			motion_state.stride_origin = float(_unit_stride_distances.get(id, 0.0))
-			_unit_motion_states[id] = motion_state
+			var is_undo := record.is_empty() and bool(previous_unit.get("has_moved", false)) and not bool(unit.get("has_moved", false))
+			if is_undo:
+				# Instant authoritative snap on Undo Move so units never walk
+				# diagonally through walls or play phantom footsteps on revert.
+				_unit_motion_states.erase(id)
+				node.position = target
+			else:
+				var visual_origin := _cell_from_world(node.position)
+				var animation_config: Dictionary = profile_config.get("animation", {})
+				var move_speed := float(animation_config.get("moveSpeed", 10.0)) * maxf(1.0, battle_speed)
+				var motion_state := MotionPath.begin(
+					visual_origin, previous, destination, record, now_msec, move_speed
+				)
+				motion_state.stride_origin = float(_unit_stride_distances.get(id, 0.0))
+				_unit_motion_states[id] = motion_state
 			_pending_motion_records.erase(id)
 		_unit_authoritative_positions[id] = destination
 		_update_health_bar(unit)
@@ -733,12 +776,19 @@ func set_destination_preview(seat: int, unit: Dictionary, cell: Vector2i, tiles:
 	var destination := _cell_position(cell.x, cell.y) + Vector3.UP * _surface_height(cell.x, cell.y)
 	var source := _unit_sprites.get(int(unit.id)) as Sprite3D
 	if source != null:
-		var ghost := source.duplicate() as Sprite3D
-		var material := source.material_override.duplicate() as ShaderMaterial
-		material.set_shader_parameter("visibility", 0.46)
-		ghost.material_override = material
+		var ghost := Sprite3D.new()
+		var info := art.character_frame(unit, "idle", 0.0)
+		ghost.texture = art.character_frame_texture(info)
+		ghost.hframes = source.hframes
+		ghost.vframes = source.vframes
+		ghost.frame = source.frame
+		ghost.flip_h = source.flip_h
+		ghost.pixel_size = source.pixel_size
+		ghost.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		ghost.shaded = false
+		ghost.modulate = Color(0.84, 0.96, 1.0, 0.48)
 		ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ghost.position += destination
+		ghost.position = source.position + destination
 		preview.add_child(ghost)
 	var label := Label3D.new()
 	label.text = cost
@@ -1062,16 +1112,18 @@ func zoom_view_at(factor: float, screen_position: Vector2) -> void:
 	if _camera == null or _combat_camera_active or stage_overview_active() or snapshot.is_empty() or factor <= 0:
 		return
 	var at := screen_position - global_position
-	var before_size := _camera.size
+	var before_size := _camera_size_target
 	var ground := Plane(Vector3.UP, 0)
 	var anchor: Variant = ground.intersects_ray(_camera.project_ray_origin(at), _camera.project_ray_normal(at))
-	_camera.size = clampf(before_size / factor, 3.0, 14.0)
+	_camera_size_target = clampf(before_size / factor, 3.0, 14.0)
 	var focus := _camera_focus_target
 	if anchor != null:
 		var offset := Vector3(anchor) - _camera_focus_current
-		focus += offset * (1.0 - _camera.size / before_size)
+		focus += offset * (1.0 - _camera_size_target / before_size)
 	_camera_focus_target = _clamp_view_focus(focus)
-	_camera_focus_current = _camera_focus_target
+	if not _ambient_motion_enabled:
+		_camera.size = _camera_size_target
+		_camera_focus_current = _camera_focus_target
 	_update_tactical_camera(0)
 
 
@@ -1142,6 +1194,9 @@ func _process(delta: float) -> void:
 	if _ambient_motion_enabled:
 		_update_ambient_terrain()
 	var now_msec := Time.get_ticks_msec()
+	if now_msec < _hit_stop_until_msec:
+		_update_camera_shake(now_msec)
+		return
 	for record: Dictionary in _health_trails.active.values():
 		_update_health_bar(record.unit)
 	_update_effects(now_msec)
@@ -1242,7 +1297,13 @@ func _update_tactical_camera(delta: float) -> void:
 	else:
 		var blend := 1.0 - exp(-maxf(0.0, delta) * 7.5)
 		_camera_focus_current = _camera_focus_current.lerp(_camera_focus_target, blend)
-	var yaw_blend := 1.0 - exp(-maxf(0.0, delta) * 10.0) if _ambient_motion_enabled else 1.0
+	var yaw_blend := 1.0 - exp(-maxf(0.0, delta) * 10.0) if _ambient_motion_enabled and delta > 0.0 else 1.0
+	if delta > 0.0 and _ambient_motion_enabled:
+		_camera.size = lerpf(_camera.size, _camera_size_target, 1.0 - exp(-delta * 11.0))
+		if absf(_camera.size - _camera_size_target) < 0.004:
+			_camera.size = _camera_size_target
+	elif not _ambient_motion_enabled:
+		_camera.size = _camera_size_target
 	var yaw := lerpf(_camera_yaw, _camera_yaw_target, yaw_blend)
 	if absf(yaw - _camera_yaw_target) < 0.001:
 		yaw = _camera_yaw_target
@@ -1355,17 +1416,21 @@ func _build_terrain_skirt(width: int, height: int, depth: int) -> void:
 			var point_b := _cell_position(b.x, b.y) - Vector3(0.5, 0, 0.5)
 			point_a.y = _natural_ground.corner_height(a)
 			point_b.y = _natural_ground.corner_height(b)
-			for layer in 3:
-				var t0 := float(layer) / 3.0
-				var t1 := float(layer + 1) / 3.0
-				var a0 := point_a + normal * t0 * 0.28 - Vector3.UP * t0 * 0.78
-				var b0 := point_b + normal * t0 * 0.28 - Vector3.UP * t0 * 0.78
-				var a1 := point_a + normal * t1 * 0.28 - Vector3.UP * t1 * 0.78
-				var b1 := point_b + normal * t1 * 0.28 - Vector3.UP * t1 * 0.78
-				var colour := surface.darkened(t0 * 0.38 + float(posmod(offset * 11 + layer * 5, 8)) * 0.012)
-				for point: Vector3 in [a0, b0, a1, a1, b0, b1]:
-					builder.set_color(colour)
-					builder.add_vertex(point)
+			for layer in 4:
+				var t0 := float(layer) / 4.0
+				var t1 := float(layer + 1) / 4.0
+				var a0 := point_a + normal * t0 * 0.34 - Vector3.UP * t0 * 3.4
+				var b0 := point_b + normal * t0 * 0.34 - Vector3.UP * t0 * 3.4
+				var a1 := point_a + normal * t1 * 0.34 - Vector3.UP * t1 * 3.4
+				var b1 := point_b + normal * t1 * 0.34 - Vector3.UP * t1 * 3.4
+				var c0 := surface.darkened(t0 * 0.52 + float(posmod(offset * 11 + layer * 5, 8)) * 0.012)
+				var c1 := surface.darkened(t1 * 0.58 + float(posmod(offset * 11 + layer * 5, 8)) * 0.012)
+				builder.set_color(c0); builder.add_vertex(a0)
+				builder.set_color(c0); builder.add_vertex(b0)
+				builder.set_color(c1); builder.add_vertex(a1)
+				builder.set_color(c1); builder.add_vertex(a1)
+				builder.set_color(c0); builder.add_vertex(b0)
+				builder.set_color(c1); builder.add_vertex(b1)
 	builder.generate_normals()
 	var skirt := MeshInstance3D.new()
 	skirt.mesh = builder.commit()
@@ -2526,7 +2591,8 @@ func _build_medieval_signal_beacon(
 	beacon.add_child(flame)
 	_cone(flame, Vector3(0, 0.12, 0), 0.10, 0.02, 0.30, ember, 8)
 	_sphere(flame, Vector3(0.03, 0.07, 0), Vector3(0.08, 0.13, 0.07), ember)
-	flame.set_meta("point_light", _point_light(flame, Vector3(0, 0.18, 0), Color("ff9b42"), 3.6, 0.85))
+	var beacon_energy := 0.52 if terrain_theme == 0 else 0.85
+	flame.set_meta("point_light", _point_light(flame, Vector3(0, 0.18, 0), Color("ff9b42"), 3.4, beacon_energy))
 	_register_ambient_terrain(flame, 8)
 	for smoke: bool in [true, false]:
 		var particles := _make_particles(beacon, Color("85756b60") if smoke else Color("ffbb61d0"),
@@ -2765,6 +2831,14 @@ func _create_sprite_figure(root: Node3D, unit: Dictionary, id: int) -> void:
 	material.shader = UnitSpriteShader
 	sprite.material_override = material
 	root.add_child(sprite)
+	if not OS.has_feature("android"):
+		# Lightweight alpha-scissor directional sun shadow caster paired with ContactShadow AO.
+		var caster := Sprite3D.new()
+		caster.name = "SunShadowCaster"
+		caster.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+		caster.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		sprite.add_child(caster)
 	_unit_sprites[id] = sprite
 	_unit_sprite_facing_right[id] = true
 	_set_sprite_animation(id, "idle", true)
@@ -2812,6 +2886,14 @@ func _apply_sprite_frame(
 		sprite.hframes = int(info.columns)
 		sprite.vframes = int(info.rows)
 		sprite.frame = int(info.frame)
+		var caster := sprite.get_node_or_null("SunShadowCaster") as Sprite3D
+		if caster != null:
+			caster.texture = sprite.texture
+			caster.hframes = sprite.hframes
+			caster.vframes = sprite.vframes
+			caster.frame = sprite.frame
+			caster.flip_h = sprite.flip_h
+			caster.pixel_size = sprite.pixel_size
 		_unit_sprite_native_right[id] = bool(info.get("faces_right", true))
 		_unit_sprite_directional[id] = bool(info.get("directional_flip", true))
 	var cell_size: Vector2i = info.cell_size
@@ -3141,6 +3223,13 @@ func _motion_world_position(sampled: Dictionary) -> Vector3:
 	return at
 
 
+func cell_elevation(cell: Vector2i) -> int:
+	if snapshot.is_empty() or terrain.is_empty():
+		return 0
+	var h := _surface_height(cell.x, cell.y)
+	return maxi(0, roundi((h - 0.1) * 4.0))
+
+
 func _surface_height(x: int, y: int) -> float:
 	if snapshot.is_empty() or terrain.is_empty():
 		return 0.1
@@ -3457,7 +3546,15 @@ func _effect_sprite(texture: Texture2D, colour: Color, pixel_size: float) -> Spr
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	sprite.shaded = false
 	sprite.no_depth_test = true
-	sprite.modulate = colour
+	sprite.modulate = Color(colour.r * 1.35, colour.g * 1.35, colour.b * 1.35, colour.a)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.no_depth_test = true
+	mat.albedo_texture = texture
+	mat.albedo_color = Color(colour.r * 1.4, colour.g * 1.4, colour.b * 1.4, colour.a)
+	sprite.material_override = mat
 	return sprite
 
 
@@ -3554,6 +3651,15 @@ func _aura_texture_value() -> Texture2D:
 	return _aura_texture
 
 
+var _hit_stop_until_msec := 0
+
+
+func trigger_hit_stop(duration_msec := 55) -> void:
+	if not _ambient_motion_enabled:
+		return
+	_hit_stop_until_msec = maxi(_hit_stop_until_msec, Time.get_ticks_msec() + duration_msec)
+
+
 func _impact_texture_value() -> Texture2D:
 	if _impact_texture == null:
 		_impact_texture = _replacement_effect_texture("impact")
@@ -3575,14 +3681,7 @@ func _replacement_effect_texture(key: String) -> Texture2D:
 func _spawn_impact(id: int, colour: Color, duration_msec: int) -> void:
 	if not _unit_nodes.has(id) or _effect_root == null:
 		return
-	var sprite := Sprite3D.new()
-	sprite.texture = _impact_texture_value()
-	sprite.pixel_size = 0.022
-	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	sprite.shaded = false
-	sprite.no_depth_test = true
-	sprite.modulate = colour
+	var sprite := _effect_sprite(_impact_texture_value(), colour, 0.022)
 	var origin: Vector3 = _unit_nodes[id].position + Vector3(0, 0.67, 0)
 	sprite.position = origin
 	sprite.scale = Vector3.ONE * 0.45
@@ -3596,6 +3695,33 @@ func _spawn_impact(id: int, colour: Color, duration_msec: int) -> void:
 		"colour": colour,
 		"start": start,
 		"end": start + duration_msec,
+	})
+	# Expanding ground shockwave ring beneath the struck unit.
+	var ring := Sprite3D.new()
+	ring.texture = _aura_texture_value()
+	ring.pixel_size = 0.024
+	ring.axis = Vector3.AXIS_Y
+	ring.shaded = false
+	ring.no_depth_test = false
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ring_mat.albedo_texture = ring.texture
+	ring_mat.albedo_color = Color(colour.r * 1.3, colour.g * 1.3, colour.b * 1.3, 0.85)
+	ring.material_override = ring_mat
+	var ring_origin: Vector3 = _unit_nodes[id].position + Vector3(0, 0.06, 0)
+	ring.position = ring_origin
+	ring.scale = Vector3.ONE * 0.35
+	_effect_root.add_child(ring)
+	_effects.append({
+		"kind": "cast",
+		"node": ring,
+		"origin": ring_origin,
+		"destination": ring_origin,
+		"colour": colour,
+		"start": start,
+		"end": start + maxi(240, duration_msec),
 	})
 	if _ambient_motion_enabled and RenderQuality.effective() != "low":
 		var sparks := _make_particles(_effect_root, colour.lightened(0.3), 0.043)

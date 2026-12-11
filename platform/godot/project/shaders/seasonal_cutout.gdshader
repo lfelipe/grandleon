@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 shader_type spatial;
-render_mode diffuse_lambert_wrap, cull_disabled, depth_prepass_alpha;
+render_mode diffuse_lambert, cull_disabled, depth_prepass_alpha;
 
 uniform sampler2D source_texture : source_color, filter_linear_mipmap;
 uniform int season = 0;
@@ -31,7 +31,8 @@ void fragment() {
 		foliage = light * vec3(0.60, 0.55, 0.48);
 	}
 	ALBEDO = mix(source.rgb, foliage, leaf);
-	NORMAL = normalize(vec3(0.0, 0.7, 0.7));
-	EMISSION = ALBEDO * 0.10;
+	NORMAL = normalize(vec3(0.0, 0.28, 0.96));
+	ROUGHNESS = 0.94;
+	SPECULAR = 0.05;
 	ALPHA = opacity;
 }

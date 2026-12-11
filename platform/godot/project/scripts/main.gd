@@ -283,6 +283,7 @@ var session_menu_music_label: Label
 var session_menu_closeups: Button
 var session_menu_cinematic_motion: Button
 var session_menu_fps: Button
+var session_menu_haptics: Button
 var session_menu_language: Button
 var session_menu_new_campaign: Button
 var session_menu_quit: Button
@@ -483,6 +484,7 @@ func _process(delta: float) -> void:
 	if LANSession.active(): _update_lan_status()
 	if OS.has_feature("android"):
 		_update_mobile_controls()
+		_update_long_press_ring()
 		var inspection: Dictionary = mobile_gestures.inspect()
 		if not inspection.is_empty():
 			_mobile_inspect(inspection.position)
@@ -2219,6 +2221,11 @@ func _update_session_labels() -> void:
 		session_menu_fps.text = _ui("player.settings.show_fps", {
 			"value": _state_text("on" if show_fps_enabled else "off"),
 		})
+	if session_menu_haptics != null:
+		session_menu_haptics.text = "%s: %s" % [
+			_ui("player.settings.haptics"),
+			_state_text("on" if RenderQuality.haptics else "off"),
+		]
 	if session_menu_language != null:
 		session_menu_language.visible = game_languages.size() > 1
 		session_menu_language.text = _ui("player.settings.game_language", {
@@ -2337,6 +2344,7 @@ func _create_interface() -> void:
 	speed_button = Button.new()
 	speed_button.text = "%dx" % battle_speed
 	speed_button.focus_mode = Control.FOCUS_NONE
+	_bind_font_size(speed_button, "font_size", 16)
 	speed_button.pressed.connect(_cycle_battle_speed)
 	top_row.add_child(speed_button)
 	compass_label = _label("", 17, Color("ffdd8a"))
@@ -2881,6 +2889,14 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_fps = _settings_button("")
 	session_menu_fps.pressed.connect(_toggle_show_fps)
 	session_menu_settings.add_child(session_menu_fps)
+	session_menu_haptics = _settings_button("")
+	session_menu_haptics.pressed.connect(func() -> void:
+		RenderQuality.set_haptics(not RenderQuality.haptics)
+		_update_session_labels()
+		if RenderQuality.haptics:
+			MobileHaptics.cue("select", _active_gamepad_device())
+	)
+	session_menu_settings.add_child(session_menu_haptics)
 	session_menu_language = _settings_button("")
 	session_menu_language.pressed.connect(_cycle_game_language)
 	session_menu_settings.add_child(session_menu_language)
@@ -3230,11 +3246,16 @@ func _update_fps_overlay(force := false) -> void:
 		return
 	fps_overlay_next_update_msec = now + 500
 	var values: Dictionary = frame_timing.metrics()
-	fps_overlay.text = (
-		"FPS %d" % roundi(float(values.fps))
-		if bool(values.get("ready", false))
-		else "FPS --"
-	)
+	if not bool(values.get("ready", false)):
+		fps_overlay.text = "FPS --"
+	elif OS.has_feature("android"):
+		var scale_pct := roundi(float(board._viewport.scaling_3d_scale) * 100.0) if board != null and board._viewport != null else 100
+		var p95 := float(values.get("p95_msec", 1000.0 / maxf(1.0, float(values.fps))))
+		fps_overlay.text = "FPS %d · %.1fms · %d%% · %s" % [
+			roundi(float(values.fps)), p95, scale_pct, RenderQuality.effective().to_upper()
+		]
+	else:
+		fps_overlay.text = "FPS %d" % roundi(float(values.fps))
 
 
 func _close_session_menu() -> void:
@@ -3897,6 +3918,7 @@ func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 				get_tree().quit(2)
 			_complete_request(event)
 			PCAudio.play_cue("refuse")
+			MobileHaptics.cue("refuse", _active_gamepad_device())
 			_refresh_pack()
 			_show_toast(_ui("player.command.refused", {
 				"reason": String(event.get("message", "unknown")),
@@ -3973,9 +3995,10 @@ func _show_pending_discovery() -> void:
 
 func _present_board_events(events: Array, action: String, content_id: int, before: Dictionary) -> void:
 	if events.any(func(event: Dictionary): return event.get("kind", "") in ["unit_damaged", "unit_defeated"]):
-		var devices := Input.get_connected_joypads()
-		MobileHaptics.cue("impact", int(devices[0]) if not devices.is_empty() else -1)
-	PCAudio.present_events(events, action, content_id, definitions, before)
+		MobileHaptics.cue("impact", _active_gamepad_device())
+		if board != null and board.has_method("trigger_hit_stop"):
+			board.trigger_hit_stop(55)
+	PCAudio.present_events(events, action, content_id, definitions, before, board != null and board.visible)
 	if board.has_method("present_events"):
 		board.present_events(events, action, content_id)
 	if board_outcomes != null:
@@ -5600,7 +5623,8 @@ func _scout_cell(seat: int) -> void:
 	unit_name.text = _ui("map.terrain." + str(kinds[kind])) if visible and kind >= 0 and kind < kinds.size() else _ui("player.scout.covered")
 	var move_cost: PackedByteArray = snapshot.get("move_cost", PackedByteArray())
 	var cost := int(move_cost[index]) if index >= 0 and index < move_cost.size() else 1
-	unit_stats.text = "%s %d   ·   %d, %d" % [_ui("player.hud.move"), cost, cell.x + 1, cell.y + 1] if visible else ""
+	var elev := int(board.cell_elevation(cell)) if board != null and board.has_method("cell_elevation") else 0
+	unit_stats.text = "%s %d   ·   Elev %d" % [_ui("player.hud.move"), cost, elev] if visible else ""
 	_position_unit_panel({"x": cell.x, "y": cell.y}, seat)
 	_update_context_help(seat)
 
@@ -5806,8 +5830,14 @@ func _toggle_inspect() -> void:
 
 
 func _on_unit_panel_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch and not event.pressed and not event.canceled:
-		_toggle_inspect()
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			unit_panel.set_meta("touch_started", true)
+		elif not event.canceled and bool(unit_panel.get_meta("touch_started", false)):
+			unit_panel.set_meta("touch_started", false)
+			_toggle_inspect()
+		else:
+			unit_panel.set_meta("touch_started", false)
 
 
 func _inspect_details(unit: Dictionary) -> String:
@@ -5840,8 +5870,12 @@ func _inspect_details(unit: Dictionary) -> String:
 func _unit_bust(unit: Dictionary) -> AtlasTexture:
 	var frame := art.character_frame(unit)
 	var bust := AtlasTexture.new()
-	bust.atlas = art.texture(String(frame.path))
-	bust.region = Rect2(Vector2.ZERO, Vector2(frame.cell_size) * Vector2(1.0, 0.68))
+	bust.atlas = art.character_frame_texture(frame)
+	var cell := Vector2(frame.cell_size)
+	var cols := maxi(1, int(frame.get("columns", 1)))
+	var idx := int(frame.get("frame", 0))
+	var origin := Vector2(float(idx % cols) * cell.x, float(idx / cols) * cell.y)
+	bust.region = Rect2(origin, cell * Vector2(1.0, 0.68))
 	return bust
 
 
@@ -5849,6 +5883,7 @@ func _show_no_selection(seat: int) -> void:
 	hud_seat = seat
 	unit_panel.visible = false
 	inspected_unit = 0
+	inspect_expanded = false
 	if inspect_button != null: inspect_button.hide()
 	unit_name.text = ""
 	unit_stats.text = ""
@@ -6018,7 +6053,9 @@ func _update_initiative() -> void:
 			chip.tooltip_text = "%s · %d/%d HP" % [unit.name, unit.health, unit.maximum_health]
 			var trim: Color = Color("ff8a9a") if unit.side == "second" else PLAYER_COLOURS[clampi(int(unit.player) - 1, 0, 1)]
 			chip.add_theme_stylebox_override("normal", _panel(Color("162333"), 5, trim, 3))
-			chip.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			chip.add_theme_stylebox_override("hover", _panel(Color("22354a"), 5, trim.lightened(0.22), 3))
+			chip.add_theme_stylebox_override("pressed", _panel(Color("2d4259"), 5, trim.lightened(0.32), 3))
+			chip.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if graphics_profile == "pixel" else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 			chip.pressed.connect(_focus_initiative_unit.bind(int(unit.id)))
 			chip.mouse_entered.connect(_preview_initiative_unit.bind(int(unit.id)))
 			chip.mouse_exited.connect(_preview_initiative_unit.bind(0))
@@ -6055,7 +6092,14 @@ func _focus_initiative_unit(id: int) -> void:
 
 
 func _on_turn_chip_input(event: InputEvent) -> void:
-	if not (event is InputEventScreenTouch) or event.pressed or event.canceled or seats.is_empty():
+	if not (event is InputEventScreenTouch) or seats.is_empty():
+		return
+	if event.pressed:
+		turn_label.set_meta("touch_started", true)
+		return
+	var started := bool(turn_label.get_meta("touch_started", false))
+	turn_label.set_meta("touch_started", false)
+	if event.canceled or not started:
 		return
 	var unit_id := int(snapshot.get("active_unit_id", 0))
 	if unit_id == 0:
@@ -6367,6 +6411,21 @@ func _label(value: String, size: int, colour: Color) -> Label:
 	return label
 
 
+func _uses_bronze_trim() -> bool:
+	var campaign_style := String(snapshot.get("style", "")).to_lower()
+	if not campaign_style.is_empty():
+		return campaign_style != "scifi" and campaign_style != "modern" and campaign_style != "voxel"
+	return true
+
+
+func _active_gamepad_device() -> int:
+	for device: Variant in device_to_seat:
+		if int(device_to_seat[device]) == hud_seat:
+			return int(device)
+	var devices := Input.get_connected_joypads()
+	return int(devices[0]) if not devices.is_empty() else -1
+
+
 func _panel(
 	colour: Color, radius: int, border: Color, compact_padding := -1
 ) -> StyleBoxFlat:
@@ -6380,7 +6439,7 @@ func _panel(
 	style.border_width_top = 2
 	style.border_width_right = 1
 	style.border_width_bottom = 2
-	style.border_color = border.lerp(Color("c4a16b"), 0.45) if graphics_profile != "voxel" else border
+	style.border_color = border.lerp(Color("c4a16b"), 0.45) if _uses_bronze_trim() else border
 	style.shadow_color = Color(0, 0, 0, 0.40)
 	style.shadow_size = 5
 	style.shadow_offset = Vector2(0, 3)
@@ -6419,15 +6478,30 @@ func _create_mobile_controls() -> void:
 
 
 func _style_touch_button(button: Button, kind: String) -> void:
-	var trim := Color("87a7bf")
+	var trim := Color("7eb6d8")
+	var background := Color("1c354c")
 	match kind:
-		"confirm": trim = Color("e6b85d")
-		"end_turn": trim = Color("db8c64")
-		"cancel": trim = Color("93a2ad")
-	var background := Color("20354a").lerp(trim, 0.20)
-	button.add_theme_stylebox_override("normal", _panel(background, 9, trim, 9))
-	button.add_theme_stylebox_override("hover", _panel(background.lightened(0.12), 9, trim, 9))
-	button.add_theme_stylebox_override("pressed", _panel(trim.darkened(0.44), 9, trim.lightened(0.20), 9))
+		"confirm":
+			trim = Color("f2c864")
+			background = Color("6b4b18")
+		"end_turn":
+			trim = Color("d89572")
+			background = Color("2b303f")
+		"end_turn_confirm":
+			trim = Color("ffbe52")
+			background = Color("993818")
+		"danger_active":
+			trim = Color("ff8878")
+			background = Color("7f2228")
+		"cancel":
+			trim = Color("93a2ad")
+			background = Color("222e38")
+		"menu", "seat":
+			trim = Color("89b0cb")
+			background = Color("192d40")
+	button.add_theme_stylebox_override("normal", _panel(background, 9, trim, 8))
+	button.add_theme_stylebox_override("hover", _panel(background.lightened(0.14), 9, trim.lightened(0.10), 8))
+	button.add_theme_stylebox_override("pressed", _panel(trim.darkened(0.38), 9, trim.lightened(0.24), 8))
 
 
 func _mobile_ready_count() -> int:
@@ -6494,8 +6568,13 @@ func _layout_mobile_controls() -> void:
 				binding.control.custom_minimum_size.y = 48 * density
 	for action: String in mobile_buttons:
 		var button: Button = mobile_buttons[action]
-		button.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
-		button.custom_minimum_size = Vector2((64 if action in ["menu", "seat"] else 96) * density, height)
+		var is_icon := action in ["next_ready", "danger", "rotate"]
+		button.add_theme_font_size_override(
+			"font_size",
+			roundi((21 if is_icon else 16) * density * (1.0 if is_icon else text_scale))
+		)
+		var width_dp := 48.0 if is_icon else (64.0 if action in ["menu", "seat"] else 96.0)
+		button.custom_minimum_size = Vector2(width_dp * density, height)
 	var context_width := 16.0
 	var visible_count := 0
 	for button: Button in mobile_context_row.get_children():
@@ -6516,7 +6595,16 @@ func _layout_mobile_controls() -> void:
 		title_label.visible = safe.size.x / density >= 720
 		var top_width := maxf(120, safe.size.x - menu_width - 52)
 		var turn_width := turn_label.get_combined_minimum_size().x + 24
+		if speed_button != null and speed_button.visible:
+			_style_touch_button(speed_button, "actions")
+			speed_button.custom_minimum_size = Vector2(54 * density, height)
+			speed_button.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
+			turn_width += speed_button.get_combined_minimum_size().x + 12
+		if compass_label != null and compass_label.visible:
+			compass_label.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
+			turn_width += compass_label.get_combined_minimum_size().x + 12
 		if scout_button.visible:
+			_style_touch_button(scout_button, "actions")
 			turn_width += int(scout_button.get_combined_minimum_size().x) + 12
 			scout_button.custom_minimum_size.y = height
 		initiative_label.custom_minimum_size.x = minf(300 * density, maxf(0, top_width - turn_width - 18))
@@ -6559,6 +6647,9 @@ func _layout_mobile_controls() -> void:
 		unit_panel.custom_minimum_size.x = 0
 		unit_panel.size = Vector2(minf(560, safe.size.x * 0.46), 0)
 		unit_stats.custom_minimum_size.x = maxf(180, unit_panel.size.x - 24)
+		if inspect_button != null:
+			inspect_button.visible = false
+		_style_touch_button(threat_button, "danger_active" if pinned_threat != 0 else "actions")
 		threat_button.custom_minimum_size.y = 48 * density
 	if combat_cinematic != null:
 		combat_cinematic.set_text_scale(text_scale)
@@ -6596,10 +6687,22 @@ func _update_mobile_controls() -> void:
 	if mobile_turn_confirmation > 0 and (Time.get_ticks_msec() >= mobile_turn_confirmation or
 		"end_turn" not in actions or _mobile_turn_confirmation_key_changed()):
 		mobile_turn_confirmation = 0
-	if snapshot.get("deploying", false): mobile_buttons.end_turn.text = _ui("player.hud.begin")
-	elif _collecting_loot(): mobile_buttons.end_turn.text = _ui("player.pack.continue")
+	if snapshot.get("deploying", false):
+		mobile_buttons.end_turn.text = _ui("player.hud.begin")
+		_style_touch_button(mobile_buttons.end_turn, "confirm")
+	elif _collecting_loot():
+		mobile_buttons.end_turn.text = _ui("player.pack.continue")
+		_style_touch_button(mobile_buttons.end_turn, "confirm")
 	elif mobile_turn_confirmation > 0:
 		mobile_buttons.end_turn.text = _ui("player.touch.end_turn_confirm", {"count": _mobile_ready_count()})
+		_style_touch_button(mobile_buttons.end_turn, "end_turn_confirm")
+	else:
+		_style_touch_button(mobile_buttons.end_turn, "end_turn")
+	if mobile_buttons.has("danger"):
+		_style_touch_button(mobile_buttons.danger, "danger_active" if show_all_threats else "actions")
+	if mobile_buttons.has("next_ready"):
+		var ready_n := _mobile_ready_count()
+		mobile_buttons.next_ready.text = "▸%d" % ready_n if ready_n > 0 else "▸▸"
 	var confirm_text := ""
 	if "confirm" in actions:
 		confirm_text = _action_text(action_modes[mobile_seat])
@@ -6755,6 +6858,36 @@ func _handle_mobile_screen(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+var _long_press_ring: Control
+
+
+func _update_long_press_ring() -> void:
+	var progress: float = mobile_gestures.long_press_progress()
+	if progress <= 0.0:
+		if _long_press_ring != null:
+			_long_press_ring.visible = false
+		return
+	if _long_press_ring == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 65
+		add_child(layer)
+		_long_press_ring = Control.new()
+		_long_press_ring.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_long_press_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_long_press_ring.draw.connect(func() -> void:
+			var p := float(_long_press_ring.get_meta("progress", 0.0))
+			var pos := Vector2(_long_press_ring.get_meta("pos", Vector2.ZERO))
+			var radius := 30.0 * MobileLayout.units_per_dp(get_viewport())
+			_long_press_ring.draw_arc(pos, radius, 0.0, TAU, 32, Color(0.05, 0.09, 0.14, 0.55), 5.0, true)
+			_long_press_ring.draw_arc(pos, radius, -PI * 0.5, -PI * 0.5 + TAU * p, 32, Color("f6ce74"), 5.0, true)
+		)
+		layer.add_child(_long_press_ring)
+	_long_press_ring.set_meta("progress", progress)
+	_long_press_ring.set_meta("pos", mobile_gestures.press_position())
+	_long_press_ring.visible = true
+	_long_press_ring.queue_redraw()
+
+
 func _mobile_inspect(position: Vector2) -> void:
 	if seats.is_empty() or _dialogue_visible() or _mobile_over_buttons(position):
 		return
@@ -6764,6 +6897,7 @@ func _mobile_inspect(position: Vector2) -> void:
 	seats[mobile_seat].cursor = cell
 	board.set_seats(seats)
 	inspect_expanded = not _visible_unit_at(cell).is_empty()
+	MobileHaptics.cue("select")
 	_scout_cell(mobile_seat)
 
 
@@ -7060,12 +7194,16 @@ func _update_controller_camera(delta: float) -> void:
 			elif amount < 0.25:
 				camera_trigger_latches.erase(key)
 		var stick := Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y))
-		if absf(stick.x) > 0.25: board.pan_view(Vector2(stick.x * delta * 560.0, 0))
-		if absf(stick.y) > 0.25: board.zoom_view(exp(-stick.y * delta))
+		if stick.length() > 0.25:
+			board.pan_view(Vector2(-stick.x, -stick.y) * delta * 560.0)
 	if compass_label != null:
 		var yaw := int(board.camera_quarter_turns())
-		compass_label.visible = yaw != 0 and not OS.has_feature("android")
-		compass_label.text = ["↑ N", "← N", "↓ N", "→ N"][yaw]
+		var show_compass := yaw != 0
+		if compass_label.visible != show_compass:
+			compass_label.visible = show_compass
+			if OS.has_feature("android"):
+				_layout_mobile_controls()
+		compass_label.text = ["↑ N", "→ N", "↓ N", "← N"][yaw]
 
 
 func _update_render_pacing() -> void:
