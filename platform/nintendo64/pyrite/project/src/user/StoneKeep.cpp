@@ -277,6 +277,7 @@ void StoneKeep::draw(std::uint8_t roof_alpha) const {
                 repeat.s.repeats = REPEAT_INFINITE;
                 repeat.t.repeats = REPEAT_INFINITE;
                 if (swatch->width >= 64) repeat.s.scale_log = -1;
+                if (swatch->height >= 64) repeat.t.scale_log = -1;
                 rdpq_sprite_upload(TILE0, swatch, &repeat);
             }
             t3d_fog_set_enabled(!translucent);

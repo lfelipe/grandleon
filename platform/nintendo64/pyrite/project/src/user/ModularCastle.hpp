@@ -29,7 +29,7 @@ private:
     std::vector<Instance> instances_;
     std::vector<Bounds> bounds_;
     mutable std::vector<std::uint8_t> visible_;
-    static constexpr unsigned material_count = 4;
+    static constexpr unsigned material_count = 5;
     std::array<std::array<rspq_block_t*, material_count>, 7> model_blocks_{};
     T3DVertPacked* vertices_{};
     T3DMat4FP* matrices_{};

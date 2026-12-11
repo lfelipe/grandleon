@@ -71,7 +71,7 @@ private:
     };
 
     static constexpr std::size_t kAmbientCount = 24U;
-    static constexpr std::size_t kDenseAmbientCount = 64U;
+    static constexpr std::size_t kDenseAmbientCount = 40U;
     static constexpr std::size_t kDenseCapacity = 160U;
     static constexpr std::size_t kFireParticles = 20U;
     static constexpr std::size_t kWaterParticles = 8U;

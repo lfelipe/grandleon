@@ -61,7 +61,7 @@ void emit_quad(T3DVertPacked* buf, unsigned first,
 }  // namespace
 
 void ScenerySprites::begin() {
-    if (cottage_wall_verts_ || cottage_roof_verts_ || grove_sprite_) {
+    if (cottage_wall_verts_ || cottage_roof_verts_ || grove_verts_ || grove_sprite_) {
         rspq_wait();
     }
     for (auto& batch : cottage_batches_) {
@@ -71,6 +71,7 @@ void ScenerySprites::begin() {
     }
     if (cottage_wall_verts_) { free_uncached(cottage_wall_verts_); cottage_wall_verts_ = nullptr; }
     if (cottage_roof_verts_) { free_uncached(cottage_roof_verts_); cottage_roof_verts_ = nullptr; }
+    if (grove_verts_) { free_uncached(grove_verts_); grove_verts_ = nullptr; }
     if (grove_sprite_) { sprite_free(grove_sprite_); grove_sprite_ = nullptr; }
     cottage_count_ = 0U;
     grove_count_ = 0U;
@@ -97,13 +98,33 @@ bool ScenerySprites::add_house(int tile_x, int tile_y, int x, int floor, int z, 
     return true;
 }
 
+bool ScenerySprites::last_chimney_top(int& out_x, int& out_y, int& out_z) const {
+    if (cottage_count_ == 0U) return false;
+    const auto& h = cottages_[cottage_count_ - 1U];
+    const unsigned variant = h.drawing & 3U;
+    const bool rot90 = (variant == 2U);
+    const int hw = (variant == 3U) ? 35 : (variant == 1U ? 33 : 36);
+    const int hd = (variant == 3U) ? 29 : (variant == 1U ? 28 : 30);
+    const int wall_h = (variant == 3U) ? 40 : 34;
+    const int roof_h = (variant == 3U) ? 34 : 30;
+    const int chx = (variant & 1U) ? -hw / 2 : hw / 2;
+    const int chz = -hd / 3;
+    const int ch_top = wall_h + roof_h + 12;
+    const int rx = h.mirror ? -chx : chx;
+    if (rot90) {
+        out_x = h.x + chz;
+        out_y = h.y + ch_top;
+        out_z = h.z - rx;
+    } else {
+        out_x = h.x + rx;
+        out_y = h.y + ch_top;
+        out_z = h.z + chz;
+    }
+    return true;
+}
+
 bool ScenerySprites::add_grove(int x, int floor, int z) {
     if (grove_count_ >= groves_.size()) return false;
-    if (!grove_verts_) {
-        grove_verts_ = static_cast<T3DVertPacked*>(malloc_uncached(
-            sizeof(T3DVertPacked) * groves_.size() * scenery_slices::pairs_per_house));
-    }
-    if (!grove_verts_) return false;
     if (!grove_sprite_) grove_sprite_ = sprite_load("rom:/scenery_grove.sprite");
     if (!grove_sprite_) return false;
     groves_[grove_count_++] = {x, floor, z, scenery_style::grove_side};
@@ -397,7 +418,13 @@ void ScenerySprites::draw(float ex, float ey, float ez, float tx, float ty, floa
         }
     }
 
-    if (grove_count_ == 0U || !grove_sprite_ || !grove_verts_) return;
+    if (grove_count_ == 0U || !grove_sprite_) return;
+    if (!grove_verts_) {
+        grove_verts_ = static_cast<T3DVertPacked*>(malloc_uncached(
+            sizeof(T3DVertPacked) * grove_count_ * scenery_slices::pairs_per_house));
+        if (!grove_verts_) return;
+        dirty_ = true;
+    }
     if (dirty_ || std::fabs(fx - last_x_) + std::fabs(fy - last_y_) + std::fabs(fz - last_z_) > 0.0001F) {
         const auto packed_n = pack_norm(-fx * 0.58F, 0.82F, -fz * 0.58F);
         for (unsigned i = 0U; i < grove_count_; ++i) {

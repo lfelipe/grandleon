@@ -273,7 +273,8 @@ void SettlementScenery::draw() const {
     const auto& frustum = t3d_viewport_get()->viewFrustum;
     for (unsigned pass = 0U; pass < kMaterialCount; ++pass) {
         if (!has_pass_[pass]) continue;
-        sprite_t* swatch = materials_[pass] ? materials_[pass] : masonry_;
+        const bool emissive = (pass == 4U);
+        sprite_t* swatch = emissive ? nullptr : (materials_[pass] ? materials_[pass] : masonry_);
         const bool textured = swatch != nullptr;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true,true);
@@ -293,7 +294,8 @@ void SettlementScenery::draw() const {
             if (swatch->height >= 64) repeat.t.scale_log = -1;
             rdpq_sprite_upload(TILE0, swatch, &repeat);
         }
-        t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED|T3D_FLAG_DEPTH|(textured ? T3D_FLAG_TEXTURED : 0)));
+        t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
+            T3D_FLAG_SHADED | T3D_FLAG_DEPTH | (textured ? T3D_FLAG_TEXTURED : 0) | (emissive ? T3D_FLAG_NO_LIGHT : 0)));
         for (const auto& group : groups_) {
             if (!group.commands[pass]) continue;
             if (groups_.size() > 1U && !t3d_frustum_vs_aabb_s16(&frustum, group.min, group.max)) continue;

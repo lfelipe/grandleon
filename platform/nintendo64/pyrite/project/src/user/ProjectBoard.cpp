@@ -193,6 +193,8 @@ struct BoardResources final {
         sprite_t* image;
         std::size_t end;
         rspq_block_t* commands{};
+        std::int16_t min[3]{32767, 32767, 32767};
+        std::int16_t max[3]{-32768, -32768, -32768};
     };
     std::vector<GroundBatch> ground_batches{};
     sprite_t* surface_detail{};
@@ -642,6 +644,10 @@ struct CombatPresentation final {
     std::int16_t defender_health_after{};
     std::int16_t first_damage{};
     std::int16_t counter_damage{};
+    std::uint64_t weapon_id{};
+    std::uint64_t counter_weapon_id{};
+    std::int16_t first_hit_chance{};
+    std::int16_t counter_hit_chance{};
     std::uint64_t authoritative_hash{};
     CameraPose tactical_camera{};
     CameraPose close_camera{};
@@ -972,7 +978,7 @@ void ui_gradient_rect(int x, int y, int width, int height, color_t top, color_t 
         rdpq_mode_antialias(AA_NONE);
         rdpq_mode_dithering(DITHER_SQUARE_NONE);
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
-        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+        rdpq_mode_blender(top.a == 255U && bottom.a == 255U ? 0 : RDPQ_BLENDER_MULTIPLY);
         rdpq_mode_alphacompare(0);
         rdpq_mode_fog(0);
     rdpq_mode_end();
@@ -1228,9 +1234,6 @@ void adjust_volume(unsigned row, int direction) {
 void adjust_board_zoom(int direction) {
     board_zoom = (board_zoom + (direction < 0 ? 2U : 1U)) % kBoardZoomScale.size();
     board_camera_focus.reset();
-    camera_yaw_step = 0;
-    camera_yaw_rad = 0.0F;
-    camera_pitch_mode = 0;
     save_user_settings();
     debugf("PYRITE_BOARD_ZOOM zoom=%u\n", board_zoom);
 }
@@ -1797,6 +1800,13 @@ void build_cell_vertices() {
         std::int16_t t1 = 0;
         const unsigned slot = slots ? slots[index] : 0U;
         const unsigned batch = page_of(slot);
+        auto& group_bounds = board.ground_batches[batch];
+        group_bounds.min[0] = std::min<std::int16_t>(group_bounds.min[0], static_cast<std::int16_t>(cx - kHalfCell - 4));
+        group_bounds.max[0] = std::max<std::int16_t>(group_bounds.max[0], static_cast<std::int16_t>(cx + kHalfCell + 4));
+        group_bounds.min[1] = std::min<std::int16_t>(group_bounds.min[1], static_cast<std::int16_t>(lift - 4));
+        group_bounds.max[1] = std::max<std::int16_t>(group_bounds.max[1], static_cast<std::int16_t>(lift + 12));
+        group_bounds.min[2] = std::min<std::int16_t>(group_bounds.min[2], static_cast<std::int16_t>(cz - kHalfCell - 4));
+        group_bounds.max[2] = std::max<std::int16_t>(group_bounds.max[2], static_cast<std::int16_t>(cz + kHalfCell + 4));
         if (board.water_batch != 0U && batch == board.water_batch) {
             // Dedicated 32x32 seamless water sprite repeats infinitely.
             s0 = 0;
@@ -2205,7 +2215,8 @@ void append_terrain_form(
     std::uint32_t colour,
     TerrainFormShape shape
 ) {
-    if (board.terrain_form_count >= kMaxTerrainForms) return;
+    const std::size_t cap = board.has_expansion_pak ? kMaxTerrainForms : kBaseTerrainForms;
+    if (board.terrain_form_count >= cap) return;
     const std::size_t first = board.terrain_form_count * kTerrainFormVertexCount;
     const auto pack_dir = [](float nx, float ny, float nz) {
         const float len = std::max(0.001F, std::sqrt(nx * nx + ny * ny + nz * nz));
@@ -2452,11 +2463,11 @@ void append_box(
     set_vertex(board.landmark, first + 3U, cx - half_x, bottom, cz + half_z, lower, u1, u1, pack_dir(-0.5F, 0.3F, 0.5F));
     const auto right_u = plank_axis == 1 ? u0 : u1;
     const auto right_v = plank_axis == 1 ? u1 : u0;
-    const auto back_u = plank_axis == 2 ? u0 : u1;
-    const auto back_v = plank_axis == 2 ? u1 : u0;
+    const auto back_u = plank_axis == 2 ? u0 : (plank_axis == 0 ? u0 : u1);
+    const auto back_v = plank_axis == 2 ? u1 : (plank_axis == 0 ? u1 : u0);
     set_vertex(board.landmark, first + 4U, cx - half_x, bottom + height, cz - half_z, colour, u0, u0, pack_dir(-0.3F, 1.0F, -0.3F));
     set_vertex(board.landmark, first + 5U, cx + half_x, bottom + height, cz - half_z, colour, right_u, right_v, pack_dir(0.3F, 1.0F, -0.3F));
-    set_vertex(board.landmark, first + 6U, cx + half_x, bottom + height, cz + half_z, colour, plank_axis ? u1 : u0, plank_axis ? u1 : u0, pack_dir(0.3F, 1.0F, 0.3F));
+    set_vertex(board.landmark, first + 6U, cx + half_x, bottom + height, cz + half_z, colour, u1, u1, pack_dir(0.3F, 1.0F, 0.3F));
     set_vertex(board.landmark, first + 7U, cx - half_x, bottom + height, cz + half_z, colour, back_u, back_v, pack_dir(-0.3F, 1.0F, 0.3F));
     board.landmark_vertex_count += 8U;
 }
@@ -2692,7 +2703,9 @@ void build_landmark_vertices(GroundLighting& light) {
                 } else if (model == 0) {
                     assertf(board.scenery_sprites.add_house(x,y,cx+kHalfCell,floor,cz+kHalfCell,
                         static_cast<unsigned>(gp::scenery_style::house_family(terrain))), "Godot house artwork could not be loaded");
-                    board.particles.add_smoke_emitter(cx+kHalfCell+9, floor+41, cz+kHalfCell-8);
+                    int chx = cx + kHalfCell + 9, chy = floor + 76, chz = cz + kHalfCell - 8;
+                    (void)board.scenery_sprites.last_chimney_top(chx, chy, chz);
+                    board.particles.add_smoke_emitter(chx, chy, chz);
                 } else {
                     int variant = model;
                     if (model == 5 && x > 0 && public_terrain(index-1U) == grandleon::core::stable_content_id_v1("mountain_watchtower")) variant = 6;
@@ -2850,7 +2863,8 @@ void append_tree(
     std::size_t variant,
     int scale
 ) {
-    if (board.tree_count >= kMaxTrees) return;
+    const std::size_t tree_cap = board.has_expansion_pak ? kMaxTrees : kBaseTrees;
+    if (board.tree_count >= tree_cap) return;
     const std::size_t first = board.tree_count * kTreeVertexCount;
     const fm_vec3_t up = {{0.0F, 1.0F, 0.0F}};
     const std::uint16_t normal = t3d_vert_pack_normal(&up);
@@ -4187,15 +4201,17 @@ void build_cursor_vertices() {
                 std::max<int>(mx, bx) + half_x, std::max<int>(mz, bz) + half_z, fb, seg_col);
             first += 8U;
         }
-        // Bright pulsing destination cap on the hovered landing tile
+        // Bright pulsing destination cap on the hovered landing tile (amber/crimson if inside enemy threat)
         const sim::Position dest = board.path_preview.back();
         const std::size_t cd = static_cast<std::size_t>(dest.y) * width + static_cast<std::size_t>(dest.x);
         const std::int16_t df = static_cast<std::int16_t>(
             walkable_surface_height(cd) + 5);
         const std::int16_t dx = world_x(dest.x, width), dz = world_z(dest.y, height);
         const auto previous = board.path_preview[board.path_preview.size() - 2];
+        const bool risky = std::find(board.threat.tiles().begin(), board.threat.tiles().end(), dest) != board.threat.tiles().end();
+        const std::uint32_t dest_col = risky ? pack_rgba(255U, 108U, 82U, 240U) : pack_rgba(255U, 248U, 186U, 235U);
         cursor_mark(first, dx, dz, df, dest.x - previous.x, dest.y - previous.y,
-            {{{14,0}, {-8,10}, {-3,0}, {-8,-10}}}, pack_rgba(255U, 248U, 186U, 235U));
+            {{{14,0}, {-8,10}, {-3,0}, {-8,-10}}}, dest_col);
         first += 4U;
     }
     const bool shared_cursor = local_players == 2U && board.game.cursor(0U) == board.game.cursor(1U);
@@ -5933,10 +5949,16 @@ void draw_board_cells() {
     rdpq_mode_end();
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH));
     t3d_state_set_vertex_fx(T3D_VERTEX_FX_NONE, 0, 0);
+    const auto& frustum = t3d_viewport_get()->viewFrustum;
     std::size_t begin = 0;
     for (std::size_t batch_index = 0; batch_index < board.ground_batches.size(); ++batch_index) {
         const auto& group = board.ground_batches[batch_index];
         if (group.end == begin) continue;
+        if (board.ground_batches.size() > 4U &&
+            !t3d_frustum_vs_aabb_s16(&frustum, group.min, group.max)) {
+            begin = group.end;
+            continue;
+        }
         const bool flowing_water = board.water_batch != 0U && batch_index == board.water_batch;
         if (flowing_water) {
             begin_flowing_water(group.image);
@@ -6981,7 +7003,7 @@ void spawn_fallen_unit(const sim::UnitSnapshot& unit, std::int16_t x, std::int16
     // out when another unit starts moving.
     sprite_t* sprite = sprite_for_unit(unit, VisualPose::idle);
     if (!sprite) return;
-    const bool left = view::board_heading_faces_left(heading_for_unit(unit), false);
+    const bool left = view::board_heading_faces_left(screen_heading(heading_for_unit(unit)), false);
     for (auto& slot : board.fallen) {
         if (!slot.active) {
             slot = {sprite, x, static_cast<std::int16_t>(y + 3), z, left, frame_count + delay, true};
@@ -7049,6 +7071,21 @@ bool apply_battle_command(
         ? *actor : sim::UnitSnapshot{};
     const sim::UnitSnapshot target_before = target != nullptr
         ? *target : sim::UnitSnapshot{};
+    std::int16_t preview_hit_chance = 0;
+    std::int16_t preview_counter_hit_chance = 0;
+    if (command.type == sim::CommandType::attack && actor_before.id != 0U && target_before.id != 0U) {
+        const auto preview = sim::forecast_attack(
+            board.game.snapshot(), actor_before.id, target_before.id,
+            board.game.encounter().weapons(), command.weapon_id
+#ifdef GRANDLEON_WEAPON_CONDITION
+            , command.weapon_copy_id
+#endif
+        );
+        if (preview) {
+            preview_hit_chance = static_cast<std::int16_t>(preview.hit_chance);
+            preview_counter_hit_chance = static_cast<std::int16_t>(preview.counter_chance);
+        }
+    }
     if (actor != nullptr && actor->side == sim::Side::first &&
         actor->local_player != battle_ui.player + 1U) return false;
     const bool accepted = board.game.apply(command, battle_ui.player);
@@ -7157,6 +7194,12 @@ bool apply_battle_command(
         start_combat(actor_before, target_before);
         combat.first_cue = cue;
         combat.counter_cue = (at_range || target_before.minimum_reach > 1U) ? 1U : 0U;
+        combat.weapon_id = command.weapon_id != 0U
+            ? command.weapon_id
+            : (!actor_before.weapon_ids.empty() ? actor_before.weapon_ids.front() : 0U);
+        combat.counter_weapon_id = !target_before.weapon_ids.empty() ? target_before.weapon_ids.front() : 0U;
+        combat.first_hit_chance = preview_hit_chance;
+        combat.counter_hit_chance = preview_counter_hit_chance;
     } else if (command.type == sim::CommandType::attack || command.type == sim::CommandType::ability) {
         play_effect(&board.combat_cues[cue]);
         if (actor_before.id != 0U && target_before.id != 0U) {
@@ -7384,6 +7427,18 @@ bool confirm_action_choice() {
                 sim::CommandType::wait, actor->id, {}, 0U, 0U, 0U, 0U,
             });
         case ActionChoiceKind::cancel:
+            if (board.game.snapshot().undo_move_unit == battle_ui.actor) {
+                sim::Command undo{};
+                undo.type = sim::CommandType::undo_move;
+                undo.unit_id = battle_ui.actor;
+                if (board.game.apply(undo, battle_ui.player)) {
+                    board.game.focus(board.game.transition().to, battle_ui.player);
+                    battle_ui = {};
+                    play_interaction(cancel_cue);
+                    build_cursor_vertices();
+                    return true;
+                }
+            }
             close_action_menu();
             return true;
         default: return false;
@@ -7404,7 +7459,7 @@ bool confirm_target() {
             , battle_ui.weapon_copy
 #endif
         );
-        if (!forecast) return false;
+        if (!forecast) { play_interaction(refuse_cue); return false; }
         sim::Command command{
             sim::CommandType::attack, actor->id, {}, target->id,
             0U, battle_ui.weapon, 0U,
@@ -7420,7 +7475,7 @@ bool confirm_target() {
             target != nullptr ? target->id : 0U,
             board.game.encounter().abilities()
         );
-        if (!forecast) return false;
+        if (!forecast) { play_interaction(refuse_cue); return false; }
         return apply_battle_command({
             sim::CommandType::ability, actor->id,
             cursor, 0U,
@@ -7824,23 +7879,32 @@ bool physical_input_for(
             battle_ui.row = battle_ui.row == 0U
                 ? static_cast<std::uint8_t>(action_rows() - 1U)
                 : static_cast<std::uint8_t>(battle_ui.row - 1U);
+            play_interaction(focus_cue);
         } else if (pressed.d_down) {
             battle_ui.row = static_cast<std::uint8_t>(
                 (battle_ui.row + 1U) % action_rows()
             );
+            play_interaction(focus_cue);
         } else if (pressed.a) {
             return confirm_action_choice();
         } else if (pressed.b) {
-            if (battle_ui.phase == BattleUiPhase::pack) back_pack_menu();
-            else if (board.game.snapshot().undo_move_unit == battle_ui.actor &&
-                     !board.game.sight() && board.content->visual_visibility.hidden_cells.empty()) {
+            if (battle_ui.phase == BattleUiPhase::pack) {
+                play_interaction(cancel_cue);
+                back_pack_menu();
+            } else if (board.game.snapshot().undo_move_unit == battle_ui.actor) {
                 sim::Command undo{};
                 undo.type = sim::CommandType::undo_move;
                 undo.unit_id = battle_ui.actor;
-                if (!board.game.apply(undo, player)) return handle_command_checkpoint_failure(player);
-                board.game.focus(board.game.transition().to, player);
-                battle_ui = {};
-                build_cursor_vertices();
+                if (!board.game.apply(undo, player)) {
+                    if (board.game.transition().error == sim::CommandError::checkpoint_failed)
+                        return handle_command_checkpoint_failure(player);
+                    close_action_menu();
+                } else {
+                    board.game.focus(board.game.transition().to, player);
+                    battle_ui = {};
+                    play_interaction(cancel_cue);
+                    build_cursor_vertices();
+                }
             } else close_action_menu();
         }
         return pressed.d_up || pressed.d_down || pressed.a || pressed.b;
@@ -7998,12 +8062,20 @@ bool physical_input_for(
         const auto selected = board.game.selected(player);
         const auto enemy = hovered_enemy(player);
         if (pressed.r || (pressed.a && !selected && enemy) ||
-            (pressed.b && !selected && board.threat.pinned())) {
-            if (pressed.r && !enemy && !board.threat.pinned()) board.threat.toggle_all();
-            else board.threat.toggle(pressed.b && !pressed.r ? 0U : enemy);
+            (pressed.b && !selected && (board.threat.pinned() || board.threat.showing_all()))) {
+            if (pressed.b && !pressed.r) {
+                board.threat.clear();
+                play_interaction(cancel_cue);
+            } else if (pressed.r && !enemy && !board.threat.pinned()) {
+                board.threat.toggle_all();
+                play_interaction(focus_cue);
+            } else {
+                board.threat.toggle(enemy);
+                play_interaction(focus_cue);
+            }
             build_cursor_vertices();
             debugf("GRANDLEON_N64_THREAT_PIN active=%u player=%u\n",
-                board.threat.pinned() != 0U ? 1U : 0U, player + 1U);
+                (board.threat.pinned() != 0U || board.threat.showing_all()) ? 1U : 0U, player + 1U);
             return true;
         }
     }
@@ -8014,6 +8086,7 @@ bool physical_input_for(
     }
     if (pressed.z) {
         adjust_board_zoom(1);
+        play_interaction(focus_cue);
         return true;
     }
     if (pressed.a) {
@@ -8253,10 +8326,12 @@ void update_manual_battle() {
     const sim::EncounterSnapshot& snapshot = board.game.snapshot();
     if (snapshot.outcome != sim::Outcome::ongoing) {
         if (snapshot.collecting_loot) return;
-        if (snapshot.outcome != sim::Outcome::first_side_won && board.battle_opening && !board.defeat_accepted) {
+        if (snapshot.outcome != sim::Outcome::first_side_won) {
             if (!board.retry_prompt) play_interaction(defeat_cue);
-            board.retry_prompt = true;
-            return;
+            if (board.battle_opening && !board.defeat_accepted) {
+                board.retry_prompt = true;
+                return;
+            }
         }
         (void)finish_battle_and_advance();
         return;
@@ -8788,20 +8863,11 @@ void draw_combat_stage_2d() {
         static_cast<float>(shake_y - 4),
         &backdrop_parms
     );
-    if (alpha > 190) {
-        ui_panel(4, 210, 312, 26);
-        ui_button_hint(19, 216, "R", "FAST");
-        ui_button_hint(245, 216, "B", "SKIP");
-        const auto& striker = counter_phase ? *right : *left;
-        if (!striker.weapon_ids.empty()) {
-            const auto package = board.runtime.package();
-            const auto section = package_format::SectionType::weapons;
-            const auto id = striker.weapon_ids.front();
-            const auto name = pr::localized_content_name(package, game_language(), section, id,
-                pr::content_name(package, section, id));
-            const auto label = name.substr(0, console_prefix_bytes(name, 17U));
-            display_glyphs(109, 218, label, kUiGold);
-        }
+    // Subtle perspective arena ground-plate strip grounding both fighters.
+    if (alpha > 160U) {
+        ui_gradient_rect(0, 198, 320, 36,
+            {20, 24, 34, 0},
+            {10, 12, 18, static_cast<std::uint8_t>(alpha * 140U / 255U)});
     }
 
     // Soft screen-space contact shadows anchor both cutouts to one baseline
@@ -9117,28 +9183,50 @@ void draw_combat_stage_2d() {
         const auto right_raw = battle_unit_name(*right, combat_roster);
         const auto left_label = left_raw.substr(0, console_prefix_bytes(left_raw, 18U));
         const auto right_label = right_raw.substr(0, console_prefix_bytes(right_raw, 18U));
-        ui_panel(6, 10, 144, 34);
-        ui_panel(170, 10, 144, 34);
+        ui_panel(6, 10, 146, 36);
+        ui_panel(168, 10, 146, 36);
         ui_flat();
-        ui_rectangle(7, 11, 4, 32, left_team);
-        ui_rectangle(309, 11, 4, 32, right_team);
-        ui_health_meter(15, 34, 124, left_trail, left->maximum_health, left_health);
-        ui_health_meter(179, 34, 124, right_trail, right->maximum_health, right_health);
+        ui_rectangle(10, 18, 3, 20, left_team);
+        ui_rectangle(307, 18, 3, 20, right_team);
+        ui_health_meter(17, 36, 124, left_trail, left->maximum_health, left_health);
+        ui_health_meter(177, 36, 124, right_trail, right->maximum_health, right_health);
         // Short ticks preserve the continuous drain/trail on the upper rows.
         for (int quarter = 1; quarter < 4; ++quarter) {
             const int offset = 124 * quarter / 4;
-            ui_rectangle(15 + offset, 36, 1, 2, {49, 63, 65, 255});
-            ui_rectangle(179 + offset, 36, 1, 2, {49, 63, 65, 255});
+            ui_rectangle(17 + offset, 38, 1, 2, {49, 63, 65, 255});
+            ui_rectangle(177 + offset, 38, 1, 2, {49, 63, 65, 255});
         }
-        // Authored fighter names + live draining HP counters.
-        display_glyphs(15, 14, left_label.empty() ? std::string_view{"ALLY"} : left_label, kUiIvory, 1);
-        display_glyphs(179, 14, right_label.empty() ? std::string_view{"FOE"} : right_label, kUiIvory, 1);
-        char hp_left[24]{};
-        char hp_right[24]{};
-        std::snprintf(hp_left, sizeof hp_left, "HP %d/%d", left_trail, left->maximum_health);
-        std::snprintf(hp_right, sizeof hp_right, "HP %d/%d", right_trail, right->maximum_health);
-        display_glyphs(15, 24, hp_left, {181, 193, 205, 255}, 1);
-        display_glyphs(179, 24, hp_right, {181, 193, 205, 255}, 1);
+        // Authored fighter names + live draining HP counters + Hit% indicator.
+        display_glyphs(17, 15, left_label.empty() ? std::string_view{"ALLY"} : left_label, kUiIvory, 1);
+        display_glyphs(177, 15, right_label.empty() ? std::string_view{"FOE"} : right_label, kUiIvory, 1);
+        char hp_left[28]{};
+        char hp_right[28]{};
+        if (combat.first_hit_chance > 0)
+            std::snprintf(hp_left, sizeof hp_left, "HP %d/%d  %d%%", left_trail, left->maximum_health, combat.first_hit_chance);
+        else
+            std::snprintf(hp_left, sizeof hp_left, "HP %d/%d", left_trail, left->maximum_health);
+        if (combat.counter_hit_chance > 0)
+            std::snprintf(hp_right, sizeof hp_right, "HP %d/%d  %d%%", right_trail, right->maximum_health, combat.counter_hit_chance);
+        else
+            std::snprintf(hp_right, sizeof hp_right, "HP %d/%d", right_trail, right->maximum_health);
+        display_glyphs(17, 25, hp_left, {181, 193, 205, 255}, 1);
+        display_glyphs(177, 25, hp_right, {181, 193, 205, 255}, 1);
+        // Unchopped bottom weapon & control ribbon drawn cleanly above the letterbox.
+        ui_panel(6, 206, 308, 24);
+        ui_button_hint(16, 211, "R", "FAST");
+        ui_button_hint(246, 211, "B", "SKIP");
+        const auto active_weapon = counter_phase ? combat.counter_weapon_id : combat.weapon_id;
+        const auto fallback_weapon = (counter_phase ? right : left)->weapon_ids.empty()
+            ? 0ULL : (counter_phase ? right : left)->weapon_ids.front();
+        const auto shown_weapon = active_weapon != 0U ? active_weapon : fallback_weapon;
+        if (shown_weapon != 0U) {
+            const auto package = board.runtime.package();
+            const auto section = package_format::SectionType::weapons;
+            const auto name = pr::localized_content_name(package, game_language(), section, shown_weapon,
+                pr::content_name(package, section, shown_weapon));
+            const auto label = name.substr(0, console_prefix_bytes(name, 18U));
+            display_glyphs(106, 214, label, kUiGold);
+        }
         P64::Debug::printStart();
         if (result != nullptr && close_combat_phase() && combat.phase_ticks >= 30U) {
             // Parabolic arc floating damage / miss popup above the struck fighter.
@@ -9465,8 +9553,8 @@ void draw_tactical_inspector() {
     const int width = board.content->definition.width;
     const int height = board.content->definition.height;
     if (cursor.x < 0 || cursor.x >= width || cursor.y < 0 || cursor.y >= height) return;
-    constexpr int card_w = 136;
-    constexpr int card_h = 38;
+    constexpr int card_w = 138;
+    constexpr int card_h = 42;
     auto* camera = P64::SceneManager::getCurrent().getCamera();
     const auto scale = P64::Renderer::getRenderScale();
     const auto point = camera->getScreenPos({world_x(cursor.x, width) / scale, 0.0F,
@@ -9501,13 +9589,13 @@ void draw_tactical_inspector() {
             : (dim ? color_t{118, 134, 152, 255}
                    : (hovered->local_player > 1U ? color_t{235, 147, 184, 255} : color_t{92, 198, 232, 255}));
         ui_flat();
-        ui_rectangle(x + 2, y + 2, 3, card_h - 4, stripe);
+        ui_rectangle(x + 4, y + 8, 3, card_h - 16, stripe);
         std::array<char, 16> health{};
         const int health_cells = std::snprintf(health.data(), health.size(),
             "HP %d/%d", hovered->health, hovered->maximum_health);
-        const int bar_x = x + std::max(76, 13 + health_cells * 6);
-        const int bar_y = y + 18;
-        const int bar_w = x + card_w - 8 - bar_x;
+        const int bar_x = x + std::max(78, 15 + health_cells * 6);
+        const int bar_y = y + 19;
+        const int bar_w = x + card_w - 10 - bar_x;
         const int fill = hovered->maximum_health > 0
             ? std::clamp((bar_w * hovered->health + hovered->maximum_health - 1) / hovered->maximum_health, 0, bar_w)
             : 0;
@@ -9515,10 +9603,10 @@ void draw_tactical_inspector() {
         ui_rectangle(bar_x, bar_y, bar_w, 4, {38, 46, 56, 255});
         if (fill > 0) ui_rectangle(bar_x, bar_y, fill, 4, stripe);
         P64::Debug::printStart();
-        display_glyphs(x + 9, y + 3, battle_ui.inspector_name.data(),
+        display_glyphs(x + 11, y + 5, battle_ui.inspector_name.data(),
             dim ? color_t{178, 186, 198, 255} : kUiIvory);
-        display_glyphs(x + 9, y + 14, health.data());
-        display_printf(x + 9, y + 26, "%s %s MV %u",
+        display_glyphs(x + 11, y + 16, health.data());
+        display_printf(x + 11, y + 28, "%s %s MV %u",
             enemy ? "FOE" : hovered->local_player > 1U ? "P2" : "P1",
             dim ? "DONE" : ui(console::Message::ready),
             static_cast<unsigned>(hovered->movement));
@@ -9530,22 +9618,22 @@ void draw_tactical_inspector() {
             : (terrain == sim::Terrain::water ? color_t{74, 162, 212, 255}
                 : (terrain == sim::Terrain::heights ? color_t{216, 178, 94, 255} : color_t{126, 178, 110, 255}));
         ui_flat();
-        ui_rectangle(x + 2, y + 2, 3, card_h - 4, stripe);
+        ui_rectangle(x + 4, y + 8, 3, card_h - 16, stripe);
         P64::Debug::printStart();
         const std::string_view label = ui(!visible ? console::Message::unexplored
             : terrain == sim::Terrain::water ? console::Message::water_ground
             : terrain == sim::Terrain::heights ? console::Message::high_ground : console::Message::open_ground);
-        display_printf(x + 9, y + 4, "%.*s",
+        display_printf(x + 11, y + 5, "%.*s",
             static_cast<int>(console_prefix_bytes(label, 18U)), label.data());
         if (visible && !board.path_preview.empty() && board.path_preview_cursor == cursor) {
-            display_printf(x + 9, y + 15, "%d,%d  %s %u", cursor.x + 1, cursor.y + 1,
+            display_printf(x + 11, y + 16, "%d,%d  %s %u", cursor.x + 1, cursor.y + 1,
                 ui(console::Message::cost), board.path_preview_cost);
         } else {
-            display_printf(x + 9, y + 15, "%d,%d", cursor.x + 1, cursor.y + 1);
+            display_printf(x + 11, y + 16, "%d,%d", cursor.x + 1, cursor.y + 1);
         }
         if (visible) {
             const auto cost = snapshot.movement_cost.empty() ? 1U : snapshot.movement_cost[cell];
-            display_printf(x + 9, y + 26, "MV %u  EL %d", cost, lift_at(cursor.x, cursor.y));
+            display_printf(x + 11, y + 28, "MV %u  EL %d", cost, lift_at(cursor.x, cursor.y));
         }
     }
     rdpq_mode_pop();
@@ -9658,27 +9746,31 @@ void draw_battle_ui(const TargetForecast& aim) {
             roster, 23.0F, 164.0F, 0.64F);
         P64::Debug::printStart();
         display_printf(
-            90, 167, "%.*s",
+            90, 163, "%.*s",
             static_cast<int>(console_prefix_bytes(speaker, 30U)),
             speaker.data()
         );
         constexpr std::size_t width = 31U;
         std::size_t start = std::min(battle_moment.text_offset, dialogue_text.size());
-        for (int row = 0; row < 2 && start < dialogue_text.size(); ++row) {
+        for (int row = 0; row < 3 && start < dialogue_text.size(); ++row) {
             std::size_t end = std::min(start + width, dialogue_text.size());
             if (end < dialogue_text.size()) {
                 const std::size_t space = dialogue_text.rfind(' ', end);
                 if (space != std::string_view::npos && space > start) end = space;
             }
-            display_glyphs(90, 185 + row * 15,
+            display_glyphs(90, 177 + row * 12,
                 std::string_view(dialogue_text).substr(start, end - start));
             start = end;
             while (start < dialogue_text.size() && dialogue_text[start] == ' ') ++start;
         }
         battle_moment.text_next = start;
         battle_moment.text_more = start < dialogue_text.size();
-        ui_button_hint(90, 215, "START", dialogue_skip_label());
-        ui_button_hint(215, 215, "A", ui(console::Message::next));
+        ui_button_hint(90, 216, "START", dialogue_skip_label());
+        ui_button_hint(215, 216, "A", ui(console::Message::next));
+        if (battle_moment.text_more) {
+            const int bob = combat.reduced_motion ? 0 : static_cast<int>((frame_count / 12U) & 1U);
+            display_glyphs(288, 200 + bob, "v", kUiGold, 1);
+        }
         rdpq_mode_pop();
         return;
     }
@@ -9721,20 +9813,27 @@ void draw_battle_ui(const TargetForecast& aim) {
         draw_tactical_inspector();
     }
     if (board.game.snapshot().collecting_loot && !combat.active && battle_ui.phase == BattleUiPhase::board) {
-        ui_panel(8, 211, 304, 23, 23);
-        display_printf(17, 218, "%s  START", ui(console::Message::collect_equipment));
+        ui_panel(8, 210, 304, 24, 24);
+        ui_button_hint(16, 215, "START", ui(console::Message::collect_equipment));
     }
     if (can_preview_threat()) {
         const auto player = board.game.active_player();
         const auto enemy = hovered_enemy(player);
-        if (enemy || board.threat.pinned()) {
-            const int x = board.game.cursor(player).x < board.content->definition.width / 2
-                ? 185 : 8;
-            const bool unpin = !enemy || enemy == board.threat.pinned();
+        if (enemy || board.threat.pinned() || board.threat.showing_all()) {
+            const auto cursor = board.game.cursor(player);
+            auto* camera = P64::SceneManager::getCurrent().getCamera();
+            const auto scale = P64::Renderer::getRenderScale();
+            const auto screen_pt = camera->getScreenPos({
+                world_x(cursor.x, board.content->definition.width) / scale,
+                0.0F,
+                world_z(cursor.y, board.content->definition.height) / scale
+            });
+            const int x = screen_pt.x < 160.0F ? 185 : 8;
+            const bool unpin = (!enemy && !board.threat.showing_all()) || enemy == board.threat.pinned() || board.threat.showing_all();
             const int y = initiative_visible ? 188 : 211;
             ui_panel(x, y, 127, 23, 23);
             ui_button_hint(x + 8, y + 4, "R",
-                ui(unpin ? console::Message::unpin_threat : console::Message::pin_threat));
+                board.threat.showing_all() ? "DANGER" : ui(unpin ? console::Message::unpin_threat : console::Message::pin_threat));
         }
     }
     if (battle_ui.phase == BattleUiPhase::board || combat.active) return;
@@ -10029,8 +10128,10 @@ void draw_battle_ui(const TargetForecast& aim) {
                     menu_x + 14, y, "%s %s", marker, ui(console::Message::wait)
                 );
             } else {
+                const bool can_undo = board.game.snapshot().undo_move_unit == battle_ui.actor;
                 display_printf(
-                    menu_x + 14, y, "%s %s", marker, ui(console::Message::cancel)
+                    menu_x + 14, y, "%s %s", marker,
+                    can_undo ? "UNDO MOVE" : ui(console::Message::cancel)
                 );
             }
         }
@@ -10659,12 +10760,12 @@ void draw_shell() {
             ui_button_hint(65, shell.settings_save_failed ? 200 : 194, "B", ui(console::Message::back_button));
             break;
         case ShellPhase::help:
-            display_printf(119, 88, "%s", ui(console::Message::help));
-            display_printf(43, 112, "%s", ui(console::Message::move_cursor));
-            display_printf(43, 132, "%s", ui(console::Message::select_confirm));
-            display_printf(43, 152, "Z      %s", ui(console::Message::action_heading));
-            display_printf(43, 172, "START  %s", ui(console::Message::settings));
-            display_printf(43, 192, "%s", ui(console::Message::back));
+            display_printf(119, 86, "%s", ui(console::Message::help));
+            ui_button_hint(44, 108, "D-PAD", ui(console::Message::move_cursor));
+            ui_button_hint(44, 128, "A", ui(console::Message::select_confirm));
+            ui_button_hint(44, 148, "Z", ui(console::Message::action_heading));
+            ui_button_hint(44, 168, "START", ui(console::Message::settings));
+            ui_button_hint(44, 188, "B", ui(console::Message::back_button));
             break;
         case ShellPhase::players:
             ui_focus(60, 124, 200, 21, shell.player_choice == 0U);
@@ -10895,7 +10996,7 @@ void draw_shell() {
                 rdpq_mode_push();
                 ui_flat();
                 ui_rectangle(42, y + 11, 150, 3, kUiInset);
-                const auto gained = std::min(150U, static_cast<unsigned>(reward.experience) * 3U);
+                const auto gained = std::min(150U, static_cast<unsigned>(reward.experience) * 150U / 100U);
                 if (gained && elapsed) ui_rectangle(42, y + 11, gained * elapsed / 24U, 3, kUiGold);
                 rdpq_mode_pop();
                 P64::Debug::printStart();
@@ -10918,8 +11019,8 @@ void draw_shell() {
                 ui_flat();
                 for (unsigned mote = 0; mote < 8; ++mote) {
                     const unsigned age = (frame_count - shell.aftermath_started + mote * 7U) % 48U;
-                    const int x = mote < 4U ? 35 + static_cast<int>(mote * 5U)
-                        : 266 + static_cast<int>((mote - 4U) * 5U);
+                    const int x = mote < 4U ? 18 + static_cast<int>(mote * 4U)
+                        : 274 + static_cast<int>((mote - 4U) * 5U);
                     ui_rectangle(x, 129 - static_cast<int>(age), 2, 2,
                         age < 24U ? kUiGold : kUiIvory);
                 }
@@ -11290,38 +11391,77 @@ int apply_board_lighting() {
 }
 
 void draw_sky_backdrop() {
-    if (board.game.sight()) return;
+    if (board.game.sight() || camera_pitch_mode == 2) return;
     // Biome-matched sky gradient behind the far terrain so low-pitch / edge
     // views blend seamlessly into hardware Z-fog instead of a flat grey void.
     color_t zenith{88, 128, 178, 255};
     color_t horizon{188, 198, 184, 255};
+    color_t celest{255, 244, 206, 220};
     if (board.ambient_style == gp::BoardParticles::AmbientStyle::forest) {
         zenith = {58, 96, 118, 255};
         horizon = {138, 168, 166, 255};
+        celest = {236, 244, 214, 190};
     } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::watch) {
         zenith = {62, 66, 108, 255};
         horizon = {188, 152, 128, 255};
+        celest = {255, 206, 148, 225};
     } else if (board.ambient_style == gp::BoardParticles::AmbientStyle::keep) {
         zenith = {64, 86, 128, 255};
         horizon = {144, 158, 184, 255};
+        celest = {224, 236, 255, 215};
     }
     const int horizon_y = 106 - camera_pitch_mode * 14;
     ui_gradient_rect(0, 0, 320, horizon_y, zenith, horizon);
-    // Fogged foothills follow the camera more slowly than the board.
-    const int shift = static_cast<int>(camera_yaw_rad * 16.0F + current_camera.target_x * 3.0F);
-    const int phase = (shift % 64 + 64) % 64;
-    const float red = horizon.r * (0.82F / 255.0F);
-    const float green = horizon.g * (0.87F / 255.0F);
-    const float blue = horizon.b * (0.91F / 255.0F);
-    for (int i = -1; i < 7; ++i) {
-        const float x = static_cast<float>(i * 64 - phase);
-        const float base = static_cast<float>(horizon_y);
-        const float peak = base - static_cast<float>(14 + ((i + 7) * 11) % 19);
-        const float left[] = {x, base, red, green, blue, 1.0F};
-        const float summit[] = {x + 29.0F, peak, red, green, blue, 1.0F};
-        const float right[] = {x + 79.0F, base, red, green, blue, 1.0F};
-        rdpq_triangle(&TRIFMT_SHADE, left, summit, right);
+    // Soft sun / moon disc + drifting cloud wisps above the distant ridge.
+    const float yaw_scroll = camera_yaw_rad * 72.0F
+        + (current_camera.target_x * std::cos(camera_yaw_rad) - current_camera.target_z * std::sin(camera_yaw_rad)) * 2.5F;
+    const int sun_x = ((220 - static_cast<int>(yaw_scroll * 0.35F)) % 360 + 360) % 360 - 20;
+    const int sun_y = std::max(14, horizon_y - 54);
+    ui_flat();
+    ui_rectangle(sun_x - 9, sun_y - 9, 18, 18, {celest.r, celest.g, celest.b, 55});
+    ui_rectangle(sun_x - 5, sun_y - 5, 10, 10, celest);
+    const int cloud_drift = combat.reduced_motion ? 0 : static_cast<int>(frame_count / 12U);
+    for (int c = 0; c < 3; ++c) {
+        const int cx = ((c * 128 + cloud_drift - static_cast<int>(yaw_scroll * 0.25F)) % 384 + 384) % 384 - 48;
+        const int cy = 18 + (c % 2) * 16;
+        ui_rectangle(cx, cy, 38 + c * 8, 5, {245, 248, 252, 42});
+        ui_rectangle(cx + 8, cy - 3, 22 + c * 6, 4, {250, 252, 255, 34});
     }
+    // 2-layer world-hashed depth-graded horizon (far misty mountains + nearer foothills).
+    rdpq_mode_begin();
+        rdpq_mode_zbuf(false, false);
+        rdpq_mode_antialias(AA_NONE);
+        rdpq_mode_dithering(DITHER_SQUARE_NONE);
+        rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+        rdpq_mode_blender(0);
+        rdpq_mode_alphacompare(0);
+        rdpq_mode_fog(0);
+    rdpq_mode_end();
+    const auto draw_ridge = [&](float rate, int step_px, float top_scale, float bot_scale, int min_h, int var_h, int salt) {
+        const int shift = static_cast<int>(std::floor(yaw_scroll * rate));
+        const int tile_offset = static_cast<int>(std::floor(static_cast<float>(shift) / static_cast<float>(step_px)));
+        const int phase = shift - tile_offset * step_px;
+        const float tr = horizon.r * (top_scale / 255.0F);
+        const float tg = horizon.g * (top_scale / 255.0F);
+        const float tb = horizon.b * (top_scale / 255.0F);
+        const float br = horizon.r * (bot_scale / 255.0F);
+        const float bg = horizon.g * (bot_scale / 255.0F);
+        const float bb = horizon.b * (bot_scale / 255.0F);
+        const int count = 320 / step_px + 3;
+        for (int i = -1; i < count; ++i) {
+            const int world_idx = i + tile_offset;
+            const unsigned h = static_cast<unsigned>(world_idx * 73856093 ^ salt * 19349663) & 255U;
+            const float x = static_cast<float>(i * step_px - phase);
+            const float base = static_cast<float>(horizon_y);
+            const float peak = base - static_cast<float>(min_h + static_cast<int>(h % static_cast<unsigned>(var_h)));
+            const float left[] = {x, base, br, bg, bb, 1.0F};
+            const float summit[] = {x + static_cast<float>(step_px) * 0.48F, peak, tr, tg, tb, 1.0F};
+            const float right[] = {x + static_cast<float>(step_px) * 1.24F, base, br, bg, bb, 1.0F};
+            rdpq_triangle(&TRIFMT_SHADE, left, summit, right);
+        }
+    };
+    draw_ridge(0.45F, 64, 0.78F, 0.92F, 18, 22, 11);
+    draw_ridge(0.85F, 44, 0.62F, 0.80F, 9, 13, 37);
 }
 
 void onScenePreDraw3D() {
@@ -11771,11 +11911,13 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
             }
         }
     }
-    // Contextual compass badge when player rotates the 4-way camera.
+    // Contextual compass badge when player rotates the 4-way camera (kept clear of bottom threat/loot pills).
     if (camera_yaw_step != 0 && !combat.active && battle_ui.phase == BattleUiPhase::board) {
         static constexpr const char* kCompass[4] = {"N", "W", "S", "E"};
-        ui_panel(286, 206, 26, 24);
-        display_glyphs(296, 212, kCompass[camera_yaw_step & 3], kUiGold, 1);
+        const bool bottom_busy = board.game.snapshot().collecting_loot || board.threat.pinned() != 0U || board.threat.showing_all();
+        const int cy = bottom_busy ? 178 : 206;
+        ui_panel(286, cy, 26, 24);
+        display_glyphs(296, cy + 6, kCompass[camera_yaw_step & 3], kUiGold, 1);
     }
     // Floating 3D-projected tactical board popups for heals & board abilities.
     for (auto& popup : board.popups) {

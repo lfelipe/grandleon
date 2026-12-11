@@ -10,7 +10,7 @@ namespace grandleon::nintendo64::pyrite {
 // engine's existing board projection. Geometry is regenerated only per map.
 class SettlementScenery final {
 public:
-    static constexpr unsigned kMaterialCount = 4U;
+    static constexpr unsigned kMaterialCount = 5U;
     void begin();
     void set_materials(sprite_t* wood, sprite_t* foliage, sprite_t* detail) {
         materials_[1] = wood;

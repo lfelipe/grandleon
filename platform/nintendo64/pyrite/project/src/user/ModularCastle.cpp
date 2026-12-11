@@ -199,9 +199,10 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
         }
     }
     // Pyrite has already reserved the model slot above the view matrix.
-    const std::array<sprite_t*, material_count> swatches{masonry_, wood_, detail_, nullptr};
+    const std::array<sprite_t*, material_count> swatches{masonry_, wood_, detail_, detail_, nullptr};
     for (unsigned pass = 0U; pass < material_count; ++pass) {
-        auto* swatch = swatches[pass];
+        const bool emissive = (pass == 4U);
+        auto* swatch = emissive ? nullptr : swatches[pass];
         const bool textured = swatch != nullptr;
         rdpq_mode_begin();
             rdpq_mode_zbuf(true, true);
@@ -218,10 +219,11 @@ void ModularCastle::draw(const bool* revealed, std::size_t cells) const {
             rdpq_texparms_t repeat{};
             repeat.s.repeats = REPEAT_INFINITE; repeat.t.repeats = REPEAT_INFINITE;
             if (swatch->width >= 64) repeat.s.scale_log = -1;
+            if (swatch->height >= 64) repeat.t.scale_log = -1;
             rdpq_sprite_upload(TILE0, swatch, &repeat);
         }
         t3d_state_set_drawflags(static_cast<T3DDrawFlags>(T3D_FLAG_SHADED | T3D_FLAG_DEPTH |
-            (textured ? T3D_FLAG_TEXTURED : 0)));
+            (textured ? T3D_FLAG_TEXTURED : 0) | (emissive ? T3D_FLAG_NO_LIGHT : 0)));
         for (unsigned i = 0; i < instances_.size(); ++i) {
             const auto& instance = instances_[i];
             if (!visible_[i]) continue;

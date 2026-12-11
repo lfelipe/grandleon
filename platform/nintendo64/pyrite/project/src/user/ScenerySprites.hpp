@@ -10,6 +10,7 @@ class ScenerySprites final {
 public:
     void begin();
     bool add_house(int tile_x, int tile_y, int x, int floor, int z, unsigned family = 0);
+    bool last_chimney_top(int& out_x, int& out_y, int& out_z) const;
     bool add_grove(int x, int floor, int z);
     void draw(float eye_x, float eye_y, float eye_z, float target_x, float target_y, float target_z,
               float half_height, float render_scale);

@@ -80,7 +80,7 @@ void BoardShadows::add_halo(std::int16_t x, std::int16_t y, std::int16_t z, std:
 }
 
 void BoardShadows::draw(color_t tint) const {
-    if (count_ == 0U) return;
+    if (count_ == 0U && halo_count_ == 0U) return;
     rdpq_mode_begin();
         rdpq_mode_zbuf(true, false);
         rdpq_mode_antialias(AA_NONE);
@@ -106,7 +106,9 @@ void BoardShadows::draw(color_t tint) const {
         t3d_tri_sync();
     }
     if (halo_count_) {
-        rdpq_set_prim_color({245, 204, 105, 255});
+        rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+        rdpq_set_prim_color({255, 224, 128, 210});
+        t3d_state_set_depth_offset(-44);
         t3d_vert_load(vertices_ + capacity * 2U, 0, halo_count_ * 4U);
         t3d_quad_draw_unindexed(0, halo_count_);
         t3d_tri_sync();
