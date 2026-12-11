@@ -97,20 +97,27 @@ static void draw_panel(
     uint32_t* ordering_table, char** next_packet, const char* packet_end,
     int x, int y, int width, int height
 ) {
-    /* Translucent PS1 hardware ABR=0 Gouraud slate glass behind crisp opaque
-     * gold/bronze borders. */
+    /* Ornamental PS1 RPG slate-glass window: soft offset drop shadow, hardware
+     * ABR=0 dithered vertical indigo gradient, double-bevel gold/bronze frame,
+     * sunlit top rim, and golden corner rivets. */
+    draw_box_depth(ordering_table, next_packet, packet_end, x + 2, y + 3, width, height, 6, 10, 18, 3);
     draw_gradient_quad(
         ordering_table, next_packet, packet_end,
         x, y, x + width, y + height,
-        24, 38, 58, 10, 18, 32,
+        28, 44, 68, 10, 18, 34,
         3, 1, 0
     );
-    draw_box(ordering_table, next_packet, packet_end, x, y, width, 2, 181, 149, 86);
-    draw_box(ordering_table, next_packet, packet_end, x, y + height - 1, width, 1, 113, 94, 62);
-    draw_box(ordering_table, next_packet, packet_end, x, y, 1, height, 113, 94, 62);
-    draw_box(ordering_table, next_packet, packet_end, x + width - 1, y, 1, height, 113, 94, 62);
-    draw_box(ordering_table, next_packet, packet_end, x, y, 4, 4, 226, 190, 111);
-    draw_box(ordering_table, next_packet, packet_end, x + width - 4, y + height - 4, 4, 4, 181, 149, 86);
+    /* Crisp outer bronze/gold border + sunlit inner highlight & dark bottom rim. */
+    draw_box(ordering_table, next_packet, packet_end, x, y, width, 2, 198, 164, 96);
+    draw_box(ordering_table, next_packet, packet_end, x + 2, y + 2, width - 4, 1, 96, 120, 148);
+    draw_box(ordering_table, next_packet, packet_end, x, y + height - 1, width, 1, 118, 98, 64);
+    draw_box(ordering_table, next_packet, packet_end, x, y, 1, height, 134, 112, 74);
+    draw_box(ordering_table, next_packet, packet_end, x + width - 1, y, 1, height, 118, 98, 64);
+    /* Four ornamental gold corner studs with bright brass caps. */
+    draw_box(ordering_table, next_packet, packet_end, x, y, 4, 4, 242, 208, 126);
+    draw_box(ordering_table, next_packet, packet_end, x + width - 4, y, 4, 4, 214, 178, 104);
+    draw_box(ordering_table, next_packet, packet_end, x, y + height - 4, 4, 4, 214, 178, 104);
+    draw_box(ordering_table, next_packet, packet_end, x + width - 4, y + height - 4, 4, 4, 198, 164, 96);
 }
 
 /* UI fills live below all font sprites. The narrow inset and corner caps make
@@ -176,9 +183,24 @@ static void draw_short_name(uint32_t* ot, char** next, const char* end, int x, i
 
 static void draw_button(uint32_t* ot, char** next, const char* end,
                         int x, int y, char button, unsigned label) {
-    draw_box(ot, next, end, x, y, 12, 13, 65, 79, 94);
-    draw_glyph(ot, next, end, x + 2, y, button, 247, 239, 209);
-    draw_text(ot, next, end, x + 17, y, grandleon_game_text(label), 205, 211, 214);
+    /* Authentic PlayStation DualShock face-button color badges:
+     * X = Periwinkle Blue, O = Coral Red, S = metallic START/Select gunmetal. */
+    uint8_t br = 68, bg = 82, bb = 98;
+    uint8_t gr = 247, gg = 239, gb = 209;
+    if (button == 'X') {
+        br = 54; bg = 76; bb = 148;
+        gr = 146; gg = 188; gb = 255;
+    } else if (button == 'O') {
+        br = 136; bg = 48; bb = 58;
+        gr = 255; gg = 138; gb = 146;
+    } else if (button == 'S') {
+        br = 78; bg = 84; bb = 96;
+        gr = 242; gg = 216; gb = 132;
+    }
+    draw_box(ot, next, end, x + 1, y + 1, 10, 11, br, bg, bb);
+    draw_box(ot, next, end, x, y, 12, 13, 181, 149, 86);
+    draw_glyph(ot, next, end, x + 2, y, button, gr, gg, gb);
+    draw_text(ot, next, end, x + 17, y, grandleon_game_text(label), 226, 232, 236);
 }
 
 /* Wrapped rows already contain decoded Latin-1 console glyphs. Sending these
@@ -270,9 +292,15 @@ static void draw_portrait(uint32_t* ot, char** next, const char* end,
     // GPU page state and must not split earlier/later text in the same list.
     addPrim(ot + 2, portrait);
     *next = (char*)(portrait + 1);
-    /* Subtle dark framed portrait backdrop in OT[3] beneath the portrait. */
-    draw_box_depth(ot, next, end, x - 2, y - 2, 52, 68, 10, 17, 28, 3);
-    draw_box_depth(ot, next, end, x - 2, y - 2, 52, 1, 181, 149, 86, 3);
+    /* Ornamental gilded portrait frame with vertical indigo gradient backing
+     * in OT[3] beneath the character bust. */
+    draw_gradient_quad(ot, next, end, x - 1, y - 1, x + 49, y + 65,
+                       34, 54, 84, 12, 20, 36, 3, 0, 0);
+    draw_box_depth(ot, next, end, x - 2, y - 2, 52, 68, 192, 158, 92, 3);
+    draw_box_depth(ot, next, end, x - 2, y - 2, 4, 4, 244, 212, 132, 2);
+    draw_box_depth(ot, next, end, x + 46, y - 2, 4, 4, 244, 212, 132, 2);
+    draw_box_depth(ot, next, end, x - 2, y + 62, 4, 4, 214, 178, 104, 2);
+    draw_box_depth(ot, next, end, x + 46, y + 62, 4, 4, 214, 178, 104, 2);
 }
 
 static void panel_position(int width, int height, int bottom, int* x, int* y) {
