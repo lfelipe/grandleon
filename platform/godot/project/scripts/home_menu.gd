@@ -59,6 +59,7 @@ var _fullscreen_requested := false
 
 
 func _ready() -> void:
+	if OS.has_feature("android"): OS.low_processor_usage_mode = true
 	_fit_mobile_canvas()
 	LANSession.game_ready.connect(_lan_game_ready)
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
@@ -303,7 +304,7 @@ func _build_interface() -> void:
 			if category == "music": PCAudio.set_music_level(value)
 			else:
 				PCAudio.set_effects_level(value)
-				if _audio_preview_ready: PCAudio.play_cue("ui_focus")
+				if _audio_preview_ready: PCAudio.play_cue("focus")
 			label.text = _t("player.settings." + category, {"value": "%d%%" % roundi(value * 100)})
 			_schedule_audio_save()
 		)
@@ -371,7 +372,7 @@ func _save_audio_settings() -> void:
 		GRAPHICS_PROFILES, PCAudio.effects_level(), String(saved.get("stick_mode", "deliberate")),
 		bool(saved.get("battle_closeups", true)), String(saved.get("cinematic_motion", "full")),
 		bool(saved.get("show_fps", false)), bool(saved.get("battle_closeups_set", false)),
-		String(saved.get("game_language", "")), PCAudio.music_level()
+		String(saved.get("game_language", "")), PCAudio.music_level(), int(saved.get("battle_speed", 1))
 	)
 	if not ok and status_label != null and not store.warning().is_empty():
 		_set_status(store.warning(), true)
@@ -1034,9 +1035,14 @@ func _restore_game_focus(focus_key: Array) -> void:
 
 
 func _fit_mobile_canvas() -> void:
-	load("res://scripts/mobile_layout.gd").fit_canvas(self)
-	if OS.has_feature("android"):
-		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+	if not OS.has_feature("android"):
+		return
+	var layout := preload("res://scripts/mobile_layout.gd")
+	var safe := layout.current_rect(get_viewport())
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	position = safe.position
+	size = safe.size
+	load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
 
 
 func _open_campaign_file() -> void:
@@ -1095,10 +1101,13 @@ func _build_mobile_interface() -> void:
 	add_child(background)
 	var frame := PanelContainer.new()
 	home_frame = frame
-	frame.position = Vector2(24, 24)
-	frame.size = Vector2(1872, 1032)
 	frame.add_theme_stylebox_override("panel", _panel(Color("0a1823"), 24, Color("235568"), 24))
 	add_child(frame)
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	frame.offset_left = 24
+	frame.offset_top = 24
+	frame.offset_right = -24
+	frame.offset_bottom = -24
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 16)
 	frame.add_child(column)
@@ -1129,13 +1138,22 @@ func _build_mobile_interface() -> void:
 	shade.color = Color(0.005, 0.015, 0.025, 0.94)
 	mobile_settings.add_child(shade)
 	var settings_panel := PanelContainer.new()
-	settings_panel.position = Vector2(420, 70)
-	settings_panel.size = Vector2(1080, 940)
+	settings_panel.name = "SettingsPanel"
 	settings_panel.add_theme_stylebox_override("panel", _panel(Color("0a1823"), 24, Color("235568"), 24))
 	mobile_settings.add_child(settings_panel)
+	settings_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	settings_panel.anchor_left = 0.19
+	settings_panel.anchor_right = 0.81
+	settings_panel.offset_top = 24
+	settings_panel.offset_bottom = -24
+	var settings_scroll := ScrollContainer.new()
+	settings_scroll.follow_focus = true
+	settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	settings_panel.add_child(settings_scroll)
 	var settings_column := VBoxContainer.new()
+	settings_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	settings_column.add_theme_constant_override("separation", 20)
-	settings_panel.add_child(settings_column)
+	settings_scroll.add_child(settings_column)
 	settings_column.add_child(_label(_t("player.session.settings"), 42, Color("e9f7ff")))
 	language_select = OptionButton.new()
 	language_select.custom_minimum_size = Vector2(440, 126)
@@ -1148,6 +1166,16 @@ func _build_mobile_interface() -> void:
 	language_select.item_selected.connect(_select_language)
 	settings_column.add_child(language_select)
 	settings_column.add_child(RenderQuality.make_selector(96))
+	var battery := CheckButton.new()
+	battery.text = _t("player.settings.battery_saver")
+	battery.button_pressed = RenderQuality.battery_saver
+	battery.toggled.connect(RenderQuality.set_battery_saver)
+	settings_column.add_child(battery)
+	var vibration := CheckButton.new()
+	vibration.text = _t("player.settings.haptics")
+	vibration.button_pressed = RenderQuality.haptics
+	vibration.toggled.connect(RenderQuality.set_haptics)
+	settings_column.add_child(vibration)
 	var audio := VBoxContainer.new()
 	audio.add_theme_constant_override("separation", 28)
 	settings_column.add_child(audio)
@@ -1170,7 +1198,7 @@ func _build_mobile_interface() -> void:
 			if category == "music": PCAudio.set_music_level(value)
 			else:
 				PCAudio.set_effects_level(value)
-				if _audio_preview_ready: PCAudio.play_cue("ui_focus")
+				if _audio_preview_ready: PCAudio.play_cue("focus")
 			label.text = _t("player.settings." + category, {"value": "%d%%" % roundi(value * 100)})
 			_schedule_audio_save()
 		)

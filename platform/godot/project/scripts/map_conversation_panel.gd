@@ -11,6 +11,7 @@ var buttons: VBoxContainer
 var speaker: Label
 var first_answer: Button
 var close_button: Button
+var _panel: PanelContainer
 var _text_scale := 1.0
 
 func _ready() -> void:
@@ -21,12 +22,17 @@ func _ready() -> void:
 	shade.color = Color(0.018, 0.032, 0.052, 0.68)
 	add_child(shade)
 	var panel := PanelContainer.new()
+	_panel = panel
 	add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	panel.anchor_left = 0.06 if OS.has_feature("android") else 0.16
 	panel.anchor_right = 0.94 if OS.has_feature("android") else 0.84
 	panel.anchor_top = 0.10 if OS.has_feature("android") else 0.20
 	panel.anchor_bottom = 0.90 if OS.has_feature("android") else 0.80
+	if OS.has_feature("android"):
+		panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		get_viewport().size_changed.connect(_layout_safe_area)
+		_layout_safe_area()
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("101e2b")
 	style.set_corner_radius_all(20)
@@ -56,6 +62,11 @@ func _ready() -> void:
 	content.add_child(close_button)
 	_apply_scale()
 	hide()
+
+func _layout_safe_area() -> void:
+	var safe := MobileLayout.current_rect(get_viewport())
+	_panel.position = safe.position + safe.size * Vector2(0.06, 0.10)
+	_panel.size = safe.size * Vector2(0.88, 0.80)
 
 func set_text_scale(value: float) -> void:
 	_text_scale = clampf(value, 1.0, 1.20)

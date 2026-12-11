@@ -18,6 +18,7 @@ config/quit_on_go_back=false
 [autoload]
 
 Localization="*res://scripts/localization.gd"
+GameTheme="*res://theme/install_theme.gd"
 RenderQuality="*res://scripts/render_quality.gd"
 LaunchContext="*res://scripts/launch_context.gd"
 LANSession="*res://scripts/network/lan_session.gd"

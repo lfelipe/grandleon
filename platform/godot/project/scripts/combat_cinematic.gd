@@ -6,6 +6,7 @@ const ArtLibrary = preload("res://scripts/art_library.gd")
 const BackdropMotes = preload("res://scripts/backdrop_motes.gd")
 const BackdropPackResolver = preload("res://scripts/conversation_backdrop_resolver.gd")
 const MobileLayout = preload("res://scripts/mobile_layout.gd")
+const HIT_STOP_SECONDS := 0.07
 const TERRAIN_COLOURS := [
 	Color("287da3"), Color("a8845b"), Color("3f8151"), Color("75838a"),
 	Color("b89a62"), Color("d6e4e6"), Color("486f5b"), Color("789568"),
@@ -77,6 +78,9 @@ var _result: Label
 var _actor_name: Label
 var _target_name: Label
 var _hint: Label
+var battle_speed := 1.0
+var _hit_hold_remaining := 0.0
+var _mobile_skip: Button
 
 
 func _ready() -> void:
@@ -254,6 +258,7 @@ func clear() -> void:
 	_beat_index = 0
 	_elapsed = 0.0
 	_fast_forward = false
+	_hit_hold_remaining = 0.0
 	_phase = PHASE_IDLE
 	_transition_elapsed = 0.0
 	_focus_points.clear()
@@ -272,7 +277,7 @@ func _process(delta: float) -> void:
 	if _current.is_empty() or _playback_paused:
 		return
 	_backdrop_elapsed += delta
-	var presentation_delta := delta * (3.0 if _fast_forward else 1.0)
+	var presentation_delta := delta * battle_speed * ((2.0 if OS.has_feature("android") else 3.0) if _fast_forward else 1.0)
 	if _phase == PHASE_ENTERING:
 		_transition_elapsed += presentation_delta
 		_update_board_camera_focus(_transition_elapsed / _entrance_duration())
@@ -294,20 +299,36 @@ func _process(delta: float) -> void:
 		_update_labels()
 		queue_redraw()
 		return
-	_elapsed += presentation_delta
-	var duration := _beat_duration()
-	while _elapsed >= duration and not _current.is_empty():
+	while not _current.is_empty():
+		var duration := _beat_duration()
+		var impact := duration * 0.48
+		if _fast_forward:
+			_hit_hold_remaining = 0.0
+		elif not _sound_impacted and motion_mode == "full" and _elapsed + presentation_delta >= impact:
+			var beat := _beat()
+			if beat.get("landed", false) and not beat.get("restored", false):
+				presentation_delta -= impact - _elapsed
+				_elapsed = impact
+				_emit_combat_audio(0.48)
+				_hit_hold_remaining = HIT_STOP_SECONDS
+		var held := minf(_hit_hold_remaining, presentation_delta)
+		_hit_hold_remaining -= held
+		presentation_delta -= held
+		var remaining := duration - _elapsed
+		if presentation_delta < remaining:
+			_elapsed += presentation_delta
+			_emit_combat_audio(_elapsed / duration)
+			break
+		presentation_delta -= remaining
 		_emit_combat_audio(1.0)
-		_elapsed -= duration
 		_beat_index += 1
+		_elapsed = 0.0
 		_sound_launched = false
 		_sound_impacted = false
 		if _beat_index >= _beats().size():
 			_begin_exit()
 			return
 		_set_stage_for_beat(_beat())
-		duration = _beat_duration()
-	_emit_combat_audio(_elapsed / duration)
 	_update_labels()
 	queue_redraw()
 
@@ -343,6 +364,7 @@ func _start_next() -> void:
 	_begin_board_camera_focus()
 	_beat_index = 0
 	_elapsed = 0.0
+	_hit_hold_remaining = 0.0
 	_sound_launched = false
 	_sound_impacted = false
 	_phase = PHASE_ENTERING
@@ -559,7 +581,10 @@ func _stage_slot(unit_id: int) -> String:
 
 
 func _beat_duration() -> float:
-	return 1.35 if motion_mode == "reduced" else 2.05
+	if motion_mode == "reduced":
+		return 1.35
+	var beat := _beat()
+	return 2.05 - HIT_STOP_SECONDS if beat.get("landed", false) and not beat.get("restored", false) else 2.05
 
 
 func _progress() -> float:
@@ -582,6 +607,11 @@ func _create_labels() -> void:
 	_hint = _label(17, Color("b6cbd5"))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_hint)
+	if OS.has_feature("android"):
+		_mobile_skip = Button.new()
+		_mobile_skip.focus_mode = Control.FOCUS_NONE
+		_mobile_skip.pressed.connect(skip_exchange)
+		add_child(_mobile_skip)
 	_update_font_sizes()
 
 
@@ -671,6 +701,14 @@ func _update_labels() -> void:
 		_result.add_theme_color_override("font_color", Color("d8edf2"))
 	_hint.position = Vector2(viewport_size.x * 0.25, viewport_size.y - 72)
 	_hint.size = Vector2(viewport_size.x * 0.5, 40)
+	if _mobile_skip != null:
+		var safe := MobileLayout.current_rect(get_viewport())
+		var density := MobileLayout.units_per_dp(get_viewport())
+		_mobile_skip.text = _text("player.touch.skip") + " »"
+		_mobile_skip.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
+		_mobile_skip.size = Vector2(102, 48) * density
+		_mobile_skip.position = safe.end - _mobile_skip.size - Vector2(14, 14) * density
+		_mobile_skip.visible = not capture_hud_mode
 	var label_alpha := 1.0
 	if _phase == PHASE_ENTERING:
 		label_alpha = smoothstep(0.52, 0.92, _transition_progress())
@@ -684,6 +722,9 @@ func _update_labels() -> void:
 
 func _update_hint() -> void:
 	if _hint == null:
+		return
+	if _mobile_skip != null:
+		_hint.text = _text("player.touch.cinematic_controls")
 		return
 	_hint.text = (
 		_text("player.cinematic.fast_forward", _control_labels)
@@ -703,7 +744,15 @@ func _text(message_id: String, values: Dictionary = {}) -> String:
 func _apply_capture_hud_visibility() -> void:
 	for label: Label in [_headline, _actor_name, _target_name, _hint]:
 		if label != null:
-			label.visible = not capture_hud_mode and not (label == _hint and OS.has_feature("android"))
+			label.visible = not capture_hud_mode
+
+
+func mobile_skip_at(position: Vector2) -> bool:
+	return _mobile_skip != null and _mobile_skip.is_visible_in_tree() and _mobile_skip.get_global_rect().has_point(position)
+
+
+func covers_board() -> bool:
+	return _phase == PHASE_PLAYING and is_visible_in_tree()
 
 
 func _draw() -> void:
@@ -718,8 +767,8 @@ func _draw() -> void:
 	)
 	var ground: Color = TERRAIN_COLOURS[terrain_kind]
 	var sky: Color = ground.darkened(0.68).lerp(Color("13243b"), 0.48)
+	draw_rect(Rect2(Vector2.ZERO, viewport_size), sky)
 	if _capture_backdrop_layers.is_empty():
-		draw_rect(Rect2(Vector2.ZERO, viewport_size), sky)
 		_draw_skyline(viewport_size, stage_context, terrain_kind)
 		_draw_floor(viewport_size, stage_context)
 	else:
@@ -734,6 +783,24 @@ func _draw() -> void:
 	var right_at: Vector2 = render_state.right_ground
 	var struck := bool(beat.get("landed", false)) and not bool(beat.get("restored", false))
 	var defeated := bool(beat.get("defeated", false))
+	if motion_mode == "full":
+		var direction := 1.0 if actor_slot == "left" else -1.0
+		var cue := String(beat.get("presentation_cue", ""))
+		var dash := 0.0
+		if cue in ["blade", "heavy"]:
+			dash = (smoothstep(0.14, 0.44, progress) - smoothstep(0.66, 0.92, progress)) * viewport_size.x * 0.10
+		var recoil := (smoothstep(0.48, 0.56, progress) - smoothstep(0.57, 0.78, progress)) * viewport_size.x * 0.025 if struck else 0.0
+		if actor_slot == "left":
+			left_at.x += dash * direction
+			right_at.x += recoil * direction
+		else:
+			right_at.x += dash * direction
+			left_at.x += recoil * direction
+		if struck and progress >= 0.48 and progress < 0.66:
+			var impulse := (1.0 - smoothstep(0.48, 0.66, progress)) * (13.0 if defeated else 8.0)
+			var shift := Vector2(cos(progress * 117.0), sin(progress * 88.0) * 0.45) * impulse
+			left_at += shift
+			right_at += shift
 	_draw_actor(
 		_stage_left_unit, left_at, true, progress,
 		actor_slot == "left", struck and target_slot == "left",
@@ -775,8 +842,13 @@ func _draw_fighter_health(caption: Label, unit: Dictionary, beat: Dictionary, is
 	var bg := Color("111c25")
 	var tint := Color("ef8c81") if unit.get("side", "") != "first" else (
 		Color("efc86d") if int(unit.get("player", 1)) == 2 else Color("79d2e4"))
+	draw_rect(Rect2(at - Vector2.ONE * 3, Vector2(width + 6, height + 6)), Color("a48b60"))
 	draw_rect(Rect2(at - Vector2.ONE * 2, Vector2(width + 4, height + 4)), bg)
 	draw_rect(Rect2(at, Vector2(width, height)), Color("36434c"))
+	var before := int(unit.get("health", hp))
+	if is_target and before > hp and progress < 0.87:
+		var trail := lerpf(float(before), float(hp), smoothstep(0.64, 0.87, progress))
+		draw_rect(Rect2(at, Vector2(width * trail / maximum, height)), Color("ffdda4"))
 	if hp > 0:
 		draw_rect(Rect2(at, Vector2(maxf(1, width * hp / maximum), height)), tint)
 	var font := ThemeDB.fallback_font
@@ -863,6 +935,7 @@ func _draw_floor(size: Vector2, target: Dictionary) -> void:
 
 
 func _draw_capture_backdrop(size: Vector2) -> void:
+	var depth := 0.0
 	for texture: Texture2D in _capture_backdrop_layers:
 		if texture == null:
 			continue
@@ -870,9 +943,12 @@ func _draw_capture_backdrop(size: Vector2) -> void:
 		if tex_size.x <= 0.0 or tex_size.y <= 0.0 or size.x <= 0.0 or size.y <= 0.0:
 			draw_texture_rect(texture, Rect2(Vector2.ZERO, size), false)
 			continue
-		var scale_factor := maxf(size.x / tex_size.x, size.y / tex_size.y)
+		depth += 1.0
+		var drift := sin(_backdrop_elapsed * 0.45) * minf(16.0, depth * 4.0) if motion_mode == "full" else 0.0
+		var scale_factor := maxf((size.x + absf(drift) * 2.0) / tex_size.x, size.y / tex_size.y)
 		var drawn_size := tex_size * scale_factor
 		var offset := (size - drawn_size) * 0.5
+		offset.x += drift
 		draw_texture_rect(texture, Rect2(offset, drawn_size), false)
 
 
@@ -966,7 +1042,8 @@ func _draw_actor(
 	)
 	draw_set_transform(ground, lean, Vector2(-1.0, 1.0) if flip else Vector2.ONE)
 	var destination := Rect2(-pivot * dimensions, dimensions)
-	draw_texture_rect_region(texture, destination, source, Color(1, 1, 1, alpha))
+	var light := 1.0 + (0.6 * (1.0 - smoothstep(0.48, 0.58, progress)) if struck and progress >= 0.48 else 0.0)
+	draw_texture_rect_region(texture, destination, source, Color(light, light, light, alpha))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -1052,8 +1129,22 @@ func _draw_impact(
 				for ring in [0.48, 0.88]:
 					_draw_oval_outline(at, Vector2(radius, radius * 0.45) * float(ring), colour)
 			_:
-				draw_arc(at, radius, PI - 1.2 if direction < 0 else -1.5, PI + 1.5 if direction < 0 else 1.2, 28, colour, 10.0)
-				draw_line(at + Vector2(-direction * radius * 0.6, radius * 0.5), at + Vector2(direction * radius * 0.65, -radius * 0.55), colour, 8.0)
+				var ribbon := PackedVector2Array()
+				var inside := PackedVector2Array()
+				for i in 17:
+					var t := float(i) / 16.0
+					var radial := Vector2(cos(lerpf(-1.36, 1.1, t)) * direction, sin(lerpf(-1.36, 1.1, t)))
+					var width := sin(t * PI) * 16.0 * (1.0 - phase)
+					ribbon.append(at + radial * (radius + width))
+					if i > 0 and i < 16:
+						inside.append(at + radial * (radius - width))
+				inside.reverse()
+				ribbon.append_array(inside)
+				draw_colored_polygon(ribbon, colour)
+		for index in 12:
+			var ray := Vector2.from_angle(float(index) * 2.39996)
+			var at_spark := at + ray * radius * (0.35 + float(index % 3) * 0.2)
+			draw_circle(at_spark, maxf(1.0, 4.0 * (1.0 - phase)), colour)
 	else:
 		draw_arc(at, radius * 0.72, 0.0, TAU, 30, colour, 8.0)
 

@@ -53,7 +53,8 @@ func save_settings(
 	show_fps := false,
 	store_battle_closeups := true,
 	game_language := "",
-	music_level: float = 0.45
+	music_level: float = 0.45,
+	battle_speed: int = 1
 ) -> bool:
 	_warning = ""
 	if not available_profiles.has(graphics_profile):
@@ -96,6 +97,7 @@ func save_settings(
 		"textScale": text_scale,
 		"effectsLevel": effects_level,
 		"musicLevel": music_level,
+		"battleSpeed": clampi(battle_speed, 1, 3),
 		"stickMode": stick_mode,
 		"cinematicMotion": cinematic_motion,
 		"showFps": show_fps,
@@ -205,6 +207,7 @@ func _read(path: String, available_profiles: Array) -> Dictionary:
 		"text_scale": scale,
 		"effects_level": effects,
 		"music_level": music,
+		"battle_speed": clampi(int(document.get("battleSpeed", 1)), 1, 3),
 		"stick_mode": stick_mode,
 		"battle_closeups": bool(battle_closeups_value),
 		"battle_closeups_set": document.has("battleCloseups"),
