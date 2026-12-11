@@ -226,6 +226,8 @@ constexpr unsigned pause_rows = 3;
 #endif
 unsigned s_settings_menu_index{};
 unsigned s_board_zoom{GRANDLEON_ZOOM_NORMAL};
+int s_camera_yaw_step{0};
+std::int32_t s_camera_yaw_q16{0};
 unsigned s_music_volume{45U};
 unsigned s_effects_volume{75U};
 unsigned s_language_index{};
@@ -394,6 +396,7 @@ constexpr std::uint16_t pad_left = 1U << 7U;
 constexpr std::uint16_t pad_directions = pad_left | pad_right | pad_up | pad_down;
 constexpr std::uint16_t pad_l2 = 1U << 8U;
 constexpr std::uint16_t pad_r2 = 1U << 9U;
+constexpr std::uint16_t pad_l1 = 1U << 10U;
 constexpr std::uint16_t pad_r1 = 1U << 11U;
 constexpr std::uint16_t pad_triangle = 1U << 12U;
 constexpr std::uint16_t pad_circle = 1U << 13U;
@@ -1829,19 +1832,39 @@ void tick_camera() {
     const std::int32_t previous_camera_x = camera->position[0];
     const std::int32_t previous_camera_y = camera->position[1];
     const std::int32_t previous_camera_z = camera->position[2];
+    const std::int32_t target_yaw_q16 = (opening || close_combat) ? 0 : (s_camera_yaw_step * 20 * 65536);
+    if (snap || s_camera_yaw_q16 == target_yaw_q16) {
+        s_camera_yaw_q16 = target_yaw_q16;
+    } else {
+        s_camera_yaw_q16 = approach(s_camera_yaw_q16, target_yaw_q16, 3);
+    }
+    std::int32_t goal_x = focus_x;
+    std::int32_t goal_z = focus_z + desired_trailing;
+    if (s_camera_yaw_q16 != 0) {
+        // Small-angle exact orbit around focus (sin/cos at +/-20 deg: sin=0.342, cos=0.940)
+        // linearly interpolated smoothly with s_camera_yaw_q16 / (20 * 65536).
+        const std::int32_t frac = s_camera_yaw_q16 / 20;  // in [-65536, +65536]
+        const std::int64_t sin_q16 = (static_cast<std::int64_t>(frac) * 22414) >> 16;
+        const std::int64_t abs_f = frac < 0 ? -frac : frac;
+        const std::int64_t cos_q16 = 65536 - ((abs_f * 3952) >> 16);
+        goal_x = focus_x + static_cast<std::int32_t>((static_cast<std::int64_t>(desired_trailing) * sin_q16) >> 16);
+        goal_z = focus_z + static_cast<std::int32_t>((static_cast<std::int64_t>(desired_trailing) * cos_q16) >> 16);
+    }
     const int pan_divisor = close_combat ? 4 : 2;
     camera->position[0] = snap
-        ? focus_x : approach(camera->position[0], focus_x, pan_divisor);
+        ? goal_x : approach(camera->position[0], goal_x, pan_divisor);
     camera->position[1] = snap
         ? desired_height : approach(camera->position[1], desired_height);
     camera->position[2] = snap
-        ? focus_z + desired_trailing
-        : approach(camera->position[2], focus_z + desired_trailing, pan_divisor);
+        ? goal_z
+        : approach(camera->position[2], goal_z, pan_divisor);
     camera->rotation[0] = pitch;
+    camera->rotation[1] = s_camera_yaw_q16;
     camera->camera_fov = fov;
-    s_static_camera_at_target = camera->position[0] == focus_x &&
+    s_static_camera_at_target = camera->position[0] == goal_x &&
         camera->position[1] == desired_height &&
-        camera->position[2] == focus_z + desired_trailing;
+        camera->position[2] == goal_z &&
+        s_camera_yaw_q16 == target_yaw_q16;
     const bool camera_moved =
         camera->position[0] != previous_camera_x ||
         camera->position[1] != previous_camera_y ||
@@ -5671,6 +5694,18 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     if (s_mode != InputMode::action && s_mode != InputMode::pack) move_cursor(s_cursor, pressed, snapshot);
     if ((s_mode == InputMode::attack || s_mode == InputMode::talk) && (pressed & (pad_l2 | pad_r2)))
         cycle_legal_target((pressed & pad_l2) != 0);
+    if ((s_mode == InputMode::browse || s_mode == InputMode::move) && (pressed & pad_l1)) {
+        const unsigned limit = g_grandleon_camera_wide_available ? 3U : 2U;
+        s_board_zoom = (s_board_zoom + 1U) % limit;
+        grandleon_audio_cue(GRANDLEON_SOUND_MOVE);
+        return 0;
+    }
+    if ((s_mode == InputMode::browse || s_mode == InputMode::move) && (pressed & (pad_l2 | pad_r2))) {
+        if (pressed & pad_l2) s_camera_yaw_step = std::max(-1, s_camera_yaw_step - 1);
+        else s_camera_yaw_step = std::min(1, s_camera_yaw_step + 1);
+        grandleon_audio_cue(GRANDLEON_SOUND_MOVE);
+        return 0;
+    }
     if ((pressed & pad_triangle) && s_mode == InputMode::browse) {
         toggle_setting(0U);
     }

@@ -1860,6 +1860,24 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
         if masonry:
             right = max(point[0] for point in part["vertices"])
             front = min(point[2] for point in part["vertices"])
+        source_uvs = part["uvs"]
+        has_authored_uvs = any(abs(u) > 1e-4 or abs(v) > 1e-4 for u, v in source_uvs)
+        if part["masonry"]:
+            material = terrain_indices[-4 if kind.startswith("castle_") else -3]
+        elif flat_paint or -1 not in terrain_indices:
+            material = 0
+        else:
+            cr, cg, cb = part["colour"]
+            if kind == "walled_garden" and cg > cr + 8 and cg > cb + 6 and -2 in terrain_indices:
+                material = terrain_indices[-2]
+            elif (kind in ("abandoned_cart", "orchard_bell", "castle_door") or (
+                kind in ("village_well", "walled_garden") and cr > cb + 14
+            ) or (kind.startswith("signal_beacon_") and cr > cb + 16 and cg < 200)) and -1 in terrain_indices:
+                material = terrain_indices[-1]
+            elif -3 in terrain_indices:
+                material = terrain_indices[-3]
+            else:
+                material = 0
         for offset in range(0, len(source_indices), 3):
             face = source_indices[offset:offset + 3]
             normal = face_normal(part["vertices"], face)
@@ -1869,10 +1887,23 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
                 continue
             mapped = []
             for old in face:
-                point, uv = part["vertices"][old], part["uvs"][old]
-                texel = (castle_masonry_uv(point, normal, *spans, right, front) if masonry else
-                         tuple(max(0, min(31, round(value * 31))) for value in uv))
-                key = (tuple(point), texel if masonry else tuple(uv) if part["masonry"] else ())
+                point, uv = part["vertices"][old], source_uvs[old]
+                if masonry:
+                    texel = castle_masonry_uv(point, normal, *spans, right, front)
+                elif has_authored_uvs:
+                    texel = tuple(max(0, min(31, round(value * 31))) for value in uv)
+                elif material:
+                    anx, any_, anz = abs(normal[0]), abs(normal[1]), abs(normal[2])
+                    if any_ >= anx and any_ >= anz:
+                        bu, bv = point[0], point[2]
+                    elif anx >= anz:
+                        bu, bv = point[2], -point[1]
+                    else:
+                        bu, bv = point[0], -point[1]
+                    texel = (int(round(bu * 24)) & 31, int(round(bv * 24)) & 31)
+                else:
+                    texel = (0, 0)
+                key = (tuple(point), texel if material else ())
                 if key not in remap:
                     px, py, pz = point
                     remap[key] = len(board_vertices)
@@ -1886,7 +1917,6 @@ def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, se
                 centre = tuple(sum(part["vertices"][old][axis] for old in face) / 3
                                for axis in range(3))
                 colour = shade_model(kind, centre, colour)
-            material = terrain_indices[-4 if kind.startswith("castle_") else -3] if part["masonry"] else 0
             board_triangles.append(tuple(mapped) + (material, 255, *colour))
 
 
