@@ -12,7 +12,7 @@ namespace grandleon::nintendo64::pyrite {
 
 class BoardParticles final {
 public:
-    static constexpr std::size_t capacity = 80U;
+    static constexpr std::size_t capacity = 96U;
     static constexpr std::size_t max_emitters = 12U;
 
     enum class AmbientStyle : std::uint8_t {
@@ -31,6 +31,7 @@ public:
     };
 
     bool open(sprite_t* particle_atlas);
+    void set_dense(bool dense) { dense_ = dense; }
     void configure_ambient(int min_x, int max_x, int min_z, int max_z, AmbientStyle style);
     void clear_effects();
     void add_fire_emitter(std::int16_t x, std::int16_t y, std::int16_t z);
@@ -69,15 +70,17 @@ private:
     };
 
     static constexpr std::size_t kAmbientCount = 24U;
+    static constexpr std::size_t kDenseAmbientCount = 40U;
     static constexpr std::size_t kFireParticles = 20U;
     static constexpr std::size_t kWaterParticles = 8U;
-    static constexpr std::size_t kBurstCapacity = capacity - kAmbientCount - kFireParticles - kWaterParticles;
+    static constexpr std::size_t kBurstCapacity = capacity - kDenseAmbientCount - kFireParticles - kWaterParticles;
     static constexpr std::size_t kMaxProjectiles = 4U;
 
     T3DVertPacked* vertices_{};
     sprite_t* texture_{};
     std::size_t active_count_{};
     AmbientStyle style_{AmbientStyle::none};
+    bool dense_{false};
     int min_x_{-160}, max_x_{160}, min_z_{-120}, max_z_{120};
     std::array<Emitter, max_emitters> fire_emitters_{};
     std::size_t fire_emitter_count_{};

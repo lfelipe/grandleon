@@ -989,26 +989,36 @@ void ui_rectangle(int x, int y, int width, int height, color_t colour) {
 void ui_panel(int x, int y, int width, int height, int header = 0) {
     rdpq_mode_push();
     ui_flat();
-    ui_rectangle(x + 2, y + 3, width, height, {3, 8, 14, 170});
+    // Soft offset drop shadow + deep outer midnight rim + warm bronze bevel
+    ui_rectangle(x + 2, y + 3, width, height, {2, 6, 12, 185});
+    ui_rectangle(x - 1, y - 1, width + 2, height + 2, {10, 14, 22, 235});
     ui_rectangle(x, y, width, height, kUiFrame);
     ui_gradient_rect(x + 1, y + 1, width - 2, height - 2,
-        {static_cast<std::uint8_t>(std::min(255, int(kUiSurface.r) + 12)),
-         static_cast<std::uint8_t>(std::min(255, int(kUiSurface.g) + 15)),
-         static_cast<std::uint8_t>(std::min(255, int(kUiSurface.b) + 18)), kUiSurface.a},
-        {static_cast<std::uint8_t>(std::max(0, int(kUiSurface.r) - 6)),
-         static_cast<std::uint8_t>(std::max(0, int(kUiSurface.g) - 6)),
-         static_cast<std::uint8_t>(std::max(0, int(kUiSurface.b) - 4)), kUiSurface.a});
+        {static_cast<std::uint8_t>(std::min(255, int(kUiSurface.r) + 16)),
+         static_cast<std::uint8_t>(std::min(255, int(kUiSurface.g) + 20)),
+         static_cast<std::uint8_t>(std::min(255, int(kUiSurface.b) + 26)), kUiSurface.a},
+        {static_cast<std::uint8_t>(std::max(0, int(kUiSurface.r) - 7)),
+         static_cast<std::uint8_t>(std::max(0, int(kUiSurface.g) - 7)),
+         static_cast<std::uint8_t>(std::max(0, int(kUiSurface.b) - 5)), kUiSurface.a});
     ui_flat();
-    ui_rectangle(x + 2, y + 2, width - 4, 1, {65, 79, 88, 255});
+    // Crisp top specular rim & lower recessed edge
+    ui_rectangle(x + 2, y + 1, width - 4, 1, {118, 134, 148, 220});
+    ui_rectangle(x + 2, y + height - 2, width - 4, 1, {8, 14, 22, 220});
     if (header > 0) {
         ui_rectangle(x + 3, y + 3, width - 6, header - 3, kUiInset);
-        ui_rectangle(x + 8, y + header, width - 16, 1, kUiFrame);
+        ui_rectangle(x + 8, y + header, width - 16, 1, kUiGold);
     }
+    // Ornamental gold L-filigree brackets & corner rivets on all four corners
     for (int side = 0; side < 2; ++side) {
         const int edge = side == 0 ? x + 3 : x + width - 10;
+        const int post = side == 0 ? edge : edge + 6;
         ui_rectangle(edge, y + 3, 7, 1, kUiGold);
-        ui_rectangle(side == 0 ? edge : edge + 6, y + 3, 1, 7, kUiGold);
+        ui_rectangle(post, y + 3, 1, 7, kUiGold);
         ui_rectangle(edge, y + height - 4, 7, 1, kUiGold);
+        ui_rectangle(post, y + height - 10, 1, 7, kUiGold);
+        // Bright brass corner rivets
+        ui_rectangle(side == 0 ? x : x + width - 2, y, 2, 2, {246, 218, 136, 255});
+        ui_rectangle(side == 0 ? x : x + width - 2, y + height - 2, 2, 2, {210, 176, 102, 255});
     }
     rdpq_mode_pop();
 }
@@ -1037,12 +1047,36 @@ void ui_focus(int x, int y, int width, int height, bool selected, color_t accent
 
 void ui_button_hint(int x, int y, const char* button, const char* label, color_t accent = kUiGold) {
     const int width = static_cast<int>(std::char_traits<char>::length(button)) * 6 + 8;
+    // Authentic Nintendo 64 face-button color coding: Blue A, Green B, Red START,
+    // Yellow C-buttons, metallic grey triggers.
+    color_t cap_fill = kUiInset;
+    color_t cap_rim = accent;
+    color_t glyph_col = kUiIvory;
+    if (button[0] == 'A' && button[1] == '\0') {
+        cap_fill = {34, 96, 198, 255};
+        cap_rim = {112, 176, 255, 255};
+    } else if (button[0] == 'B' && button[1] == '\0') {
+        cap_fill = {34, 138, 74, 255};
+        cap_rim = {112, 224, 146, 255};
+    } else if (button[0] == 'S' && button[1] == 'T') {
+        cap_fill = {174, 42, 46, 255};
+        cap_rim = {244, 118, 118, 255};
+    } else if (button[0] == 'C' && (button[1] == '-' || button[1] == '\0')) {
+        cap_fill = {188, 148, 30, 255};
+        cap_rim = {250, 218, 96, 255};
+        glyph_col = {20, 18, 12, 255};
+    } else if ((button[0] == 'Z' || button[0] == 'L' || button[0] == 'R') && button[1] == '\0') {
+        cap_fill = {82, 92, 106, 255};
+        cap_rim = {176, 188, 202, 255};
+    }
     rdpq_mode_push();
     ui_flat();
-    ui_rectangle(x, y, width, 14, accent);
-    ui_rectangle(x + 1, y + 1, width - 2, 12, kUiInset);
+    ui_rectangle(x + 1, y + 1, width, 14, {4, 8, 14, 180});
+    ui_rectangle(x, y, width, 14, cap_rim);
+    ui_rectangle(x + 1, y + 1, width - 2, 12, cap_fill);
+    ui_rectangle(x + 2, y + 1, width - 4, 1, {255, 255, 255, 92});
     rdpq_mode_pop();
-    display_glyphs(x + 4, y + 1, button, kUiIvory);
+    display_glyphs(x + 4, y + 1, button, glyph_col);
     if (*label != '\0') display_glyphs(x + width + 5, y + 1, console_latin1(label), kUiIvory);
 }
 
@@ -1051,10 +1085,12 @@ void ui_health_meter(int x, int y, int width, int health, int maximum, int after
     const int after_width = width * std::clamp(after, 0, maximum) / std::max(1, maximum);
     rdpq_mode_push();
     ui_flat();
-    ui_rectangle(x - 1, y - 1, width + 2, 6, {81, 94, 100, 255});
-    ui_rectangle(x, y, width, 4, {29, 45, 52, 255});
-    ui_rectangle(x, y, before_width, 4, {182, 105, 78, 255});
-    ui_rectangle(x, y, after_width, 4, {130, 186, 133, 255});
+    ui_rectangle(x - 1, y - 1, width + 2, 6, {96, 110, 118, 255});
+    ui_rectangle(x, y, width, 4, {22, 34, 44, 255});
+    ui_rectangle(x, y, before_width, 4, {212, 114, 82, 255});
+    ui_rectangle(x, y, after_width, 4, {124, 206, 134, 255});
+    // Glossy top specular highlight row along the active HP bar
+    if (after_width > 0) ui_rectangle(x, y, after_width, 1, {186, 244, 192, 255});
     rdpq_mode_pop();
 }
 
@@ -4226,6 +4262,7 @@ void load_runtime_board() {
     reserve_combat_backdrop();
     assertf(board.shadows.open("rom:/soft_shadow.sprite"), "Soft shadow asset failed");
     assertf(board.particles.open(board.particle_atlas), "Particle arena failed");
+    board.particles.set_dense(board.has_expansion_pak);
     board.combat_shadow = board.shadows.sprite();
     char path[64]{};
     // Unit sprites load per-stage in configure_campaign_board() and close
@@ -8843,8 +8880,8 @@ void draw_combat_stage_2d() {
         std::optional<std::vector<client::RosterEntry>> combat_roster;
         const auto left_raw = battle_unit_name(*left, combat_roster);
         const auto right_raw = battle_unit_name(*right, combat_roster);
-        const auto left_label = left_raw.substr(0, console_prefix_bytes(left_raw, 12U));
-        const auto right_label = right_raw.substr(0, console_prefix_bytes(right_raw, 12U));
+        const auto left_label = left_raw.substr(0, console_prefix_bytes(left_raw, 18U));
+        const auto right_label = right_raw.substr(0, console_prefix_bytes(right_raw, 18U));
         ui_panel(6, 10, 144, 34);
         ui_panel(170, 10, 144, 34);
         ui_flat();
@@ -11469,6 +11506,12 @@ void draw_unit_health_bars(const TargetForecast& aim_forecast) {
                 ui_flat();
             }
         }
+    }
+    // Contextual compass badge when player rotates the 4-way camera.
+    if (camera_yaw_step != 0 && !combat.active && battle_ui.phase == BattleUiPhase::board) {
+        static constexpr const char* kCompass[4] = {"N", "W", "S", "E"};
+        ui_panel(286, 206, 26, 24);
+        display_glyphs(296, 212, kCompass[camera_yaw_step & 3], kUiGold, 1);
     }
     // Floating 3D-projected tactical board popups for heals & board abilities.
     for (auto& popup : board.popups) {

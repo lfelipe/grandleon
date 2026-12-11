@@ -308,7 +308,8 @@ void BoardParticles::update(
     if (style_ != AmbientStyle::none) {
         const int span_x = max_x_ - min_x_;
         const int span_z = max_z_ - min_z_;
-        for (std::size_t i = 0U; i < kAmbientCount; ++i) {
+        const std::size_t ambient_limit = dense_ ? kDenseAmbientCount : kAmbientCount;
+        for (std::size_t i = 0U; i < ambient_limit; ++i) {
             const std::uint32_t seed = hash_u32(static_cast<std::uint32_t>(i * 193U + 53U));
             const int speed_x = (style_ == AmbientStyle::orchard || style_ == AmbientStyle::watch) ? 1 : 0;
             const int base_x = static_cast<int>(seed % static_cast<std::uint32_t>(span_x));
