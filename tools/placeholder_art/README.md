@@ -6,7 +6,7 @@ map-scale unit sprites, icons, portraits, and the Grandleon logo.
 
 It is not the Nintendo 64 or PlayStation character renderer. Console characters
 are generated from the curated Godot sheets and team-colour masks described in
-[Artwork generation](../../docs/ARTWORK_GENERATION.md). Console terrain and
+[Godot character art](../../platform/godot/project/art/characters/README.md). Console terrain and
 combat backgrounds live with each console platform.
 
 ## View the library
@@ -72,5 +72,5 @@ The Python modules under `placeholder_art/` are the source:
 - `verify.py` checks seams, animation cells, palettes, and readability.
 
 Add or edit source definitions, regenerate the library, then review the gallery
-and run the drift check. For high-resolution Godot and console characters, use
-the separate workflow in [Artwork generation](../../docs/ARTWORK_GENERATION.md).
+and run the drift check. For high-resolution Godot and console character sheets, see
+[Godot character art](../../platform/godot/project/art/characters/README.md).

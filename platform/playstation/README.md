@@ -62,5 +62,5 @@ and the full five-stage one/two-player Steel and Cedar campaign, then boot the
 generated discs through the pinned emulator.
 
 For the portable console limits and current 0.5 parity work, see
-[Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md).
-Contributor setup is in [Setting up](../../docs/SETUP.md).
+[Playing on Nintendo 64 and PlayStation](../../docs/EDITOR.md).
+Contributor setup is in [Setting up](../../CODING.md).

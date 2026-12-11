@@ -64,6 +64,6 @@ The gate exports both the small demo and Steel and Cedar through the normal
 creator path, checks that each ROM identifies this renderer with no fallback,
 and boots both in the pinned ares emulator as an exact 4 MB Nintendo 64.
 
-See [Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md)
-for export expectations and [Setting up](../../docs/SETUP.md) for contributor
+See [Playing on Nintendo 64 and PlayStation](../../docs/EDITOR.md)
+for export expectations and [Setting up](../../CODING.md) for contributor
 setup.

@@ -71,8 +71,7 @@ continues across the whole map independently of its nearby scenery pages.
 Nintendo 64 runs on a standard 4 MiB console and automatically enables its
 **8 MiB Expansion Pak Showcase** (painted dialogue portraits, 16-bit RGBA16
 backdrops, denser scenery, and extra sky-rim lighting) when detected. See
-[console builds and controls](../../docs/CONSOLE_RENDERER.md) and the
-[port parity review](../../docs/PORT_PARITY.md) for current hardware details.
+[console builds and controls](../../docs/EDITOR.md) for hardware details.
 
 Twin Gate's connected 6×6 keep covers a playable chamber. Entering reveals that
 room without moving the board or units; it stays open once explored.

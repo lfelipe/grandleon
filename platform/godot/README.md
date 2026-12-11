@@ -24,7 +24,7 @@ this device, and the campaign browser. **Create / Edit Games** opens the creator
 Each local player has their own cursor and units. Campaigns can provide distinct
 solo and co-op formations and offer a player-count choice at launch. The 0.6
 development build also supports LAN co-op between Android devices and PCs;
-see [playing with someone else](../../docs/PLAYING.md#play-with-someone-else).
+see [playing with someone else](../../README.md).
 
 The battlefield gives most of the window to the map. Unit details appear only
 while a character is selected, and action menus choose a clear position rather
@@ -79,8 +79,8 @@ use cell-based masonry walls and individually fading stone roof sections in
 Godot; the [32×24 castle study](../../games/steel_and_cedar/prototypes/README.md)
 provides an editable example without replacing the built-in campaign.
 
-[Creating a game](../../docs/CREATING_A_GAME.md) walks through a first playable battle. The
-[artwork roster](../../docs/ARTWORK.md) shows the included themes, characters,
+[Creating a game](../../docs/EDITOR.md) walks through a first playable battle. The
+[artwork roster](../../docs/EDITOR.md) shows the included themes, characters,
 animations, team colours, and terrain coverage.
 
 ## Export
@@ -96,7 +96,7 @@ animations, team colours, and terrain coverage.
 
 Console builders are independent downloads. They work offline after
 installation, and a missing builder disables only its own target. See
-[Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md) for
+[Playing on Nintendo 64 and PlayStation](../../docs/EDITOR.md) for
 the current console experience and limitations.
 
 ## Files and backups
@@ -110,14 +110,14 @@ when the campaign is reopened. Manual save slots still hold between-battle
 checkpoints. Recovery is separate for each player mode; damaged automatic
 files are kept aside before returning to the campaign checkpoint. The local
 recovery smoke command and Android verification limits are in
-[Setting up](../../docs/SETUP.md#checking-interrupted-local-games).
+[Setting up](../../CODING.md).
 
 A portable project contains its game source and project-owned assets. It does
 not include usernames, computer paths, credentials, controller identities,
 local settings, recovery data, or player saves.
 
 Export a `.grandleon.zip` at useful milestones while the creator is still
-evolving. The project card explains any update required for an older project. [Project updates and recovery](../../docs/CAMPAIGN_DESIGN.md#keep-projects-safe)
+evolving. The project card explains any update required for an older project. [Project updates and recovery](../../docs/EDITOR.md)
 
 ## Work on the application
 

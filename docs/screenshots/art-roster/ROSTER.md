@@ -2,7 +2,7 @@
 
 Choose a theme, then a character. Each animation shows idle, walk, attack,
 ability and damage poses. The editor can use any figure in all six team colours.
-[Choose artwork for a game](../../ARTWORK.md)
+[Choose artwork for a game](../../EDITOR.md)
 
 [Medieval](#medieval) · [Sengoku](#sengoku) · [Mythical](#mythical) · [Sci-fi](#sci-fi) · [Nature](#nature) · [Undead](#undead) · [Pirates](#pirates)
 

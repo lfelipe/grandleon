@@ -30,7 +30,7 @@ legal attack targets and HP forecasts help you plan before confirming.
 Choose **Create / Edit Games** to make maps, armies, objectives, conversations,
 and campaign outcomes, then play the draft or export it. **Translations**
 supports manual editing, missing/outdated filters, .PO import/export, and an
-isolated **Play Language** preview. See [Creating a game](../../docs/CREATING_A_GAME.md)
+isolated **Play Language** preview. See [Creating a game](../../docs/EDITOR.md)
 and [Contributing translations](../../TRANSLATING.md).
 
 Back up editable projects before upgrading. The editor and project format are
@@ -48,7 +48,7 @@ successfully.
   unmodified retail PlayStation.
 
 Console builders are optional separate downloads for exporting your own games.
-See [console controls and exports](../../docs/CONSOLE_RENDERER.md).
+See [console controls and exports](../../docs/EDITOR.md).
 
 ## Current limits
 
