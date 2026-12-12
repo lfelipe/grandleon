@@ -1415,7 +1415,7 @@ static void draw_board_atmosphere(uint32_t* ot, char** next, const char* end,
         }
     }
     int emitted = 0;
-    for (unsigned i = 0; i < 18U; ++i) {
+    for (unsigned i = 0; i < 10U; ++i) {
         if ((const char*)(*next + sizeof(POLY_G4) + sizeof(DR_TPAGE)) > end) break;
         const uint32_t seed = (i * 2654435761u) ^ 0x5A17C3D1u;
         const int base_x = (int)(seed % 320u);
@@ -1426,7 +1426,7 @@ static void draw_board_atmosphere(uint32_t* ot, char** next, const char* end,
             x = (base_x + (int)((tick / 2u + ((seed >> 4) & 31u)) & 15u) - 8) % 320;
             y = 216 - ((base_y + (int)(tick + (seed >> 16))) % 196);
         } else if (is_forest) {
-            /* Gently bobbing emerald-gold fireflies */
+            /* Gently bobbing subtle sunlit fireflies */
             const int phase = (int)((tick + (seed & 63u)) & 63u);
             const int wave = phase < 32 ? (phase - 16) : (48 - phase);
             x = (base_x + wave / 2 + 320) % 320;
@@ -1438,37 +1438,37 @@ static void draw_board_atmosphere(uint32_t* ot, char** next, const char* end,
             x = (base_x + (int)(tick / 2u) + sway) % 320;
             y = 18 + ((base_y + (int)(tick / 3u)) % 198);
         }
-        uint8_t r = 136, g = 124, b = 88;
-        int rx = 2, ry = 2;
+        uint8_t r = 74, g = 66, b = 44;
+        int w = 1, h = 1;
         if (is_watch) {
-            r = 176; g = (uint8_t)(92 + (i & 1u) * 44u); b = 32;
-            rx = 2; ry = 3;
+            r = 112; g = (uint8_t)(58 + (i & 1u) * 24u); b = 18;
+            w = 1; h = 2;
         } else if (is_forest) {
             const int pulse = (int)((tick * 2u + (seed & 63u)) & 63u);
             const int glow = pulse < 32 ? pulse : (64 - pulse);
-            if (glow < 8) continue;
-            r = (uint8_t)(64 + glow * 3);
-            g = (uint8_t)(96 + glow * 3);
-            b = (uint8_t)(38 + glow);
-            rx = 2; ry = 2;
+            if (glow < 10) continue;
+            r = (uint8_t)(42 + glow);
+            g = (uint8_t)(54 + glow);
+            b = (uint8_t)(24 + glow / 2);
+            w = 1; h = 1;
         } else if (is_keep) {
-            r = 88; g = 100; b = 120;
-            rx = 2; ry = 2;
+            r = 52; g = 60; b = 74;
+            w = 1; h = 1;
         } else {
-            /* Warm sunlit blossom petals */
-            r = (i & 1u) ? 136 : 120;
-            g = (i & 1u) ? 118 : 102;
-            b = (i & 1u) ? 80 : 68;
-            rx = 2; ry = 1;
+            /* Delicate 1px warm sunlit dust mote */
+            r = (i & 1u) ? 76 : 64;
+            g = (i & 1u) ? 66 : 56;
+            b = (i & 1u) ? 42 : 36;
+            w = 1; h = 1;
         }
-        /* Soft luminous core + gentle feathered falloff (no horizontal dark band). */
+        /* Delicate 1-pixel additive glint (never oversized blocky squares). */
         POLY_G4* mote = (POLY_G4*)*next;
         setPolyG4(mote);
-        setXY4(mote, x - rx, y - ry, x + rx, y - ry, x - rx, y + ry, x + rx, y + ry);
+        setXY4(mote, x, y, x + w, y, x, y + h, x + w, y + h);
         setRGB0(mote, r, g, b);
-        setRGB1(mote, (uint8_t)(r * 2u / 3u), (uint8_t)(g * 2u / 3u), (uint8_t)(b * 2u / 3u));
-        setRGB2(mote, (uint8_t)(r * 2u / 3u), (uint8_t)(g * 2u / 3u), (uint8_t)(b * 2u / 3u));
-        setRGB3(mote, (uint8_t)(r / 3u), (uint8_t)(g / 3u), (uint8_t)(b / 3u));
+        setRGB1(mote, r, g, b);
+        setRGB2(mote, r, g, b);
+        setRGB3(mote, r, g, b);
         setSemiTrans(mote, 1);
         addPrim(ot + 5, mote);
         *next = (char*)(mote + 1);

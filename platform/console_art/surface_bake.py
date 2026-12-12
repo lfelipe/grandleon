@@ -199,8 +199,18 @@ def floor_edges(kind, x, y, kind_at):
     natural = (2, 6, 7, 9, 10, 11)
     for direction, (dx, dy) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
         neighbour = kind_at(x + dx, y + dy)
-        if neighbour == 0 or (kind in (1, 12) and neighbour in (*natural, 8)):
-            edges.append((direction, neighbour))
+        if neighbour is None or neighbour == kind:
+            continue
+        if neighbour == 0:
+            edges.append((direction, neighbour, "bank"))
+        elif kind in (1, 12) and neighbour in (*natural, 8):
+            edges.append((direction, neighbour, "hard"))
+        elif kind in natural and neighbour in natural:
+            edges.append((direction, neighbour, "soft"))
+        elif (kind == 12 and neighbour == 1) or (kind == 1 and neighbour == 12):
+            edges.append((direction, neighbour, "soft"))
+        elif kind in natural and neighbour in (1, 12):
+            edges.append((direction, neighbour, "shoulder"))
     return edges
 
 
@@ -280,14 +290,29 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
             colour = village_paving(colour, wx, wy, well, n64)
             if kind in (1, 12):
                 colour = village_ruts(colour, wx, wy, well)
-        for direction, material in edges:
-            bank = material == 0
+        for direction, material, mode in edges:
+            bank = mode == "bank"
             across = (v, 1 - u, 1 - v, u)[direction]
             along = cx + u if direction % 2 == 0 else cy + v
             drift = .052 * sin(along * 9) + .035 * sin(along * 19)
-            reach = (.51 if bank else .40) + drift * 1.55
-            amount = smooth((reach - across) / (.28 if bank else .32))
-            stain = .69 if bank else .90
+            if bank:
+                reach = .51 + drift * 1.55
+                amount = smooth((reach - across) / .28)
+                stain = .69
+            elif mode == "hard":
+                reach = .40 + drift * 1.55
+                amount = smooth((reach - across) / .32)
+                stain = .90
+            elif mode == "soft":
+                # Symmetrical organic feathering across natural/road seams so
+                # neighbouring tiles meet seamlessly instead of on 90-degree squares.
+                reach = .30 + drift * 1.35
+                amount = smooth((reach - across) / .30)
+                stain = .50
+            else:  # shoulder
+                reach = .18 + drift * 1.0
+                amount = smooth((reach - across) / .18)
+                stain = .28
             colour = blended(colour, accent_pixels_for(material)[ix, iy], amount * stain)
             if bank:
                 wet = smooth((.21 + drift * .5 - across) / .21)

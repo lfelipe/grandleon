@@ -1575,11 +1575,11 @@ std::int16_t terrain_lift(std::uint64_t id) {
     if (id == 0U) return 0;
     if (id == grandleon::core::stable_content_id_v1("mountain_ancient_grove") ||
         is_grass_settlement(id)) return 0;
-    if (is_paved_settlement(id)) return 4;
+    if (is_paved_settlement(id)) return 2;
     const std::uint8_t kind = terrain_kind(id);
     if (kind == 0U) return -5;
-    if (kind == 3U || kind == 7U) return 13;
-    if (kind == 8U || kind == 12U) return 4;
+    if (kind == 3U || kind == 7U) return 11;
+    if (kind == 8U || kind == 12U) return 2;
     return 0;
 }
 
@@ -1890,7 +1890,7 @@ std::uint32_t environment_colour(
 ) {
     const auto& base = gp::scenery_style::ground[terrain_kind(edge_terrain)];
     int colour[3] = {base[0], base[1], base[2]};
-    if (board.content->surroundings.mode == pr::MapSurroundingMode::automatic) {
+    if (board.content->surroundings.mode == pr::MapSurroundingMode::automatic && distance > 0) {
         int totals[3] = {};
         const int width = board.content->definition.width;
         const int height = board.content->definition.height;
@@ -1902,7 +1902,13 @@ std::uint32_t environment_colour(
                 for (int channel = 0; channel < 3; ++channel) totals[channel] += gp::scenery_style::ground[kind][channel];
             }
         }
-        for (int channel = 0; channel < 3; ++channel) colour[channel] = totals[channel] / 9;
+        // Blend smoothly from exact perimeter colour at distance 1 toward broad
+        // countryside average further out so edge tiles never form a harsh square seam.
+        const int blend_w = std::min(4, distance);
+        for (int channel = 0; channel < 3; ++channel) {
+            const int avg = totals[channel] / 9;
+            colour[channel] = (colour[channel] * (4 - blend_w) + avg * blend_w + 2) / 4;
+        }
     }
     const int variation = static_cast<int>(environment_hash(x, z) % 5U) - 2;
     // Fade smoothly from 100% along the shared playable perimeter so the
@@ -2045,9 +2051,8 @@ void build_environment_vertices() {
                         return water_corner_colour(paint_ground_corner(pack_rgba(shade, shade, shade), gx, gz), gx, gz);
                     }
                     const auto base = vdist == 0
-                        ? ground_corner_tint(edge_terrain,
-                            static_cast<std::size_t>(std::clamp(gz, 0, height - 1) * width + std::clamp(gx, 0, width - 1)),
-                            gx, gz)
+                        ? terrain_tint(edge_terrain,
+                            static_cast<std::size_t>(std::clamp(gz, 0, height - 1) * width + std::clamp(gx, 0, width - 1)))
                         : environment_colour(edge_terrain, static_cast<std::int16_t>(gx), static_cast<std::int16_t>(gz), vdist);
                     const auto painted = paint_ground_corner(base, gx, gz);
                     return is_water ? water_corner_colour(painted, gx, gz) : painted;
@@ -2107,14 +2112,14 @@ void append_elevation_face(
     const std::uint16_t packed_normal = t3d_vert_pack_normal(&normal);
     const std::size_t first = board.elevation_vertex_count;
     const int rise = std::max(1, static_cast<int>(top) - static_cast<int>(bottom));
-    const bool subtle_step = rise <= 5;
+    const bool subtle_step = rise <= 4;
     // Map cliff height across cliff_rock.sprite: subtle curb steps sample the
-    // mossy overhang & top stone course; taller cliffs reveal full strata + base AO.
-    const std::int16_t v_span = static_cast<std::int16_t>((subtle_step ? 15 : 31) << 5);
-    const std::uint8_t low_a = subtle_step ? 190U : 138U;
-    const std::uint8_t low_b = subtle_step ? 202U : 152U;
-    const std::uint8_t high_a = subtle_step ? 242U : 238U;
-    const std::uint8_t high_b = subtle_step ? 232U : 226U;
+    // light top course without casting a harsh dark line across paved courtyards.
+    const std::int16_t v_span = static_cast<std::int16_t>((subtle_step ? 7 : 31) << 5);
+    const std::uint8_t low_a = subtle_step ? 228U : 148U;
+    const std::uint8_t low_b = subtle_step ? 234U : 160U;
+    const std::uint8_t high_a = subtle_step ? 250U : 240U;
+    const std::uint8_t high_b = subtle_step ? 246U : 230U;
     set_vertex(board.elevation, first + 2U, x0, bottom, z0, darken(colour, low_a), 0, v_span, packed_normal);
     set_vertex(board.elevation, first + 0U, x1, bottom, z1, darken(colour, low_b), 31 << 5, v_span, packed_normal);
     set_vertex(board.elevation, first + 1U, x1, top, z1, darken(colour, high_a), 31 << 5, 0, packed_normal);

@@ -353,27 +353,27 @@ void BoardParticles::update(
             const auto pz = static_cast<std::int16_t>(min_z_ + base_z + sway_z);
             const auto py = static_cast<std::int16_t>(26 + static_cast<int>((seed >> 20U) % 44U) + bob_y);
 
-            std::uint8_t r = 252U, g = 240U, b = 188U, a = 128U;
-            float radius = 4.8F;
+            std::uint8_t r = 244U, g = 228U, b = 176U, a = 84U;
+            float radius = 3.2F;
             Shape shape = Shape::orb;
             if (style_ == AmbientStyle::forest) {
                 const int glow = view::ambient_wave_q12(t * 2U + (seed & 127U), seed);
                 if (i % 3U == 0U) {
-                    r = 148U; g = 212U; b = 122U; a = 165U; radius = 5.4F; shape = Shape::petal;
+                    r = 148U; g = 198U; b = 118U; a = 92U; radius = 3.2F; shape = Shape::orb;
                 } else {
-                    r = 224U; g = 255U; b = 160U;
-                    a = static_cast<std::uint8_t>(std::clamp(105 + glow * 100 / 4096, 36, 205));
-                    radius = 5.6F; shape = Shape::orb;
+                    r = 216U; g = 238U; b = 152U;
+                    a = static_cast<std::uint8_t>(std::clamp(68 + glow * 44 / 4096, 28, 112));
+                    radius = 3.4F; shape = Shape::orb;
                 }
             } else if (style_ == AmbientStyle::orchard) {
-                r = (i & 1U) ? 255U : 250U; g = (i & 1U) ? 236U : 212U; b = (i & 1U) ? 196U : 172U;
-                a = 172U; radius = 5.2F; shape = Shape::petal;
+                r = (i & 1U) ? 246U : 238U; g = (i & 1U) ? 222U : 202U; b = (i & 1U) ? 176U : 154U;
+                a = 88U; radius = 3.1F; shape = Shape::orb;
             } else if (style_ == AmbientStyle::watch) {
-                r = 255U; g = 198U; b = 112U; a = 158U; radius = 5.4F;
+                r = 252U; g = 186U; b = 102U; a = 116U; radius = 3.6F;
                 shape = (i & 1U) ? Shape::wisp : Shape::orb;
             } else if (style_ == AmbientStyle::keep) {
-                r = 232U; g = 240U; b = 252U; a = 132U; radius = 4.8F;
-                shape = (i % 3U == 0U) ? Shape::star : Shape::orb;
+                r = 218U; g = 228U; b = 242U; a = 84U; radius = 3.1F;
+                shape = Shape::orb;
             }
             push(px, py, pz, radius, r, g, b, a, shape);
         }
