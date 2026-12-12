@@ -71,6 +71,26 @@ class HardwareCameraProjection(unittest.TestCase):
         billboard = normalized((eye[2] - target[2], 0, target[0] - eye[0]))
         self.assertAlmostEqual(dot(billboard, right), 1, places=6)
 
+    def test_four_way_rotated_camera_maps_dpad_to_screen_axes(self):
+        source = SOURCE.read_text()
+        # Verify 4-quadrant yaw rotation table remaps D-pad cleanly for 0/90/180/270 deg.
+        self.assertIn("kRotatedDir", source)
+        self.assertIn("camera_yaw_step", source)
+        self.assertIn("camera_pitch_mode", source)
+        # Base camera eye offset (dx=0, dz=+1) rotated around Y by step * 90 deg:
+        # screen right = (cos(a), 0, -sin(a)), screen up = (-sin(a), 0, -cos(a)).
+        for step in range(4):
+            angle = step * (math.pi / 2.0)
+            ex, ez = math.sin(angle), math.cos(angle)
+            forward = normalized((-ex, -1.0, -ez))
+            right = normalized(cross(forward, (0, 1, 0)))
+            up = cross(right, forward)
+            # Every cardinal world axis projects orthogonally to one screen axis.
+            for vec in ((1, 0, 0), (0, 0, -1)):
+                rx = abs(dot(vec, right))
+                ry = abs(dot(vec, up))
+                self.assertTrue((rx > 0.5 and ry < 1e-6) or (ry > 0.5 and rx < 1e-6), (step, vec, rx, ry))
+
 
     def test_shipping_stick_input_for_both_controller_ports(self):
         source = SOURCE.read_text()

@@ -277,10 +277,19 @@ static void draw_portrait(uint32_t* ot, char** next, const char* end,
     POLY_FT4* portrait = (POLY_FT4*)*next;
     const int v = ps1_texture_v_offset(texture);
     const int width = ps1_texture_width(texture);
-    const int h = ps1_texture_height(texture) * 3 / 4 - 1;
-    // Sample a portrait-sized upper-body window from the board drawing.
-    const int w = h * 3 / 4;
-    const int u = ps1_texture_u_offset(texture) + (width - 1 - w) / 2;
+    const int height = ps1_texture_height(texture);
+    int u, w, h;
+    if (width == 48 && height == 64) {
+        /* Dedicated 48x64 4bpp painted hero bust portrait: sample full frame. */
+        u = ps1_texture_u_offset(texture);
+        w = 47;
+        h = 63;
+    } else {
+        /* Fallback: sample portrait-sized upper-body window from board sprite. */
+        h = height * 3 / 4 - 1;
+        w = h * 3 / 4;
+        u = ps1_texture_u_offset(texture) + (width - 1 - w) / 2;
+    }
     const int lift = state->talking_phase;
     setPolyFT4(portrait);
     setXY4(portrait, x, y - lift, x + 48, y - lift, x, y + 64, x + 48, y + 64);
@@ -1489,7 +1498,8 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
     }
     if (state.yaw_step && (state.mode == GRANDLEON_UI_BROWSE || state.mode == GRANDLEON_UI_MOVE)) {
         const int cy = state.initiative ? 196 : 216;
-        draw_badge(ordering_table, next_packet, packet_end, 147, cy, state.yaw_step < 0 ? "NW" : "NE");
+        const char* dirs[] = {"N", "CAM E", "CAM S", "CAM W"};
+        draw_badge(ordering_table, next_packet, packet_end, 140, cy, dirs[state.yaw_step & 3]);
     }
     draw_board_unit_overlays(ordering_table, next_packet, packet_end, &state);
     const int slide = panel_slide(&state);
@@ -1950,7 +1960,7 @@ void ps1_ui_render(uint32_t* ordering_table, char** next_packet, const char* pac
             draw_panel(ordering_table, next_packet, packet_end, 8, panel_top, 304, 232 - panel_top);
             draw_wrapped_text_box(ordering_table, next_packet, packet_end, 20, panel_top + 12,
                 state.headline ? state.headline : "", 255, 205, 68, 34, 2);
-            draw_portrait(ordering_table, next_packet, packet_end, &state, 17, panel_top + 59);
+            draw_portrait(ordering_table, next_packet, packet_end, &state, 17, panel_top + 42);
             if (state.speaker && state.speaker[0])
                 draw_text(ordering_table, next_packet, packet_end, 76, panel_top + 38, state.speaker, 94, 206, 227);
             draw_wrapped_text_box(ordering_table, next_packet, packet_end, 76, panel_top + 51,

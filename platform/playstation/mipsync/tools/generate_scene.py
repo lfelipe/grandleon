@@ -526,6 +526,98 @@ def build_combat_vfx_atlas() -> Image.Image:
     return image
 
 
+def quantize_4bpp_opaque(image: Image.Image) -> tuple[list[int], list[int]]:
+    """Quantize an RGB/RGBA image to 16 rich opaque PS1 BGR555 colours for 4bpp TIM."""
+    rgb = image.convert("RGB")
+    quantized = rgb.quantize(colors=16, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
+    raw_pal = quantized.getpalette() or []
+    psx_pal = []
+    for i in range(16):
+        r = raw_pal[i * 3] if i * 3 + 2 < len(raw_pal) else 0
+        g = raw_pal[i * 3 + 1] if i * 3 + 2 < len(raw_pal) else 0
+        b = raw_pal[i * 3 + 2] if i * 3 + 2 < len(raw_pal) else 0
+        psx_pal.append(opaque_psx_pixel(r, g, b))
+    flat = getattr(quantized, "get_flattened_data", None)
+    indices = [int(v) & 15 for v in (flat() if flat is not None else quantized.getdata())]
+    return indices, psx_pal
+
+
+def build_cottage_wall_image() -> Image.Image:
+    """64x32 half-timbered plaster wall: left (0..31) shuttered warm window, right (32..63) arched oak door + lantern."""
+    img = Image.new("RGB", (64, 32), (228, 220, 206))
+    px = img.load()
+    for y in range(32):
+        for x in range(64):
+            grain = ((x * 17 + y * 29) % 11) - 5
+            if y >= 26:
+                mortar = (y == 26) or ((x + (y // 3) * 5) % 8 == 0)
+                v = 112 if mortar else max(124, min(176, 152 + grain * 2))
+                px[x, y] = (v, v - 2, v - 6)
+            else:
+                v = max(200, min(244, 228 + grain))
+                px[x, y] = (v, v - 5, v - 13)
+    oak = (96, 70, 48)
+    oak_hi = (118, 88, 60)
+    for y in range(26):
+        for bx in (0, 1, 30, 31, 32, 33, 62, 63):
+            px[bx, y] = oak if (bx & 1) == 0 else oak_hi
+    for x in range(64):
+        for by in (0, 1, 12, 24, 25):
+            px[x, by] = oak if (by & 1) == 0 else oak_hi
+    for y in range(6, 20):
+        for x in range(8, 24):
+            if x in (8, 9, 22, 23):
+                px[x, y] = (86, 62, 42)
+            elif x in (10, 21) or y in (6, 19) or x == 16 or y == 12:
+                px[x, y] = (64, 46, 32)
+            else:
+                glow = 248 if y < 13 else 224
+                px[x, y] = (glow, glow - 34, max(96, glow - 110))
+    for y in range(9, 28):
+        for x in range(42, 54):
+            if y == 9 and (x < 44 or x > 51):
+                continue
+            if y == 10 and (x == 42 or x == 53):
+                continue
+            plank = ((x - 42) % 3 == 0)
+            px[x, y] = (72, 50, 32) if plank else (112, 80, 50)
+    for y in range(11, 16):
+        for x in range(56, 60):
+            px[x, y] = (252, 216, 112) if (57 <= x <= 58 and 12 <= y <= 14) else (136, 98, 48)
+    return img
+
+
+def build_cottage_roof_image() -> Image.Image:
+    """64x32 overlapping pitched roof shingle/tile courses (tinted per house family/variant)."""
+    img = Image.new("RGB", (64, 32), (210, 206, 200))
+    px = img.load()
+    for y in range(32):
+        course = y // 5
+        in_row = y % 5
+        for x in range(64):
+            tile_x = (x + (course & 1) * 4) % 8
+            grain = ((x * 13 + y * 23) % 13) - 6
+            if in_row == 4 or tile_x == 0:
+                val = 148 + grain
+            elif in_row == 0:
+                val = 236 + grain
+            else:
+                val = 204 + grain
+            val = max(120, min(248, val))
+            px[x, y] = (val, val - 2, val - 4)
+    return img
+
+
+def resolve_painted_portrait_path(repo: Path, style: int, archetype: int, figure: int) -> Path | None:
+    style_names = ("medieval", "scifi", "mythical", "nature", "sengoku", "undead", "pirates")
+    archetype_names = ("knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast")
+    if not (0 <= style < len(style_names) and 0 <= archetype < len(archetype_names)):
+        return None
+    gender = "male" if figure == 0 else "female"
+    candidate = repo / "platform/godot/project/art/portraits" / f"{style_names[style]}_{archetype_names[archetype]}_{gender}_portrait.png"
+    return candidate if candidate.is_file() else None
+
+
 def tim_words_4bpp_indexed(
     indices: list[int], width: int, height: int,
     x: int, y: int,
@@ -1028,6 +1120,7 @@ def write_textures(
     title_logo_rgba: Image.Image | None = None,
     title_backdrop_id: str = "auto_stage",
     title_palette: dict[str, tuple[int, int, int]] | None = None,
+    cottages_3d: bool = False,
 ) -> tuple[
     dict[int, int], dict[tuple[int, int, int, int], UnitTextureIndices],
     int, dict[str, object], dict[int, int],
@@ -1120,6 +1213,19 @@ def write_textures(
             textures.append((f"scenery_house_{drawing}", house_image(repo,drawing,96), True, 0, 0))
             terrain_indices[-10-drawing] = len(textures)
 
+    cottage_3d_tex: dict[int, tuple[list[int], list[int], int, int]] = {}
+    if cottages_3d:
+        cw_img = build_cottage_wall_image()
+        cr_img = build_cottage_roof_image()
+        cw_idx, cw_pal = quantize_4bpp_opaque(cw_img)
+        cr_idx, cr_pal = quantize_4bpp_opaque(cr_img)
+        cottage_3d_tex[len(textures)] = (cw_idx, cw_pal, 0, 482)
+        textures.append(("cottage_3d_wall", cw_img.convert("RGBA"), False, 0, 0))
+        terrain_indices[-101] = len(textures)
+        cottage_3d_tex[len(textures)] = (cr_idx, cr_pal, 16, 482)
+        textures.append(("cottage_3d_roof", cr_img.convert("RGBA"), False, 0, 0))
+        terrain_indices[-102] = len(textures)
+
     if grove:
         textures.append(("scenery_grove", grove_image(repo, 96, theme), True, 0, 0))
         terrain_indices[-100] = len(textures)
@@ -1151,14 +1257,35 @@ def write_textures(
             pose_indices.append(len(textures))
         unit_indices[key] = tuple(pose_indices)  # type: ignore[assignment]
 
-    # Cast members may speak before entering the board. Reuse resident idle
-    # textures and add only a small portrait for each absent visual variant.
+    # Pack dedicated 48x64 4bpp painted hero bust portraits for speaking characters
+    # (CLUTs stored in the unused x=0..255, y=486..511 strip below framebuffers).
     speaker_indices: dict[int, int] = {}
     portrait_variants: dict[tuple[int, int, int, int], int] = {}
+    painted_portraits: dict[int, tuple[list[int], list[int], int, int]] = {}
+    painted_by_key: dict[tuple[int, int, int], int] = {}
     for speaker in speakers or []:
-        key = tuple(int(speaker[field]) for field in
-                    ("style", "archetype", "figure", "colour"))
-        if key in unit_indices:
+        style_i = int(speaker["style"])
+        arch_i = int(speaker["archetype"])
+        fig_i = int(speaker["figure"])
+        col_i = int(speaker["colour"])
+        key = (style_i, arch_i, fig_i, col_i)
+        p_key = (style_i, arch_i, fig_i)
+        portrait_path = None if allied_sight else resolve_painted_portrait_path(repo, style_i, arch_i, fig_i)
+        if portrait_path is not None:
+            if p_key in painted_by_key:
+                texture_index = painted_by_key[p_key]
+            else:
+                with Image.open(portrait_path) as src_p:
+                    bust = ImageOps.fit(src_p.convert("RGB"), (48, 64), Image.Resampling.LANCZOS, centering=(0.5, 0.35))
+                p_idx_data, p_pal = quantize_4bpp_opaque(bust)
+                slot_i = len(painted_by_key)
+                clut_x = (slot_i % 16) * 16
+                clut_y = 486 + (slot_i // 16)
+                painted_portraits[len(textures)] = (p_idx_data, p_pal, clut_x, clut_y)
+                textures.append((f"speaker_portrait_{slot_i}", bust.convert("RGBA"), False, 0, 0))
+                texture_index = len(textures)
+                painted_by_key[p_key] = texture_index
+        elif key in unit_indices:
             texture_index = unit_indices[key][0]
         elif key in portrait_variants:
             texture_index = portrait_variants[key]
@@ -1259,7 +1386,8 @@ def write_textures(
         raise ValueError("house palettes exceed the reserved CLUT rows")
     palette_owner = next((index for index in range(len(textures))
                           if index not in material_palettes and index != font_index and index != masonry_index
-                          and index not in house_palettes and index + 1 not in backdrop_indices), None)
+                          and index not in house_palettes and index not in cottage_3d_tex
+                          and index not in painted_portraits and index + 1 not in backdrop_indices), None)
     # Only one unit walks at a time. Its six compass/contact frames share a
     # slot, while idle, attack and hurt remain independently resident so two
     # identical archetypes can fight without overwriting each other's art.
@@ -1279,8 +1407,13 @@ def write_textures(
         if index in residency_slots and residency_slots[index] != index:
             continue
         image = textures[index][1]
-        placements[index] = packer.place(image.width, image.height,
-                                         4 if index in material_palettes or index == font_index else 8)
+        is_4bpp_tex = (
+            index in material_palettes
+            or index == font_index
+            or index in cottage_3d_tex
+            or index in painted_portraits
+        )
+        placements[index] = packer.place(image.width, image.height, 4 if is_4bpp_tex else 8)
     for index, owner in residency_slots.items():
         placements[index] = placements[owner]
 
@@ -1395,7 +1528,7 @@ def write_textures(
     palette_colours, palette_image = sight_stage_palette(team_accents) if allied_sight else shared_stage_palette(
         [image.crop((0, 0, 64, 96)) if name == "compact_ui_font" else stage_palette_samples.get(name, image)
          for name, image, _cutout, _x, _y in textures
-        if not name.startswith(("combat_plate_", "dialogue_plate_", "baked_scroll_ground_", "surface_bake_"))],
+        if not name.startswith(("combat_plate_", "dialogue_plate_", "baked_scroll_ground_", "surface_bake_", "cottage_3d_", "speaker_portrait_"))],
         team_accents,
     )
     backdrop_palette = shared_stage_palette(
@@ -1416,6 +1549,22 @@ def write_textures(
     # zero-run encoding for cutouts (including houses/grove when net RAM drops).
     built_tims: list[tuple[str, Image.Image, bool, list[int], bytes]] = []
     for index, (name, image, cutout, x, y) in enumerate(textures):
+        if index in cottage_3d_tex:
+            c_idx_data, c_pal, c_cx, c_cy = cottage_3d_tex[index]
+            words = tim_words_4bpp_indexed(
+                c_idx_data, image.width, image.height, x, y, c_pal, c_cx, c_cy, include_palette=True,
+            )
+            raw = struct.pack(f"<{len(words)}I", *words)
+            built_tims.append((name, image, cutout, words, raw))
+            continue
+        if index in painted_portraits:
+            p_idx_data, p_pal, p_cx, p_cy = painted_portraits[index]
+            words = tim_words_4bpp_indexed(
+                p_idx_data, image.width, image.height, x, y, p_pal, p_cx, p_cy, include_palette=True,
+            )
+            raw = struct.pack(f"<{len(words)}I", *words)
+            built_tims.append((name, image, cutout, words, raw))
+            continue
         if index in title_logo_halves:
             half_indices, psx_logo_pal, inc_pal = title_logo_halves[index]
             words = tim_words_4bpp_indexed(
@@ -1512,6 +1661,8 @@ def write_textures(
             is_4bpp = (
                 index in material_palettes
                 or index == font_index
+                or index in cottage_3d_tex
+                or index in painted_portraits
                 or index in title_logo_halves
                 or (vfx_atlas_index and index + 1 == vfx_atlas_index)
             )
@@ -1523,7 +1674,7 @@ def write_textures(
         clut_owner = (
             title_logo_indices[0] if index in title_logo_halves else
             index + 1 if (vfx_atlas_index and index + 1 == vfx_atlas_index) else
-            index + 1 if index in (font_index, masonry_index) or index in house_palettes or index in material_palettes else
+            index + 1 if index in (font_index, masonry_index) or index in house_palettes or index in material_palettes or index in cottage_3d_tex or index in painted_portraits else
             backdrop_indices[0] if index + 1 in backdrop_indices else
             baked_start + 1 if index >= baked_start else
             surface_start + 1 if index >= surface_start else
@@ -1554,7 +1705,17 @@ def write_textures(
     if any(dialogue_indices):
         lines.append(f"const uint8_t g_grandleon_dialogue_plate_indices[{len(BACKDROP_NAMES)}] = {{" + ",".join(map(str, dialogue_indices)) + "};")
     (output / "textures_data.c").write_text("\n".join(lines), encoding="utf-8")
-    occupied_vram_bytes = image_vram_bytes + (CLUT_COLOURS * 2 if palette_owner is not None else 0) + len(material_palettes) * 32 + 32 + (32 if title_logo_indices[0] else 0) + (32 if vfx_atlas_index else 0) + (512 if backdrop_indices else 0) + len(house_palettes) * 512
+    occupied_vram_bytes = (
+        image_vram_bytes
+        + (CLUT_COLOURS * 2 if palette_owner is not None else 0)
+        + len(material_palettes) * 32 + 32
+        + (32 if title_logo_indices[0] else 0)
+        + (32 if vfx_atlas_index else 0)
+        + len(cottage_3d_tex) * 32
+        + len(painted_portraits) * 32
+        + (512 if backdrop_indices else 0)
+        + len(house_palettes) * 512
+    )
     if masonry_index >= 0:
         occupied_vram_bytes += 512
     if baked_palette is not None:
@@ -2066,6 +2227,84 @@ def castle_masonry_uv(point, normal, across, down, right=.499, front=-.499):
 def append_settlement_model(board_vertices, board_uvs, board_triangles, kind, settlement_models, terrain_indices,
                             spans=(1, 1)):
     cx = cz = floor = 0
+    if kind.startswith("cottage_3d_"):
+        # True 4-sided 28-triangle textured 3D cottage (walls, gables, stone chimney,
+        # overhanging pitched roof & fascia eaves) supporting full 4-way camera orbit.
+        _prefix, _tag, fam_s, draw_s, mir_s = kind.split("_")
+        family_i = int(fam_s) % 7
+        variant = int(draw_s) & 3
+        mirror = int(mir_s) != 0
+        rot90 = (variant == 2)
+        wall_palettes = (
+            (244, 236, 224), (239, 231, 214), (216, 190, 154), (200, 216, 228),
+            (242, 234, 216), (200, 208, 178), (156, 148, 164),
+        )
+        roof_variants = ((216, 104, 76), (182, 136, 88), (138, 154, 174), (216, 176, 98))
+        family_roofs = (None, (82, 100, 120), (156, 104, 66), (112, 144, 172),
+                        (200, 156, 76), (90, 132, 74), (94, 82, 108))
+        wall_col = wall_palettes[family_i]
+        roof_col = family_roofs[family_i] or roof_variants[variant]
+        chim_col = (182, 176, 166)
+        hw = 70 if variant == 3 else (66 if variant == 1 else 72)
+        hd = 58 if variant == 3 else (56 if variant == 1 else 60)
+        wall_h = 80 if variant == 3 else 68
+        roof_h = 68 if variant == 3 else 60
+        ex, ez, edrop = hw + 10, hd + 14, 8
+        wall_tex = terrain_indices.get(-101, 0)
+        roof_tex = terrain_indices.get(-102, 0)
+
+        def xf(lx: int, ly: int, lz: int) -> tuple[int, int, int]:
+            # Pure right-handed Y-axis rotations (determinant == +1 ALWAYS) so every
+            # outer wall, gable, chimney, and roof slope has strictly outward PS1 winding.
+            if mirror:
+                lx, lz = -lx, -lz
+            if rot90:
+                return (lz, ly, -lx)
+            return (lx, ly, lz)
+
+        def add_quad(p0, p1, p2, p3, u0, v0, u1, v1, tex, col, ao_bot=True):
+            base = len(board_vertices)
+            bot_paint = pack_vertex_tint((204, 202, 196)) if ao_bot else 0
+            pts = (xf(*p0), xf(*p1), xf(*p2), xf(*p3))
+            board_vertices.extend([
+                (*pts[0], bot_paint), (*pts[1], bot_paint), (*pts[2], 0), (*pts[3], 0),
+            ])
+            board_uvs.extend([(u0, v1), (u1, v1), (u1, v0), (u0, v0)])
+            norm = face_normal(pts, (0, 1, 2))
+            lit = lit_colour(col, (-norm[0], -norm[1], -norm[2]))
+            board_triangles.extend([
+                (base, base + 1, base + 2, tex, 255, *lit),
+                (base, base + 2, base + 3, tex, 255, *lit),
+            ])
+
+        def add_tri(p0, p1, p2, uv0, uv1, uv2, tex, col):
+            base = len(board_vertices)
+            pts = (xf(*p0), xf(*p1), xf(*p2))
+            board_vertices.extend([(*pts[0], 0), (*pts[1], 0), (*pts[2], 0)])
+            board_uvs.extend([uv0, uv1, uv2])
+            norm = face_normal(pts, (0, 1, 2))
+            lit = lit_colour(col, (-norm[0], -norm[1], -norm[2]))
+            board_triangles.append((base, base + 1, base + 2, tex, 255, *lit))
+
+        add_quad((-hw, 0, hd), (hw, 0, hd), (hw, wall_h, hd), (-hw, wall_h, hd), 32, 0, 63, 31, wall_tex, wall_col)
+        add_quad((hw, 0, -hd), (-hw, 0, -hd), (-hw, wall_h, -hd), (hw, wall_h, -hd), 0, 0, 31, 31, wall_tex, wall_col)
+        add_quad((hw, 0, hd), (hw, 0, -hd), (hw, wall_h, -hd), (hw, wall_h, hd), 0, 0, 31, 31, wall_tex, wall_col)
+        add_quad((-hw, 0, -hd), (-hw, 0, hd), (-hw, wall_h, hd), (-hw, wall_h, -hd), 0, 0, 31, 31, wall_tex, wall_col)
+        add_tri((hw, wall_h, hd), (hw, wall_h, -hd), (hw, wall_h + roof_h, 0), (0, 24), (31, 24), (16, 0), wall_tex, wall_col)
+        add_tri((-hw, wall_h, -hd), (-hw, wall_h, hd), (-hw, wall_h + roof_h, 0), (0, 24), (31, 24), (16, 0), wall_tex, wall_col)
+        cx0, cx1 = -hw + 14, -hw + 32
+        cz0, cz1 = -hd + 10, -hd + 28
+        cy0, cy1 = wall_h + 10, wall_h + roof_h + 18
+        add_quad((cx0, cy0, cz1), (cx1, cy0, cz1), (cx1, cy1, cz1), (cx0, cy1, cz1), 0, 26, 20, 31, wall_tex, chim_col, False)
+        add_quad((cx1, cy0, cz0), (cx0, cy0, cz0), (cx0, cy1, cz0), (cx1, cy1, cz0), 0, 26, 20, 31, wall_tex, chim_col, False)
+        add_quad((cx1, cy0, cz1), (cx1, cy0, cz0), (cx1, cy1, cz0), (cx1, cy1, cz1), 0, 26, 20, 31, wall_tex, chim_col, False)
+        add_quad((cx0, cy0, cz0), (cx0, cy0, cz1), (cx0, cy1, cz1), (cx0, cy1, cz0), 0, 26, 20, 31, wall_tex, chim_col, False)
+        add_quad((cx0, cy1, cz1), (cx1, cy1, cz1), (cx1, cy1, cz0), (cx0, cy1, cz0), 0, 26, 20, 31, wall_tex, (124, 120, 114), False)
+        add_quad((-ex, wall_h - edrop, ez), (ex, wall_h - edrop, ez), (ex, wall_h + roof_h, 0), (-ex, wall_h + roof_h, 0), 0, 0, 63, 31, roof_tex, roof_col, False)
+        add_quad((ex, wall_h - edrop, -ez), (-ex, wall_h - edrop, -ez), (-ex, wall_h + roof_h, 0), (ex, wall_h + roof_h, 0), 0, 0, 63, 31, roof_tex, roof_col, False)
+        add_quad((-ex, wall_h - edrop - 4, ez), (ex, wall_h - edrop - 4, ez), (ex, wall_h - edrop, ez), (-ex, wall_h - edrop, ez), 0, 24, 63, 31, roof_tex, shifted_colour(roof_col, 78), False)
+        add_quad((ex, wall_h - edrop - 4, -ez), (-ex, wall_h - edrop - 4, -ez), (-ex, wall_h - edrop, -ez), (ex, wall_h - edrop, -ez), 0, 24, 63, 31, roof_tex, shifted_colour(roof_col, 78), False)
+        return
     if kind.startswith("house_cutout_") or kind == "grove_cutout":
         _prefix,_cutout,drawing,mirror = kind.split("_") if kind != "grove_cutout" else ("grove", "cutout", "4", "0")
         # Same full camera-facing canvas as Godot Sprite3D, fixed board angle.
@@ -3591,8 +3830,9 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
     for x, y, kind, size in settlement_instances:
         if kind == "village_house" or kind in tuple(f"{family}_house" for family in HOUSE_FAMILIES[1:]):
             family = "medieval" if kind == "village_house" else kind.removesuffix("_house")
+            family_idx = HOUSE_FAMILIES.index(family) if family in HOUSE_FAMILIES else 0
             drawing = house_at(repo, x, y, family)
-            kind = f"house_cutout_{drawing['drawing']}_{int(drawing['mirror'])}"
+            kind = f"cottage_3d_{family_idx}_{drawing['drawing']}_{int(drawing['mirror'])}"
         elif kind == "ancient_grove":
             kind = "grove_cutout"
         house_instances.append((x, y, kind, size))
@@ -3715,6 +3955,7 @@ def main(surface_budget_reason=None, standard_camera_budget=False) -> int:
             title_logo_rgba=title_logo_img,
             title_backdrop_id=ts_backdrop_id,
             title_palette=ts_palette,
+            cottages_3d=any(k.startswith("cottage_3d_") for _x,_y,k,_size in settlement_instances),
         )
     except TextureCapacityLimit as error:
         campaign = document.get("campaign", {})

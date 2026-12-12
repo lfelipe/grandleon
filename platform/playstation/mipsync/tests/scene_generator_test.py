@@ -789,7 +789,58 @@ def test_overview_map_keeps_rows_and_hides_covered_samples() -> None:
     assert SCENE.overview_map([0] * 64, [], 32, 2) == (32, 2, [31, 31])
 
 
+def test_3d_cottages_and_painted_portraits_use_below_framebuffer_cluts() -> None:
+    for variant in range(4):
+        for mirror in (0, 1):
+            verts, uvs, tris = [], [], []
+            SCENE.append_settlement_model(
+                verts, uvs, tris, f"cottage_3d_4_{variant}_{mirror}", {}, {-101: 11, -102: 12}
+            )
+            assert len(tris) == 28, f"expected 28 triangles for 4-sided 3D cottage, got {len(tris)}"
+            assert {t[3] for t in tris} == {11, 12}
+            # PS1 outward winding matches stone_keep (face_normal = -(u x v), so outward faces
+            # have dot(face_normal, centroid) < 0 on walls and face_normal.y < 0 on upward roofs).
+            for tri in tris[:8]:
+                p0, p1, p2 = (verts[tri[0]][:3], verts[tri[1]][:3], verts[tri[2]][:3])
+                n = SCENE.face_normal((p0, p1, p2), (0, 1, 2))
+                cx = (p0[0] + p1[0] + p2[0]) / 3.0
+                cz = (p0[2] + p1[2] + p2[2]) / 3.0
+                assert (n[0] * cx + n[2] * cz) < 0, (
+                    f"cottage wall winding flipped for variant={variant} mirror={mirror}: n={n} c=({cx},{cz})"
+                )
+            for tri in tris[20:24]:
+                p0, p1, p2 = (verts[tri[0]][:3], verts[tri[1]][:3], verts[tri[2]][:3])
+                n = SCENE.face_normal((p0, p1, p2), (0, 1, 2))
+                assert n[1] < 0, f"cottage roof winding flipped for variant={variant} mirror={mirror}: n={n}"
+    assert SCENE.build_cottage_wall_image().size == (64, 32)
+    assert SCENE.build_cottage_roof_image().size == (64, 32)
+
+    repo = ROOT.parents[2]
+    portrait_path = SCENE.resolve_painted_portrait_path(repo, 0, 5, 0)
+    assert portrait_path is not None and portrait_path.exists()
+    undead_boss = SCENE.resolve_painted_portrait_path(repo, 5, 5, 0)
+    assert undead_boss is not None and undead_boss.exists()
+
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder)
+        terrain_indices, _unit_indices, _ui_index, _metrics, speaker_indices = SCENE.write_textures(
+            out, repo, [9], [], "0",
+            speakers=[
+                {"unit_type_id": 1001, "style": 0, "archetype": 5, "figure": 0, "colour": 0},
+                {"unit_type_id": 1002, "style": 5, "archetype": 5, "figure": 0, "colour": 1},
+            ],
+            cottages_3d=True,
+        )
+        tex_c = (out / "textures_data.c").read_text()
+        assert "cottage_3d_wall" in tex_c and "cottage_3d_roof" in tex_c
+        assert "speaker_portrait_0" in tex_c and "speaker_portrait_1" in tex_c
+        assert -101 in terrain_indices and -102 in terrain_indices
+        assert set(speaker_indices.keys()) == {1001, 1002}
+        assert len(set(speaker_indices.values())) == 2
+
+
 if __name__ == "__main__":
+    test_3d_cottages_and_painted_portraits_use_below_framebuffer_cluts()
     test_sight_floor_keeps_unknown_and_known_geometry_independent()
     test_overview_map_keeps_rows_and_hides_covered_samples()
     test_environment_palette_recovers_opaque_hardware_colours()

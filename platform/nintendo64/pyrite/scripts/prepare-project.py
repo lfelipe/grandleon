@@ -353,56 +353,71 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
 def draw_tree_detail(path: Path) -> None:
     """Two-band 64x32 RGBA16 foliage & bark swatch using the full 4 KiB TMEM.
 
-    Rows 0..23 hold hand-painted leaf canopy clusters; rows 24..31 hold vertical bark grain.
+    Rows 0..23 hold hand-painted leaf canopy clusters with a scalloped alpha-cutout
+    bough fringe along rows 20..23; rows 24..31 hold opaque vertical bark grain.
     """
+    import math
     mat_dir = Path(__file__).resolve().parents[3] / "godot/project/art/materials"
     canopy_src = mat_dir / "foliage_canopy.png"
     bark_src = mat_dir / "tree_bark.png"
+    image = Image.new("RGBA", (64, 32), (0, 0, 0, 255))
     if canopy_src.is_file() and bark_src.is_file():
-        image = Image.new("RGB", (64, 32))
         with Image.open(canopy_src) as canopy:
-            image.paste(canopy.convert("RGB").resize((64, 24), RESAMPLING.LANCZOS), (0, 0))
+            image.paste(canopy.convert("RGBA").resize((64, 24), RESAMPLING.LANCZOS), (0, 0))
         with Image.open(bark_src) as bark:
-            image.paste(bark.convert("RGB").resize((64, 8), RESAMPLING.LANCZOS), (0, 24))
-        image.save(path)
-        return
-    image = Image.new("RGB", (64, 32))
+            image.paste(bark.convert("RGBA").resize((64, 8), RESAMPLING.LANCZOS), (0, 24))
+    else:
+        pixels = image.load()
+        clusters = (
+            (6, 5, 6), (15, 4, 6), (25, 6, 6), (36, 5, 6), (47, 4, 6), (57, 6, 6),
+            (3, 12, 6), (12, 11, 6), (21, 12, 6), (31, 11, 6), (41, 12, 6), (52, 11, 6), (60, 12, 6),
+            (7, 19, 6), (16, 18, 6), (26, 19, 6), (37, 18, 6), (48, 19, 6), (58, 18, 6),
+        )
+        for y in range(24):
+            for x in range(64):
+                best = 0.0
+                highlight = 0.0
+                rim = 0.0
+                for cx, cy, r in clusters:
+                    dx = ((x - cx + 32) % 64) - 32
+                    dy = y - cy
+                    d2 = dx * dx + dy * dy
+                    if d2 < r * r:
+                        w = 1.0 - (d2 / float(r * r))
+                        if w > best:
+                            best = w
+                            highlight = max(0.0, (-dx * 0.45 - dy * 0.85) / float(r))
+                            rim = max(0.0, (dy * 0.75 + dx * 0.25) / float(r))
+                grain = ((x * 19 + y * 31) % 13) - 6
+                value = round(132 + best * 86 + highlight * 42 - rim * 26 + grain)
+                r_c = max(112, min(255, value - 6 + round(highlight * 14)))
+                g_c = max(122, min(255, value + 10 + round(highlight * 8)))
+                b_c = max(106, min(255, value - 14 - round(rim * 8)))
+                pixels[x, y] = (r_c, g_c, b_c, 255)
+        for y in range(24, 32):
+            for x in range(64):
+                furrow = ((x * 7 + (y // 2) * 3) % 11) - 5
+                col = x % 6
+                ridge = 24 if col in (1, 2) else (-28 if col == 4 else (-12 if col == 5 else 4))
+                knot = ((x * 13 + y * 17) % 9) - 4
+                value = max(102, min(248, 196 + furrow * 6 + ridge + knot * 3))
+                pixels[x, y] = (value, max(92, value - 12), max(80, value - 24), 255)
+    # Carve organic jagged leafy bough tips along the lower canopy edge (rows 20..23)
+    # so 1-bit RGBA16 alpha-compare softens geometric hexagonal tree outlines.
     pixels = image.load()
-    clusters = (
-        (6, 5, 6), (15, 4, 6), (25, 6, 6), (36, 5, 6), (47, 4, 6), (57, 6, 6),
-        (3, 12, 6), (12, 11, 6), (21, 12, 6), (31, 11, 6), (41, 12, 6), (52, 11, 6), (60, 12, 6),
-        (7, 19, 6), (16, 18, 6), (26, 19, 6), (37, 18, 6), (48, 19, 6), (58, 18, 6),
-    )
-    for y in range(24):
-        for x in range(64):
-            best = 0.0
-            highlight = 0.0
-            rim = 0.0
-            for cx, cy, r in clusters:
-                dx = ((x - cx + 32) % 64) - 32
-                dy = y - cy
-                d2 = dx * dx + dy * dy
-                if d2 < r * r:
-                    w = 1.0 - (d2 / float(r * r))
-                    if w > best:
-                        best = w
-                        highlight = max(0.0, (-dx * 0.45 - dy * 0.85) / float(r))
-                        rim = max(0.0, (dy * 0.75 + dx * 0.25) / float(r))
-            grain = ((x * 19 + y * 31) % 13) - 6
-            # Deep shadow crevices between tufts, luminous sunlit crowns on top-left
-            value = round(132 + best * 86 + highlight * 42 - rim * 26 + grain)
-            r_c = max(112, min(255, value - 6 + round(highlight * 14)))
-            g_c = max(122, min(255, value + 10 + round(highlight * 8)))
-            b_c = max(106, min(255, value - 14 - round(rim * 8)))
-            pixels[x, y] = (r_c, g_c, b_c)
-    for y in range(24, 32):
-        for x in range(64):
-            furrow = ((x * 7 + (y // 2) * 3) % 11) - 5
-            col = x % 6
-            ridge = 24 if col in (1, 2) else (-28 if col == 4 else (-12 if col == 5 else 4))
-            knot = ((x * 13 + y * 17) % 9) - 4
-            value = max(102, min(248, 196 + furrow * 6 + ridge + knot * 3))
-            pixels[x, y] = (value, max(92, value - 12), max(80, value - 24))
+    for x in range(64):
+        wave = 1.8 * math.sin(x * math.pi * 2.0 / 10.666) + 0.9 * math.sin(x * math.pi * 2.0 / 5.333 + 1.1)
+        cutoff = 21.4 + wave
+        for y in range(20, 24):
+            r_c, g_c, b_c, _ = pixels[x, y]
+            if y >= cutoff:
+                pixels[x, y] = (r_c, g_c, b_c, 0)
+            else:
+                # Subtle dark rim on leaf tips directly bordering the cutout
+                if y + 1 >= cutoff:
+                    pixels[x, y] = (max(40, r_c * 4 // 5), max(48, g_c * 4 // 5), max(36, b_c * 4 // 5), 255)
+                else:
+                    pixels[x, y] = (r_c, g_c, b_c, 255)
     image.save(path)
 
 

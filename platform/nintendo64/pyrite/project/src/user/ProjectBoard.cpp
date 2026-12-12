@@ -6244,6 +6244,7 @@ void draw_visual_visibility() {
 
 void draw_trees(int active_lights = 1) {
     use_surface_detail(board.tree_detail);
+    rdpq_mode_alphacompare(1);
     const std::uint32_t wind_tick = frame_count / 2U;
     const auto& frustum = t3d_viewport_get()->viewFrustum;
     int current_lights = 1;
@@ -6294,6 +6295,7 @@ void draw_trees(int active_lights = 1) {
         }
         rspq_block_run(group.commands);
     }
+    rdpq_mode_alphacompare(0);
     if (current_lights != 1) t3d_light_set_count(1);
 }
 
@@ -11678,15 +11680,38 @@ void draw_sky_backdrop() {
         + (current_camera.target_x * std::cos(camera_yaw_rad) - current_camera.target_z * std::sin(camera_yaw_rad)) * 2.5F;
     const int sun_x = ((220 - static_cast<int>(yaw_scroll * 0.35F)) % 360 + 360) % 360 - 20;
     const int sun_y = std::max(14, horizon_y - 54);
-    ui_flat();
-    ui_rectangle(sun_x - 9, sun_y - 9, 18, 18, {celest.r, celest.g, celest.b, 55});
-    ui_rectangle(sun_x - 5, sun_y - 5, 10, 10, celest);
     const int cloud_drift = combat.reduced_motion ? 0 : static_cast<int>(frame_count / 12U);
-    for (int c = 0; c < 3; ++c) {
-        const int cx = ((c * 128 + cloud_drift - static_cast<int>(yaw_scroll * 0.25F)) % 384 + 384) % 384 - 48;
-        const int cy = 18 + (c % 2) * 16;
-        ui_rectangle(cx, cy, 38 + c * 8, 5, {245, 248, 252, 42});
-        ui_rectangle(cx + 8, cy - 3, 22 + c * 6, 4, {250, 252, 255, 34});
+    if (board.particle_atlas) {
+        // Soft radial sun halo + feathered cloud wisps from resident particle_atlas (0 extra RAM).
+        rdpq_mode_begin();
+            rdpq_mode_zbuf(false, false);
+            rdpq_mode_antialias(AA_NONE);
+            rdpq_mode_tlut(TLUT_NONE);
+            rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
+            rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
+            rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+            rdpq_mode_alphacompare(0);
+            rdpq_mode_fog(0);
+        rdpq_mode_end();
+        rdpq_sprite_upload(TILE0, board.particle_atlas, nullptr);
+        rdpq_set_prim_color({celest.r, celest.g, celest.b, 86});
+        rdpq_texture_rectangle_scaled(TILE0, sun_x - 20, sun_y - 20, sun_x + 20, sun_y + 20, 0, 0, 32, 32);
+        rdpq_set_prim_color({celest.r, celest.g, celest.b, 232});
+        rdpq_texture_rectangle_scaled(TILE0, sun_x - 9, sun_y - 9, sun_x + 9, sun_y + 9, 0, 0, 32, 32);
+        for (int c = 0; c < 3; ++c) {
+            const int cx = ((c * 128 + cloud_drift - static_cast<int>(yaw_scroll * 0.25F)) % 384 + 384) % 384 - 48;
+            const int cy = 14 + (c % 2) * 15;
+            const int cw = 46 + c * 10;
+            rdpq_set_prim_color({245, 248, 254, 62});
+            rdpq_texture_rectangle_scaled(TILE0, cx, cy, cx + cw, cy + 14, 0, 0, 32, 32);
+            rdpq_set_prim_color({252, 254, 255, 52});
+            rdpq_texture_rectangle_scaled(TILE0, cx + 10, cy - 5, cx + cw - 8, cy + 8, 0, 0, 32, 32);
+        }
+    } else {
+        ui_flat();
+        ui_rectangle(sun_x - 9, sun_y - 9, 18, 18, {celest.r, celest.g, celest.b, 55});
+        ui_rectangle(sun_x - 5, sun_y - 5, 10, 10, celest);
     }
     // 2-layer world-hashed depth-graded horizon (far misty mountains + nearer foothills).
     rdpq_mode_begin();

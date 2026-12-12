@@ -48,7 +48,7 @@ Every campaign compiles into a single portable package (`.gpk`) driven by the sa
     <td width="50%" align="center">
       <img src="docs/screenshots/showcase/gate-village-ps1.webp" alt="Gate Village running on PlayStation" width="100%"><br>
       <strong>PlayStation 1</strong><br>
-      <sub>Native 2 MiB disc image (<code>.bin</code>/<code>.cue</code>) with custom title branding, illustrated story plates, CD audio, memory card saves, and 2-controller co-op.</sub>
+      <sub>Native 2 MiB disc image (<code>.bin</code>/<code>.cue</code>) with 4-sided textured 3D cottages, painted hero portraits, 4-way camera rotation, custom title branding, CD audio, memory card saves, and 2-controller co-op.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/showcase/gate-village-n64.webp" alt="Gate Village running on Nintendo 64" width="100%"><br>
@@ -113,14 +113,14 @@ Pick **Create / Edit Games → New Campaign** to start from a working battle and
 
 **Steel and Cedar** comes bundled with Grandleon so you can jump straight into a 7-battle campaign (5 main battles + 2 optional detours) or inspect its source to see how branching routes, hidden map glints, escort exits, shops, cutaway interiors, and split 1P/2P armies are built.
 
-In solo play, Ser Rowan Vale and Tomas Reed trace a forged treaty signal from Bell Orchard to Twin Gate Keep; in two-player co-op, Akari Mori and Ren Sato lead a separate Cedar army along their own flanks and story arc. [Steel and Cedar overview](games/steel_and_cedar/README.md)
+In solo play, Ser Rowan Vale and Tomas Reed lead a Medieval company tracing a prank peace bell from Bell Orchard to an Undead showdown at Twin Gate Keep; in two-player co-op, Akari Mori (Lynx Archer) and Ren Sato (River Otter Scout) lead a separate **Nature** woodland company along their own flanks and story arc. [Steel and Cedar overview](games/steel_and_cedar/README.md)
 
 ---
 
 ## Roadmap
 
 - **0.6** — Revised creator workflow, Windows and Android builds, cross-device LAN co-op, and downloadable campaign catalogs. [0.6.0 release notes](release/0.6.0/README.md)
-- **0.7 (in progress)** — Threat range pinning, initiative turn previews, escort exits, deployment scouting, optional battle retries, major graphics &amp; combat VFX upgrades across PC, Android, PS1, and N64 (including the N64 **8 MiB Expansion Pak Showcase**), multi-genre portraits/landmarks/materials, and editor-customizable title screens.
+- **0.7** — Threat range pinning, initiative turn previews, escort exits, deployment scouting, optional battle retries, major graphics &amp; combat VFX upgrades across PC, Android, PS1 (3D cottages, painted portraits, 4-way camera), and N64 (**8 MiB Expansion Pak Showcase**, cutout trees, instanced props), 112 painted portraits &amp; expanded landmarks, customizable title screens, and the overhauled *Steel and Cedar* campaign. [0.7.0 release notes](release/0.7.0/README.md)
 - **Toward 1.0** — Interactive creator tutorials, custom audio import/export across platforms, and a dedicated flagship 1.0 demo campaign. [Open roadmap](TODO.md)
 - **iOS** — iOS support is a future project.
 

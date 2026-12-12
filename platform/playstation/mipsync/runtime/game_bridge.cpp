@@ -1752,7 +1752,9 @@ void tick_camera() {
     const int dolly = zoom == GRANDLEON_ZOOM_CLOSE ? 200 : zoom == GRANDLEON_ZOOM_WIDE ? 300 : 256;
     std::int32_t desired_height = g_grandleon_camera_height * dolly / 256;
     std::int32_t desired_trailing = g_grandleon_camera_trailing_distance * dolly / 256;
-    std::int32_t pitch = -40 * 65536;
+    // Close zoom tilts to a dramatic diorama angle (-32 deg); wide zoom elevates
+    // to a crisp tactical overview (-48 deg).
+    std::int32_t pitch = (zoom == GRANDLEON_ZOOM_CLOSE ? -32 : zoom == GRANDLEON_ZOOM_WIDE ? -48 : -40) * 65536;
     std::int32_t fov = 45 * 65536;
     bool overview = false;
     const bool opening = s_stage_overview.active();
@@ -1840,7 +1842,7 @@ void tick_camera() {
             overview = blend < 55705;
         }
     }
-    const bool snap = s_reduced_motion || opening || s_overview_snap_home || distant_cursor;
+    const bool snap = s_reduced_motion || opening || s_overview_snap_home;
     const bool baked_handoff = s_baked_camera_handoff && distant_cursor &&
         !s_reduced_motion && !opening && !s_overview_snap_home;
     s_baked_camera_handoff = false;
@@ -1848,25 +1850,45 @@ void tick_camera() {
     const std::int32_t previous_camera_x = camera->position[0];
     const std::int32_t previous_camera_y = camera->position[1];
     const std::int32_t previous_camera_z = camera->position[2];
-    const std::int32_t target_yaw_q16 = (opening || close_combat) ? 0 : (s_camera_yaw_step * 15 * 65536);
+    const std::int32_t target_yaw_q16 = (opening || close_combat) ? 0 : ((s_camera_yaw_step & 3) * 90 * 65536);
     if (snap || s_camera_yaw_q16 == target_yaw_q16) {
         s_camera_yaw_q16 = target_yaw_q16;
     } else {
-        s_camera_yaw_q16 = approach(s_camera_yaw_q16, target_yaw_q16, 3);
+        // Shortest-arc 360-degree interpolation for smooth 4-way tactical rotation.
+        constexpr std::int32_t kFullTurn = 360 * 65536;
+        constexpr std::int32_t kHalfTurn = 180 * 65536;
+        std::int32_t delta = target_yaw_q16 - s_camera_yaw_q16;
+        if (delta > kHalfTurn) delta -= kFullTurn;
+        if (delta < -kHalfTurn) delta += kFullTurn;
+        std::int32_t step_delta = delta / 4;
+        if (step_delta == 0) step_delta = delta;
+        s_camera_yaw_q16 += step_delta;
+        if (s_camera_yaw_q16 < 0) s_camera_yaw_q16 += kFullTurn;
+        if (s_camera_yaw_q16 >= kFullTurn) s_camera_yaw_q16 -= kFullTurn;
+        const std::int32_t rem = target_yaw_q16 - s_camera_yaw_q16;
+        if ((rem < 0 ? -rem : rem) < 65536) s_camera_yaw_q16 = target_yaw_q16;
     }
     std::int32_t goal_x = focus_x;
     std::int32_t goal_z = focus_z + desired_trailing;
     if (s_camera_yaw_q16 != 0) {
-        constexpr std::int32_t sin_steps[] = {0, 16962, 32768};
-        constexpr std::int32_t cos_steps[] = {65536, 63303, 56756};
-        const auto magnitude = (s_camera_yaw_q16 < 0 ? -s_camera_yaw_q16 : s_camera_yaw_q16) / 15;
-        const auto step = std::min(1, magnitude >> 16);
-        const auto fraction = magnitude - step * 65536;
-        const auto interpolate = [step, fraction](const std::int32_t* values) {
-            return values[step] + (fraction * (values[step + 1] - values[step])) / 65536;
+        // Quarter-circle sin lookup (0..90 deg in 15-deg steps, Q16) extended across all 4 quadrants.
+        constexpr std::int32_t qsin[7] = {0, 16962, 32768, 46341, 56756, 63303, 65536};
+        const auto sin_deg_q16 = [&](std::int32_t deg_q16) -> std::int32_t {
+            constexpr std::int32_t kTurn = 360 * 65536;
+            while (deg_q16 < 0) deg_q16 += kTurn;
+            while (deg_q16 >= kTurn) deg_q16 -= kTurn;
+            int sign = 1;
+            if (deg_q16 >= 180 * 65536) { deg_q16 -= 180 * 65536; sign = -1; }
+            if (deg_q16 > 90 * 65536) deg_q16 = 180 * 65536 - deg_q16;
+            const std::int32_t scaled = deg_q16 / 15;
+            const int idx = std::min(5, static_cast<int>(scaled >> 16));
+            const std::int32_t frac = scaled - (idx << 16);
+            const std::int32_t val = qsin[idx] + static_cast<std::int32_t>(
+                (static_cast<std::int64_t>(frac) * (qsin[idx + 1] - qsin[idx])) >> 16);
+            return sign * val;
         };
-        const std::int32_t sin_q16 = interpolate(sin_steps) * (s_camera_yaw_q16 < 0 ? -1 : 1);
-        const std::int32_t cos_q16 = interpolate(cos_steps);
+        const std::int32_t sin_q16 = sin_deg_q16(s_camera_yaw_q16);
+        const std::int32_t cos_q16 = sin_deg_q16(s_camera_yaw_q16 + 90 * 65536);
         goal_x = focus_x + static_cast<std::int32_t>((static_cast<std::int64_t>(desired_trailing) * sin_q16) >> 16);
         goal_z = focus_z + static_cast<std::int32_t>((static_cast<std::int64_t>(desired_trailing) * cos_q16) >> 16);
     }
@@ -2547,10 +2569,20 @@ bool update_ai() {
 }
 
 void move_cursor(sim::Position& cursor, std::uint16_t pressed, const sim::EncounterSnapshot& snapshot) {
-    if (pressed & pad_left) --cursor.x;
-    if (pressed & pad_right) ++cursor.x;
-    if (pressed & pad_up) --cursor.y;
-    if (pressed & pad_down) ++cursor.y;
+    int dx = 0, dy = 0;
+    if (pressed & pad_left) --dx;
+    if (pressed & pad_right) ++dx;
+    if (pressed & pad_up) --dy;
+    if (pressed & pad_down) ++dy;
+    // Rotate D-pad input by the active 4-way camera quadrant so movement
+    // always matches screen Up/Down/Left/Right.
+    const int quad = s_camera_yaw_step & 3;
+    int rx = dx, ry = dy;
+    if (quad == 1) { rx = dy; ry = -dx; }
+    else if (quad == 2) { rx = -dx; ry = -dy; }
+    else if (quad == 3) { rx = -dy; ry = dx; }
+    cursor.x += rx;
+    cursor.y += ry;
     if (cursor.x < 0) cursor.x = 0;
     if (cursor.y < 0) cursor.y = 0;
     if (cursor.x >= snapshot.width) cursor.x = snapshot.width - 1;
@@ -5874,10 +5906,9 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         return 0;
     }
     if ((s_mode == InputMode::browse || s_mode == InputMode::move) && (pressed & (pad_l2 | pad_r2))) {
-        if (pressed & pad_l2) s_camera_yaw_step = std::max(-2, s_camera_yaw_step - 1);
-        else s_camera_yaw_step = std::min(2, s_camera_yaw_step + 1);
-        const char* angles[] = {"ANGLE: -30", "ANGLE: -15", "ANGLE: 0", "ANGLE: +15", "ANGLE: +30"};
-        toast(angles[s_camera_yaw_step + 2]);
+        s_camera_yaw_step = (s_camera_yaw_step + ((pressed & pad_l2) ? 3 : 1)) & 3;
+        const char* compass[] = {"VIEW: NORTH", "VIEW: EAST", "VIEW: SOUTH", "VIEW: WEST"};
+        toast(compass[s_camera_yaw_step]);
         grandleon_audio_cue(GRANDLEON_SOUND_MOVE);
         return 0;
     }

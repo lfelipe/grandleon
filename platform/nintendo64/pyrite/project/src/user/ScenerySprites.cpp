@@ -143,23 +143,37 @@ void ScenerySprites::build_cottages() {
         sizeof(T3DVertPacked) * (cottage_count_ * kRoofVertsPerCottage / 2U)));
     if (!cottage_wall_verts_ || !cottage_roof_verts_) return;
 
-    // Distinct architectural roof & plaster palettes across drawings and regional families.
+    // Distinct architectural roof & plaster palettes across all 7 regional house families
+    // (0=medieval, 1=sengoku, 2=pirates, 3=scifi, 4=mythical, 5=nature, 6=undead).
     static constexpr std::uint32_t kRoofPalettes[4] = {
         0xD8684CFFU,  // terracotta clay tiles
         0xB68858FFU,  // weathered cedar shingles
         0x8A9AAEFFU,  // highland slate
         0xD8B062FFU,  // golden harvest thatch
     };
-    static constexpr std::uint32_t kWallPalettes[4] = {
-        0xF4ECE0FFU,  // warm medieval cream
-        0xECDDC4FFU,  // sandstone / adobe buff
-        0xE4ECF2FFU,  // crisp alpine whitewash
-        0xC8BDB4FFU,  // ashland basalt stucco
+    static constexpr std::uint32_t kFamilyRoofOverrides[7] = {
+        0x00000000U,  // medieval: use per-drawing kRoofPalettes
+        0x526478FFU,  // sengoku: glazed dark indigo-slate kawara tiles
+        0x9C6842FFU,  // pirates: sun-bleached driftwood plank roof
+        0x7090ACFFU,  // scifi: brushed titanium plating
+        0xC89C4CFFU,  // mythical: gilded marble/bronze dome tiles
+        0x5A844AFFU,  // nature: living mossy leaf canopy roof
+        0x5E526CFFU,  // undead: weathered crypt plum-slate
+    };
+    static constexpr std::uint32_t kWallPalettes[7] = {
+        0xF4ECE0FFU,  // medieval: warm cream plaster
+        0xEFE7D6FFU,  // sengoku: shoji rice-paper plaster
+        0xD8BE9AFFU,  // pirates: weathered harbor timber
+        0xC8D8E4FFU,  // scifi: alloy hull panels
+        0xF2EAD8FFU,  // mythical: sunlit limestone marble
+        0xC8D0B2FFU,  // nature: mossy hearthstone & bark
+        0x9C94A4FFU,  // undead: ashen crypt stone
     };
 
     for (unsigned i = 0U; i < cottage_count_; ++i) {
         const auto& h = cottages_[i];
         const unsigned variant = h.drawing & 3U;
+        const unsigned family = h.family < 7U ? h.family : (h.family % 7U);
         const bool rot90 = (variant == 2U);
         const int hw = (variant == 3U) ? 35 : (variant == 1U ? 33 : 36);
         const int hd = (variant == 3U) ? 29 : (variant == 1U ? 28 : 30);
@@ -169,11 +183,11 @@ void ScenerySprites::build_cottages() {
         const int eave_z = hd + 7;
         const int eave_drop = 4;
 
-        const std::uint32_t wall_base = kWallPalettes[h.family & 3U];
+        const std::uint32_t wall_base = kWallPalettes[family];
         const std::uint32_t wall_bot = tint_scale(wall_base, 194U);
         const std::uint32_t wall_top = tint_scale(wall_base, 242U);
         const std::uint32_t gable_col = tint_scale(wall_base, 226U);
-        const std::uint32_t roof_base = kRoofPalettes[variant];
+        const std::uint32_t roof_base = kFamilyRoofOverrides[family] ? kFamilyRoofOverrides[family] : kRoofPalettes[variant];
         const std::uint32_t roof_sun = tint_scale(roof_base, 255U);
         const std::uint32_t roof_eave = tint_scale(roof_base, 198U);
         const std::uint32_t chim_col = 0xB8B2A8FFU;

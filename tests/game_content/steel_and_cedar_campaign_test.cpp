@@ -519,7 +519,7 @@ int main() {
     expect(source.campaigns.size() == 1U, "there is one focused campaign");
     expect(source.encounters.size() == stages.size() + 2U, "it has five main battles and two detours");
     expect(source.maps.size() == source.encounters.size(), "every battle has its own map");
-    expect(source.unit_types.size() == 15U, "the cast includes the Orchard sergeant, village shields, and Ford witness");
+    expect(source.unit_types.size() == 19U, "the cast includes the Orchard sergeant, village shields, Ford witness, and Undead Twin Gate garrison");
     if (!source.campaigns.empty()) {
         const gc::Campaign& campaign = source.campaigns.front();
         expect(
@@ -544,7 +544,7 @@ int main() {
         expect(members.size() == campaign.roster.size(), "every roster identity is unique");
     }
 
-    std::array<int, 2> styles{};
+    std::array<int, 4> styles{};
     const std::uint64_t rowan_id = core::stable_content_id_v1("rowan_vale");
     const std::uint64_t akari_id = core::stable_content_id_v1("akari_mori");
     const std::uint64_t tomas_id = core::stable_content_id_v1("tomas_reed");
@@ -556,8 +556,10 @@ int main() {
     };
     for (const gc::UnitType& unit : source.unit_types) {
         const std::uint8_t style = gc::resolved_character_style(source, unit);
-        if (style == 0U) ++styles[0];
-        if (style == 4U) ++styles[1];
+        if (style == 0U) ++styles[0]; // medieval
+        if (style == 3U) ++styles[1]; // nature
+        if (style == 4U) ++styles[2]; // sengoku
+        if (style == 5U) ++styles[3]; // undead
         const auto expected = expected_archetypes.find(unit.id);
         if (expected != expected_archetypes.end()) {
             expect(
@@ -567,8 +569,8 @@ int main() {
         }
     }
     expect(
-        styles[0] == 7 && styles[1] == 8,
-        "the new shield and witness keep the eastern campaign style"
+        styles[0] == 7 && styles[1] == 3 && styles[2] == 4 && styles[3] == 5,
+        "the cast spans medieval 1P, nature 2P woodland wardens, sengoku raiders, and undead Twin Gate finale"
     );
 
     const auto content = [](const char* key) { return core::stable_content_id_v1(key); };

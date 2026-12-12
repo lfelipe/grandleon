@@ -380,9 +380,9 @@ def build_project() -> dict:
             "concord", "concord_blade", "medieval", "first",
             notes="ALLIED COMMANDER: persistent protect target and visual anchor for the shared commander treatment.",
         ),
-        unit("akari_mori", "Akari Mori", "vanguard_archer", "concord", "cedar_officer_bow", "sengoku", "second"),
+        unit("akari_mori", "Akari Mori", "vanguard_archer", "concord", "cedar_officer_bow", "nature", "second"),
         unit("tomas_reed", "Tomas Reed", "healer", "concord", "pilgrim_focus", "medieval", "second", ("field_mend",)),
-        unit("ren_sato", "Ren Sato", "vanguard_rogue", "concord", "cedar_scout_blade", "sengoku", "first"),
+        unit("ren_sato", "Ren Sato", "vanguard_rogue", "concord", "cedar_scout_blade", "nature", "first"),
         unit("red_retainer", "Red Retainer", "knight", "war_host", "war_spear", "sengoku", "first", experience=45),
         unit("march_sword", "March Sword", "knight", "war_host", "march_blade", "medieval", "second", experience=45),
         unit("cedar_archer", "Cedar Archer", "archer", "war_host", "cedar_bow", "sengoku", "second", experience=40),
@@ -392,8 +392,8 @@ def build_project() -> dict:
         unit("castellan_vere_unit", "Castellan Vere", "castellan", "war_host", "war_spear", "medieval", "second", experience=120),
         unit(
             "lord_masatora_unit", "Lord Masatora", "warlord", "war_host",
-            "gate_glaive", "sengoku", "first", ("gatefall",), 300,
-            notes="FINAL BOSS COMMANDER: named visual anchor for the shared boss treatment.",
+            "gate_glaive", "undead", "first", ("gatefall",), 300,
+            notes="FINAL BOSS COMMANDER: revealed undead warlord anchoring the Twin Gate Keep finale.",
         ),
     ]
     by_id = {role["id"]: role for role in unit_types}
@@ -414,7 +414,11 @@ def build_project() -> dict:
         dropWeaponChance=100,
     ))
     unit_types.append(dict(by_id["red_retainer"], id="gate_shield", name="Gate Shield"))
-    unit_types.append(unit("ford_witness", "Cedar Witness", "rogue", "concord", "scout_blade", "sengoku", "second"))
+    unit_types.append(dict(by_id["red_retainer"], id="risen_guard", name="Risen Guard", characterStyleId="undead"))
+    unit_types.append(dict(by_id["march_sword"], id="crypt_blade", name="Crypt Blade", characterStyleId="undead"))
+    unit_types.append(dict(by_id["gate_mystic"], id="hollow_mystic", name="Hollow Mystic", characterStyleId="undead"))
+    unit_types.append(dict(by_id["court_knife"], id="grave_stalker", name="Grave Stalker", characterStyleId="undead"))
+    unit_types.append(unit("ford_witness", "Cedar Witness", "rogue", "concord", "scout_blade", "nature", "second"))
     maps = [
         map_record("bell_orchard", "The Bell Orchard"),
         map_record("cedar_deepwood", "Cedar Deepwood"),
@@ -432,112 +436,112 @@ def build_project() -> dict:
     }
     dialogues = [
         dialogue("opening", "The Orchard Bell", (
-            ("Rowan", "The treaty bell only tolls when the border is breached, yet it rang from a deserted orchard. Someone is baiting the March to draw steel."),
-            ("Tomas", "Any patrol within earshot will answer before asking who pulled the rope. If we do not silence this lie now, both valleys burn by nightfall."),
-            ("Rowan", "Stay at my flank, old friend. We take the bell, unmask whoever paid for it, and leave enough survivors to swear the truth."),
+            ("Rowan", "That peace bell only rings if someone invades—so why is it going off in an empty apple orchard?! Someone's trying to trick us into a fight!"),
+            ("Tomas", "Uh-oh. Every guard for miles just heard it. If we don't figure out who pulled that rope fast, both valleys are going to brawl before dinner!"),
+            ("Rowan", "Stick with me, Tomas. We're marching straight to that bell, stopping the prankster, and finding out who's behind this!"),
         ), cast, "deep_wood"),
         dialogue("orchard_orders", "The First Exchange", (
-            ("Tomas", "Keep to the lane so you reach them before they form a line. My bell can mend your wounds from behind, so long as I stay within reach."),
-            ("Rowan", "Cut down one threat at a time instead of trading blows with all three. Hold the road and they break."),
-            ("Tomas", "Wait, something glints in the grass beside the bell frame. Look it over before we march out; whoever rang it left in a hurry."),
+            ("Tomas", "Stay on the dirt road so we reach them fast! My bell heals your bumps and scrapes from nearby, so keep me close behind you."),
+            ("Rowan", "Good plan—let's team up on one raider at a time instead of letting all three gang up on us!"),
+            ("Tomas", "Hey, look! Something shiny is glowing in the grass next to the bell. Step over there before we finish—whoever rang it dropped something!"),
         ), cast),
         dialogue("orchard_coop", "The Cedar Answer", (
-            ("Akari", "Cedar heard that cursed bell too, Commander. Keep your March steel on the upper road; Ren and I will sweep the southern lane."),
-            ("Ren", "Funny way to start a truce, fighting back-to-back with strangers. Just hold the high ground while we clear their bowmen."),
+            ("Akari", "My ears are STILL ringing from that bell, Commander! You knights take the top road—Ren and I will pounce down the south lane!"),
+            ("Ren", "First time teaming up with humans and it's over a noisy bell! Hold the high ground, Rowan—we'll handle the archers down here!"),
         ), cast),
         dialogue("orchard_won", "A Paid Lie", (
-            ("Tomas", "Silver from the March and stamped copper from Cedar, tucked inside the same sergeant's purse."),
-            ("Rowan", "No border accident, then. Someone hired blades from both sides to stage a clash. Their courier's tracks head east into Cedar Deepwood."),
-            ("Tomas", "I lifted the sergeant's sword off the grass. If an enemy corners me, steel hits harder up close, though I still prefer ringing my bell from afar and can mend wounds either way."),
+            ("Tomas", "Whoa, look at this sergeant's coin pouch: March silver AND Cedar copper stuffed in the same pocket!"),
+            ("Rowan", "Aha! This wasn't an accident—someone paid raiders to fake a border fight. Look at those footprints heading east into Cedar Deepwood!"),
+            ("Tomas", "Oh, I grabbed the sergeant's sword too! It hits way harder up close, though I still like bonking foes with my bell—and I can heal either way!"),
         ), cast, "night_camp"),
         dialogue("deepwood_orders", "Under the Cedar", (
-            ("Tomas", "The cedar canopy hides their bowmen along the clearings. Advance behind the old groves before stepping into the open."),
-            ("Rowan", "Clear the ambush on the near path, then corner that Cedar courier by the brook. Hail him if you get close; he may talk rather than die for a forged seal."),
+            ("Tomas", "Watch the bushes—archers love hiding in these clearings. Duck behind the big trees before stepping out into the open!"),
+            ("Rowan", "Let's clear the ambush ahead, then catch up to that courier by the river. Talk to him if you get close—maybe he'll spill the beans!"),
         ), cast),
         dialogue("deepwood_coop", "Separate Trails", (
-            ("Akari", "My scouts know the southern cedar trail by heart. We'll slip behind their ridge and cut off the courier at the bridges."),
-            ("Ren", "Let the March draw their eyes up north, Akari. We'll flush the brook crossing from below and meet them on the watch road."),
+            ("Akari", "We know every root and shortcut on the south trail. We'll sneak around the ridge and cut that courier off at the bridges!"),
+            ("Ren", "Keep them busy up north, Rowan! A river otter on a brook map? They don't stand a chance—see you on the watch road!"),
         ), cast),
         dialogue("deepwood_won", "The False Order", (
-            ("Rowan", "Look at this wax: Castellan Vere's own March signet, ordering patrols to torch Cedar villages."),
-            ("Tomas", "And the courier's satchel carries Lord Masatora's Cedar crest, commanding the exact same raid in reverse. Both courts are being fed the other's terror."),
-            ("Rowan", "Cedar Watch sits high enough for both capitals to see its beacons. If we light the signal and hold the ridge, neither lord can bury the truth."),
+            ("Rowan", "Unbelievable! This note has Castellan Vere's own stamp—ordering guards to start fights in the Cedar woods!"),
+            ("Tomas", "And the courier's bag has Lord Masatora's seal saying the exact same thing! Wait... why is the wax freezing cold? And why does it smell like a spooky basement?"),
+            ("Rowan", "Creepy wax or not, we have to warn everyone! Let's climb to Cedar Watch and light the big signal fire so both valleys see the truth!"),
         ), cast, "war_tent"),
         dialogue("watch_orders", "Twelve Rounds", (
-            ("Tomas", "The hilltop fire is lit, Rowan: twelve rounds before both capitals relay the answer. First the west road, then the east steps, and the north ridge won't stay silent for long."),
-            ("Rowan", "Hold the ruined court and meet each assault on our terms. Keep the beacon burning and don't let them drag us out into the dark."),
+            ("Tomas", "The hilltop fire is blazing! We just need to hold out for twelve rounds so both valleys answer. Wait—did those raiders just sprint uphill without panting ONCE?!"),
+            ("Rowan", "Not even a tiny wheeze in heavy armor? Weird! Either way, hold the ruined court and keep that fire burning!"),
         ), cast),
         dialogue("watch_coop", "Two Fronts", (
-            ("Akari", "Cedar's banner holds the eastern steps, even if it means crossing blades with men who once wore my crest. Keep the western court standing, Rowan."),
-            ("Ren", "Twelve rounds of arrows and war cries with March knights at our backs. If we live to dawn, Tomas owes us the finest tea in the valley."),
+            ("Akari", "We'll guard the eastern steps, Rowan! Even if those raiders smell weirdly dusty, they're not putting out our signal fire!"),
+            ("Ren", "My whiskers are twitching like crazy—and not the good fish-dinner kind! Survive twelve rounds, and Tomas owes us the biggest feast ever!"),
         ), cast),
         dialogue("watch_won", "Answering Fires", (
-            ("Tomas", "Look to the horizons: blue lanterns over the March, crimson smoke above Cedar! Both capitals answered the call."),
-            ("Rowan", "The lie is dead, but Castellan Vere is already barricading Gate Village to burn the original treaty record. We break into the streets before he puts a torch to it."),
+            ("Tomas", "Look at the sky—blue lanterns over the March and green fires above the Cedar woods! Both sides got our message!"),
+            ("Rowan", "Their fake war is busted! Now Castellan Vere is blocking Gate Village to burn the real peace papers. Let's hurry before he strikes a match!"),
         ), cast, "ancient_ruins"),
         dialogue("village_orders", "The Village Gate", (
-            ("Rowan", "The north street reaches the square fast, though the cottages box us in. The southern lane gives us room to flank behind their archers."),
-            ("Tomas", "Mind those red-cloaked Gate Shields guarding the square. Ordinary blades glance off their pavises, but your Concord Sword can crack their guard."),
-            ("Rowan", "Then I'll shatter their shields myself. Weigh the odds before each strike, and press straight for Castellan Vere at the east gate."),
+            ("Vere", "Quit lecturing me about winter snacks, Vale! My guards haven't needed dinner, bedtime, or a heartbeat since autumn—UH, I MEAN since autumn training! Hold the square!"),
+            ("Tomas", "Wait... did Castellan Vere just say his guards don't need a HEARTBEAT?! Watch out for those red Gate Shields—your Concord Sword cracks them right open!"),
+            ("Rowan", "Heartbeat or not, I'll smash their shields myself! Check the fight forecast first, and let's rush straight for Vere at the east gate!"),
         ), cast),
         dialogue("village_coop", "Streets Apart", (
-            ("Akari", "We'll sweep the southern cottages and seal off Vere's eastern gate before he bolts."),
-            ("Ren", "Leave the southern Gate Shield to me; my scout blade slips right through their guard. Meet us at the well, Rowan."),
+            ("Akari", "Not a single dog in town is barking at Vere's guards, Rowan—they're all hiding under the apple carts! We'll take the south cottages and block the gate!"),
+            ("Ren", "Gross, something smells super dusty! Leave the south Gate Shield to me—my scout knife pokes right past it. Meet you by the well!"),
         ), cast),
         dialogue("village_won", "The Last Banner", (
-            ("Vere", "Laugh all you like, Vale. Masatora promised one border under one iron crown, then barred Twin Gate Keep behind him and left me to take your blades."),
-            ("Rowan", "You sold both valleys for a seat at a tyrant's table, Vere. The treaty record stays with us, and Masatora answers next."),
-            ("Tomas", "The keep lies just beyond the east gate. Catch your breath, Rowan; whatever Masatora built behind those doors won't fall easily."),
+            ("Vere", "OW! Watch the ribs! Do you know how hard it is to snap a bone back in without glue?! ...AHEM! I mean, buckle my armor! Lord Masatora already locked Twin Gate Keep!"),
+            ("Rowan", "Snap a BONE back in?! Tomas, he didn't even get a scratch—he just rattled like a broom closet! What is Masatora hiding in that keep?!"),
+            ("Tomas", "I've got a super spooky feeling we're about to find out! Catch your breath—whatever's behind those doors probably doesn't take naps either!"),
         ), cast, "village_square"),
         dialogue("gate_parley", "What Peace Costs", (
-            ("Masatora", "Two realms, two nervous courts, and a treaty that rots every generation. One gate, one law, one hand on the glaive: that is the only peace that lasts."),
-            ("Rowan", "A cage is not peace, Masatora. You paid soldiers to murder neighbors so fear would hand you a throne."),
-            ("Masatora", "Then step through the double doors and prove your mercy is stronger than my steel. The Twin Gate awaits."),
+            ("Masatora", "Haha! Surprise! Living guards are SO much trouble—they yawn, shiver in the rain, and always ask for lunch breaks. Skeletons? Zero snacks, zero naps, ALL guarding!"),
+            ("Rowan", "The fake bell, the guards who don't breathe... you're an undead skeleton lord! You tried to start a war just to collect more bones?!"),
+            ("Masatora", "Hey, 'recruiting' sounds way nicer than 'grave-robbing'! Step through the big double doors and meet my night shift—hope you packed extra bandages!"),
         ), cast, "throne_hall"),
         dialogue("gate_orders", "The Twin Gate", (
-            ("Tomas", "Break the outer ward and force the keep's double doors. Once we step across the threshold, his throne room opens before us."),
-            ("Tomas", "Watch his glaive when we engage him: Gatefall sweeps his mark and every adjacent tile in a cross. Keep space between us inside those doors."),
-            ("Rowan", "Clear the yard, watch the flanks, and end this war at its source."),
+            ("Tomas", "Yikes—the whole courtyard is crawling with walking skeletons! Push through the big double doors to open up Masatora's hall!"),
+            ("Tomas", "Careful around his Gatefall blast: it zaps whoever he aims at AND every square next to them in a plus shape. Don't bunch up!"),
+            ("Rowan", "Steel and Cedar aren't letting a bunch of bossy bones run our valley! Clear the yard and send Masatora back to bed—for good!"),
         ), cast),
         dialogue("gate_coop", "Steel and Cedar", (
-            ("Akari", "March takes the upper ward; Cedar sweeps the lower court. We've come too far to let one tyrant divide this valley again."),
-            ("Ren", "One last charge, Commander. Clear your gate, we'll clear ours, and we'll corner Masatora together inside his own hall."),
+            ("Akari", "I KNEW something smelled like old graveyard dirt! Take the upper stairs, Rowan—Ren and I will sweep the lower courtyard!"),
+            ("Ren", "An otter, a lynx, and two knights versus a skeleton army? Nobody back home is EVER going to believe this! Let's go!"),
         ), cast),
         dialogue("gate_coop_victory", "Both Banners", (
-            ("Akari", "Masatora falls, and Cedar heard the truth from its own banners, not from a conquering court."),
-            ("Rowan", "And the March saw Cedar bleed beside us to save a shared border. That is a treaty no forged seal can undo."),
+            ("Akari", "Boom! Masatora's skeleton squad just collapsed into a pile of very noisy spare parts!"),
+            ("Rowan", "Couldn't have done it without Cedar's nose for trouble! That's a friendship no fake bell can ever break!"),
         ), cast),
         dialogue("ending", "An Open Gate", (
-            ("Tomas", "Word came down from the border tower this morning. The March cast a new bronze bell for the Twin Gate."),
-            ("Rowan", "Good. Hang it beside Cedar's war drum, open to the wind and both valleys. No single hand should ever ring out a war in secret again."),
+            ("Tomas", "Great news from the border tower! The spooky crypts under Twin Gate are locked tight, and the March made a shiny new bell for the arch!"),
+            ("Rowan", "Awesome—hang it right next to the Cedar drum where everybody can see it. No sneaky villains—living OR skeleton—are ever starting a fake fight here again!"),
         ), cast, "tavern_hearth"),
         dialogue("ending_ledger", "The Names in the Ledger", (
-            ("Tomas", "The Seal Keeper's ledger named every quartermaster and broker who profited from the false warrants. Both courts hold their own copies, and the cells beneath the keep are full."),
+            ("Tomas", "That secret notebook we found listed every sneaky trickster who helped fake the orders! Both valleys got a copy, and the jail cells are totally full!"),
         ), cast, "war_tent"),
         dialogue("ending_witness", "The Witness Speaks", (
-            ("Rowan", "Hana laid her copied scrolls before both councils in open session. With a Cedar clerk swearing beside a March commander, neither court could claim the other stood alone."),
+            ("Rowan", "Hana showed her copied scrolls to both councils in front of everyone. With a Cedar fox and a March knight standing side by side, nobody doubted a word!"),
         ), cast, "throne_hall"),
         dialogue("storehouse_orders", "The Hidden Dispatch", (
-            ("Tomas", "That dispatch led us straight to their paymaster's yard, and the Seal Keeper is already packing his strongbox. Check the glinting cache inside the walls before we bring him down; his ledger will be hidden with his supplies."),
+            ("Tomas", "That note led us right to their sneaky storeroom, and the Seal Keeper is already packing up! Check the shiny stash inside the walls before beating him—his secret notebook is in there!"),
         ), cast),
         dialogue("storehouse_coop", "Around the Garden", (
-            ("Akari", "Cedar circles below the garden wall to cut off his retreat. Pin the Seal Keeper inside the yard."),
+            ("Akari", "We'll sneak around the garden wall so he can't run away! Trap the Seal Keeper inside the yard!"),
         ), cast),
         dialogue("ford_recruit", "The Clerk at the Ford", (
-            ("Witness", "Hold your blades! The courier sent word you were coming. I am Hana, clerk to the Cedar border post, and I copied Masatora's real orders before they burned the archive."),
-            ("Rowan", "You risked treason to bring us proof?"),
-            ("Witness", "I watched my brother die in the last border war over a lie half as brazen as this. Get me across the ford, and I will lay this scroll before both courts myself."),
+            ("Witness", "Whoa, hold those swords! The courier told me you were coming. I'm Hana, a Cedar clerk—I copied Masatora's real orders before they burned the office!"),
+            ("Rowan", "You snuck those scrolls out all by yourself? That takes serious guts!"),
+            ("Witness", "My ears caught them bragging about a fake war, and I wasn't letting that slide! Help me cross the river and I'll show both councils myself!"),
         ), cast, "deep_wood"),
         dialogue("ford_orders", "Across the Ford", (
-            ("Witness", "Both bridges lead to the eastern signal posts. Once I reach either beacon on the far bank, the watch riders can carry me straight to the courts."),
-            ("Rowan", "Shield Hana from their bowmen on the high bank. Clear whichever crossing opens first and see her safely across."),
+            ("Witness", "Both bridges lead to the signal beacons on the far bank. Once I reach either one, the lookout riders can race me straight to town!"),
+            ("Rowan", "Stay close, Hana—we'll block those archers on the high bank and clear whichever bridge opens up first!"),
         ), cast),
         dialogue("ford_coop", "Split Crossing", (
-            ("Ren", "I'll take the southern span and pull their archers downstream. Rowan, punch through the northern bridge and get Hana across."),
+            ("Ren", "I'll dash across the south bridge and distract their archers! Rowan, punch through the north bridge and get Hana across!"),
         ), cast),
         dialogue("defeat", "The Signal Fades", (
-            ("Tomas", "Fall back to the trees, Rowan. The road is still ours to walk tomorrow, so long as we live to walk it."),
-            ("Rowan", "Remember where their line held. We mend our wounds and strike back."),
+            ("Tomas", "Whoa, back to the trees, Rowan! No shame in regrouping—we can patch up and give it another shot!"),
+            ("Rowan", "Now we know all their tricks. Let's catch our breath and come back stronger!"),
         ), cast, "mountain_dusk"),
     ]
 
@@ -682,7 +686,7 @@ def build_project() -> dict:
             placement("village_square_guard", "gate_shield", "second", 10, 5, behavior="pursue"),
             placement("village_north_bow", "cedar_archer", "second", 13, 1, behavior="hold"),
             placement("village_south_bow", "march_archer", "second", 13, 10, behavior="hold"),
-            placement("village_coop_north", "gate_mystic", "second", 14, 3, behavior="hold", coop=True),
+            placement("village_coop_north", "hollow_mystic", "second", 14, 3, behavior="hold", coop=True),
             placement("village_coop_south", "court_knife", "second", 14, 8, behavior="pursue", coop=True),
             placement("village_coop_gate", "red_retainer", "second", 16, 6, behavior="pursue", coop=True, arrival={"round": 5}),
         ],
@@ -716,15 +720,15 @@ def build_project() -> dict:
             placement("akari_gate", "akari_mori", "first", 3, 9, member="akari", player=2, coop=True),
             placement("ren_gate", "ren_sato", "first", 3, 10, member="ren", player=2, coop=True),
             placement("lord_masatora", "lord_masatora_unit", "second", 16, 6, behavior="hold", name="Lord Masatora"),
-            placement("gate_north_guard", "red_retainer", "second", 12, 3, behavior="pursue"),
-            placement("gate_south_guard", "march_sword", "second", 12, 10, behavior="pursue", coop=True),
+            placement("gate_north_guard", "risen_guard", "second", 12, 3, behavior="pursue"),
+            placement("gate_south_guard", "crypt_blade", "second", 12, 10, behavior="pursue", coop=True),
             # Two-player armies can answer a second long-range guard; in solo,
             # the centre mystic already supplies ranged pressure behind the
             # high-stair melee line.
-            placement("gate_center_mystic", "gate_mystic", "second", 13, 7, behavior="hold"),
-            placement("gate_west_knife", "court_knife", "second", 8, 2, behavior="pursue"),
-            placement("gate_wave_high", "red_retainer", "second", 10, 0, behavior="pursue", coop=True, arrival={"round": 4}),
-            placement("gate_wave_low", "march_sword", "second", 10, 13, behavior="pursue", coop=True, arrival={"round": 6}),
+            placement("gate_center_mystic", "hollow_mystic", "second", 13, 7, behavior="hold"),
+            placement("gate_west_knife", "grave_stalker", "second", 8, 2, behavior="pursue"),
+            placement("gate_wave_high", "risen_guard", "second", 10, 0, behavior="pursue", coop=True, arrival={"round": 4}),
+            placement("gate_wave_low", "crypt_blade", "second", 10, 13, behavior="pursue", coop=True, arrival={"round": 6}),
         ],
         "hiddenItems": [{
             "flagId": "found_keep_cache", "itemId": "field_tonic",
@@ -817,7 +821,7 @@ def build_project() -> dict:
         "packageId": "751d322d-dc60-4c6d-a1e1-821e4dd7c617",
         "gameId": "grandleon.steel_and_cedar",
         "title": "Steel and Cedar",
-        "contentRevision": "0.6.0",
+        "contentRevision": "0.7.0",
         "showEndStatistics": True,
         "themeId": "temperate",
         "characterStyleId": "medieval",
@@ -912,7 +916,7 @@ def build_project() -> dict:
         len(MAP_ROWS[node["mapId"]][0]) >= 14 and len(MAP_ROWS[node["mapId"]]) >= 9
         for node in encounters[1:5]
     )
-    assert {unit["characterStyleId"] for unit in unit_types} == {"medieval", "sengoku"}
+    assert {unit["characterStyleId"] for unit in unit_types} == {"medieval", "nature", "sengoku", "undead"}
     return project
 
 
