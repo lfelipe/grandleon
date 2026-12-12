@@ -119,8 +119,6 @@ In solo play, Ser Rowan Vale and Tomas Reed lead a Medieval company tracing a pr
 
 ## Roadmap
 
-- **0.6** — Revised creator workflow, Windows and Android builds, cross-device LAN co-op, and downloadable campaign catalogs. [0.6.0 release notes](release/0.6.0/README.md)
-- **0.7** — Threat range pinning, initiative turn previews, escort exits, deployment scouting, optional battle retries, major graphics &amp; combat VFX upgrades across PC, Android, PS1 (3D cottages, painted portraits, 4-way camera), and N64 (**8 MiB Expansion Pak Showcase**, cutout trees, instanced props), 112 painted portraits &amp; expanded landmarks, customizable title screens, and the overhauled *Steel and Cedar* campaign. [0.7.0 release notes](release/0.7.0/README.md)
 - **Toward 1.0** — Interactive creator tutorials, custom audio import/export across platforms, and a dedicated flagship 1.0 demo campaign. [Open roadmap](TODO.md)
 - **iOS** — iOS support is a future project.
 

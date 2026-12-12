@@ -1,12 +1,6 @@
 # Roadmap & Open Work
 
-This file tracks the open user-facing roadmap for Grandleon. Completed releases are summarized in [README.md](README.md) and under `release/`.
-
-## 0.7 (release validation)
-
-- **Windows native desktop checks**: Complete end-to-end testing of the downloadable Windows build and optional console-builder launcher on native Windows hardware.
-- **Android hardware checks**: Additional physical phone/tablet verification across screen sizes, controllers, and Wi-Fi LAN reconnection edge cases.
-- **Console hardware checks**: Test exported `.z64` (4 MiB and 8 MiB Expansion Pak) and `.bin`/`.cue` images on additional real Nintendo 64 and PlayStation hardware setups.
+This file tracks the open user-facing roadmap for Grandleon. Completed releases are archived under `release/`.
 
 ## Toward 1.0
 
