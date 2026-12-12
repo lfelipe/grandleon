@@ -112,6 +112,84 @@
       "type": "boolean",
       "description": "Whether a player who has not made a local display choice begins with the closer combat presentation enabled. This is an authored presentation default, not a rule: a player may override it on their own machine without changing the game or its saves. Omit it and close-ups begin enabled, which preserves projects authored before this choice existed."
     },
+    "titleScreen": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional branding and title screen presentation used across Godot Desktop, Android, Nintendo 64, and PlayStation 1. Presentation only: omitting it preserves default styling derived from the game's title, theme, and character style.",
+      "properties": {
+        "subtitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "creditLine": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "emblemId": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "sword_crest",
+            "halberd_shield",
+            "crown_laurel",
+            "star_compass",
+            "torii_moon",
+            "skull_flag",
+            "leaf_stag",
+            "anchor_cutlass",
+            "none"
+          ]
+        },
+        "typographyStyle": {
+          "type": "string",
+          "enum": [
+            "classic_serif",
+            "engraved_gold",
+            "clean_scifi",
+            "brush_ink"
+          ]
+        },
+        "paletteId": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "royal_slate_gold",
+            "crimson_iron",
+            "forest_parchment",
+            "obsidian_arcane",
+            "frost_silver",
+            "amber_hearth"
+          ]
+        },
+        "backdropId": {
+          "type": "string",
+          "enum": [
+            "auto_stage",
+            "orchard_dawn",
+            "keep_dusk",
+            "deepwood_mist",
+            "winter_pass",
+            "ashland_eclipse",
+            "sengoku_moon",
+            "pirate_harbor",
+            "scifi_citadel",
+            "mythical_sanctuary",
+            "undead_citadel"
+          ]
+        },
+        "titleMusicId": {
+          "type": "string",
+          "enum": [
+            "cedar_overture",
+            "banners_afar",
+            "willow_village",
+            "stone_and_shadow",
+            "drums_at_the_gate",
+            "first_light"
+          ]
+        }
+      }
+    },
     "defaultTurnOrder": {
       "type": "string",
       "enum": [

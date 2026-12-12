@@ -1011,10 +1011,34 @@ enum class CharacterLoss : std::uint8_t {
 //: schema's `themeId` enumerates exactly these, in this order
 //: (tools/placeholder_art/placeholder_art/themes.py).
 inline constexpr std::uint8_t theme_count = 4;
-
-//: The theme a project that names none is drawn in: the first on the menu,
-//: which substitutes nothing and is therefore the art as it always was.
 inline constexpr std::uint8_t default_theme = 0;
+inline constexpr std::uint8_t title_emblem_count = 10;
+inline constexpr std::uint8_t title_typography_count = 4;
+inline constexpr std::uint8_t title_palette_count = 7;
+inline constexpr std::uint8_t title_backdrop_count = 11;
+inline constexpr std::uint8_t title_music_count = 6;
+
+[[nodiscard]] std::uint8_t title_emblem_index(std::string_view name) noexcept;
+[[nodiscard]] std::uint8_t title_typography_index(std::string_view name) noexcept;
+[[nodiscard]] std::uint8_t title_palette_index(std::string_view name) noexcept;
+[[nodiscard]] std::uint8_t title_backdrop_index(std::string_view name) noexcept;
+[[nodiscard]] std::uint8_t title_music_index(std::string_view name) noexcept;
+
+struct TitleScreenSource final {
+    std::uint8_t emblem{0};
+    std::uint8_t typography{0};
+    std::uint8_t palette{0};
+    std::uint8_t backdrop{0};
+    std::uint8_t title_music{0};
+    std::string subtitle;
+    std::string credit_line;
+
+    [[nodiscard]] bool is_default() const noexcept {
+        return emblem == 0U && typography == 0U && palette == 0U &&
+               backdrop == 0U && title_music == 0U && subtitle.empty() &&
+               credit_line.empty();
+    }
+};
 
 //: The closer combat presentation a game requests when the player has made no
 //: local display choice. Presentation only: a player's local preference may
@@ -1032,7 +1056,7 @@ inline constexpr bool default_battle_closeups = true;
 //: How many backdrops the art library's scene backdrop menu holds. The source
 //: schema's `backgroundId` enumerates exactly these, in this order
 //: (tools/placeholder_art/placeholder_art/backdrops.py).
-inline constexpr std::uint8_t backdrop_count = 7;
+inline constexpr std::uint8_t backdrop_count = 13;
 
 //: The menu index of a backdrop name, or `backdrop_count` for a name the menu
 //: does not hold. There is deliberately no default beside it: a scene that
@@ -1069,6 +1093,8 @@ struct GameSource final {
     //: Whether close combat presentation starts enabled for a player who has
     //: made no local choice. A local choice remains the final authority.
     bool battle_closeups{default_battle_closeups};
+    //: Optional project branding & title-screen presentation. Purely visual.
+    TitleScreenSource title_screen;
     //: The style this game's characters are drawn in. Presentation only, for
     //: the same reason as the theme above: no rule reads it, so it never
     //: enters canonical state. A console build resolves it once, at build

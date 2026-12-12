@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const TranslationPO = preload("res://scripts/creator/translation_po.gd")
 const LANGUAGE_PATTERN := "^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
@@ -38,6 +39,8 @@ var preview_label: Label
 var status_label: Label
 var save_translation_button: Button
 var discard_translation_button: Button
+var clear_translation_button: Button
+var remove_language_button: Button
 var mobile_layout_pending := false
 var export_po_button: Button
 var import_po_button: Button
@@ -55,10 +58,21 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "translations", _navigate_to)
 	_load_project()
 
 
+func _navigate_to(destination_id: String) -> void:
+	if not _commit_pending_translation():
+		return
+	CreatorShell.open_destination(self, destination_id, "res://translations_editor.tscn")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {"save": _save_translation}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		_back_to_projects()
@@ -97,24 +111,27 @@ static func gather_player_strings(value: Dictionary) -> Array[Dictionary]:
 			continue
 		var dialogue: Dictionary = dialogue_value
 		var dialogue_id: String = str(dialogue.get("id", ""))
+		var dialogue_name: String = str(dialogue.get("name", dialogue_id))
 		_add_message(
 			gathered, "dialogues.%s.name" % dialogue_id,
-			str(dialogue.get("name", "")), "Scene name"
+			dialogue_name, "Scene name"
 		)
 		var lines: Array = dialogue.get("lines", [])
 		for line_index: int in lines.size():
 			if not lines[line_index] is Dictionary:
 				continue
 			var line: Dictionary = lines[line_index]
+			var speaker := str(line.get("speaker", ""))
 			_add_message(
 				gathered,
 				"dialogues.%s.lines.%d.speaker" % [dialogue_id, line_index],
-				str(line.get("speaker", "")), "Speaker name"
+				speaker, "Speaker / %s #%d" % [dialogue_name, line_index + 1]
 			)
 			_add_message(
 				gathered,
 				"dialogues.%s.lines.%d.text" % [dialogue_id, line_index],
-				str(line.get("text", "")), "Dialogue"
+				str(line.get("text", "")),
+				"Dialogue / %s (%s) #%d" % [dialogue_name, speaker, line_index + 1]
 			)
 	for campaign_value: Variant in value.get("campaigns", []):
 		if not campaign_value is Dictionary:
@@ -151,9 +168,26 @@ static func gather_player_strings(value: Dictionary) -> Array[Dictionary]:
 						_add_message(gathered, "%s.answers.%d" % [prefix, int(answer.id)],
 							str(answer.text), "Answer / " + str(node.name))
 	gathered.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
-		return str(left.id) < str(right.id)
+		return _natural_id_less(str(left.id), str(right.id))
 	)
 	return gathered
+
+
+static func _natural_id_less(left: String, right: String) -> bool:
+	var a := left.split(".")
+	var b := right.split(".")
+	var limit := mini(a.size(), b.size())
+	for i in limit:
+		if a[i] == b[i]:
+			continue
+		if a[i] == "questions" and b[i] == "answers":
+			return true
+		if a[i] == "answers" and b[i] == "questions":
+			return false
+		if a[i].is_valid_int() and b[i].is_valid_int():
+			return int(a[i]) < int(b[i])
+		return a[i] < b[i]
+	return a.size() < b.size()
 
 
 static func _add_placement_names(
@@ -358,6 +392,10 @@ func _build_interface() -> void:
 	portuguese.tooltip_text = _t("translations.add_portuguese")
 	portuguese.pressed.connect(_add_language_code.bind("pt-BR"))
 	top.add_child(portuguese)
+	remove_language_button = _button("REMOVE LANG", 160)
+	remove_language_button.tooltip_text = "Remove the currently selected translation catalog."
+	remove_language_button.pressed.connect(_remove_selected_language)
+	top.add_child(remove_language_button)
 
 	var filters_scroll := _horizontal_actions(contents)
 	var filters: HBoxContainer = filters_scroll.get_child(0)
@@ -434,6 +472,10 @@ func _build_interface() -> void:
 	discard_translation_button.disabled = true
 	discard_translation_button.pressed.connect(_discard_translation)
 	column.add_child(discard_translation_button)
+	clear_translation_button = _button("CLEAR TRANSLATION", 0)
+	clear_translation_button.disabled = true
+	clear_translation_button.pressed.connect(_clear_translation)
+	column.add_child(clear_translation_button)
 	column.add_child(_label(_t("translations.player_preview"), 16, Color("69d9ff")))
 	preview_label = _label("", 19, Color("a9bdc9"))
 	preview_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -523,6 +565,8 @@ func _refresh_languages() -> void:
 		export_po_button.disabled = selected_language.is_empty()
 	if import_po_button != null:
 		import_po_button.disabled = selected_language.is_empty()
+	if remove_language_button != null:
+		remove_language_button.disabled = selected_language.is_empty()
 	if play_language_button != null:
 		play_language_button.disabled = selected_language.is_empty() or preview_campaign_select.item_count == 0
 
@@ -608,10 +652,12 @@ func _refresh_messages() -> void:
 			_: translated += 1
 		if active_filter != "all" and state != active_filter:
 			continue
-		var searchable := "%s %s %s" % [
+		var entry_for_search := _entry(selected_language, str(message.id))
+		var searchable := "%s %s %s %s" % [
 			str(message.get("id", "")),
 			str(message.get("context", "")),
 			str(message.get("source", "")),
+			str(entry_for_search.get("text", "")),
 		]
 		if not query.is_empty() and not searchable.to_lower().contains(query):
 			continue
@@ -682,7 +728,10 @@ func _select_message(index: int) -> void:
 	selected_message_id = str(message_list.get_item_metadata(index))
 	var message := _message_by_id(selected_message_id)
 	var entry := _entry(selected_language, selected_message_id)
-	source_label.text = "%s\n%s" % [str(message.context).to_upper(), str(message.source)]
+	var source_text := "%s\n%s" % [str(message.context).to_upper(), str(message.source)]
+	if translation_status(selected_language, selected_message_id) == "outdated" and not str(entry.get("source", "")).is_empty():
+		source_text += "\n[Previous source: %s]" % str(entry.get("source", ""))
+	source_label.text = source_text
 	translation_input.text = str(entry.get("text", ""))
 	loaded_translation_text = translation_input.text
 	preview_label.text = "%s  /  %s" % [
@@ -706,6 +755,50 @@ func _update_translation_actions() -> void:
 		or (not _translation_is_dirty() and translation_status(selected_language, selected_message_id) != "outdated")
 	)
 	discard_translation_button.disabled = not _translation_is_dirty()
+	if clear_translation_button != null:
+		clear_translation_button.disabled = selected_language.is_empty() or selected_message_id.is_empty() or _entry(selected_language, selected_message_id).is_empty()
+
+
+func _clear_translation() -> void:
+	if selected_language.is_empty() or selected_message_id.is_empty():
+		return
+	var candidate := project.duplicate(true)
+	var catalogs: Array = candidate.get("translations", [])
+	for catalog_index: int in catalogs.size():
+		if not catalogs[catalog_index] is Dictionary or str(catalogs[catalog_index].get("language", "")) != selected_language:
+			continue
+		var entries: Array = catalogs[catalog_index].get("entries", [])
+		var kept := []
+		for entry: Variant in entries:
+			if entry is Dictionary and str(entry.get("id", "")) == selected_message_id:
+				continue
+			kept.append(entry)
+		catalogs[catalog_index]["entries"] = kept
+		break
+	if _save_candidate(candidate):
+		loaded_translation_text = ""
+		translation_input.text = ""
+		_refresh_messages()
+		_set_status("TRANSLATION CLEARED", false)
+
+
+func _remove_selected_language() -> void:
+	if selected_language.is_empty():
+		return
+	var removed := selected_language
+	var candidate := project.duplicate(true)
+	var catalogs := []
+	for catalog_value: Variant in candidate.get("translations", []):
+		if catalog_value is Dictionary and str(catalog_value.get("language", "")) == removed:
+			continue
+		catalogs.append(catalog_value)
+	candidate["translations"] = catalogs
+	if _save_candidate(candidate):
+		selected_language = ""
+		loaded_translation_text = ""
+		_refresh_languages()
+		_refresh_messages()
+		_set_status("REMOVED LANGUAGE  /  %s" % removed, false)
 
 
 func _discard_translation() -> void:
@@ -834,6 +927,7 @@ func _build_po_dialogs() -> void:
 	export_po_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 	export_po_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	export_po_dialog.filters = PackedStringArray(["*.po ; gettext PO catalog"])
+	export_po_dialog.use_native_dialog = OS.has_feature("android")
 	export_po_dialog.file_selected.connect(_export_po_to)
 	add_child(export_po_dialog)
 
@@ -842,6 +936,7 @@ func _build_po_dialogs() -> void:
 	import_po_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	import_po_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	import_po_dialog.filters = PackedStringArray(["*.po ; gettext PO catalog"])
+	import_po_dialog.use_native_dialog = OS.has_feature("android")
 	import_po_dialog.file_selected.connect(_import_po_from)
 	add_child(import_po_dialog)
 
@@ -896,11 +991,14 @@ func _import_po_from(path: String) -> bool:
 	if selected_language.is_empty():
 		_set_status(_t("translations.po.error.no_language"), true)
 		return false
-	if not FileAccess.file_exists(path):
+	var reader := FileAccess.open(path, FileAccess.READ)
+	if reader == null:
 		_set_status(_t("translations.po.error.read"), true)
 		return false
+	var po_text := reader.get_as_text()
+	reader.close()
 	var imported: Dictionary = TranslationPO.import_catalog(
-		FileAccess.get_file_as_string(path), selected_language, messages,
+		po_text, selected_language, messages,
 		_catalog(selected_language)
 	)
 	if not bool(imported.get("ok", false)):
@@ -1081,13 +1179,16 @@ func _back_to_projects() -> void:
 	if CreatorContext.guided_workflow:
 		get_tree().change_scene_to_file("res://first_battle.tscn")
 		return
-	CreatorContext.clear()
+	CreatorContext.hub_action = ""
+	CreatorContext.hub_return_scene = ""
 	get_tree().change_scene_to_file("res://creator.tscn")
 
 
 func _set_status(message: String, failure: bool) -> void:
 	status_label.text = message
 	status_label.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+	if failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
 
 
 func _t(message_id: String, values: Dictionary = {}) -> String:
@@ -1127,6 +1228,8 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and library != null and not source.is_empty():
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

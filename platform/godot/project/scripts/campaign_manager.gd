@@ -28,6 +28,10 @@ var _action_buttons: Array[Button] = []
 var shop: Control
 var _normal_panel: PanelContainer
 var _finished_shop_node := 0
+var _last_presented_node := 0
+var _header_label: Label
+var _roster_heading: Label
+var _orders_heading: Label
 var _heading: Label
 var _fielded_label: Label
 var _refusal_label: Label
@@ -38,16 +42,19 @@ var _member_name: Label
 var _member_status: Label
 var _member_kit: RichTextLabel
 var _actions_list: VBoxContainer
+var _return_to_shop_button: Button
 var _proceed_button: Button
 var _session_button: Button
 var _footer: Label
 var _name_layer: Control
+var _name_header_label: Label
 var _name_heading: Label
 var _name_input: LineEdit
 var _name_default: Label
 var _name_error: Label
 var _name_save: Button
 var _name_use_default: Button
+var _name_cancel: Button
 
 
 func configure(
@@ -75,16 +82,22 @@ func _ready() -> void:
 
 
 func present(company: Dictionary) -> void:
+	var next_node := int(company.get("node_id", 0))
+	var same_node := visible and not shop.visible and next_node == _last_presented_node
+	var keep_actions := same_node and _actions_open
+	_last_presented_node = next_node
 	_company = company.duplicate(true)
 	_pending = false
-	_actions_open = false
+	_actions_open = keep_actions
 	var refused: bool = str(company.get("refused", "none")) not in ["", "none"]
-	if refused: _finished_shop_node = int(company.get("node_id", 0))
-	var shopping: bool = not company.get("shop_offers", []).is_empty() and not refused and int(company.get("node_id", 0)) != _finished_shop_node
+	if refused: _finished_shop_node = next_node
+	var shopping: bool = not company.get("shop_offers", []).is_empty() and not refused and next_node != _finished_shop_node
 	_normal_panel.visible = not shopping
 	shop.visible = shopping
 	if shopping:
+		_actions_open = false
 		_name_layer.hide()
+		_normal_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 		visible = true
 		shop.present(company)
 		return
@@ -93,8 +106,13 @@ func present(company: Dictionary) -> void:
 		_selected_member_id = int(roster[0].get("member_id", 0))
 	_update_stage_heading()
 	_rebuild()
+	if _return_to_shop_button != null:
+		_return_to_shop_button.visible = not company.get("shop_offers", []).is_empty() and not refused
 	visible = true
-	_focus_primary_action()
+	if keep_actions:
+		_focus_first_action()
+	else:
+		_focus_primary_action()
 
 
 func dismiss() -> void:
@@ -102,6 +120,11 @@ func dismiss() -> void:
 	_pending = false
 	_actions_open = false
 	_finished_shop_node = 0
+	_last_presented_node = 0
+	if _normal_panel != null:
+		_normal_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if _name_layer != null:
+		_name_layer.visible = false
 
 
 func _finish_shop() -> void:
@@ -149,24 +172,54 @@ func set_text_scale(value: float) -> void:
 			control.add_theme_font_size_override(
 				StringName(binding.key), roundi(float(binding.base) * _text_scale)
 			)
+	if shop != null and shop.has_method("set_text_scale"):
+		shop.set_text_scale(_text_scale)
+
+
+func refresh_localization() -> void:
+	if _header_label != null: _header_label.text = _ui("player.company.header")
+	if _roster_heading != null: _roster_heading.text = _ui("player.company.roster")
+	if _orders_heading != null: _orders_heading.text = _ui("player.company.orders")
+	if _name_header_label != null: _name_header_label.text = _ui("player.company.name_header")
+	if _name_save != null: _name_save.text = _ui("player.company.name_save")
+	if _name_use_default != null: _name_use_default.text = _ui("player.company.name_use_default")
+	if _name_cancel != null: _name_cancel.text = _ui("common.cancel")
+	if _return_to_shop_button != null: _return_to_shop_button.text = _ui("player.shop.title")
+	if not _company.is_empty():
+		_update_stage_heading()
+		_rebuild()
+
+
+func _reopen_shop() -> void:
+	if _pending or _company.get("shop_offers", []).is_empty():
+		return
+	_finished_shop_node = 0
+	present(_company)
 
 
 func handle_input(event: InputEvent, controls, player := 1) -> bool:
 	if visible and shop.visible: return shop.handle_input(event, controls, player)
 	if _name_layer != null and _name_layer.visible:
+		var focused := get_viewport().gui_get_focus_owner()
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
 				_close_name_entry()
 				return true
 			if event.keycode == KEY_ENTER:
-				_submit_player_name()
+				if focused is Button and focused != _name_input and _name_layer.is_ancestor_of(focused) and not focused.disabled:
+					focused.pressed.emit()
+				else:
+					_submit_player_name()
 				return true
 		if event is InputEventJoypadButton and event.pressed:
 			if controls.matches("cancel", event.button_index):
 				_close_name_entry()
 				return true
 			if controls.matches("confirm", event.button_index):
-				_submit_player_name()
+				if focused is Button and _name_layer.is_ancestor_of(focused) and not focused.disabled:
+					focused.pressed.emit()
+				else:
+					_submit_player_name()
 				return true
 		return false
 	if not visible or _pending:
@@ -259,7 +312,8 @@ func _build_interface() -> void:
 		scroll.add_child(root)
 	else:
 		panel.add_child(root)
-	root.add_child(_label(_ui("player.company.header"), 16, ACCENT))
+	_header_label = _label(_ui("player.company.header"), 16, ACCENT)
+	root.add_child(_header_label)
 	_heading = _label(_ui("player.company.prepare"), 38, TEXT)
 	root.add_child(_heading)
 
@@ -279,7 +333,8 @@ func _build_interface() -> void:
 	root.add_child(columns)
 
 	var roster_panel := PanelContainer.new()
-	roster_panel.custom_minimum_size = Vector2(520, 650)
+	roster_panel.custom_minimum_size = Vector2(360 if OS.has_feature("android") else 520, 420 if OS.has_feature("android") else 650)
+	roster_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL if OS.has_feature("android") else Control.SIZE_FILL
 	roster_panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0b1823"), 16, Color(0.20, 0.55, 0.68, 0.34), 18)
 	)
@@ -287,7 +342,8 @@ func _build_interface() -> void:
 	var roster_column := VBoxContainer.new()
 	roster_column.add_theme_constant_override("separation", 12)
 	roster_panel.add_child(roster_column)
-	roster_column.add_child(_label(_ui("player.company.roster"), 18, ACCENT))
+	_roster_heading = _label(_ui("player.company.roster"), 18, ACCENT)
+	roster_column.add_child(_roster_heading)
 	var roster_scroll := ScrollContainer.new()
 	roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -301,10 +357,15 @@ func _build_interface() -> void:
 	_store_label = RichTextLabel.new()
 	_store_label.bbcode_enabled = true
 	_store_label.fit_content = true
-	_store_label.custom_minimum_size = Vector2(470, 82)
+	_store_label.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 470, 82)
+	_store_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bind_font(_store_label, "normal_font_size", 16)
 	_store_label.add_theme_color_override("default_color", Color("b7c9d2"))
 	roster_column.add_child(_store_label)
+	_return_to_shop_button = _button(_ui("player.shop.title"))
+	_return_to_shop_button.visible = false
+	_return_to_shop_button.pressed.connect(_reopen_shop)
+	roster_column.add_child(_return_to_shop_button)
 	_proceed_button = _button("")
 	_proceed_button.pressed.connect(_request.bind("proceed", 0, 0, 0))
 	roster_column.add_child(_proceed_button)
@@ -328,14 +389,16 @@ func _build_interface() -> void:
 	_member_kit = RichTextLabel.new()
 	_member_kit.bbcode_enabled = true
 	_member_kit.fit_content = true
-	_member_kit.custom_minimum_size = Vector2(900, 110)
+	_member_kit.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 640, 110)
+	_member_kit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bind_font(_member_kit, "normal_font_size", 18)
 	_member_kit.add_theme_color_override("default_color", Color("b7c9d2"))
 	action_column.add_child(_member_kit)
 	var line := HSeparator.new()
 	line.modulate = Color(0.4, 0.75, 0.9, 0.32)
 	action_column.add_child(line)
-	action_column.add_child(_label(_ui("player.company.orders"), 16, ACCENT))
+	_orders_heading = _label(_ui("player.company.orders"), 16, ACCENT)
+	action_column.add_child(_orders_heading)
 	var action_scroll := ScrollContainer.new()
 	action_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	action_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -380,6 +443,7 @@ func _update_stage_heading() -> void:
 func _rebuild_roster() -> void:
 	_clear(_roster_list)
 	_roster_buttons.clear()
+	var multi := int(_company.get("local_players", 1)) > 1
 	for member: Dictionary in _company.get("roster", []):
 		var member_id := int(member.get("member_id", 0))
 		var marker := _ui(
@@ -387,11 +451,16 @@ func _rebuild_roster() -> void:
 			if bool(member.get("fielded", false))
 			else "player.company.bench_marker"
 		)
-		var button := _button("%s  /  %s" % [
-			String(member.get("name", _ui("player.company.member"))), marker
+		var seat_tag := ("%dP · " % int(member.get("local_player", 1))) if multi else ""
+		var button := _button("%s%s  /  %s" % [
+			seat_tag, String(member.get("name", _ui("player.company.member"))), marker
 		])
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.pressed.connect(_select_member.bind(member_id, true))
+		button.focus_entered.connect(func():
+			if not _pending and _selected_member_id != member_id:
+				_select_member(member_id, false)
+		)
 		_roster_list.add_child(button)
 		_roster_buttons[member_id] = button
 
@@ -405,7 +474,9 @@ func _rebuild_member() -> void:
 		_member_status.text = ""
 		_member_kit.text = ""
 		return
-	_member_name.text = String(member.get("name", _ui("player.company.member")))
+	var multi := int(_company.get("local_players", 1)) > 1
+	var seat_prefix := ("%dP · " % int(member.get("local_player", 1))) if multi else ""
+	_member_name.text = seat_prefix + String(member.get("name", _ui("player.company.member")))
 	var availability_code := String(member.get("availability", "unknown")).to_lower()
 	var availability := _availability_text(availability_code)
 	var field_state := _ui(
@@ -579,7 +650,8 @@ func _build_name_layer() -> void:
 		scroll.add_child(column)
 	else:
 		panel.add_child(column)
-	column.add_child(_label(_ui("player.company.name_header"), 16, ACCENT))
+	_name_header_label = _label(_ui("player.company.name_header"), 16, ACCENT)
+	column.add_child(_name_header_label)
 	_name_heading = _label(_ui("player.company.name_choose"), 32, TEXT)
 	column.add_child(_name_heading)
 	_name_default = _label("", 18, MUTED)
@@ -587,7 +659,8 @@ func _build_name_layer() -> void:
 	column.add_child(_name_default)
 	_name_input = LineEdit.new()
 	_name_input.max_length = 64
-	_name_input.custom_minimum_size = Vector2(900, maxf(96, 48 * MobileLayout.units_per_dp(get_viewport())) if OS.has_feature("android") else 64)
+	_name_input.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 900, maxf(96, 48 * MobileLayout.units_per_dp(get_viewport())) if OS.has_feature("android") else 64)
+	_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bind_font(_name_input, "font_size", 22)
 	_name_input.text_changed.connect(_validate_player_name)
 	column.add_child(_name_input)
@@ -603,9 +676,9 @@ func _build_name_layer() -> void:
 	_name_use_default = _button(_ui("player.company.name_use_default"))
 	_name_use_default.pressed.connect(_use_default_name)
 	buttons.add_child(_name_use_default)
-	var cancel := _button(_ui("common.cancel"))
-	cancel.pressed.connect(_close_name_entry)
-	buttons.add_child(cancel)
+	_name_cancel = _button(_ui("common.cancel"))
+	_name_cancel.pressed.connect(_close_name_entry)
+	buttons.add_child(_name_cancel)
 
 
 func _open_name_entry() -> void:
@@ -620,6 +693,7 @@ func _open_name_entry() -> void:
 	_name_default.text = _ui("player.company.name_default", {"name": default_name})
 	_name_input.text = current if not current.is_empty() else default_name
 	_name_use_default.visible = bool(member.get("has_player_name", false))
+	_normal_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	_name_layer.visible = true
 	_validate_player_name(_name_input.text)
 	_name_input.grab_focus()
@@ -689,6 +763,7 @@ func _use_default_name() -> void:
 
 func _emit_player_name(chosen: String) -> void:
 	_name_layer.visible = false
+	_normal_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	_pending = true
 	_set_pending_state()
 	_footer.text = _ui("player.company.saving_name")
@@ -697,6 +772,7 @@ func _emit_player_name(chosen: String) -> void:
 
 func _close_name_entry() -> void:
 	_name_layer.visible = false
+	_normal_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	_focus_first_action()
 
 

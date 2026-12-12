@@ -219,7 +219,7 @@ def main() -> None:
         for backdrop in (2, 3):
             assert f'"rom:/dialogue_{backdrop}.sprite"' in steel_header
             with Image.open(steel / f"assets/dialogue_{backdrop}.png") as plate:
-                assert plate.size == (160, 120) and plate.mode == "P"
+                assert plate.size == (320, 240) and plate.mode == "P"
         assert digest(steel / "assets/dialogue_2.png") != digest(steel / "assets/dialogue_3.png")
         # Compatible stage art must actually replace the generic plate; a
         # generated path alone can otherwise conceal a selector mismatch.

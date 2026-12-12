@@ -7,6 +7,7 @@ const StoneKeep = preload("res://scripts/stone_keep.gd")
 var console_detail := false
 var materials := {}
 var meshes := {}
+var patterned_textures := {}
 
 func build(parent: Node3D, kind: String, variation: int) -> Node3D:
 	var root := Node3D.new()
@@ -27,10 +28,31 @@ func _material(name: String, colour: String, masonry := false) -> StandardMateri
 	value.albedo_color = Color(colour)
 	value.roughness = 0.96
 	if masonry:
-		value.albedo_texture = StoneKeep.masonry_texture()
+		StoneKeep.apply_masonry(value)
 		value.uv1_scale = Vector3(2, 2, 1)
+	elif name.contains("roof") or name.contains("wood") or name == "bucket":
+		value.albedo_texture = _patterned_texture(name.contains("roof"))
 	materials[name] = value
 	return value
+
+func _patterned_texture(roof: bool) -> Texture2D:
+	if not patterned_textures.has(roof):
+		var path := "res://art/materials/roof_shingles.png" if roof else "res://art/materials/timber_planks.png"
+		if ResourceLoader.exists(path, "Texture2D"):
+			var loaded := ResourceLoader.load(path, "Texture2D")
+			if loaded is Texture2D:
+				patterned_textures[roof] = loaded
+				return loaded as Texture2D
+		var image := Image.create(64, 64, false, Image.FORMAT_RGB8)
+		for y in 64:
+			for x in 64:
+				var seam := (y % 8 == 0 or posmod(x + (y / 8 % 2) * 8, 16) == 0) if roof else x % 16 == 0
+				var grain := float(posmod(x * 13 + y * 29, 11)) * 0.009
+				var shade := 0.63 + grain if seam else 0.85 + grain
+				image.set_pixel(x, y, Color(shade, shade, shade))
+		image.generate_mipmaps()
+		patterned_textures[roof] = ImageTexture.create_from_image(image)
+	return patterned_textures[roof]
 
 func _box(parent: Node3D, at: Vector3, dimensions: Vector3, material: Material) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -260,8 +282,12 @@ func _house(root: Node3D, variation: int) -> void:
 		var tile := _box(root, Vector3(side * 0.40, 1.49, 0), Vector3(0.94, 0.08, 1.55), roof)
 		tile.rotation.z = -side * 0.48
 	_box(root, Vector3(-0.29, 0.30, 0.65), Vector3(0.27, 0.58, 0.04), timber)
+	var hearth_win := _material("window", "a87c42")
+	hearth_win.emission_enabled = true
+	hearth_win.emission = Color("ffb854")
+	hearth_win.emission_energy_multiplier = 0.75
 	for x in [-0.31, 0.31]:
-		_box(root, Vector3(x, 0.98, 0.65), Vector3(0.22, 0.26, 0.04), _material("window", "374747"))
+		_box(root, Vector3(x, 0.98, 0.65), Vector3(0.22, 0.26, 0.04), hearth_win)
 	_box(root, Vector3(0.39, 1.62, -0.28), Vector3(0.21, 0.62, 0.23), _material("chimney", "9b917d", true))
 	# The fixed console cameras see the opposite facade to Godot's cutouts.
 	# Give every visible wall architectural detail instead of a blank box.
@@ -270,7 +296,7 @@ func _house(root: Node3D, variation: int) -> void:
 	for y in [0.10, 0.68, 1.27]:
 		_box(root, Vector3(0, y, -0.635), Vector3(1.42, 0.065, 0.05), timber)
 	for x in [-0.31, 0.31]:
-		_box(root, Vector3(x, 0.98, -0.65), Vector3(0.22, 0.26, 0.04), _material("window", "374747"))
+		_box(root, Vector3(x, 0.98, -0.65), Vector3(0.22, 0.26, 0.04), hearth_win)
 	for side in [-1.0, 1.0]:
-		_box(root, Vector3(side * 0.72, 0.96, 0.15), Vector3(0.04, 0.26, 0.22), _material("window", "374747"))
+		_box(root, Vector3(side * 0.72, 0.96, 0.15), Vector3(0.04, 0.26, 0.22), hearth_win)
 		_box(root, Vector3(side * 0.72, 0.68, 0), Vector3(0.04, 0.06, 1.24), timber)

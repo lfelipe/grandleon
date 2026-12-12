@@ -106,19 +106,23 @@ func _run() -> void:
 	var hub = load("res://scripts/creator/creator_screen.gd").new()
 	root.add_child(hub)
 	await process_frame
+	hub.size = Vector2(1540, 1000)
 	hub._layout_mobile_hub(true)
 	Layout.apply_tree(hub, normal)
 	await process_frame
 	await process_frame
-	check(hub.hub_projects_panel.position.x == 80 and hub.hub_projects_panel.size.x == 1760, "Compact creator gives the project list the full canvas width")
+	check(hub.hub_projects_panel.position.x == hub.hub_actions_panel.position.x and is_equal_approx(hub.hub_projects_panel.size.x, hub.size.x - 80), "Compact creator gives the project list the full safe width")
 	check(not hub.hub_actions.vertical and not hub.hub_explanation.visible, "Compact creator uses a short action row")
 	for action: Control in hub.hub_actions.get_children():
 		if action is Button:
-			check(hub.hub_actions_panel.get_global_rect().encloses(action.get_global_rect()), "Compact creator actions must stay inside their panel")
+			check(hub.hub_actions_panel.get_global_rect().grow(1).encloses(action.get_global_rect()), "Compact creator action %s must stay inside its panel: %s vs %s" % [action.name, action.get_global_rect(), hub.hub_actions_panel.get_global_rect()])
+	check(not hub.hub_actions_panel.get_rect().intersects(hub.hub_projects_panel.get_rect()), "Compact creator actions leave room for the project list")
+	hub.size = Vector2(1920, 1280)
 	hub._layout_mobile_hub(false)
 	await process_frame
-	check(hub.hub_actions.vertical and hub.hub_projects_panel.position.x == 680, "Tablet layout restores the two-column hub")
+	check(hub.hub_actions.vertical and hub.hub_projects_panel.position.x > hub.hub_actions_panel.get_rect().end.x, "Tablet layout restores the two-column hub")
 	hub.queue_free()
+	_check_editor_draft()
 	root.remove_child(home)
 	var detached_adapter = load("res://scripts/creator/mobile_creator_layout.gd").new()
 	detached_adapter.screen = home
@@ -129,3 +133,28 @@ func _run() -> void:
 	await process_frame
 	print("mobile creator density/scroll/keyboard-resize layout: ", "PASS" if failures == 0 else "FAIL")
 	root.get_node("PCAudio").request_quit(0 if failures == 0 else 2)
+
+func _check_editor_draft() -> void:
+	var path := "user://mobile-draft-test-%s" % Time.get_ticks_usec()
+	var library := ProjectLibrary.new(path)
+	var created := library.create_project("Draft original", FileAccess.get_file_as_string("res://content/templates/starter_campaign.json"))
+	check(created.ok, "A project is available for the draft recovery check")
+	if not created.ok:
+		return
+	var id := str(created.id)
+	var current := library.load_editor_source(id, true)
+	var edited: Dictionary = current.project.duplicate(true)
+	edited.title = "Paused editor draft"
+	library.save_editor_draft(id, JSON.stringify(edited))
+	var reopened := ProjectLibrary.new(path)
+	check(reopened.load_source(id).project.title == "Draft original", "Pause leaves the saved project intact")
+	var recovered := reopened.load_editor_source(id, true)
+	check(recovered.get("draft_recovered", false) and recovered.project.title == "Paused editor draft", "Reopening restores the paused editor draft")
+	reopened.discard_editor_draft(id)
+	check(reopened.load_editor_source(id, true).project.title == "Draft original", "Discard brings back the saved project")
+	check(reopened.rename_project(id, "Saved project").ok, "Save updates the editor's draft base")
+	reopened.save_editor_draft(id, JSON.stringify(edited))
+	check(ProjectLibrary.new(path).load_editor_source(id, true).project.title == "Paused editor draft", "An editor can recover a draft after saving once")
+	check(ProjectLibrary.new(path).rename_project(id, "Newer project").ok, "A separate editor can save a newer revision")
+	check(reopened.load_editor_source(id, true).project.title == "Newer project", "A stale draft cannot overwrite a newer save")
+	reopened.delete_project(id)

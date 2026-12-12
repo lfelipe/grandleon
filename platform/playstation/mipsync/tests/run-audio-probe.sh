@@ -31,6 +31,8 @@ ready=$(address s_cd_ready)
 tracks=$(address s_track_count)
 playing=$(address s_playing)
 pad=$(address s_pad_buffers)
+match_q() { grep -Eq "$1" "$2"; }
+match_c() { grep -Ec "$1" "$2" || true; }
 for mode in raw write read; do
     probe=audio_probe.lua
     card=audio.mcd
@@ -47,22 +49,22 @@ for mode in raw write read; do
         -memcard1 "/out/$card" -dofile "/probe/$probe" -iso /disc/game.cue \
         > "$out/$mode.log" 2>&1
     if [[ "$mode" == raw ]]; then
-        rg -q 'MIPSYNC_RAW_AUDIO_INPUT_DONE' "$out/raw.log"
-        rg -q 'MIPSYNC_SETTING name=music value=50 saved=1' "$out/raw.log"
-        rg -q 'MIPSYNC_SETTING name=effects value=80 saved=1' "$out/raw.log"
-        [[ "$(rg -c 'MIPSYNC_SETTING name=music ' "$out/raw.log")" == 1 ]]
-        [[ "$(rg -c 'MIPSYNC_SETTING name=effects ' "$out/raw.log")" == 1 ]]
+        match_q 'MIPSYNC_RAW_AUDIO_INPUT_DONE' "$out/raw.log"
+        match_q 'MIPSYNC_SETTING name=music value=50 saved=1' "$out/raw.log"
+        match_q 'MIPSYNC_SETTING name=effects value=80 saved=1' "$out/raw.log"
+        [[ "$(match_c 'MIPSYNC_SETTING name=music ' "$out/raw.log")" == 1 ]]
+        [[ "$(match_c 'MIPSYNC_SETTING name=effects ' "$out/raw.log")" == 1 ]]
     else
-        rg -q 'MIPSYNC_AUDIO_TRANSPORT_READY tracks=7 theme=0' "$out/$mode.log"
-        rg -q "MIPSYNC_AUDIO_PROBE_DONE mode=$mode" "$out/$mode.log"
+        match_q 'MIPSYNC_AUDIO_TRANSPORT_READY tracks=7 theme=0' "$out/$mode.log"
+        match_q "MIPSYNC_AUDIO_PROBE_DONE mode=$mode" "$out/$mode.log"
     fi
 done
-rg -q 'MIPSYNC_SETTING name=music value=35 saved=1' "$out/write.log"
-rg -q 'MIPSYNC_SETTING name=effects value=80 saved=1' "$out/write.log"
-rg -q 'MIPSYNC_BATTLE_MENU screen=settings' "$out/write.log"
-rg -q 'MIPSYNC_SETTING name=music value=40 saved=1' "$out/write.log"
-rg -q 'MIPSYNC_SETTING name=effects value=75 saved=1' "$out/write.log"
-rg -q 'MIPSYNC_SETTINGS_LOAD .*music=40 effects=75' "$out/read.log"
+match_q 'MIPSYNC_SETTING name=music value=35 saved=1' "$out/write.log"
+match_q 'MIPSYNC_SETTING name=effects value=80 saved=1' "$out/write.log"
+match_q 'MIPSYNC_BATTLE_MENU screen=settings' "$out/write.log"
+match_q 'MIPSYNC_SETTING name=music value=40 saved=1' "$out/write.log"
+match_q 'MIPSYNC_SETTING name=effects value=75 saved=1' "$out/write.log"
+match_q 'MIPSYNC_SETTINGS_LOAD .*music=40 effects=75' "$out/read.log"
 for screen in title battle; do
     ffmpeg -v error -y -f rawvideo -pixel_format bgr555le -video_size 320x240 \
         -i "$out/audio-$screen.bin" -frames:v 1 "$out/audio-$screen.png"

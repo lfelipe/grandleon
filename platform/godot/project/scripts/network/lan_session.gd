@@ -228,7 +228,16 @@ func _process(_delta: float) -> void:
 	if discovery != null:
 		if discovering and now >= _next_discover:
 			_next_discover = now + 1200
-			for destination: String in ["255.255.255.255", "127.0.0.1"]:
+			var destinations: PackedStringArray = ["255.255.255.255", "127.0.0.1"]
+			for address: String in IP.get_local_addresses():
+				if address.contains(":") or address == "127.0.0.1" or address.begins_with("169.254."):
+					continue
+				var parts := address.split(".")
+				if parts.size() == 4:
+					var bcast := "%s.%s.%s.255" % [parts[0], parts[1], parts[2]]
+					if not destinations.has(bcast):
+						destinations.append(bcast)
+			for destination: String in destinations:
 				discovery.set_dest_address(destination, _discovery_port)
 				discovery.put_packet(JSON.stringify({"magic": MAGIC, "version": PROTOCOL, "type": "discover"}).to_utf8_buffer())
 		for _index in mini(32, discovery.get_available_packet_count()):
@@ -256,9 +265,9 @@ func _process(_delta: float) -> void:
 	if peer == null: return
 	if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		if connected: _peer_disconnected(1)
-		elif _started > 0 and now - _started > HANDSHAKE_TIMEOUT_MS:
+		elif _started > 0 and now - _started > 1500:
 			_close_peer()
-			_status("lan.timeout")
+			_status("lan.timeout" if now - _started > HANDSHAKE_TIMEOUT_MS else "lan.network_error")
 			_schedule_rejoin()
 		return
 	peer.poll()
@@ -283,8 +292,9 @@ func _process(_delta: float) -> void:
 			var expired_peer := remote_peer
 			_peer_disconnected(expired_peer)
 			if expired_peer != 0: peer.disconnect_peer(expired_peer, true)
-		else: _close_peer()
-		_status("lan.timeout")
+		else:
+			_close_peer()
+			_status("lan.timeout")
 		_schedule_rejoin()
 	if _parts_started > 0 and now - _parts_started > 10000:
 		_parts.clear()
@@ -399,6 +409,7 @@ func _receive(value: Dictionary, sender := 0) -> void:
 	if role == "client" and kind == "launch_public":
 		var public_metadata := _check_public_launch(value)
 		if public_metadata.is_empty():
+			_close_peer()
 			_status("lan.invalid_campaign")
 			return
 		_accept_launch(public_metadata, PackedByteArray(), value.token)
@@ -406,7 +417,10 @@ func _receive(value: Dictionary, sender := 0) -> void:
 	if role == "client" and kind == "launch":
 		var meta: Variant = value.get("metadata")
 		var bytes: Variant = value.get("package")
-		if not meta is Dictionary or not bytes is PackedByteArray or bytes.size() > 16 * 1024 * 1024 or _hash(bytes) != meta.get("sha256", ""): return
+		if not meta is Dictionary or not bytes is PackedByteArray or bytes.size() > 16 * 1024 * 1024 or _hash(bytes) != meta.get("sha256", ""):
+			_close_peer()
+			_status("lan.invalid_campaign")
+			return
 		if adapter != null and (meta.get("campaign") != metadata.get("campaign") or meta.get("sha256") != metadata.get("sha256")):
 			_close_peer()
 			_status("lan.different_room")
@@ -414,12 +428,15 @@ func _receive(value: Dictionary, sender := 0) -> void:
 		var inspector = ClassDB.instantiate("GrandleonSession")
 		var info: Dictionary = inspector.inspect_campaign(bytes, str(meta.get("campaign", "")))
 		if not info.get("ok", false):
+			_close_peer()
 			_status("lan.invalid_campaign")
 			return
 		if info.get("required_allied_sight", false) or public_guest() or meta.get("public_sight") == true:
+			_close_peer()
 			_status("lan.allied_sight_unavailable")
 			return
 		if info.get("required_weapon_condition", false) or meta.get("weapon_condition", false) == true:
+			_close_peer()
 			_status("lan.version_mismatch")
 			return
 		_accept_launch(meta, bytes, str(value.get("token", "")))

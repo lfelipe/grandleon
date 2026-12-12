@@ -1,6 +1,6 @@
 Grandleon is distributed under the MIT License; see LICENSE.
 
-The PC builds include Godot Engine 4.7.2 and link godot-cpp
+The PC builds include Godot Engine 4.8 and link godot-cpp
 10.0.0-stable.
 Both are distributed under the MIT License and retain their upstream
 copyrights. The release bundle includes their complete license files and the
@@ -47,6 +47,10 @@ The original Grandleon compositions and rendering scripts use the project's
 MIT License. Sample provenance and the CC0 text are in assets/audio.
 
     https://github.com/sgossner/VSCO-2-CE
+
+The Godot player and creator include Noto Sans and Noto Serif from Google
+under the SIL Open Font License 1.1. The font license is bundled under
+platform/godot/project/theme/fonts.
 
 The Nintendo 64 and PlayStation interfaces use Spleen 6x12 by Frederic Cambus under the
 BSD 2-Clause license. The font source, bitmap atlas and complete license are

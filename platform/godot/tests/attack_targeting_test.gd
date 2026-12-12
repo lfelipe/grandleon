@@ -352,7 +352,7 @@ func _run() -> void:
 	player.free()
 	if failures == 0:
 		print("native attack forecast, target visibility and named ability selection passed")
-	quit(1 if failures else 0)
+	root.get_node("PCAudio").request_quit(1 if failures else 0)
 
 
 func _check_initial_unit_shortcuts(player, allies: Array, enemies: Array) -> void:

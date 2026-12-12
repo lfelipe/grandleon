@@ -11,7 +11,6 @@ namespace {
 
 constexpr std::size_t kVerticesPerParticle = 4U;
 constexpr std::size_t kParticlesPerBatch = 16U;
-constexpr std::int16_t kUvEnd = 31 << 5;
 
 std::uint32_t hash_u32(std::uint32_t v) {
     v ^= v >> 16U;
@@ -44,11 +43,11 @@ void set_vert(T3DVertPacked* buffer, std::size_t idx,
 
 }  // namespace
 
-bool BoardParticles::open(sprite_t* soft_orb) {
-    texture_ = soft_orb;
+bool BoardParticles::open(sprite_t* particle_atlas) {
+    texture_ = particle_atlas;
     if (!vertices_) {
         vertices_ = static_cast<T3DVertPacked*>(malloc_uncached(
-            sizeof(T3DVertPacked) * (capacity * kVerticesPerParticle / 2U)
+            sizeof(T3DVertPacked) * ((dense_ ? kDenseCapacity : capacity) * kVerticesPerParticle / 2U)
         ));
     }
     active_count_ = 0U;
@@ -63,6 +62,7 @@ void BoardParticles::configure_ambient(int min_x, int max_x, int min_z, int max_
     style_ = style;
     fire_emitter_count_ = 0U;
     water_emitter_count_ = 0U;
+    smoke_emitter_count_ = 0U;
 }
 
 void BoardParticles::clear_effects() {
@@ -76,6 +76,10 @@ void BoardParticles::add_fire_emitter(std::int16_t x, std::int16_t y, std::int16
     if (fire_emitter_count_ < max_emitters) {
         fire_emitters_[fire_emitter_count_++] = {x, y, z};
     }
+}
+
+void BoardParticles::add_smoke_emitter(std::int16_t x, std::int16_t y, std::int16_t z) {
+    if (smoke_emitter_count_ < max_emitters) smoke_emitters_[smoke_emitter_count_++] = {x, y, z};
 }
 
 void BoardParticles::add_water_emitter(std::int16_t x, std::int16_t y, std::int16_t z) {
@@ -104,6 +108,7 @@ void BoardParticles::spawn_dust(std::int16_t x, std::int16_t y, std::int16_t z) 
         p.b = 180U;
         p.life = p.max_life = 14U;
         p.radius = 8U;
+        p.shape = Shape::orb;
     }
 }
 
@@ -123,6 +128,7 @@ void BoardParticles::spawn_water_splash(std::int16_t x, std::int16_t y, std::int
         p.b = 255U;
         p.life = p.max_life = 13U;
         p.radius = 7U;
+        p.shape = (i & 1) ? Shape::star : Shape::orb;
     }
 }
 
@@ -141,8 +147,43 @@ void BoardParticles::spawn_defeat_embers(std::int16_t x, std::int16_t y, std::in
         p.g = static_cast<std::uint8_t>(216U + (i & 1) * 32U);
         p.b = static_cast<std::uint8_t>(142U + (i & 1) * 60U);
         p.life = p.max_life = 22U;
-        p.radius = 8U;
+        p.radius = 9U;
+        p.shape = (i % 3 == 0) ? Shape::star : Shape::wisp;
+        p.additive = true;
     }
+}
+
+void BoardParticles::spawn_style_burst(
+    std::int16_t x, std::int16_t y, std::int16_t z,
+    std::uint8_t cr, std::uint8_t cg, std::uint8_t cb,
+    int count, Shape shape, bool rise
+) {
+    const int n = std::min(16, dense_ ? (count + 4) : count);
+    for (int i = 0; i < n; ++i) {
+        auto& p = bursts_[next_burst_++ % kBurstCapacity];
+        const std::uint32_t rnd = next_rand();
+        const float angle = (6.28318F * static_cast<float>(i)) / static_cast<float>(std::max(1, n))
+            + static_cast<float>(rnd & 31U) * 0.02F;
+        const float speed = rise ? 0.55F : (1.15F + static_cast<float>((rnd >> 6U) % 5U) * 0.25F);
+        p.x = static_cast<float>(x);
+        p.y = static_cast<float>(y + (rise ? 12 : 18));
+        p.z = static_cast<float>(z);
+        p.vx = std::cos(angle) * speed;
+        p.vy = rise ? (1.25F + static_cast<float>((rnd >> 10U) % 5U) * 0.18F)
+                    : (0.85F + static_cast<float>((rnd >> 10U) % 6U) * 0.28F);
+        p.vz = std::sin(angle) * speed;
+        p.r = cr;
+        p.g = cg;
+        p.b = cb;
+        p.life = p.max_life = rise ? 24U : 20U;
+        p.radius = rise ? 9U : 11U;
+        p.shape = (i & 1) ? shape : Shape::orb;
+        p.additive = true;
+    }
+}
+
+void BoardParticles::spawn_miss_whoosh(std::int16_t x, std::int16_t y, std::int16_t z) {
+    spawn_style_burst(x, y, z, 178U, 218U, 248U, 5, Shape::wisp, false);
 }
 
 void BoardParticles::spawn_projectile(
@@ -186,15 +227,18 @@ void BoardParticles::spawn_burst(std::int16_t x, std::int16_t y, std::int16_t z,
             p.r = 255U; p.g = static_cast<std::uint8_t>(188U + (i & 1) * 56U); p.b = 96U;
         }
         p.life = p.max_life = 20U;
-        p.radius = heal ? 9U : 10U;
+        p.radius = heal ? 9U : 11U;
+        p.shape = heal ? ((i & 1) ? Shape::star : Shape::orb) : Shape::star;
+        p.additive = true;
     }
 }
 
 void BoardParticles::push(
     std::int16_t x, std::int16_t y, std::int16_t z, float radius,
-    std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a
+    std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a,
+    Shape shape
 ) {
-    if (!vertices_ || active_count_ >= capacity || radius < 1.0F || a < 12U) return;
+    if (!vertices_ || active_count_ >= (dense_ ? kDenseCapacity : capacity) || radius < 1.0F || a < 12U) return;
     const std::size_t first = active_count_ * kVerticesPerParticle;
     const float dx_r = rx_ * radius;
     const float dz_r = rz_ * radius;
@@ -202,22 +246,29 @@ void BoardParticles::push(
     const float dy_u = uy_ * radius;
     const float dz_u = uz_ * radius;
     const std::uint32_t rgba = pack_rgba(r, g, b, a);
+    // Four 32x32 quadrants inside the 64x64 I8 particle atlas (1-texel inner inset).
+    const int qx = (static_cast<int>(shape) & 1) * 32;
+    const int qy = ((static_cast<int>(shape) >> 1) & 1) * 32;
+    const auto u0 = static_cast<std::int16_t>((qx + 1) << 5);
+    const auto u1 = static_cast<std::int16_t>((qx + 30) << 5);
+    const auto v0 = static_cast<std::int16_t>((qy + 1) << 5);
+    const auto v1 = static_cast<std::int16_t>((qy + 30) << 5);
     set_vert(vertices_, first + 0U,
              static_cast<std::int16_t>(std::round(x - dx_r - dx_u)),
              static_cast<std::int16_t>(std::round(y - dy_u)),
-             static_cast<std::int16_t>(std::round(z - dz_r - dz_u)), 0, kUvEnd, rgba);
+             static_cast<std::int16_t>(std::round(z - dz_r - dz_u)), u0, v1, rgba);
     set_vert(vertices_, first + 1U,
              static_cast<std::int16_t>(std::round(x + dx_r - dx_u)),
              static_cast<std::int16_t>(std::round(y - dy_u)),
-             static_cast<std::int16_t>(std::round(z + dz_r - dz_u)), kUvEnd, kUvEnd, rgba);
+             static_cast<std::int16_t>(std::round(z + dz_r - dz_u)), u1, v1, rgba);
     set_vert(vertices_, first + 2U,
              static_cast<std::int16_t>(std::round(x + dx_r + dx_u)),
              static_cast<std::int16_t>(std::round(y + dy_u)),
-             static_cast<std::int16_t>(std::round(z + dz_r + dz_u)), kUvEnd, 0, rgba);
+             static_cast<std::int16_t>(std::round(z + dz_r + dz_u)), u1, v0, rgba);
     set_vert(vertices_, first + 3U,
              static_cast<std::int16_t>(std::round(x - dx_r + dx_u)),
              static_cast<std::int16_t>(std::round(y + dy_u)),
-             static_cast<std::int16_t>(std::round(z - dz_r + dz_u)), 0, 0, rgba);
+             static_cast<std::int16_t>(std::round(z - dz_r + dz_u)), u0, v0, rgba);
     ++active_count_;
 }
 
@@ -270,34 +321,26 @@ void BoardParticles::update(
                 const auto b = static_cast<std::uint8_t>(std::clamp(static_cast<int>(124.0F - frac * 108.0F), 18, 140));
                 const auto a = static_cast<std::uint8_t>(std::clamp(static_cast<int>((1.0F - frac) * 225.0F), 0, 225));
                 push(static_cast<std::int16_t>(em.x + sway_x), py,
-                     static_cast<std::int16_t>(em.z + sway_z), radius, 255U, g, b, a);
+                     static_cast<std::int16_t>(em.z + sway_z), radius * 1.15F, 255U, g, b, a, Shape::wisp);
             }
         }
     }
 
-    // 2. River foam sparkles drifting along flowing channels.
-    if (water_emitter_count_ > 0U) {
-        const std::size_t count = std::min(kWaterParticles, water_emitter_count_ * 2U);
-        for (std::size_t i = 0U; i < count; ++i) {
-            const auto& em = water_emitters_[i % water_emitter_count_];
-            const std::uint32_t seed = hash_u32(static_cast<std::uint32_t>(i * 71U + 7U));
-            const int pulse = view::ambient_wave_q12(t * 2U + (seed & 63U), seed);
-            if (pulse < 1200) continue;
-            const int across = static_cast<int>((seed >> 8U) % 29U) - 14;
-            const int along = static_cast<int>((t + (seed >> 16U)) % 36U) - 18;
-            const int dx = water_axis == 2 ? along : across;
-            const int dz = water_axis == 2 ? across : along;
-            const auto a = static_cast<std::uint8_t>(std::clamp((pulse - 1200) * 190 / 2896, 35, 190));
-            push(static_cast<std::int16_t>(em.x + dx), static_cast<std::int16_t>(em.y + 3),
-                 static_cast<std::int16_t>(em.z + dz), 4.5F, 224U, 250U, 246U, a);
+    // Pass A (alpha-blended): chimney smoke, ambient petals/leaves, non-additive dust bursts.
+    if (animate) {
+        for (std::size_t index = 0; index < smoke_emitter_count_; ++index) {
+            const auto& source = smoke_emitters_[index];
+            const unsigned age = (t + index * 19U) % 37U;
+            push(source.x + age / 5, source.y + age, source.z - age / 9,
+                4.0F + age * 0.15F, 160U, 170U, 176U,
+                static_cast<std::uint8_t>(105U - age * 2U), Shape::wisp);
         }
     }
-
-    // 3. Atmospheric drifting orchard petals, forest fireflies, and sunlit motes.
     if (style_ != AmbientStyle::none) {
         const int span_x = max_x_ - min_x_;
         const int span_z = max_z_ - min_z_;
-        for (std::size_t i = 0U; i < kAmbientCount; ++i) {
+        const std::size_t ambient_limit = dense_ ? kDenseAmbientCount : kAmbientCount;
+        for (std::size_t i = 0U; i < ambient_limit; ++i) {
             const std::uint32_t seed = hash_u32(static_cast<std::uint32_t>(i * 193U + 53U));
             const int speed_x = (style_ == AmbientStyle::orchard || style_ == AmbientStyle::watch) ? 1 : 0;
             const int base_x = static_cast<int>(seed % static_cast<std::uint32_t>(span_x));
@@ -310,33 +353,31 @@ void BoardParticles::update(
             const auto pz = static_cast<std::int16_t>(min_z_ + base_z + sway_z);
             const auto py = static_cast<std::int16_t>(26 + static_cast<int>((seed >> 20U) % 44U) + bob_y);
 
-            std::uint8_t r = 252U, g = 240U, b = 188U, a = 128U;
-            float radius = 4.5F;
+            std::uint8_t r = 244U, g = 228U, b = 176U, a = 84U;
+            float radius = 3.2F;
+            Shape shape = Shape::orb;
             if (style_ == AmbientStyle::forest) {
                 const int glow = view::ambient_wave_q12(t * 2U + (seed & 127U), seed);
-                r = 224U; g = 255U; b = 160U;
-                a = static_cast<std::uint8_t>(std::clamp(95 + glow * 100 / 4096, 32, 195));
-                radius = 5.5F;
+                if (i % 3U == 0U) {
+                    r = 148U; g = 198U; b = 118U; a = 92U; radius = 3.2F; shape = Shape::orb;
+                } else {
+                    r = 216U; g = 238U; b = 152U;
+                    a = static_cast<std::uint8_t>(std::clamp(68 + glow * 44 / 4096, 28, 112));
+                    radius = 3.4F; shape = Shape::orb;
+                }
             } else if (style_ == AmbientStyle::orchard) {
-                r = (i & 1U) ? 255U : 246U;
-                g = (i & 1U) ? 238U : 216U;
-                b = (i & 1U) ? 190U : 164U;
-                a = 138U;
-                radius = 4.5F;
+                r = (i & 1U) ? 246U : 238U; g = (i & 1U) ? 222U : 202U; b = (i & 1U) ? 176U : 154U;
+                a = 88U; radius = 3.1F; shape = Shape::orb;
             } else if (style_ == AmbientStyle::watch) {
-                r = 255U; g = 204U; b = 126U;
-                a = 135U;
-                radius = 4.8F;
+                r = 252U; g = 186U; b = 102U; a = 116U; radius = 3.6F;
+                shape = (i & 1U) ? Shape::wisp : Shape::orb;
             } else if (style_ == AmbientStyle::keep) {
-                r = 232U; g = 240U; b = 250U;
-                a = 115U;
-                radius = 4.2F;
+                r = 218U; g = 228U; b = 242U; a = 84U; radius = 3.1F;
+                shape = Shape::orb;
             }
-            push(px, py, pz, radius, r, g, b, a);
+            push(px, py, pz, radius, r, g, b, a, shape);
         }
     }
-
-    // 4. Short-lived gameplay bursts (footstep dust, combat sparks, healing motes).
     for (auto& p : bursts_) {
         if (p.life == 0U) continue;
         if (animate) {
@@ -346,16 +387,47 @@ void BoardParticles::update(
             p.vy *= 0.94F;
             --p.life;
         }
+        if (p.additive) continue;
         const auto a = static_cast<std::uint8_t>(
             std::clamp<int>(static_cast<int>(p.life) * 220 / std::max<int>(1, p.max_life), 0, 220)
         );
         const float radius = static_cast<float>(p.radius) *
             (static_cast<float>(p.life + 4U) / static_cast<float>(p.max_life + 4U));
         push(static_cast<std::int16_t>(p.x), static_cast<std::int16_t>(p.y),
-             static_cast<std::int16_t>(p.z), radius, p.r, p.g, p.b, a);
+             static_cast<std::int16_t>(p.z), radius, p.r, p.g, p.b, a, p.shape);
+    }
+    alpha_count_ = active_count_;
+
+    // Pass B (true hardware RDP additive glow): river sparkles, combat sparks, spells, projectiles.
+    if (water_emitter_count_ > 0U) {
+        const std::size_t count = std::min(kWaterParticles, water_emitter_count_ * 2U);
+        for (std::size_t i = 0U; i < count; ++i) {
+            const auto& em = water_emitters_[i % water_emitter_count_];
+            const std::uint32_t seed = hash_u32(static_cast<std::uint32_t>(i * 71U + 7U));
+            const int pulse = view::ambient_wave_q12(t * 2U + (seed & 63U), seed);
+            if (pulse < 1000) continue;
+            const int across = static_cast<int>((seed >> 8U) % 29U) - 14;
+            const int along = static_cast<int>((t + (seed >> 16U)) % 36U) - 18;
+            const int dx = water_axis == 2 ? along : across;
+            const int dz = water_axis == 2 ? across : along;
+            const auto a = static_cast<std::uint8_t>(std::clamp((pulse - 1000) * 195 / 3096, 36, 195));
+            push(static_cast<std::int16_t>(em.x + dx), static_cast<std::int16_t>(em.y + 3),
+                 static_cast<std::int16_t>(em.z + dz), 5.8F, 210U, 240U, 248U, a, Shape::star);
+        }
+    }
+    for (const auto& p : bursts_) {
+        if (p.life == 0U || !p.additive) continue;
+        const auto a = static_cast<std::uint8_t>(
+            std::clamp<int>(static_cast<int>(p.life) * 230 / std::max<int>(1, p.max_life), 0, 230)
+        );
+        const float radius = static_cast<float>(p.radius) *
+            (static_cast<float>(p.life + 4U) / static_cast<float>(p.max_life + 4U));
+        push(static_cast<std::int16_t>(p.x), static_cast<std::int16_t>(p.y),
+             static_cast<std::int16_t>(p.z), radius, p.r, p.g, p.b, a, p.shape);
     }
 
-    // 5. 3D arcing ranged projectiles & magic bolts with glowing particle trails.
+    // 5. 3D arcing ranged projectiles & magic bolts with glowing additive particle trails.
+    const int trail_steps = dense_ ? 5 : 3;
     for (auto& pr : projectiles_) {
         if (!pr.active) continue;
         const float u = std::clamp(
@@ -367,17 +439,17 @@ void BoardParticles::update(
         const std::uint8_t r = pr.magic ? 148U : 255U;
         const std::uint8_t g = pr.magic ? 216U : 234U;
         const std::uint8_t b = pr.magic ? 255U : 138U;
-        // Core glowing bolt + 3 trailing shimmer orbs
         push(static_cast<std::int16_t>(px), static_cast<std::int16_t>(py),
-             static_cast<std::int16_t>(pz), pr.magic ? 14.0F : 11.0F, 255U, 252U, 232U, 248U);
-        for (int trail = 1; trail <= 3; ++trail) {
-            const float tu = std::max(0.0F, u - static_cast<float>(trail) * 0.085F);
+             static_cast<std::int16_t>(pz), pr.magic ? 15.0F : 11.5F, 255U, 252U, 232U, 248U,
+             pr.magic ? Shape::star : Shape::orb);
+        for (int trail = 1; trail <= trail_steps; ++trail) {
+            const float tu = std::max(0.0F, u - static_cast<float>(trail) * 0.075F);
             const float tarc = 30.0F * 4.0F * tu * (1.0F - tu);
             push(static_cast<std::int16_t>(pr.x0 + (pr.x1 - pr.x0) * tu),
                  static_cast<std::int16_t>(pr.y0 + (pr.y1 - pr.y0) * tu + tarc),
                  static_cast<std::int16_t>(pr.z0 + (pr.z1 - pr.z0) * tu),
-                 (pr.magic ? 10.5F : 8.0F) - static_cast<float>(trail) * 1.7F,
-                 r, g, b, static_cast<std::uint8_t>(205U - trail * 45U));
+                 std::max(3.0F, (pr.magic ? 10.5F : 8.0F) - static_cast<float>(trail) * 1.35F),
+                 r, g, b, static_cast<std::uint8_t>(std::max(30, 210 - trail * 34)));
         }
         if (animate) {
             ++pr.frame;
@@ -388,23 +460,46 @@ void BoardParticles::update(
 
 void BoardParticles::draw() const {
     if (!vertices_ || !texture_ || active_count_ == 0U) return;
-    rdpq_mode_begin();
-        rdpq_mode_zbuf(true, false);
-        rdpq_mode_tlut(TLUT_NONE);
-        rdpq_mode_filter(FILTER_BILINEAR);
-        rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, SHADE), (TEX0, 0, SHADE, 0)));
-        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-        rdpq_mode_alphacompare(4);
-        rdpq_mode_fog(0);
-    rdpq_mode_end();
+    const auto submit_range = [&](std::size_t start, std::size_t end) {
+        for (std::size_t begin = start; begin < end; begin += kParticlesPerBatch) {
+            const std::size_t count = std::min(kParticlesPerBatch, end - begin);
+            t3d_vert_load(vertices_ + begin * 2U, 0, static_cast<std::uint32_t>(count * kVerticesPerParticle));
+            t3d_quad_draw_unindexed(0, static_cast<std::uint32_t>(count));
+        }
+    };
     rdpq_sprite_upload(TILE0, texture_, nullptr);
     t3d_state_set_drawflags(static_cast<T3DDrawFlags>(
         T3D_FLAG_SHADED | T3D_FLAG_TEXTURED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT
     ));
-    for (std::size_t begin = 0U; begin < active_count_; begin += kParticlesPerBatch) {
-        const std::size_t count = std::min(kParticlesPerBatch, active_count_ - begin);
-        t3d_vert_load(vertices_ + begin * 2U, 0, static_cast<std::uint32_t>(count * kVerticesPerParticle));
-        t3d_quad_draw_unindexed(0, static_cast<std::uint32_t>(count));
+    if (alpha_count_ > 0U) {
+        rdpq_mode_begin();
+            rdpq_mode_zbuf(true, false);
+            rdpq_mode_antialias(AA_NONE);
+            rdpq_mode_tlut(TLUT_NONE);
+            rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_dithering(DITHER_SQUARE_NONE);
+            rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, SHADE), (TEX0, 0, SHADE, 0)));
+            rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+            rdpq_mode_alphacompare(4);
+            rdpq_mode_fog(0);
+        rdpq_mode_end();
+        submit_range(0U, alpha_count_);
+    }
+    if (active_count_ > alpha_count_) {
+        // Real N64 RDP hardware wraps modulo-256 on MEMORY_RGB * ONE additive overflow;
+        // use clamped RDPQ_BLENDER_MULTIPLY with luminous particle colors to avoid neon artifacts.
+        rdpq_mode_begin();
+            rdpq_mode_zbuf(true, false);
+            rdpq_mode_antialias(AA_NONE);
+            rdpq_mode_tlut(TLUT_NONE);
+            rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_mode_dithering(DITHER_SQUARE_NONE);
+            rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, SHADE), (TEX0, 0, SHADE, 0)));
+            rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+            rdpq_mode_alphacompare(4);
+            rdpq_mode_fog(0);
+        rdpq_mode_end();
+        submit_range(alpha_count_, active_count_);
     }
 }
 

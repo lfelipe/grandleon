@@ -8,5 +8,5 @@ set "players="
 if defined GRANDLEON_PLAYERS set "players=--players=%GRANDLEON_PLAYERS%"
 set "mode="
 if exist "%bundle%PLAYER-ONLY" set "mode=--player-only"
-"%bundle%Godot_v4.7.2-stable_win64_console.exe" --path "%bundle%project" -- --package=res://game.gpk --campaign=%campaign% %players% %mode% %*
+"%bundle%Godot_v4.8-stable_win64_console.exe" --path "%bundle%project" -- --package=res://game.gpk --campaign=%campaign% %players% %mode% %*
 exit /b %errorlevel%

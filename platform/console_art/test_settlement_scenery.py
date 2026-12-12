@@ -111,13 +111,14 @@ class SettlementTests(unittest.TestCase):
             path = Path(folder) / "models.hpp"
             write_n64_header(REPO, path)
             body = path.read_text().split(" batches = {{", 1)[1].split("}};", 1)[0]
-            batches = re.findall(r"\{(\d+),(\d+),(\d+),(\d+),(true|false)\}", body)
+            batches = re.findall(r"\{(\d+),(\d+),(\d+),(\d+),(\d+)\}", body)
             self.assertGreater(len(batches), 0)
-            for first, count, _offset, index_count, _masonry in batches:
+            for first, count, _offset, index_count, material in batches:
                 self.assertEqual(int(first) % 2, 0)
                 self.assertEqual(int(count) % 2, 0)
                 self.assertLessEqual(int(count), 32)
                 self.assertEqual(int(index_count) % 3, 0)
+                self.assertIn(int(material), (0, 1, 2, 3, 4))
 
     def test_campaign_regeneration_retains_authored_translations(self):
         game = REPO / "games/steel_and_cedar"

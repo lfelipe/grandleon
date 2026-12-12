@@ -8,9 +8,10 @@
 2. Choose an anonymous participant code, record the display model, viewing
    distance and relevant accessibility settings, then select the study and
    player. Within each study and player, assign participants to A, B, C and D
-   in repeating order. Keep groups balanced within each display setup. Each
-   participant sees only one study and player. Keep the assignments and answer
-   key out of the participant's view.
+   in repeating order. Use the same setup notes for each session at that setup.
+   Keep groups balanced within each display setup. Each participant sees only
+   one study and player. Keep the assignments and answer key out of the
+   participant's view.
 3. Ask the participant to read the on-screen instruction and start the
    capture. Target recognition uses one five-second still and takes the first
    Space press as recognition time. Combat motion uses two silent clips in
@@ -24,6 +25,11 @@
    digests, display viewport, pixel ratio, arm, order and timing. Use the
    capture digests to tie a result to the archived media. The session runs
    locally and sends no results.
+
+Keep the original downloads and the observer ZIP together. Before scoring,
+use `check_readability_sessions.py` from the repository's
+`tools/renderer_comparison` directory to verify the batch and review its
+group counts by player, study and display setup.
 
 ## Scoring
 

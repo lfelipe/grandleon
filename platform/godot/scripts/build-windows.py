@@ -15,9 +15,9 @@ import zipfile
 from godot_process import run_godot
 
 ROOT = Path(__file__).resolve().parents[3]
-VERSION = "4.7.2"
+VERSION = "4.8"
 ARCHIVE = f"Godot_v{VERSION}-stable_win64.exe.zip"
-SHA256 = "731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953"
+SHA256 = "a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001"
 EXE = f"Godot_v{VERSION}-stable_win64.exe"
 CONSOLE = f"Godot_v{VERSION}-stable_win64_console.exe"
 
@@ -27,7 +27,7 @@ def run(*args):
 
 
 def runtime_archive():
-    cache = ROOT / "build-tools" / "godot-windows-4.7.2"
+    cache = ROOT / "build-tools" / f"godot-windows-{VERSION}"
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / ARCHIVE
 
@@ -144,8 +144,8 @@ def main():
             ("LICENSE", "LICENSE.txt"), ("NOTICE", "NOTICE.txt"),
             ("assets/audio/VSCO-2-CE-LICENSE.txt", "licenses/VSCO-2-CE-LICENSE.txt"),
             ("assets/fonts/spleen/LICENSE", "licenses/SPLEEN-LICENSE.txt"),
-            ("third_party/godot/4.7.2/LICENSE.txt", "licenses/GODOT-LICENSE.txt"),
-            ("third_party/godot/4.7.2/COPYRIGHT.txt", "licenses/GODOT-COPYRIGHT.txt"),
+            ("third_party/godot/4.8/LICENSE.txt", "licenses/GODOT-LICENSE.txt"),
+            ("third_party/godot/4.8/COPYRIGHT.txt", "licenses/GODOT-COPYRIGHT.txt"),
             ("third_party/godot-cpp/10.0.0-stable/LICENSE.md", "licenses/GODOT-CPP-LICENSE.txt"),
         ):
             shutil.copy2(ROOT / source, temporary / destination)

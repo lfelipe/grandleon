@@ -35,9 +35,7 @@ from, or built against another game's content can be accepted here.
 
 [CODING.md](CODING.md) is the contributor's guide: prerequisites, the build, the
 reproducible console toolchains, and the specification workflow.
-[docs/SETUP.md](docs/SETUP.md) takes a bare machine to a green gate.
-
-For an editor usability session, follow one author as they make [The Last Ferry](platform/godot/tests/CREATOR_WALKTHROUGH.md).
+[CODING.md](CODING.md) covers machine setup and local verification.
 
 ## Commit authorship
 

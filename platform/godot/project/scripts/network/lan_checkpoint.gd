@@ -138,4 +138,6 @@ static func same_state(first: Dictionary, second: Dictionary) -> bool:
 			unit["carry_capacity"] = unit.get("carry_capacity", 0)
 			unit["carried_inventory"] = unit.get("carried_inventory", [])
 			for stack: Dictionary in unit.carried_inventory: stack.erase("name")
+			if unit.has("pack_entries"):
+				for stack: Dictionary in unit.pack_entries: stack.erase("name")
 	return a == b

@@ -20,7 +20,7 @@ front and when to rendezvous.
 | **Cedar Deepwood** (14×9) | Rowan begins farther along the old track so the forest does not become a long empty walk. Ambushes guard clearings, rocks, and narrow paths. | The March starts on the northern trail and Cedar on the southern trail. Each army must win its route before meeting at the watch road. |
 | **Cedar Watch** (16×12) | Keep Rowan standing for 12 rounds as waves come from the west, east and north. | Rowan holds the western court while Akari takes the eastern steps. Cedar's presence adds a southern front and more pressure on both roads. |
 | **Gate Village** (18×12) | Find your way through the alleys and market to defeat Castellan Vere. Rowan has an advantage against Gate Shields, visible in the attack forecast. | The March takes the north gate and Cedar takes the south lane. Ren can break the south Gate Shield while Rowan takes the one by the market square. |
-| **Twin Gate Keep** (20×14) | Spend your gold on limited supplies before opening the keep and facing Lord Masatora. His Gatefall attack catches units next to its target. | Akari takes the lower court and Rowan takes the high approach. The companies face separate guards and reserves before converging at the keep doors. |
+| **Twin Gate Keep** (20×14) | Spend your gold on limited supplies before opening the keep, where Lord Masatora drops his human disguise and commands an undead garrison. His Gatefall attack catches units next to its target. | Akari takes the lower court and Rowan takes the high approach. The companies cut through separate risen guards and crypt reserves before converging at the keep doors. |
 
 The main battles after the tutorial are larger than one console view. Enemies are
 placed as route guards, flank threats, ranged pressure, command posts, and wave
@@ -40,6 +40,17 @@ Both detours rejoin the main story. The ledger and the witness each add a
 scene to the ending. The end screen shows the battles you played,
 the share of enemies defeated, allied falls, hidden finds, and conversations.
 
+## What this demo showcases
+
+Creators exploring `games/steel_and_cedar/source/project.json` can see live examples of:
+
+- **Split 1P & 2P co-op authoring**: Separate formations, 2P-only forces/waves, and co-op story moments.
+- **Two different detour triggers**: A **hidden map glint** (`Orchard Storehouse`) and an in-battle **talk conversation choice** (`Courier Ford`), plus hidden supply caches in mid/late battles.
+- **All five objective types**: Rout (`Bell Orchard`, `Cedar Deepwood`), 12-round survival with timed waves (`Cedar Watch`), protect commander, defeat boss (`Gate Village`, `Twin Gate Keep`), and dual-bridge escort (`Courier Ford`).
+- **RPG systems**: Role matchups against Gate Shields, guaranteed and random enemy drops, personal packs, pre-battle shops (`Cedar Deepwood` & `Twin Gate Keep`), AoE boss attacks (`Gatefall`), and a cutaway Stone Keep interior.
+- **Mixed character styles in one campaign**: Medieval 1P company (Rowan & Tomas), **Nature** 2P woodland wardens (Lynx Archer Akari, River Otter Scout Ren, and Red Fox Witness Hana), Sengoku border raiders, and a full **Undead** finale at Twin Gate Keep after playful clues and slips across earlier battles.
+- **Presentation & localization**: Illustrated story backdrops, custom title branding, end-of-campaign statistics, and complete English, Spanish, and Brazilian Portuguese catalogs.
+
 A separate [castle study](prototypes/README.md) explores a 32×24 layout for
 Twin Gate Keep with three hidden chambers and split co-op approaches.
 
@@ -58,8 +69,10 @@ with separate approaches.
 Both consoles use the Godot house and grove drawings, simplified branching
 orchard trees, bell, watch details, village props and stone keep. The PS1 floor
 continues across the whole map independently of its nearby scenery pages.
-Nintendo 64 uses a stronger ground palette and textured surrounding terrain.
-The console versions still need visual and performance refinement.
+Nintendo 64 runs on a standard 4 MiB console and automatically enables its
+**8 MiB Expansion Pak Showcase** (painted dialogue portraits, 16-bit RGBA16
+backdrops, denser scenery, and extra sky-rim lighting) when detected. See
+[console builds and controls](../../docs/EDITOR.md) for hardware details.
 
 Twin Gate's connected 6×6 keep covers a playable chamber. Entering reveals that
 room without moving the board or units; it stays open once explored.
@@ -69,8 +82,7 @@ room without moving the board or units; it stays open once explored.
 All seven battles support 1P and 2P. Automated checks cover legal routes,
 reinforcements, and both companies contributing to the main campaign.
 
-Campaign revision `0.6.0` changes the battles and story routes. Start a new
-playthrough to use them and collect statistics from the first battle.
+Campaign revision `0.7.0` refreshes the story with livelier, all-ages humor, pairs Medieval 1P heroes with a **Nature** 2P woodland co-op company (Lynx, Otter, and Fox), and builds up to an Undead climax at Twin Gate Keep. Start a new playthrough to use them and collect statistics from the first battle.
 
 Maintainers can regenerate the source and its overhead plans with:
 

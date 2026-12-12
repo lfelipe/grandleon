@@ -68,6 +68,7 @@ enum class IntentKind : std::uint8_t {
     retry_battle,
     accept_defeat,
     buy_battle_offer,
+    undo_move,
 };
 
 struct Intent final {

@@ -2,6 +2,8 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
+const TitleBranding = preload("res://scripts/title_branding.gd")
 const HISTORY_LIMIT := 64
 const TURN_ORDERS := [
 	{
@@ -43,7 +45,23 @@ var battle_closeups_toggle: CheckButton
 var end_statistics_toggle: CheckButton
 var battle_retry_toggle: CheckButton
 var revision_label: Label
+var revision_input: LineEdit
+var game_title_input: LineEdit
+var subtitle_input: LineEdit
+var credit_line_input: LineEdit
+var emblem_select: OptionButton
+var typography_select: OptionButton
+var palette_select: OptionButton
+var backdrop_select: OptionButton
+var title_music_select: OptionButton
+var title_preview: Control
+var preview_aspect_console := false
+var preview_pc_button: Button
+var preview_console_button: Button
 var battle_list: VBoxContainer
+var battle_selects: Dictionary = {}
+var unsaved_dialog: Dictionary = {}
+var pending_nav_destination := ""
 var status_label: Label
 var save_button: Button
 var undo_button: Button
@@ -57,13 +75,39 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "settings", _navigate_to)
+	unsaved_dialog = CreatorShell.create_unsaved_dialog(
+		self,
+		func() -> void:
+			if _save():
+				_complete_pending_navigation(),
+		func() -> void:
+			if OS.has_feature("android"):
+				library.discard_editor_draft(project_id)
+			dirty = false
+			_complete_pending_navigation(),
+		func() -> void:
+			pending_nav_destination = ""
+	)
 	_load_project()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
-		_back_to_projects()
+		if not unsaved_dialog.is_empty() and unsaved_dialog.layer.visible:
+			unsaved_dialog.layer.visible = false
+			pending_nav_destination = ""
+		else:
+			_back_to_projects()
 		if viewport != null: viewport.set_input_as_handled()
 
 
@@ -71,14 +115,15 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("settings.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("settings.error.open", {
 			"message": str(loaded.message).to_upper(),
 		}), true)
 		return
 	source = str(loaded.source)
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	project = loaded.project
 	title_label.text = _t("settings.project_title", {
 		"project": str(project.get("title", _t("settings.untitled_game"))).to_upper(),
@@ -103,9 +148,93 @@ func _refresh_form() -> void:
 	end_statistics_toggle.button_pressed = bool(project.get("showEndStatistics", false))
 	battle_retry_toggle.button_pressed = bool(project.get("allowBattleRetry", false))
 	revision_label.text = str(project.get("contentRevision", "0.1.0"))
+	_refresh_branding_form()
 	_refresh_battles()
 	refreshing = false
 	_update_actions()
+
+
+func _refresh_branding_form() -> void:
+	if game_title_input == null:
+		return
+	var title_text := str(project.get("title", ""))
+	if game_title_input.text != title_text:
+		game_title_input.text = title_text
+	var ts_value: Variant = project.get("titleScreen", {})
+	var ts: Dictionary = ts_value if ts_value is Dictionary else {}
+	var sub := str(ts.get("subtitle", ""))
+	if subtitle_input.text != sub:
+		subtitle_input.text = sub
+	var cred := str(ts.get("creditLine", ""))
+	if credit_line_input.text != cred:
+		credit_line_input.text = cred
+	_select_metadata(emblem_select, str(ts.get("emblemId", "auto")))
+	_select_metadata(typography_select, str(ts.get("typographyStyle", "classic_serif")))
+	_select_metadata(palette_select, str(ts.get("paletteId", "auto")))
+	_select_metadata(backdrop_select, str(ts.get("backdropId", "auto_stage")))
+	_select_metadata(title_music_select, str(ts.get("titleMusicId", "cedar_overture")))
+	_refresh_title_preview()
+
+
+func _refresh_title_preview() -> void:
+	if title_preview == null:
+		return
+	var ts_value: Variant = project.get("titleScreen", {})
+	var ts: Dictionary = ts_value if ts_value is Dictionary else {}
+	var resolved := TitleBranding.resolve(
+		ts,
+		str(project.get("themeId", "temperate")),
+		str(project.get("characterStyleId", "medieval"))
+	)
+	title_preview.configure(str(project.get("title", "Grandleon")), resolved, preview_aspect_console)
+
+
+func _apply_title_branding(field: String, value: String, status_text: String) -> void:
+	if refreshing:
+		return
+	var candidate := project.duplicate(true)
+	if field == "title":
+		var clean := value.strip_edges()
+		if clean.is_empty():
+			return
+		if clean == str(candidate.get("title", "")):
+			return
+		candidate["title"] = clean
+	else:
+		var ts_value: Variant = candidate.get("titleScreen", {})
+		var ts: Dictionary = ts_value.duplicate(true) if ts_value is Dictionary else {}
+		var defaults := {
+			"subtitle": "",
+			"creditLine": "",
+			"emblemId": "auto",
+			"typographyStyle": "classic_serif",
+			"paletteId": "auto",
+			"backdropId": "auto_stage",
+			"titleMusicId": "cedar_overture",
+		}
+		var clean := value.strip_edges() if field in ["subtitle", "creditLine"] else value
+		if clean == str(defaults.get(field, "")):
+			ts.erase(field)
+		else:
+			ts[field] = clean
+		if ts.is_empty():
+			candidate.erase("titleScreen")
+		else:
+			candidate["titleScreen"] = ts
+	if _accept_candidate(candidate, status_text):
+		title_label.text = _t("settings.project_title", {
+			"project": str(project.get("title", _t("settings.untitled_game"))).to_upper(),
+		})
+		_refresh_title_preview()
+
+
+func _set_preview_aspect(is_console: bool) -> void:
+	preview_aspect_console = is_console
+	if preview_pc_button != null:
+		preview_pc_button.disabled = not is_console
+	if preview_console_button != null:
+		preview_console_button.disabled = is_console
+	_refresh_title_preview()
 
 
 func _change_default_turn_order(_index: int) -> void:
@@ -231,9 +360,17 @@ func _bump_revision(part: String) -> void:
 		_:
 			patch += 1
 	var revision := "%d.%d.%d" % [major, minor, patch]
+	_apply_revision(revision)
+
+
+func _apply_revision(revision: String) -> void:
+	var clean := revision.strip_edges()
+	if clean.is_empty():
+		_set_status(_t("settings.error.revision"), true)
+		return
 	var candidate := project.duplicate(true)
-	candidate["contentRevision"] = revision
-	_accept_candidate(candidate, _t("settings.status.revision", {"revision": revision}))
+	candidate["contentRevision"] = clean
+	_accept_candidate(candidate, _t("settings.status.revision", {"revision": clean}))
 
 
 func _change_battle_turn_order(
@@ -270,9 +407,8 @@ func _change_battle_turn_order(
 
 
 func _refresh_battles() -> void:
-	for child: Node in battle_list.get_children():
-		child.queue_free()
-	var battle_count := 0
+	var desired_keys: Array[String] = []
+	var desired_rows: Array[Dictionary] = []
 	var campaigns_value: Variant = project.get("campaigns", [])
 	if campaigns_value is Array:
 		for campaign_index in campaigns_value.size():
@@ -290,16 +426,39 @@ func _refresh_battles() -> void:
 				var node_value: Variant = nodes_value[node_index]
 				if not node_value is Dictionary or str(node_value.get("kind", "")) != "encounter":
 					continue
-				battle_count += 1
-				_add_battle_row(campaign, node_value, campaign_index, node_index)
-	if battle_count == 0:
+				var row_key := "%d:%d:%s" % [campaign_index, node_index, str(node_value.get("id", ""))]
+				desired_keys.append(row_key)
+				desired_rows.append({
+					"key": row_key,
+					"campaign": campaign,
+					"node": node_value,
+					"campaign_index": campaign_index,
+					"node_index": node_index,
+				})
+	if desired_keys.size() == battle_selects.size() and not desired_keys.is_empty():
+		var same := true
+		for key: String in desired_keys:
+			if not battle_selects.has(key) or not is_instance_valid(battle_selects[key]):
+				same = false
+				break
+		if same:
+			for entry: Dictionary in desired_rows:
+				var existing_select: OptionButton = battle_selects[entry.key]
+				_select_metadata(existing_select, str(entry.node.get("turnOrder", "")))
+			return
+	battle_selects.clear()
+	for child: Node in battle_list.get_children():
+		child.queue_free()
+	for entry: Dictionary in desired_rows:
+		_add_battle_row(entry.campaign, entry.node, int(entry.campaign_index), int(entry.node_index), str(entry.key))
+	if desired_rows.is_empty():
 		var empty := _label(_t("settings.battle.empty"), 17, Color("a9bdc9"))
 		empty.custom_minimum_size.y = 56
 		battle_list.add_child(empty)
 
 
 func _add_battle_row(
-	campaign: Dictionary, node: Dictionary, campaign_index: int, node_index: int
+	campaign: Dictionary, node: Dictionary, campaign_index: int, node_index: int, row_key := ""
 ) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 18)
@@ -329,6 +488,8 @@ func _add_battle_row(
 		_change_battle_turn_order.bind(select, campaign_index, node_index)
 	)
 	row.add_child(select)
+	if not row_key.is_empty():
+		battle_selects[row_key] = select
 
 
 func _accept_candidate(candidate: Dictionary, message: String) -> bool:
@@ -396,12 +557,31 @@ func _save() -> bool:
 	return true
 
 
+func _navigate_to(destination_id: String) -> void:
+	if dirty and not unsaved_dialog.is_empty():
+		pending_nav_destination = destination_id
+		unsaved_dialog.layer.visible = true
+		unsaved_dialog.save_button.call_deferred("grab_focus")
+		return
+	CreatorShell.open_destination(self, destination_id, "res://game_settings.tscn")
+
+
+func _complete_pending_navigation() -> void:
+	var dest := pending_nav_destination
+	pending_nav_destination = ""
+	if not dest.is_empty():
+		CreatorShell.open_destination(self, dest, "res://game_settings.tscn")
+
+
 func _back_to_projects() -> void:
 	if dirty and Time.get_ticks_msec() > discard_armed_until:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("settings.error.unsaved_changes"), true)
 		return
-	CreatorContext.clear()
+	if dirty and OS.has_feature("android"):
+		library.discard_editor_draft(project_id)
+	CreatorContext.hub_action = ""
+	CreatorContext.hub_return_scene = ""
 	get_tree().change_scene_to_file("res://creator.tscn")
 
 
@@ -420,9 +600,17 @@ func _build_interface() -> void:
 	margin.add_theme_constant_override("margin_top", 46)
 	margin.add_theme_constant_override("margin_bottom", 42)
 	add_child(margin)
+	var page_scroll := ScrollContainer.new()
+	page_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page_scroll.follow_focus = true
+	page_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(page_scroll)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 12)
-	margin.add_child(column)
+	page_scroll.add_child(column)
 	title_label = _label(_t("settings.heading"), 22, Color("69d9ff"))
 	column.add_child(title_label)
 	var heading := _label(_t("settings.title"), 38, Color("f2f7f9"))
@@ -545,8 +733,97 @@ func _build_interface() -> void:
 	battle_retry_toggle.toggled.connect(_toggle_battle_retry)
 	statistics_column.add_child(battle_retry_toggle)
 	var statistics_help := _help_label()
-	statistics_help.text = _t("settings.end_statistics_help")
+	statistics_help.text = _t("settings.end_statistics_help") + " Battle retry lets players restart a defeated battle from its opening formation or continue along the defeat route."
 	statistics_column.add_child(statistics_help)
+
+	var branding_section := _settings_panel()
+	column.add_child(branding_section)
+	var branding_col: VBoxContainer = branding_section.get_child(0)
+	branding_col.add_child(_label(_t("settings.branding.heading"), 15, Color("69d9ff")))
+	var branding_split := HBoxContainer.new()
+	branding_split.add_theme_constant_override("separation", 18)
+	branding_col.add_child(branding_split)
+
+	var branding_form := VBoxContainer.new()
+	branding_form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	branding_form.add_theme_constant_override("separation", 8)
+	branding_split.add_child(branding_form)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(name_row)
+	var name_box := VBoxContainer.new()
+	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_box.add_child(_label(_t("settings.branding.game_title"), 13, Color("a9bdc9")))
+	game_title_input = LineEdit.new()
+	game_title_input.placeholder_text = _t("settings.branding.game_title_placeholder")
+	game_title_input.max_length = 120
+	game_title_input.custom_minimum_size = Vector2(220, 44)
+	game_title_input.text_submitted.connect(func(v: String) -> void: _apply_title_branding("title", v, _t("settings.status.branding_title")))
+	game_title_input.focus_exited.connect(func() -> void: _apply_title_branding("title", game_title_input.text, _t("settings.status.branding_title")))
+	name_box.add_child(game_title_input)
+	name_row.add_child(name_box)
+
+	var sub_box := VBoxContainer.new()
+	sub_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sub_box.add_child(_label(_t("settings.branding.subtitle"), 13, Color("a9bdc9")))
+	subtitle_input = LineEdit.new()
+	subtitle_input.placeholder_text = _t("settings.branding.subtitle_placeholder")
+	subtitle_input.max_length = 120
+	subtitle_input.custom_minimum_size = Vector2(220, 44)
+	subtitle_input.text_submitted.connect(func(v: String) -> void: _apply_title_branding("subtitle", v, _t("settings.status.branding_subtitle")))
+	subtitle_input.focus_exited.connect(func() -> void: _apply_title_branding("subtitle", subtitle_input.text, _t("settings.status.branding_subtitle")))
+	sub_box.add_child(subtitle_input)
+	name_row.add_child(sub_box)
+
+	var style_row := HBoxContainer.new()
+	style_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(style_row)
+	emblem_select = _branding_option_box(style_row, _t("settings.branding.emblem"), TitleBranding.EMBLEMS, func(v: String) -> void: _apply_title_branding("emblemId", v, _t("settings.status.branding_emblem")))
+	typography_select = _branding_option_box(style_row, _t("settings.branding.typography"), TitleBranding.TYPOGRAPHY_STYLES, func(v: String) -> void: _apply_title_branding("typographyStyle", v, _t("settings.status.branding_typography")))
+
+	var mood_row := HBoxContainer.new()
+	mood_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(mood_row)
+	palette_select = _branding_option_box(mood_row, _t("settings.branding.palette"), TitleBranding.PALETTES, func(v: String) -> void: _apply_title_branding("paletteId", v, _t("settings.status.branding_palette")))
+	backdrop_select = _branding_option_box(mood_row, _t("settings.branding.backdrop"), TitleBranding.BACKDROPS, func(v: String) -> void: _apply_title_branding("backdropId", v, _t("settings.status.branding_backdrop")))
+
+	var audio_row := HBoxContainer.new()
+	audio_row.add_theme_constant_override("separation", 10)
+	branding_form.add_child(audio_row)
+	title_music_select = _branding_option_box(audio_row, _t("settings.branding.title_music"), TitleBranding.TITLE_MUSIC, func(v: String) -> void: _apply_title_branding("titleMusicId", v, _t("settings.status.branding_music")))
+	var cred_box := VBoxContainer.new()
+	cred_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cred_box.add_child(_label(_t("settings.branding.credit_line"), 13, Color("a9bdc9")))
+	credit_line_input = LineEdit.new()
+	credit_line_input.placeholder_text = _t("settings.branding.credit_line_placeholder")
+	credit_line_input.max_length = 120
+	credit_line_input.custom_minimum_size = Vector2(220, 44)
+	credit_line_input.text_submitted.connect(func(v: String) -> void: _apply_title_branding("creditLine", v, _t("settings.status.branding_credit")))
+	credit_line_input.focus_exited.connect(func() -> void: _apply_title_branding("creditLine", credit_line_input.text, _t("settings.status.branding_credit")))
+	cred_box.add_child(credit_line_input)
+	audio_row.add_child(cred_box)
+
+	var preview_col := VBoxContainer.new()
+	preview_col.custom_minimum_size = Vector2(400, 260)
+	preview_col.add_theme_constant_override("separation", 6)
+	branding_split.add_child(preview_col)
+	var preview_bar := HBoxContainer.new()
+	preview_bar.add_theme_constant_override("separation", 8)
+	preview_bar.add_child(_label(_t("settings.branding.preview"), 13, Color("a9bdc9")))
+	preview_pc_button = _button(_t("settings.branding.preview_pc"), 108, 34)
+	preview_pc_button.disabled = true
+	preview_pc_button.pressed.connect(_set_preview_aspect.bind(false))
+	preview_bar.add_child(preview_pc_button)
+	preview_console_button = _button(_t("settings.branding.preview_console"), 128, 34)
+	preview_console_button.pressed.connect(_set_preview_aspect.bind(true))
+	preview_bar.add_child(preview_console_button)
+	preview_col.add_child(preview_bar)
+	title_preview = TitleBranding.TitlePreviewCard.new()
+	title_preview.custom_minimum_size = Vector2(390, 224)
+	title_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview_col.add_child(title_preview)
 
 	column.add_child(_label(_t("settings.battle_turn_order"), 15, Color("69d9ff")))
 	var scroll := ScrollContainer.new()
@@ -579,6 +856,29 @@ func _build_interface() -> void:
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	footer.add_child(status_label)
+
+
+func _branding_option_box(
+	parent: HBoxContainer,
+	caption: String,
+	choices: Array,
+	on_change: Callable
+) -> OptionButton:
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(_label(caption, 13, Color("a9bdc9")))
+	var select := OptionButton.new()
+	select.custom_minimum_size = Vector2(200, 44)
+	select.add_theme_font_size_override("font_size", 15)
+	for entry: Dictionary in choices:
+		select.add_item(str(entry.label))
+		select.set_item_metadata(select.item_count - 1, str(entry.id))
+	select.item_selected.connect(func(idx: int) -> void:
+		on_change.call(str(select.get_item_metadata(idx)))
+	)
+	box.add_child(select)
+	parent.add_child(box)
+	return select
 
 
 func _settings_panel() -> PanelContainer:
@@ -711,6 +1011,8 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

@@ -16,7 +16,7 @@ licence contributions are accepted.
 
 ## Prerequisites
 
-[docs/SETUP.md](docs/SETUP.md) installs all of this on a bare machine and ends
+[CONTRIBUTING.md](CONTRIBUTING.md) installs all of this on a bare machine and ends
 at a green gate.
 
 | Tool | Version | Needed for |

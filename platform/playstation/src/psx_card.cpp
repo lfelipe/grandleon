@@ -685,6 +685,14 @@ bool MemoryCardWindow::verify_exclusive_blocks() {
 
 bool MemoryCardWindow::publish_directory() {
     std::uint8_t frame[frame_bytes];
+    // Write the card manager's title and icon before making the file visible.
+    // If a directory write was already acknowledged, both are on the card.
+    if (published_entries_ == 0U) {
+        compose_title_frame(frame);
+        if (!store_frame(blocks_[0] * block_frames + title_frame_index, frame)) return false;
+        compose_icon_frame(frame);
+        if (!store_frame(blocks_[0] * block_frames + icon_frame_index, frame)) return false;
+    }
     // The file's blocks, front to back: the first names the whole size and
     // points at the second, and the last points at nothing. The pointer is a
     // block index counted from the first data block, which is why it is one
@@ -703,12 +711,7 @@ bool MemoryCardWindow::publish_directory() {
         if (!store_frame(blocks_[block], frame)) return false;
         ++published_entries_;
     }
-    // And the file's own head, which is the card's rather than the campaign's:
-    // what the manager prints, and the picture it prints beside it.
-    compose_title_frame(frame);
-    if (!store_frame(blocks_[0] * block_frames + title_frame_index, frame)) return false;
-    compose_icon_frame(frame);
-    return store_frame(blocks_[0] * block_frames + icon_frame_index, frame);
+    return true;
 }
 
 bool MemoryCardWindow::commit() {
@@ -724,18 +727,6 @@ bool MemoryCardWindow::commit() {
         return false;
     }
 
-    // The card's own directory, once, and before the payload: a manager that
-    // saw a block in use with no entry pointing at it would call the card
-    // corrupt, and a player who pulled the power between the two would rather
-    // lose a save than a card.
-    if (!directory_written_) {
-        if (!publish_directory()) {
-            microseconds_ += transfer_microseconds;
-            return false;
-        }
-        directory_written_ = true;
-    }
-
     bool landed = true;
     for (std::size_t index = 0; index < window_frames; ++index) {
         const std::size_t offset = index * frame_bytes;
@@ -747,6 +738,13 @@ bool MemoryCardWindow::commit() {
             break;
         }
         std::memcpy(landed_ + offset, shadow_ + offset, frame_bytes);
+    }
+    // Free blocks can still contain a valid deleted save. Publish a new
+    // directory only after writing the new payload, so a cold mount cannot
+    // mistake the previous contents for the newly created file.
+    if (landed && !directory_written_) {
+        landed = publish_directory();
+        directory_written_ = landed;
     }
     microseconds_ += transfer_microseconds;
     return landed;

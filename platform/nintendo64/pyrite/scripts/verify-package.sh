@@ -8,7 +8,7 @@ fi
 package_root=$1
 
 for file in \
-    README.md PARITY.md THIRD_PARTY.md VALIDATION.md versions.env \
+    README.md THIRD_PARTY.md versions.env \
     project/project.p64proj project/Makefile.custom \
     project/asset-config/soft_shadow.png.conf \
     project/src/user/BoardShadows.hpp \

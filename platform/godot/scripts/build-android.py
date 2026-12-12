@@ -19,9 +19,9 @@ import xml.etree.ElementTree as ET
 from godot_process import run_godot
 
 ROOT = Path(__file__).resolve().parents[3]
-GODOT_VERSION = '4.7.2'
-GODOT_SOURCE_REVISION = 'ed1daf0bf001b61586d9930840f2f1394092c079'
-TEMPLATES_SHA256 = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
+GODOT_VERSION = '4.8'
+GODOT_SOURCE_REVISION = '6b1d9928daae3867beddb1110a99468b4b09cf34'
+TEMPLATES_SHA256 = 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78'
 TEMPLATES_NAME = f'Godot_v{GODOT_VERSION}-stable_export_templates.tpz'
 NDK_VERSION = '28.1.13356709'
 TEMPLATE_NDK_VERSION = '29.0.14206865'
@@ -29,7 +29,8 @@ BUILD_TOOLS = '36.1.0'
 ABIS = {'arm64-v8a': 183, 'x86_64': 62}
 TEMPLATE_ABIS = (*ABIS, 'armeabi-v7a', 'x86')
 TEMPLATE_VARIANTS = ('debug', 'release')
-PICKER_PATCH = Path(__file__).with_name('android-document-picker.patch')
+# Godot 4.8 upstreamed the EXTRA_LOCAL_ONLY removal in FilePicker.kt; only the
+# GLSurfaceView surface-replacement lifecycle patch remains required.
 SURFACE_PATCH = Path(__file__).with_name('android-surface-lifecycle.patch')
 
 
@@ -105,7 +106,7 @@ def rebuild_templates(archive, destination, sdk, env):
         revision = subprocess.check_output(['git', '-C', source, 'rev-parse', 'HEAD'], env=env, text=True).strip()
         if revision != GODOT_SOURCE_REVISION:
             raise ValueError(f'Unexpected Godot Android template source revision: {revision}')
-        run('git', '-C', source, 'apply', PICKER_PATCH, SURFACE_PATCH, env=env)
+        run('git', '-C', source, 'apply', SURFACE_PATCH, env=env)
 
         # Gradle compiles the patched Android library with the official native binaries.
         java = source / 'platform' / 'android' / 'java'
@@ -147,11 +148,10 @@ def rebuild_templates(archive, destination, sdk, env):
 
 def templates(archive, sdk, env):
     archive.parent.mkdir(parents=True, exist_ok=True)
-    picker_sha = digest(PICKER_PATCH)
     surface_sha = digest(SURFACE_PATCH)
     revision_tag = GODOT_SOURCE_REVISION[:12]
     archive_tag = TEMPLATES_SHA256[:12]
-    destination = archive.parent / f'templates-{revision_tag}-{archive_tag}-{picker_sha[:12]}-{surface_sha[:12]}'
+    destination = archive.parent / f'templates-{revision_tag}-{archive_tag}-{surface_sha[:12]}'
     with (archive.parent / '.templates.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if destination.exists():
@@ -164,7 +164,6 @@ def templates(archive, sdk, env):
             hashes = rebuild_templates(archive, destination, sdk, env)
     return destination, {
         'godotSourceRevision': GODOT_SOURCE_REVISION,
-        'documentPickerPatchSha256': picker_sha,
         'surfaceLifecyclePatchSha256': surface_sha,
         'templateApkSha256': hashes,
     }
@@ -244,6 +243,8 @@ def main():
     shutil.copytree(ROOT / 'platform/godot/project', stage,
                     ignore=shutil.ignore_patterns('.godot', '*.so', '*.dll'))
     shutil.copytree(ROOT / 'tools/placeholder_art/assets/modern', stage / 'assets', dirs_exist_ok=True)
+    run('cmake', f'-DPROJECT_DIR={stage}', '-DANDROID_TEXTURES=ON', '-P',
+        ROOT / 'platform/godot/scripts/prepare-character-imports.cmake')
     shutil.copytree(ROOT / 'platform/console_art/natural_materials',
                     stage / 'assets/natural_materials')
     shutil.copy2(host_library, stage / 'bin/libgrandleon_godot.so')
@@ -260,8 +261,8 @@ def main():
     licenses.mkdir(exist_ok=True)
     for source, name in [
         ('LICENSE', 'GRANDLEON-LICENSE.txt'), ('NOTICE', 'GRANDLEON-NOTICE.txt'),
-        ('third_party/godot/4.7.2/LICENSE.txt', 'GODOT-LICENSE.txt'),
-        ('third_party/godot/4.7.2/COPYRIGHT.txt', 'GODOT-COPYRIGHT.txt'),
+        ('third_party/godot/4.8/LICENSE.txt', 'GODOT-LICENSE.txt'),
+        ('third_party/godot/4.8/COPYRIGHT.txt', 'GODOT-COPYRIGHT.txt'),
         ('third_party/godot-cpp/10.0.0-stable/LICENSE.md', 'GODOT-CPP-LICENSE.txt'),
         ('assets/audio/VSCO-2-CE-LICENSE.txt', 'VSCO-2-CE-LICENSE.txt'),
         ('assets/fonts/spleen/LICENSE', 'SPLEEN-LICENSE.txt'),
@@ -333,7 +334,7 @@ def main():
                    f'custom_template/release={json.dumps(str(template_dir / "android_release.apk"))}\n'
                    'gradle_build/use_gradle_build=false\n'
                    'architectures/armeabi-v7a=false\narchitectures/arm64-v8a=true\n'
-                   'architectures/x86=false\narchitectures/x86_64=true\nversion/code=1\nversion/name="0.6-dev"\n'
+                   'architectures/x86=false\narchitectures/x86_64=true\nversion/code=1\nversion/name="0.7-dev"\n'
                    f'package/unique_name={json.dumps(package_id)}\npackage/name={json.dumps("Grandleon UI checks" if args.ui_test else "Grandleon")}\n'
                    'launcher_icons/main_192x192="res://icon.png"\n'
                    'launcher_icons/adaptive_foreground_432x432="res://android_icon.svg"\n'
@@ -341,7 +342,7 @@ def main():
                    'splash_screen/icon="res://android_icon.svg"\n'
                    'splash_screen/background_color=Color(0.027451, 0.066667, 0.105882, 1)\n'
                    'splash_screen/disable_godot_boot_splash=true\n'
-                   'permissions/internet=true\npermissions/change_wifi_multicast_state=true\npermissions/access_wifi_state=true\npermissions/read_external_storage=false\npermissions/write_external_storage=false\n'
+                   'permissions/internet=true\npermissions/change_wifi_multicast_state=true\npermissions/access_wifi_state=true\npermissions/vibrate=true\npermissions/read_external_storage=false\npermissions/write_external_storage=false\n'
                    'screen/support_small=true\nscreen/support_normal=true\nscreen/support_large=true\nscreen/support_xlarge=true\n'
                    'texture_format/s3tc_bptc=false\ntexture_format/etc2_astc=true\n')
     run_godot(godot, '--headless', '--editor', '--import', '--quit', '--path', stage, cwd=ROOT, env=env)
@@ -366,7 +367,7 @@ def main():
         revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
         dirty = subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True)
         (temporary / 'BUILD-INFO.json').write_text(json.dumps({
-            'development': True, 'uiTest': args.ui_test, 'packageId': package_id, 'milestone': '0.6', 'sourceRevision': revision,
+            'development': True, 'uiTest': args.ui_test, 'packageId': package_id, 'milestone': '0.7', 'sourceRevision': revision,
             'sourceTree': 'dirty' if dirty else 'clean', 'godotVersion': GODOT_VERSION,
             'templatesSha256': TEMPLATES_SHA256, **template_proof, 'ndkVersion': NDK_VERSION,
             'buildTools': BUILD_TOOLS, 'nativeLibraries': native_proof,

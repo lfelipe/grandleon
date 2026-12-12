@@ -157,9 +157,19 @@ func _save_preference() -> void:
 	var absolute := ProjectSettings.globalize_path(settings_path)
 	if DirAccess.make_dir_recursive_absolute(absolute.get_base_dir()) != OK:
 		return
-	var file := FileAccess.open(absolute, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify({"language": _language}, "  ") + "\n")
+	var temporary := "%s.tmp-%d-%d" % [absolute, OS.get_process_id(), Time.get_ticks_usec()]
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(JSON.stringify({"language": _language}, "  ") + "\n")
+	file.flush()
+	var write_error := file.get_error()
+	file.close()
+	if write_error != OK:
+		DirAccess.remove_absolute(temporary)
+		return
+	if DirAccess.rename_absolute(temporary, absolute) != OK:
+		DirAccess.remove_absolute(temporary)
 
 
 func _read_json(path: String) -> Variant:

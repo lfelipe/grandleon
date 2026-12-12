@@ -4,11 +4,18 @@
   "packageId": "751d322d-dc60-4c6d-a1e1-821e4dd7c617",
   "gameId": "grandleon.steel_and_cedar",
   "title": "Steel and Cedar",
-  "contentRevision": "0.6.0",
+  "contentRevision": "0.7.0",
   "showEndStatistics": true,
   "themeId": "temperate",
   "characterStyleId": "medieval",
   "characterFigureId": "first",
+  "titleScreen": {
+    "subtitle": "A Grandleon Tactical Demo",
+    "creditLine": "Grandleon Demo - github.com/lfelipe/grandleon",
+    "emblemId": "sword_crest",
+    "typographyStyle": "classic_serif",
+    "paletteId": "royal_slate_gold"
+  },
   "defaultTurnOrder": "sideBlocks",
   "characterLoss": "recoverable",
   "roleMatchups": {
@@ -166,7 +173,7 @@
       "baseStats": {
         "health": 18,
         "movement": 6,
-        "strength": 6,
+        "strength": 7,
         "defense": 4,
         "resistance": 4,
         "skill": 10,
@@ -232,7 +239,7 @@
         "evasion": 2,
         "actionPoints": 2,
         "speed": 6,
-        "magic": 4
+        "magic": 5
       },
       "allowedWeaponTypeIds": [
         "blade"
@@ -390,7 +397,7 @@
       "kind": "damage",
       "damageType": "magical",
       "areaShape": "cross",
-      "power": 4,
+      "power": 5,
       "minimumRange": 1,
       "maximumRange": 3,
       "radius": 1,
@@ -428,7 +435,7 @@
       "startingWeaponIds": [
         "cedar_officer_bow"
       ],
-      "characterStyleId": "sengoku",
+      "characterStyleId": "nature",
       "characterFigureId": "second",
       "carryCapacity": 5,
       "experiencePerLevel": 80,
@@ -474,7 +481,7 @@
       "startingWeaponIds": [
         "cedar_scout_blade"
       ],
-      "characterStyleId": "sengoku",
+      "characterStyleId": "nature",
       "characterFigureId": "first",
       "carryCapacity": 5,
       "experiencePerLevel": 80,
@@ -600,13 +607,13 @@
       "startingWeaponIds": [
         "gate_glaive"
       ],
-      "characterStyleId": "sengoku",
+      "characterStyleId": "undead",
       "characterFigureId": "first",
       "carryCapacity": 5,
       "abilityIds": [
         "gatefall"
       ],
-      "notes": "FINAL BOSS COMMANDER: named visual anchor for the shared boss treatment.",
+      "notes": "FINAL BOSS COMMANDER: revealed undead warlord anchoring the Twin Gate Keep finale.",
       "experienceAward": 300,
       "dropGold": 25,
       "dropWeaponId": "gate_glaive",
@@ -643,6 +650,69 @@
       "dropGold": 2
     },
     {
+      "id": "risen_guard",
+      "name": "Risen Guard",
+      "classId": "knight",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "war_spear"
+      ],
+      "characterStyleId": "undead",
+      "characterFigureId": "first",
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2
+    },
+    {
+      "id": "crypt_blade",
+      "name": "Crypt Blade",
+      "classId": "knight",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "march_blade"
+      ],
+      "characterStyleId": "undead",
+      "characterFigureId": "second",
+      "carryCapacity": 5,
+      "experienceAward": 45,
+      "dropGold": 2,
+      "dropWeaponId": "march_blade",
+      "dropWeaponChance": 15
+    },
+    {
+      "id": "hollow_mystic",
+      "name": "Hollow Mystic",
+      "classId": "mage",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "war_focus"
+      ],
+      "characterStyleId": "undead",
+      "characterFigureId": "second",
+      "carryCapacity": 5,
+      "abilityIds": [
+        "wind_lance"
+      ],
+      "experienceAward": 60,
+      "dropGold": 2,
+      "dropWeaponId": "war_focus",
+      "dropWeaponChance": 15
+    },
+    {
+      "id": "grave_stalker",
+      "name": "Grave Stalker",
+      "classId": "rogue",
+      "factionId": "war_host",
+      "startingWeaponIds": [
+        "scout_blade"
+      ],
+      "characterStyleId": "undead",
+      "characterFigureId": "first",
+      "carryCapacity": 5,
+      "experienceAward": 50,
+      "dropGold": 2
+    },
+    {
       "id": "ford_witness",
       "name": "Cedar Witness",
       "classId": "rogue",
@@ -650,7 +720,7 @@
       "startingWeaponIds": [
         "scout_blade"
       ],
-      "characterStyleId": "sengoku",
+      "characterStyleId": "nature",
       "characterFigureId": "second",
       "carryCapacity": 5,
       "experiencePerLevel": 80,
@@ -1731,8 +1801,8 @@
       "width": 10,
       "height": 7,
       "terrain": [
-        "forest",
-        "forest",
+        "mountain_ancient_grove",
+        "mountain_ancient_grove",
         "forest",
         "grass",
         "road",
@@ -1741,8 +1811,8 @@
         "forest",
         "forest",
         "hills",
-        "grass",
-        "grass",
+        "mountain_ancient_grove",
+        "mountain_ancient_grove",
         "road",
         "road",
         "road",
@@ -1885,15 +1955,15 @@
       "lines": [
         {
           "speaker": "Rowan",
-          "text": "The treaty bell rang from an abandoned orchard. Someone wants the March to answer with steel."
+          "text": "That peace bell only rings if someone invades—so why is it going off in an empty apple orchard?! Someone's trying to trick us into a fight!"
         },
         {
           "speaker": "Tomas",
-          "text": "Then we reach the bell before a frightened patrol becomes a war."
+          "text": "Uh-oh. Every guard for miles just heard it. If we don't figure out who pulled that rope fast, both valleys are going to brawl before dinner!"
         },
         {
           "speaker": "Rowan",
-          "text": "Stay close. We learn who gave the order, and we leave witnesses alive to refute it."
+          "text": "Stick with me, Tomas. We're marching straight to that bell, stopping the prankster, and finding out who's behind this!"
         }
       ],
       "backgroundId": "deep_wood"
@@ -1914,15 +1984,15 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "Use the road to close the distance. I can mend you, but only if I can reach you."
+          "text": "Stay on the dirt road so we reach them fast! My bell heals your bumps and scrapes from nearby, so keep me close behind you."
         },
         {
           "speaker": "Rowan",
-          "text": "We focus one threat at a time, then end the turn together."
+          "text": "Good plan—let's team up on one raider at a time instead of letting all three gang up on us!"
         },
         {
           "speaker": "Tomas",
-          "text": "Something caught the light beside the bell. Stop there and look before we leave."
+          "text": "Hey, look! Something shiny is glowing in the grass next to the bell. Step over there before we finish—whoever rang it dropped something!"
         }
       ]
     },
@@ -1942,11 +2012,11 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "Cedar heard the same false signal. Ren and I will hold the lower road while you take the bell."
+          "text": "My ears are STILL ringing from that bell, Commander! You knights take the top road—Ren and I will pounce down the south lane!"
         },
         {
           "speaker": "Ren",
-          "text": "Two armies, two approaches. If either route folds, the other one gets surrounded."
+          "text": "First time teaming up with humans and it's over a noisy bell! Hold the high ground, Rowan—we'll handle the archers down here!"
         }
       ]
     },
@@ -1966,15 +2036,15 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "Their purses carry coins from both courts."
+          "text": "Whoa, look at this sergeant's coin pouch: March silver AND Cedar copper stuffed in the same pocket!"
         },
         {
           "speaker": "Rowan",
-          "text": "Then this is not a border mistake. The courier trail enters Cedar Deepwood."
+          "text": "Aha! This wasn't an accident—someone paid raiders to fake a border fight. Look at those footprints heading east into Cedar Deepwood!"
         },
         {
           "speaker": "Tomas",
-          "text": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand."
+          "text": "Oh, I grabbed the sergeant's sword too! It hits way harder up close, though I still like bonking foes with my bell—and I can heal either way!"
         }
       ],
       "backgroundId": "night_camp"
@@ -1995,15 +2065,11 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The old track is narrow. The archers can watch a clearing without standing inside it."
+          "text": "Watch the bushes—archers love hiding in these clearings. Duck behind the big trees before stepping out into the open!"
         },
         {
           "speaker": "Rowan",
-          "text": "We clear the near ambush, use the rock line as cover, and reach the eastern courier."
-        },
-        {
-          "speaker": "Tomas",
-          "text": "If you get close enough, try talking to the courier. He may know more than he lets on."
+          "text": "Let's clear the ambush ahead, then catch up to that courier by the river. Talk to him if you get close—maybe he'll spill the beans!"
         }
       ]
     },
@@ -2023,11 +2089,11 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "My company begins on the southern trail. We can cut the courier off beyond the cedar wall."
+          "text": "We know every root and shortcut on the south trail. We'll sneak around the ridge and cut that courier off at the bridges!"
         },
         {
           "speaker": "Ren",
-          "text": "Do not hurry to meet us. Win your route first; we rendezvous at the watch road."
+          "text": "Keep them busy up north, Rowan! A river otter on a brook map? They don't stand a chance—see you on the watch road!"
         }
       ]
     },
@@ -2047,18 +2113,18 @@
       "lines": [
         {
           "speaker": "Rowan",
-          "text": "Vere's seal orders the March to burn Cedar villages."
+          "text": "Unbelievable! This note has Castellan Vere's own stamp—ordering guards to start fights in the Cedar woods!"
         },
         {
           "speaker": "Tomas",
-          "text": "The courier's orders bear Masatora's seal. Each court is feeding the other's fear."
+          "text": "And the courier's bag has Lord Masatora's seal saying the exact same thing! Wait... why is the wax freezing cold? And why does it smell like a spooky basement?"
         },
         {
           "speaker": "Rowan",
-          "text": "Cedar Watch can show both capitals the same signal. We hold it long enough for both to answer."
+          "text": "Creepy wax or not, we have to warn everyone! Let's climb to Cedar Watch and light the big signal fire so both valleys see the truth!"
         }
       ],
-      "backgroundId": "open_sea"
+      "backgroundId": "war_tent"
     },
     {
       "id": "watch_orders",
@@ -2076,11 +2142,11 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long."
+          "text": "The hilltop fire is blazing! We just need to hold out for twelve rounds so both valleys answer. Wait—did those raiders just sprint uphill without panting ONCE?!"
         },
         {
           "speaker": "Rowan",
-          "text": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat."
+          "text": "Not even a tiny wheeze in heavy armor? Weird! Either way, hold the ruined court and keep that fire burning!"
         }
       ]
     },
@@ -2100,11 +2166,11 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "Cedar holds the eastern steps. Rowan, keep the western court and the commander line intact."
+          "text": "We'll guard the eastern steps, Rowan! Even if those raiders smell weirdly dusty, they're not putting out our signal fire!"
         },
         {
           "speaker": "Ren",
-          "text": "We will trade warnings across the courtyard. Neither front is a reserve for the other."
+          "text": "My whiskers are twitching like crazy—and not the good fish-dinner kind! Survive twelve rounds, and Tomas owes us the biggest feast ever!"
         }
       ]
     },
@@ -2124,14 +2190,14 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "Both capitals answered. The lie is exposed."
+          "text": "Look at the sky—blue lanterns over the March and green fires above the Cedar woods! Both sides got our message!"
         },
         {
           "speaker": "Rowan",
-          "text": "Vere is barricading Gate Village with the treaty record. We take the streets before he burns it."
+          "text": "Their fake war is busted! Now Castellan Vere is blocking Gate Village to burn the real peace papers. Let's hurry before he strikes a match!"
         }
       ],
-      "backgroundId": "mountain_dusk"
+      "backgroundId": "ancient_ruins"
     },
     {
       "id": "village_orders",
@@ -2144,20 +2210,24 @@
         {
           "speaker": "Tomas",
           "unitTypeId": "tomas_reed"
+        },
+        {
+          "speaker": "Vere",
+          "unitTypeId": "castellan_vere_unit"
         }
       ],
       "lines": [
         {
-          "speaker": "Rowan",
-          "text": "The north gate reaches the square quickly, but the alleys leave no room to turn."
+          "speaker": "Vere",
+          "text": "Quit lecturing me about winter snacks, Vale! My guards haven't needed dinner, bedtime, or a heartbeat since autumn—UH, I MEAN since autumn training! Hold the square!"
         },
         {
           "speaker": "Tomas",
-          "text": "The south lane is longer and safer. Keep the houses between us and their archers."
+          "text": "Wait... did Castellan Vere just say his guards don't need a HEARTBEAT?! Watch out for those red Gate Shields—your Concord Sword cracks them right open!"
         },
         {
           "speaker": "Rowan",
-          "text": "I can break a Gate Shield's guard. Check the attack forecast before you commit."
+          "text": "Heartbeat or not, I'll smash their shields myself! Check the fight forecast first, and let's rush straight for Vere at the east gate!"
         }
       ]
     },
@@ -2177,11 +2247,11 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "Cedar enters by the south lane and cuts off Vere's escape."
+          "text": "Not a single dog in town is barking at Vere's guards, Rowan—they're all hiding under the apple carts! We'll take the south cottages and block the gate!"
         },
         {
           "speaker": "Ren",
-          "text": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there."
+          "text": "Gross, something smells super dusty! Leave the south Gate Shield to me—my scout knife pokes right past it. Meet you by the well!"
         }
       ]
     },
@@ -2194,6 +2264,10 @@
           "unitTypeId": "rowan_vale"
         },
         {
+          "speaker": "Tomas",
+          "unitTypeId": "tomas_reed"
+        },
+        {
           "speaker": "Vere",
           "unitTypeId": "castellan_vere_unit"
         }
@@ -2201,14 +2275,18 @@
       "lines": [
         {
           "speaker": "Vere",
-          "text": "Masatora never wanted a partner. He has sealed himself inside Twin Gate Keep."
+          "text": "OW! Watch the ribs! Do you know how hard it is to snap a bone back in without glue?! ...AHEM! I mean, buckle my armor! Lord Masatora already locked Twin Gate Keep!"
         },
         {
           "speaker": "Rowan",
-          "text": "The record survives you. I will carry it through those doors and end this before either realm can deny it."
+          "text": "Snap a BONE back in?! Tomas, he didn't even get a scratch—he just rattled like a broom closet! What is Masatora hiding in that keep?!"
+        },
+        {
+          "speaker": "Tomas",
+          "text": "I've got a super spooky feeling we're about to find out! Catch your breath—whatever's behind those doors probably doesn't take naps either!"
         }
       ],
-      "backgroundId": "throne_hall"
+      "backgroundId": "village_square"
     },
     {
       "id": "gate_parley",
@@ -2219,10 +2297,6 @@
           "unitTypeId": "rowan_vale"
         },
         {
-          "speaker": "Tomas",
-          "unitTypeId": "tomas_reed"
-        },
-        {
           "speaker": "Masatora",
           "unitTypeId": "lord_masatora_unit"
         }
@@ -2230,15 +2304,15 @@
       "lines": [
         {
           "speaker": "Masatora",
-          "text": "One gate, one law, one hand on the sword. That is peace that lasts."
+          "text": "Haha! Surprise! Living guards are SO much trouble—they yawn, shiver in the rain, and always ask for lunch breaks. Skeletons? Zero snacks, zero naps, ALL guarding!"
         },
         {
           "speaker": "Rowan",
-          "text": "That is fear made permanent. The gate opens for both realms, or for neither."
+          "text": "The fake bell, the guards who don't breathe... you're an undead skeleton lord! You tried to start a war just to collect more bones?!"
         },
         {
-          "speaker": "Tomas",
-          "text": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors."
+          "speaker": "Masatora",
+          "text": "Hey, 'recruiting' sounds way nicer than 'grave-robbing'! Step through the big double doors and meet my night shift—hope you packed extra bandages!"
         }
       ],
       "backgroundId": "throne_hall"
@@ -2259,11 +2333,15 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The outer routes avoid the glaive, but his reserves can close them before we reach the keep."
+          "text": "Yikes—the whole courtyard is crawling with walking skeletons! Push through the big double doors to open up Masatora's hall!"
+        },
+        {
+          "speaker": "Tomas",
+          "text": "Careful around his Gatefall blast: it zaps whoever he aims at AND every square next to them in a plus shape. Don't bunch up!"
         },
         {
           "speaker": "Rowan",
-          "text": "Break each guard post, open the double doors, then advance together when the throne room is revealed."
+          "text": "Steel and Cedar aren't letting a bunch of bossy bones run our valley! Clear the yard and send Masatora back to bed—for good!"
         }
       ]
     },
@@ -2283,11 +2361,11 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "Rowan takes the high approach. I take the lower court. We meet at the keep doors with both armies intact."
+          "text": "I KNEW something smelled like old graveyard dirt! Take the upper stairs, Rowan—Ren and I will sweep the lower courtyard!"
         },
         {
           "speaker": "Ren",
-          "text": "Separate openings, one throne room. Neither route can wait for the other to do the work."
+          "text": "An otter, a lynx, and two knights versus a skeleton army? Nobody back home is EVER going to believe this! Let's go!"
         }
       ]
     },
@@ -2307,11 +2385,11 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "Cedar heard the truth from its own soldiers, not from a foreign court."
+          "text": "Boom! Masatora's skeleton squad just collapsed into a pile of very noisy spare parts!"
         },
         {
           "speaker": "Rowan",
-          "text": "And the March heard it from mine. That is how this peace begins."
+          "text": "Couldn't have done it without Cedar's nose for trouble! That's a friendship no fake bell can ever break!"
         }
       ]
     },
@@ -2331,14 +2409,14 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The March sent a new bell for the gate tower."
+          "text": "Great news from the border tower! The spooky crypts under Twin Gate are locked tight, and the March made a shiny new bell for the arch!"
         },
         {
           "speaker": "Rowan",
-          "text": "Hang it beside Cedar's drum. One signal should never command two realms in secret again."
+          "text": "Awesome—hang it right next to the Cedar drum where everybody can see it. No sneaky villains—living OR skeleton—are ever starting a fake fight here again!"
         }
       ],
-      "backgroundId": "star_field"
+      "backgroundId": "tavern_hearth"
     },
     {
       "id": "ending_ledger",
@@ -2352,10 +2430,10 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy."
+          "text": "That secret notebook we found listed every sneaky trickster who helped fake the orders! Both valleys got a copy, and the jail cells are totally full!"
         }
       ],
-      "backgroundId": "star_field"
+      "backgroundId": "war_tent"
     },
     {
       "id": "ending_witness",
@@ -2369,10 +2447,10 @@
       "lines": [
         {
           "speaker": "Rowan",
-          "text": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone."
+          "text": "Hana showed her copied scrolls to both councils in front of everyone. With a Cedar fox and a March knight standing side by side, nobody doubted a word!"
         }
       ],
-      "backgroundId": "star_field"
+      "backgroundId": "throne_hall"
     },
     {
       "id": "storehouse_orders",
@@ -2386,7 +2464,7 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache."
+          "text": "That note led us right to their sneaky storeroom, and the Seal Keeper is already packing up! Check the shiny stash inside the walls before beating him—his secret notebook is in there!"
         }
       ]
     },
@@ -2402,9 +2480,38 @@
       "lines": [
         {
           "speaker": "Akari",
-          "text": "Cedar takes the lower path around the garden wall. Keep them busy at the front."
+          "text": "We'll sneak around the garden wall so he can't run away! Trap the Seal Keeper inside the yard!"
         }
       ]
+    },
+    {
+      "id": "ford_recruit",
+      "name": "The Clerk at the Ford",
+      "cast": [
+        {
+          "speaker": "Rowan",
+          "unitTypeId": "rowan_vale"
+        },
+        {
+          "speaker": "Witness",
+          "unitTypeId": "ford_witness"
+        }
+      ],
+      "lines": [
+        {
+          "speaker": "Witness",
+          "text": "Whoa, hold those swords! The courier told me you were coming. I'm Hana, a Cedar clerk—I copied Masatora's real orders before they burned the office!"
+        },
+        {
+          "speaker": "Rowan",
+          "text": "You snuck those scrolls out all by yourself? That takes serious guts!"
+        },
+        {
+          "speaker": "Witness",
+          "text": "My ears caught them bragging about a fake war, and I wasn't letting that slide! Help me cross the river and I'll show both councils myself!"
+        }
+      ],
+      "backgroundId": "deep_wood"
     },
     {
       "id": "ford_orders",
@@ -2422,11 +2529,11 @@
       "lines": [
         {
           "speaker": "Witness",
-          "text": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts."
+          "text": "Both bridges lead to the signal beacons on the far bank. Once I reach either one, the lookout riders can race me straight to town!"
         },
         {
           "speaker": "Rowan",
-          "text": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear."
+          "text": "Stay close, Hana—we'll block those archers on the high bank and clear whichever bridge opens up first!"
         }
       ]
     },
@@ -2442,7 +2549,7 @@
       "lines": [
         {
           "speaker": "Ren",
-          "text": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first."
+          "text": "I'll dash across the south bridge and distract their archers! Rowan, punch through the north bridge and get Hana across!"
         }
       ]
     },
@@ -2462,11 +2569,11 @@
       "lines": [
         {
           "speaker": "Tomas",
-          "text": "The road is still here, even if we lost it today."
+          "text": "Whoa, back to the trees, Rowan! No shame in regrouping—we can patch up and give it another shot!"
         },
         {
           "speaker": "Rowan",
-          "text": "Then we remember where the line broke and take it again."
+          "text": "Now we know all their tricks. Let's catch our breath and come back stronger!"
         }
       ],
       "backgroundId": "mountain_dusk"
@@ -2536,6 +2643,7 @@
         "ending_witness",
         "storehouse_orders",
         "storehouse_coop",
+        "ford_recruit",
         "ford_orders",
         "ford_coop",
         "defeat"
@@ -2744,8 +2852,8 @@
                   "stock": 4
                 },
                 {
-                  "id": "march_sword",
-                  "weaponId": "march_blade",
+                  "id": "deepwood_war_fan",
+                  "weaponId": "war_focus",
                   "price": 4,
                   "stock": 1
                 }
@@ -2877,6 +2985,15 @@
                 "y": 6,
                 "behavior": "pursue",
                 "minimumPlayers": 2
+              }
+            ],
+            "hiddenItems": [
+              {
+                "flagId": "found_deepwood_cache",
+                "itemId": "field_tonic",
+                "x": 8,
+                "y": 2,
+                "glint": true
               }
             ],
             "objectiveIds": [
@@ -3052,7 +3169,7 @@
                 "side": "second",
                 "x": 0,
                 "y": 5,
-                "behavior": "hold",
+                "behavior": "pursue",
                 "arrival": {
                   "round": 11
                 }
@@ -3143,7 +3260,7 @@
                 "side": "second",
                 "x": 15,
                 "y": 3,
-                "behavior": "hold",
+                "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 8
@@ -3179,7 +3296,7 @@
                 "side": "second",
                 "x": 0,
                 "y": 8,
-                "behavior": "hold",
+                "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 10
@@ -3191,7 +3308,7 @@
                 "side": "second",
                 "x": 8,
                 "y": 11,
-                "behavior": "hold",
+                "behavior": "pursue",
                 "minimumPlayers": 2,
                 "arrival": {
                   "round": 7
@@ -3376,7 +3493,7 @@
               },
               {
                 "id": "village_coop_north",
-                "unitTypeId": "gate_mystic",
+                "unitTypeId": "hollow_mystic",
                 "side": "second",
                 "x": 14,
                 "y": 3,
@@ -3403,6 +3520,15 @@
                 "arrival": {
                   "round": 5
                 }
+              }
+            ],
+            "hiddenItems": [
+              {
+                "flagId": "found_village_cache",
+                "itemId": "field_tonic",
+                "x": 7,
+                "y": 8,
+                "glint": true
               }
             ],
             "objectiveIds": [
@@ -3562,7 +3688,7 @@
               },
               {
                 "id": "gate_north_guard",
-                "unitTypeId": "red_retainer",
+                "unitTypeId": "risen_guard",
                 "side": "second",
                 "x": 12,
                 "y": 3,
@@ -3570,7 +3696,7 @@
               },
               {
                 "id": "gate_south_guard",
-                "unitTypeId": "march_sword",
+                "unitTypeId": "crypt_blade",
                 "side": "second",
                 "x": 12,
                 "y": 10,
@@ -3579,7 +3705,7 @@
               },
               {
                 "id": "gate_center_mystic",
-                "unitTypeId": "gate_mystic",
+                "unitTypeId": "hollow_mystic",
                 "side": "second",
                 "x": 13,
                 "y": 7,
@@ -3587,7 +3713,7 @@
               },
               {
                 "id": "gate_west_knife",
-                "unitTypeId": "court_knife",
+                "unitTypeId": "grave_stalker",
                 "side": "second",
                 "x": 8,
                 "y": 2,
@@ -3595,7 +3721,7 @@
               },
               {
                 "id": "gate_wave_high",
-                "unitTypeId": "red_retainer",
+                "unitTypeId": "risen_guard",
                 "side": "second",
                 "x": 10,
                 "y": 0,
@@ -3607,7 +3733,7 @@
               },
               {
                 "id": "gate_wave_low",
-                "unitTypeId": "march_sword",
+                "unitTypeId": "crypt_blade",
                 "side": "second",
                 "x": 10,
                 "y": 13,
@@ -3616,6 +3742,15 @@
                 "arrival": {
                   "round": 6
                 }
+              }
+            ],
+            "hiddenItems": [
+              {
+                "flagId": "found_keep_cache",
+                "itemId": "field_tonic",
+                "x": 7,
+                "y": 6,
+                "glint": true
               }
             ],
             "objectiveIds": [
@@ -3807,6 +3942,9 @@
             "id": "ford_rendezvous",
             "name": "The Witness Joins",
             "kind": "story",
+            "dialogueIds": [
+              "ford_recruit"
+            ],
             "recruits": [
               {
                 "id": "ford_witness",
@@ -4317,8 +4455,8 @@
         },
         {
           "id": "dialogues.deepwood_coop.lines.0.text",
-          "source": "My company begins on the southern trail. We can cut the courier off beyond the cedar wall.",
-          "text": "Minha companhia começa na trilha sul. Podemos interceptar o mensageiro além da muralha de cedros."
+          "source": "We know every root and shortcut on the south trail. We'll sneak around the ridge and cut that courier off at the bridges!",
+          "text": "A gente conhece cada raiz e atalho da trilha sul. Vamos dar a volta pela colina e cercar esse mensageiro nas pontes!"
         },
         {
           "id": "dialogues.deepwood_coop.lines.1.speaker",
@@ -4327,8 +4465,8 @@
         },
         {
           "id": "dialogues.deepwood_coop.lines.1.text",
-          "source": "Do not hurry to meet us. Win your route first; we rendezvous at the watch road.",
-          "text": "Não tenham pressa de nos encontrar. Vençam sua rota primeiro; nos reuniremos na estrada da vigia."
+          "source": "Keep them busy up north, Rowan! A river otter on a brook map? They don't stand a chance—see you on the watch road!",
+          "text": "Mantém eles ocupados lá no norte, Rowan! Uma lontra num mapa de rio? Eles não têm a menor chance — te vejo na estrada da vigia!"
         },
         {
           "id": "dialogues.deepwood_coop.name",
@@ -4342,8 +4480,8 @@
         },
         {
           "id": "dialogues.deepwood_orders.lines.0.text",
-          "source": "The old track is narrow. The archers can watch a clearing without standing inside it.",
-          "text": "A trilha antiga é estreita. Os arqueiros podem vigiar uma clareira sem entrar nela."
+          "source": "Watch the bushes—archers love hiding in these clearings. Duck behind the big trees before stepping out into the open!",
+          "text": "Cuidado com os arbustos — arqueiros adoram se esconder nessas clareiras. Se proteja atrás das árvores grandes antes de sair no aberto!"
         },
         {
           "id": "dialogues.deepwood_orders.lines.1.speaker",
@@ -4352,18 +4490,8 @@
         },
         {
           "id": "dialogues.deepwood_orders.lines.1.text",
-          "source": "We clear the near ambush, use the rock line as cover, and reach the eastern courier.",
-          "text": "Vamos eliminar a emboscada mais próxima, usar as rochas como cobertura e alcançar o mensageiro a leste."
-        },
-        {
-          "id": "dialogues.deepwood_orders.lines.2.speaker",
-          "source": "Tomas",
-          "text": "Tomas"
-        },
-        {
-          "id": "dialogues.deepwood_orders.lines.2.text",
-          "source": "If you get close enough, try talking to the courier. He may know more than he lets on.",
-          "text": "Se chegar perto o bastante, tente falar com o mensageiro. Ele pode saber mais do que admite."
+          "source": "Let's clear the ambush ahead, then catch up to that courier by the river. Talk to him if you get close—maybe he'll spill the beans!",
+          "text": "Vamos limpar a emboscada na frente e depois alcançar aquele mensageiro perto do rio. Fale com ele se chegar perto — quem sabe ele não abre o bico!"
         },
         {
           "id": "dialogues.deepwood_orders.name",
@@ -4377,8 +4505,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.0.text",
-          "source": "Vere's seal orders the March to burn Cedar villages.",
-          "text": "O selo de Vere ordena que a Marca queime as vilas de Cedro."
+          "source": "Unbelievable! This note has Castellan Vere's own stamp—ordering guards to start fights in the Cedar woods!",
+          "text": "Não acredito! Esse bilhete tem o carimbo do próprio Castelão Vere — mandando guardas começarem brigas na Mata de Cedro!"
         },
         {
           "id": "dialogues.deepwood_won.lines.1.speaker",
@@ -4387,8 +4515,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.1.text",
-          "source": "The courier's orders bear Masatora's seal. Each court is feeding the other's fear.",
-          "text": "As ordens do mensageiro trazem o selo de Masatora. Cada corte alimenta o medo da outra."
+          "source": "And the courier's bag has Lord Masatora's seal saying the exact same thing! Wait... why is the wax freezing cold? And why does it smell like a spooky basement?",
+          "text": "E a bolsa do mensageiro tem o selo do Lorde Masatora dizendo a mesma coisa! Espera... por que essa cera está gelada? E por que tem cheiro de porão assombrado?"
         },
         {
           "id": "dialogues.deepwood_won.lines.2.speaker",
@@ -4397,8 +4525,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.2.text",
-          "source": "Cedar Watch can show both capitals the same signal. We hold it long enough for both to answer.",
-          "text": "A Vigia de Cedro pode transmitir o mesmo sinal às duas capitais. Vamos defendê-la até ambas responderem."
+          "source": "Creepy wax or not, we have to warn everyone! Let's climb to Cedar Watch and light the big signal fire so both valleys see the truth!",
+          "text": "Cera esquisita ou não, precisamos avisar todo mundo! Vamos subir até a Vigia de Cedro e acender a grande fogueira de sinal para os dois vales verem a verdade!"
         },
         {
           "id": "dialogues.deepwood_won.name",
@@ -4412,8 +4540,8 @@
         },
         {
           "id": "dialogues.defeat.lines.0.text",
-          "source": "The road is still here, even if we lost it today.",
-          "text": "A estrada continua aqui, mesmo que a tenhamos perdido hoje."
+          "source": "Whoa, back to the trees, Rowan! No shame in regrouping—we can patch up and give it another shot!",
+          "text": "Opa, de volta pras árvores, Rowan! Não tem vergonha nenhuma em reagrupar — a gente faz um curativo e tenta de novo!"
         },
         {
           "id": "dialogues.defeat.lines.1.speaker",
@@ -4422,8 +4550,8 @@
         },
         {
           "id": "dialogues.defeat.lines.1.text",
-          "source": "Then we remember where the line broke and take it again.",
-          "text": "Então lembramos onde a linha se rompeu e a retomamos."
+          "source": "Now we know all their tricks. Let's catch our breath and come back stronger!",
+          "text": "Agora já conhecemos todos os truques deles. Vamos recuperar o fôlego e voltar mais fortes!"
         },
         {
           "id": "dialogues.defeat.name",
@@ -4437,8 +4565,8 @@
         },
         {
           "id": "dialogues.ending.lines.0.text",
-          "source": "The March sent a new bell for the gate tower.",
-          "text": "A Marca enviou um sino novo para a torre do portão."
+          "source": "Great news from the border tower! The spooky crypts under Twin Gate are locked tight, and the March made a shiny new bell for the arch!",
+          "text": "Ótimas notícias da torre da fronteira! As criptas assombradas embaixo do Portão Gêmeo estão bem trancadas, e a Marca fez um sino novinho brilhante pro arco!"
         },
         {
           "id": "dialogues.ending.lines.1.speaker",
@@ -4447,8 +4575,8 @@
         },
         {
           "id": "dialogues.ending.lines.1.text",
-          "source": "Hang it beside Cedar's drum. One signal should never command two realms in secret again.",
-          "text": "Pendurem-no ao lado do tambor de Cedro. Um único sinal nunca mais deverá comandar dois reinos em segredo."
+          "source": "Awesome—hang it right next to the Cedar drum where everybody can see it. No sneaky villains—living OR skeleton—are ever starting a fake fight here again!",
+          "text": "Demais — pendurem bem ao lado do tambor de Cedro onde todo mundo possa ver. Nenhum vilão metido a esperto — vivo OU esqueleto — vai inventar guerra falsa aqui de novo!"
         },
         {
           "id": "dialogues.ending.name",
@@ -4462,13 +4590,13 @@
         },
         {
           "id": "dialogues.ending_ledger.lines.0.text",
-          "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
-          "text": "O livro-caixa dá o nome dos oficiais que pagaram pelos selos falsos. Os juízes das duas cortes têm suas próprias cópias."
+          "source": "That secret notebook we found listed every sneaky trickster who helped fake the orders! Both valleys got a copy, and the jail cells are totally full!",
+          "text": "Aquele caderninho secreto que achamos tinha o nome de cada trapaceiro que ajudou a falsificar as ordens! Os dois vales receberam uma cópia, e as celas estão lotadas!"
         },
         {
           "id": "dialogues.ending_ledger.name",
           "source": "The Names in the Ledger",
-          "text": "Os nomes no livro-caixa"
+          "text": "Os Nomes no Livro-Razão"
         },
         {
           "id": "dialogues.ending_witness.lines.0.speaker",
@@ -4477,13 +4605,13 @@
         },
         {
           "id": "dialogues.ending_witness.lines.0.text",
-          "source": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone.",
-          "text": "Nossa testemunha depôs nas duas cortes. Ninguém pôde dizer que o outro reino tinha escrito as ordens sozinho."
+          "source": "Hana showed her copied scrolls to both councils in front of everyone. With a Cedar fox and a March knight standing side by side, nobody doubted a word!",
+          "text": "Hana mostrou os pergaminhos copiados aos dois conselhos na frente de todo mundo. Com uma raposa de Cedro e um cavaleiro da Marca lado a lado, ninguém duvidou de uma palavra!"
         },
         {
           "id": "dialogues.ending_witness.name",
           "source": "The Witness Speaks",
-          "text": "A testemunha fala"
+          "text": "A Testemunha Fala"
         },
         {
           "id": "dialogues.ford_coop.lines.0.speaker",
@@ -4492,13 +4620,13 @@
         },
         {
           "id": "dialogues.ford_coop.lines.0.text",
-          "source": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first.",
-          "text": "Cedro vai atrair os arqueiros rio abaixo. Rowan, atravesse com a testemunha pela primeira ponte que ficar livre."
+          "source": "I'll dash across the south bridge and distract their archers! Rowan, punch through the north bridge and get Hana across!",
+          "text": "Eu corro pela ponte sul e distraio os arqueiros deles! Rowan, abre caminho pela ponte norte e leva a Hana pro outro lado!"
         },
         {
           "id": "dialogues.ford_coop.name",
           "source": "Split Crossing",
-          "text": "Travessia em Duas Frentes"
+          "text": "Travessia Dividida"
         },
         {
           "id": "dialogues.ford_orders.lines.0.speaker",
@@ -4507,8 +4635,8 @@
         },
         {
           "id": "dialogues.ford_orders.lines.0.text",
-          "source": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts.",
-          "text": "Guardei uma cópia das ordens. Levem-me até a outra ponta de qualquer uma das pontes e eu entrego a cópia às cortes."
+          "source": "Both bridges lead to the signal beacons on the far bank. Once I reach either one, the lookout riders can race me straight to town!",
+          "text": "As duas pontes dão nos faróis de sinal na outra margem. Assim que eu chegar em qualquer um deles, os cavaleiros de vigia me levam correndo pra cidade!"
         },
         {
           "id": "dialogues.ford_orders.lines.1.speaker",
@@ -4517,13 +4645,48 @@
         },
         {
           "id": "dialogues.ford_orders.lines.1.text",
-          "source": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear.",
-          "text": "Liberem uma passagem e levem-na até um poste de sinal na margem leste. Mantenham-na fora do alcance dos arcos até abrir o caminho."
+          "source": "Stay close, Hana—we'll block those archers on the high bank and clear whichever bridge opens up first!",
+          "text": "Fica perto, Hana — vamos bloquear os arqueiros no barranco alto e abrir a ponte que liberar primeiro!"
         },
         {
           "id": "dialogues.ford_orders.name",
           "source": "Across the Ford",
-          "text": "Do Outro Lado da Travessia"
+          "text": "Através do Vau"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.0.speaker",
+          "source": "Witness",
+          "text": "Testemunha"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.0.text",
+          "source": "Whoa, hold those swords! The courier told me you were coming. I'm Hana, a Cedar clerk—I copied Masatora's real orders before they burned the office!",
+          "text": "Opa, abaixem essas espadas! O mensageiro avisou que vocês vinham. Sou a Hana, escrivã de Cedro — copiei as ordens de verdade do Masatora antes que queimassem o escritório!"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.1.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.1.text",
+          "source": "You snuck those scrolls out all by yourself? That takes serious guts!",
+          "text": "Você tirou esses pergaminhos escondida sozinha? Que coragem!"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.2.speaker",
+          "source": "Witness",
+          "text": "Testemunha"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.2.text",
+          "source": "My ears caught them bragging about a fake war, and I wasn't letting that slide! Help me cross the river and I'll show both councils myself!",
+          "text": "Minhas orelhas pegaram eles se gabando de uma guerra falsa, e eu não ia deixar barato! Me ajudem a atravessar o rio que eu mesma mostro pros dois conselhos!"
+        },
+        {
+          "id": "dialogues.ford_recruit.name",
+          "source": "The Clerk at the Ford",
+          "text": "A Escrivã no Vau"
         },
         {
           "id": "dialogues.gate_coop.lines.0.speaker",
@@ -4532,8 +4695,8 @@
         },
         {
           "id": "dialogues.gate_coop.lines.0.text",
-          "source": "Rowan takes the high approach. I take the lower court. We meet at the keep doors with both armies intact.",
-          "text": "Rowan segue pelo acesso de cima. Eu tomo o pátio inferior. Nos encontraremos nas portas da fortaleza com os dois exércitos intactos."
+          "source": "I KNEW something smelled like old graveyard dirt! Take the upper stairs, Rowan—Ren and I will sweep the lower courtyard!",
+          "text": "Eu SABIA que alguma coisa cheirava a terra velha de cemitério! Pega a escada de cima, Rowan — Ren e eu limpamos o pátio de baixo!"
         },
         {
           "id": "dialogues.gate_coop.lines.1.speaker",
@@ -4542,8 +4705,8 @@
         },
         {
           "id": "dialogues.gate_coop.lines.1.text",
-          "source": "Separate openings, one throne room. Neither route can wait for the other to do the work.",
-          "text": "Entradas separadas, uma sala do trono. Nenhuma rota pode esperar que a outra faça o trabalho."
+          "source": "An otter, a lynx, and two knights versus a skeleton army? Nobody back home is EVER going to believe this! Let's go!",
+          "text": "Uma lontra, uma lince e dois cavaleiros contra um exército de esqueletos? Ninguém lá em casa vai acreditar nisso NUNCA! Bora!"
         },
         {
           "id": "dialogues.gate_coop.name",
@@ -4557,8 +4720,8 @@
         },
         {
           "id": "dialogues.gate_coop_victory.lines.0.text",
-          "source": "Cedar heard the truth from its own soldiers, not from a foreign court.",
-          "text": "Cedro ouviu a verdade de seus próprios soldados, não de uma corte estrangeira."
+          "source": "Boom! Masatora's skeleton squad just collapsed into a pile of very noisy spare parts!",
+          "text": "Bum! A turma de esqueletos do Masatora acabou de virar uma pilha de peças sobressalentes bem barulhentas!"
         },
         {
           "id": "dialogues.gate_coop_victory.lines.1.speaker",
@@ -4567,8 +4730,8 @@
         },
         {
           "id": "dialogues.gate_coop_victory.lines.1.text",
-          "source": "And the March heard it from mine. That is how this peace begins.",
-          "text": "E a Marca a ouviu dos meus. É assim que esta paz começa."
+          "source": "Couldn't have done it without Cedar's nose for trouble! That's a friendship no fake bell can ever break!",
+          "text": "Não teríamos conseguido sem o faro de Cedro pra confusão! Essa é uma amizade que nenhum sino falso consegue quebrar!"
         },
         {
           "id": "dialogues.gate_coop_victory.name",
@@ -4582,18 +4745,28 @@
         },
         {
           "id": "dialogues.gate_orders.lines.0.text",
-          "source": "The outer routes avoid the glaive, but his reserves can close them before we reach the keep.",
-          "text": "As rotas externas evitam o glaive, mas as reservas dele podem fechá-las antes de chegarmos à fortaleza."
+          "source": "Yikes—the whole courtyard is crawling with walking skeletons! Push through the big double doors to open up Masatora's hall!",
+          "text": "Credo — o pátio inteiro está lotado de esqueletos andando! Avance pelas grandes portas duplas para abrir o salão do Masatora!"
         },
         {
           "id": "dialogues.gate_orders.lines.1.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.gate_orders.lines.1.text",
+          "source": "Careful around his Gatefall blast: it zaps whoever he aims at AND every square next to them in a plus shape. Don't bunch up!",
+          "text": "Cuidado com o golpe Queda do Portão dele: acerta o alvo E todos os quadrados em volta em forma de cruz. Não fiquem grudados!"
+        },
+        {
+          "id": "dialogues.gate_orders.lines.2.speaker",
           "source": "Rowan",
           "text": "Rowan"
         },
         {
-          "id": "dialogues.gate_orders.lines.1.text",
-          "source": "Break each guard post, open the double doors, then advance together when the throne room is revealed.",
-          "text": "Derrubem cada posto de guarda, abram as portas duplas e avancem juntos quando a sala do trono for revelada."
+          "id": "dialogues.gate_orders.lines.2.text",
+          "source": "Steel and Cedar aren't letting a bunch of bossy bones run our valley! Clear the yard and send Masatora back to bed—for good!",
+          "text": "Aço e Cedro não vão deixar um bando de ossos mandões tomar nosso vale! Limpe o pátio e mande o Masatora de volta pra cama — pra sempre!"
         },
         {
           "id": "dialogues.gate_orders.name",
@@ -4607,8 +4780,8 @@
         },
         {
           "id": "dialogues.gate_parley.lines.0.text",
-          "source": "One gate, one law, one hand on the sword. That is peace that lasts.",
-          "text": "Um portão, uma lei, uma mão na espada. Essa é a paz que dura."
+          "source": "Haha! Surprise! Living guards are SO much trouble—they yawn, shiver in the rain, and always ask for lunch breaks. Skeletons? Zero snacks, zero naps, ALL guarding!",
+          "text": "Haha! Surpresa! Guardas vivos dão MUITO trabalho — bocejam, tremem na chuva e sempre pedem pausa pro lanche. Esqueletos? Zero lanche, zero soneca, SÓ vigia!"
         },
         {
           "id": "dialogues.gate_parley.lines.1.speaker",
@@ -4617,18 +4790,18 @@
         },
         {
           "id": "dialogues.gate_parley.lines.1.text",
-          "source": "That is fear made permanent. The gate opens for both realms, or for neither.",
-          "text": "Isso é o medo feito permanente. O portão se abre para os dois reinos, ou para nenhum."
+          "source": "The fake bell, the guards who don't breathe... you're an undead skeleton lord! You tried to start a war just to collect more bones?!",
+          "text": "O sino falso, os guardas que não respiram... você é um lorde esqueleto morto-vivo! Tentou começar uma guerra só para colecionar mais ossos?!"
         },
         {
           "id": "dialogues.gate_parley.lines.2.speaker",
-          "source": "Tomas",
-          "text": "Tomas"
+          "source": "Masatora",
+          "text": "Masatora"
         },
         {
           "id": "dialogues.gate_parley.lines.2.text",
-          "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
-          "text": "Quando Masatora ergue a glaive, a Queda do Portão atinge o alvo e as quatro casas ao redor. Deixem espaço entre vocês ao passar por aquelas portas."
+          "source": "Hey, 'recruiting' sounds way nicer than 'grave-robbing'! Step through the big double doors and meet my night shift—hope you packed extra bandages!",
+          "text": "Ei, 'recrutar' soa muito mais chique que 'roubar túmulo'! Entre pelas portas duplas e conheça meu turno da noite — espero que tenha trazido bastante curativo!"
         },
         {
           "id": "dialogues.gate_parley.name",
@@ -4642,8 +4815,8 @@
         },
         {
           "id": "dialogues.opening.lines.0.text",
-          "source": "The treaty bell rang from an abandoned orchard. Someone wants the March to answer with steel.",
-          "text": "O sino do tratado soou num pomar abandonado. Alguém quer que a Marca responda com aço."
+          "source": "That peace bell only rings if someone invades—so why is it going off in an empty apple orchard?! Someone's trying to trick us into a fight!",
+          "text": "Aquele sino da paz só toca quando alguém invade — então por que está tocando num pomar de maçãs vazio?! Alguém está tentando enganar a gente para começar uma briga!"
         },
         {
           "id": "dialogues.opening.lines.1.speaker",
@@ -4652,8 +4825,8 @@
         },
         {
           "id": "dialogues.opening.lines.1.text",
-          "source": "Then we reach the bell before a frightened patrol becomes a war.",
-          "text": "Então chegamos ao sino antes que uma patrulha assustada vire uma guerra."
+          "source": "Uh-oh. Every guard for miles just heard it. If we don't figure out who pulled that rope fast, both valleys are going to brawl before dinner!",
+          "text": "Ih, deu ruim. Todo guarda por quilômetros acabou de ouvir. Se não descobrirmos rápido quem puxou a corda, os dois vales vão brigar antes do jantar!"
         },
         {
           "id": "dialogues.opening.lines.2.speaker",
@@ -4662,8 +4835,8 @@
         },
         {
           "id": "dialogues.opening.lines.2.text",
-          "source": "Stay close. We learn who gave the order, and we leave witnesses alive to refute it.",
-          "text": "Fiquem perto. Vamos descobrir quem deu a ordem e deixar testemunhas vivas para desmenti-la."
+          "source": "Stick with me, Tomas. We're marching straight to that bell, stopping the prankster, and finding out who's behind this!",
+          "text": "Fica comigo, Tomas. Vamos marchar direto até o sino, parar esse engraçadinho e descobrir quem está por trás disso!"
         },
         {
           "id": "dialogues.opening.name",
@@ -4677,8 +4850,8 @@
         },
         {
           "id": "dialogues.orchard_coop.lines.0.text",
-          "source": "Cedar heard the same false signal. Ren and I will hold the lower road while you take the bell.",
-          "text": "Cedro ouviu o mesmo sinal falso. Ren e eu defenderemos a estrada de baixo enquanto vocês tomam o sino."
+          "source": "My ears are STILL ringing from that bell, Commander! You knights take the top road—Ren and I will pounce down the south lane!",
+          "text": "Minhas orelhas AINDA estão zumbindo com aquele sino, Comandante! Vocês cavaleiros pegam a estrada de cima — Ren e eu vamos dar o bote pela trilha sul!"
         },
         {
           "id": "dialogues.orchard_coop.lines.1.speaker",
@@ -4687,8 +4860,8 @@
         },
         {
           "id": "dialogues.orchard_coop.lines.1.text",
-          "source": "Two armies, two approaches. If either route folds, the other one gets surrounded.",
-          "text": "Dois exércitos, duas rotas. Se uma delas cair, a outra ficará cercada."
+          "source": "First time teaming up with humans and it's over a noisy bell! Hold the high ground, Rowan—we'll handle the archers down here!",
+          "text": "Primeira vez fazendo dupla com humanos e é por causa de um sino barulhento! Segura a parte alta, Rowan — a gente cuida dos arqueiros aqui embaixo!"
         },
         {
           "id": "dialogues.orchard_coop.name",
@@ -4702,8 +4875,8 @@
         },
         {
           "id": "dialogues.orchard_orders.lines.0.text",
-          "source": "Use the road to close the distance. I can mend you, but only if I can reach you.",
-          "text": "Use a estrada para se aproximar. Posso curar você, mas só se estiver ao meu alcance."
+          "source": "Stay on the dirt road so we reach them fast! My bell heals your bumps and scrapes from nearby, so keep me close behind you.",
+          "text": "Fique na estrada de terra para chegarmos rápido! Meu sino cura seus arranhões de pertinho, então me mantenha logo atrás de você."
         },
         {
           "id": "dialogues.orchard_orders.lines.1.speaker",
@@ -4712,8 +4885,8 @@
         },
         {
           "id": "dialogues.orchard_orders.lines.1.text",
-          "source": "We focus one threat at a time, then end the turn together.",
-          "text": "Vamos enfrentar uma ameaça por vez e encerrar o turno juntos."
+          "source": "Good plan—let's team up on one raider at a time instead of letting all three gang up on us!",
+          "text": "Boa ideia — vamos derrubar um invasor de cada vez em vez de deixar os três virem juntos!"
         },
         {
           "id": "dialogues.orchard_orders.lines.2.speaker",
@@ -4722,8 +4895,8 @@
         },
         {
           "id": "dialogues.orchard_orders.lines.2.text",
-          "source": "Something caught the light beside the bell. Stop there and look before we leave.",
-          "text": "Algo brilhou ao lado do sino. Pare ali e dê uma olhada antes de irmos."
+          "source": "Hey, look! Something shiny is glowing in the grass next to the bell. Step over there before we finish—whoever rang it dropped something!",
+          "text": "Ei, olha! Algo brilhante está reluzindo na grama ao lado do sino. Passe lá antes de terminar — quem tocou deixou cair alguma coisa!"
         },
         {
           "id": "dialogues.orchard_orders.name",
@@ -4737,8 +4910,8 @@
         },
         {
           "id": "dialogues.orchard_won.lines.0.text",
-          "source": "Their purses carry coins from both courts.",
-          "text": "As bolsas deles têm moedas das duas cortes."
+          "source": "Whoa, look at this sergeant's coin pouch: March silver AND Cedar copper stuffed in the same pocket!",
+          "text": "Uau, olha a bolsa de moedas deste sargento: prata da Marca E cobre de Cedro enfiados no mesmo bolso!"
         },
         {
           "id": "dialogues.orchard_won.lines.1.speaker",
@@ -4747,8 +4920,8 @@
         },
         {
           "id": "dialogues.orchard_won.lines.1.text",
-          "source": "Then this is not a border mistake. The courier trail enters Cedar Deepwood.",
-          "text": "Então isto não é um engano na fronteira. O rastro dos mensageiros entra no Bosque Profundo de Cedro."
+          "source": "Aha! This wasn't an accident—someone paid raiders to fake a border fight. Look at those footprints heading east into Cedar Deepwood!",
+          "text": "Aha! Isso não foi acidente — alguém pagou invasores para fingir uma briga na fronteira. Olha essas pegadas indo para leste, rumo à Mata de Cedro!"
         },
         {
           "id": "dialogues.orchard_won.lines.2.speaker",
@@ -4757,8 +4930,8 @@
         },
         {
           "id": "dialogues.orchard_won.lines.2.text",
-          "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
-          "text": "Com a espada do sargento, bato mais forte de perto. Com o sino, alcanço inimigos a duas casas. Posso curar com qualquer um dos dois na mão."
+          "source": "Oh, I grabbed the sergeant's sword too! It hits way harder up close, though I still like bonking foes with my bell—and I can heal either way!",
+          "text": "Ah, peguei a espada do sargento também! Ela bate bem mais forte de perto, mas eu ainda curto dar uns toques com meu sino — e posso curar de qualquer jeito!"
         },
         {
           "id": "dialogues.orchard_won.name",
@@ -4772,13 +4945,13 @@
         },
         {
           "id": "dialogues.storehouse_coop.lines.0.text",
-          "source": "Cedar takes the lower path around the garden wall. Keep them busy at the front.",
-          "text": "Cedro vai pelo caminho de baixo, contornando o muro do jardim. Mantenham os guardas ocupados na entrada."
+          "source": "We'll sneak around the garden wall so he can't run away! Trap the Seal Keeper inside the yard!",
+          "text": "Vamos dar a volta pelo muro do jardim para ele não fugir! Prendam o Guardião do Selo dentro do pátio!"
         },
         {
           "id": "dialogues.storehouse_coop.name",
           "source": "Around the Garden",
-          "text": "Pelo Jardim"
+          "text": "Em Volta do Jardim"
         },
         {
           "id": "dialogues.storehouse_orders.lines.0.speaker",
@@ -4787,13 +4960,13 @@
         },
         {
           "id": "dialogues.storehouse_orders.lines.0.text",
-          "source": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache.",
-          "text": "O guardião do selo está juntando as coisas. Procure o brilho dentro do pátio antes de derrotá-lo. O livro-caixa está escondido entre os remédios."
+          "source": "That note led us right to their sneaky storeroom, and the Seal Keeper is already packing up! Check the shiny stash inside the walls before beating him—his secret notebook is in there!",
+          "text": "Aquele bilhete trouxe a gente direto pro depósito secreto deles, e o Guardião do Selo já está fazendo as malas! Olhe o ponto brilhante dentro dos muros antes de vencê-lo — o caderno secreto está lá!"
         },
         {
           "id": "dialogues.storehouse_orders.name",
           "source": "The Hidden Dispatch",
-          "text": "O Despacho Escondido"
+          "text": "O Despacho Oculto"
         },
         {
           "id": "dialogues.village_coop.lines.0.speaker",
@@ -4802,8 +4975,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.0.text",
-          "source": "Cedar enters by the south lane and cuts off Vere's escape.",
-          "text": "Cedro entrará pela viela sul e cortará a fuga de Vere."
+          "source": "Not a single dog in town is barking at Vere's guards, Rowan—they're all hiding under the apple carts! We'll take the south cottages and block the gate!",
+          "text": "Nenhum cachorro da vila está latindo para os guardas do Vere, Rowan — estão todos escondidos debaixo das carroças de maçã! A gente pega as casinhas do sul e fecha o portão!"
         },
         {
           "id": "dialogues.village_coop.lines.1.speaker",
@@ -4812,8 +4985,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.1.text",
-          "source": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there.",
-          "text": "Eu cuido do Escudo do Portão ao sul. Rowan, pegue o da praça e a gente se encontra lá."
+          "source": "Gross, something smells super dusty! Leave the south Gate Shield to me—my scout knife pokes right past it. Meet you by the well!",
+          "text": "Eca, tem um cheiro muito empoeirado aqui! Deixa o Escudo do Portão do sul comigo — minha faca passa direto pela guarda dele. Te encontro no poço!"
         },
         {
           "id": "dialogues.village_coop.name",
@@ -4822,13 +4995,13 @@
         },
         {
           "id": "dialogues.village_orders.lines.0.speaker",
-          "source": "Rowan",
-          "text": "Rowan"
+          "source": "Vere",
+          "text": "Vere"
         },
         {
           "id": "dialogues.village_orders.lines.0.text",
-          "source": "The north gate reaches the square quickly, but the alleys leave no room to turn.",
-          "text": "O portão norte leva à praça rapidamente, mas os becos não dão espaço para manobrar."
+          "source": "Quit lecturing me about winter snacks, Vale! My guards haven't needed dinner, bedtime, or a heartbeat since autumn—UH, I MEAN since autumn training! Hold the square!",
+          "text": "Chega de sermão sobre lanches de inverno, Vale! Meus guardas não precisam de jantar, hora de dormir nem batimento cardíaco desde o outono — AH, QUER DIZER, desde o treino de outono! Bloqueiem a praça!"
         },
         {
           "id": "dialogues.village_orders.lines.1.speaker",
@@ -4837,8 +5010,8 @@
         },
         {
           "id": "dialogues.village_orders.lines.1.text",
-          "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
-          "text": "A viela sul é mais longa e segura. Mantenham as casas entre nós e os arqueiros deles."
+          "source": "Wait... did Castellan Vere just say his guards don't need a HEARTBEAT?! Watch out for those red Gate Shields—your Concord Sword cracks them right open!",
+          "text": "Espera... o Castelão Vere acabou de dizer que os guardas dele não precisam de BATIMENTO CARDÍACO?! Cuidado com os Escudos do Portão — sua Espada da Concórdia racha eles no meio!"
         },
         {
           "id": "dialogues.village_orders.lines.2.speaker",
@@ -4847,8 +5020,8 @@
         },
         {
           "id": "dialogues.village_orders.lines.2.text",
-          "source": "I can break a Gate Shield's guard. Check the attack forecast before you commit.",
-          "text": "Posso romper a guarda de um Escudo do Portão. Veja a previsão de ataque antes de decidir."
+          "source": "Heartbeat or not, I'll smash their shields myself! Check the fight forecast first, and let's rush straight for Vere at the east gate!",
+          "text": "Com batimento ou sem batimento, eu mesmo quebro esses escudos! Olhe a previsão da luta antes e vamos direto no Vere lá no portão leste!"
         },
         {
           "id": "dialogues.village_orders.name",
@@ -4862,8 +5035,8 @@
         },
         {
           "id": "dialogues.village_won.lines.0.text",
-          "source": "Masatora never wanted a partner. He has sealed himself inside Twin Gate Keep.",
-          "text": "Masatora nunca quis um parceiro. Ele se trancou na Fortaleza dos Portões Gêmeos."
+          "source": "OW! Watch the ribs! Do you know how hard it is to snap a bone back in without glue?! ...AHEM! I mean, buckle my armor! Lord Masatora already locked Twin Gate Keep!",
+          "text": "AI! Cuidado com as costelas! Sabe como é difícil encaixar um osso no lugar sem cola?! ...COF! Quer dizer, fivela da armadura! O Lorde Masatora já trancou a Fortaleza do Portão Gêmeo!"
         },
         {
           "id": "dialogues.village_won.lines.1.speaker",
@@ -4872,8 +5045,18 @@
         },
         {
           "id": "dialogues.village_won.lines.1.text",
-          "source": "The record survives you. I will carry it through those doors and end this before either realm can deny it.",
-          "text": "O registro sobreviverá a você. Vou levá-lo por aquelas portas e acabar com isto antes que qualquer um dos reinos possa negar a verdade."
+          "source": "Snap a BONE back in?! Tomas, he didn't even get a scratch—he just rattled like a broom closet! What is Masatora hiding in that keep?!",
+          "text": "Encaixar um OSSO no lugar?! Tomas, ele nem se arranhou — só fez barulho de cabo de vassoura chacoalhando! O que o Masatora está escondendo naquela fortaleza?!"
+        },
+        {
+          "id": "dialogues.village_won.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.village_won.lines.2.text",
+          "source": "I've got a super spooky feeling we're about to find out! Catch your breath—whatever's behind those doors probably doesn't take naps either!",
+          "text": "Estou com um pressentimento bem arrepiante de que vamos descobrir já já! Recupere o fôlego — o que está atrás daquelas portas provavelmente também não tira soneca!"
         },
         {
           "id": "dialogues.village_won.name",
@@ -4887,8 +5070,8 @@
         },
         {
           "id": "dialogues.watch_coop.lines.0.text",
-          "source": "Cedar holds the eastern steps. Rowan, keep the western court and the commander line intact.",
-          "text": "Cedro defenderá as escadas a leste. Rowan, mantenha o pátio oeste e a linha do comandante intactos."
+          "source": "We'll guard the eastern steps, Rowan! Even if those raiders smell weirdly dusty, they're not putting out our signal fire!",
+          "text": "A gente guarda a escadaria leste, Rowan! Mesmo com esses invasores cheirando estranhamente a poeira velha, eles não vão apagar nossa fogueira!"
         },
         {
           "id": "dialogues.watch_coop.lines.1.speaker",
@@ -4897,8 +5080,8 @@
         },
         {
           "id": "dialogues.watch_coop.lines.1.text",
-          "source": "We will trade warnings across the courtyard. Neither front is a reserve for the other.",
-          "text": "Trocaremos avisos pelo pátio. Nenhuma frente serve de reserva para a outra."
+          "source": "My whiskers are twitching like crazy—and not the good fish-dinner kind! Survive twelve rounds, and Tomas owes us the biggest feast ever!",
+          "text": "Meus bigodes estão arrepiados — e não é o arrepio bom de peixe frito! Aguentem doze rodadas e o Tomas fica devendo o maior banquete da história!"
         },
         {
           "id": "dialogues.watch_coop.name",
@@ -4912,8 +5095,8 @@
         },
         {
           "id": "dialogues.watch_orders.lines.0.text",
-          "source": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long.",
-          "text": "Doze rodadas até o último farol responder. Primeiro, a estrada a oeste. Depois, a escadaria a leste. A crista ao norte não vai ficar quieta por muito tempo."
+          "source": "The hilltop fire is blazing! We just need to hold out for twelve rounds so both valleys answer. Wait—did those raiders just sprint uphill without panting ONCE?!",
+          "text": "A fogueira no morro está acesa! Só precisamos aguentar doze rodadas para os dois vales responderem. Espera — aqueles invasores subiram o morro correndo sem ofegar NENHUMA VEZ?!"
         },
         {
           "id": "dialogues.watch_orders.lines.1.speaker",
@@ -4922,13 +5105,13 @@
         },
         {
           "id": "dialogues.watch_orders.lines.1.text",
-          "source": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat.",
-          "text": "Mantenham o sinal aceso e fiquem perto para enfrentar a próxima onda. Não precisamos perseguir cada inimigo que recuar."
+          "source": "Not even a tiny wheeze in heavy armor? Weird! Either way, hold the ruined court and keep that fire burning!",
+          "text": "Nem um suspirinho de armadura pesada? Estranho! De qualquer forma, segure o pátio em ruínas e mantenha a fogueira acesa!"
         },
         {
           "id": "dialogues.watch_orders.name",
           "source": "Twelve Rounds",
-          "text": "Doze rodadas"
+          "text": "Doze Rodadas"
         },
         {
           "id": "dialogues.watch_won.lines.0.speaker",
@@ -4937,8 +5120,8 @@
         },
         {
           "id": "dialogues.watch_won.lines.0.text",
-          "source": "Both capitals answered. The lie is exposed.",
-          "text": "As duas capitais responderam. A mentira foi revelada."
+          "source": "Look at the sky—blue lanterns over the March and green fires above the Cedar woods! Both sides got our message!",
+          "text": "Olha o céu — lanternas azuis sobre a Marca e fogos verdes acima da Mata de Cedro! Os dois lados receberam nossa mensagem!"
         },
         {
           "id": "dialogues.watch_won.lines.1.speaker",
@@ -4947,13 +5130,13 @@
         },
         {
           "id": "dialogues.watch_won.lines.1.text",
-          "source": "Vere is barricading Gate Village with the treaty record. We take the streets before he burns it.",
-          "text": "Vere está erguendo barricadas na Vila do Portão com o registro do tratado em mãos. Vamos tomar as ruas antes que ele o queime."
+          "source": "Their fake war is busted! Now Castellan Vere is blocking Gate Village to burn the real peace papers. Let's hurry before he strikes a match!",
+          "text": "A guerra falsa acabou! Agora o Castelão Vere está fechando a Vila do Portão para queimar os papéis verdadeiros da paz. Vamos correr antes que ele risque um fósforo!"
         },
         {
           "id": "dialogues.watch_won.name",
           "source": "Answering Fires",
-          "text": "Fogos de Resposta"
+          "text": "Fogos em Resposta"
         },
         {
           "id": "factions.concord.name",
@@ -5086,6 +5269,11 @@
           "text": "Lâmina da Corte"
         },
         {
+          "id": "unit_types.crypt_blade.name",
+          "source": "Crypt Blade",
+          "text": "Lâmina da Cripta"
+        },
+        {
           "id": "unit_types.ford_witness.name",
           "source": "Cedar Witness",
           "text": "Testemunha de Cedro"
@@ -5099,6 +5287,16 @@
           "id": "unit_types.gate_shield.name",
           "source": "Gate Shield",
           "text": "Escudo do Portão"
+        },
+        {
+          "id": "unit_types.grave_stalker.name",
+          "source": "Grave Stalker",
+          "text": "Espreitador da Tumba"
+        },
+        {
+          "id": "unit_types.hollow_mystic.name",
+          "source": "Hollow Mystic",
+          "text": "Místico Oco"
         },
         {
           "id": "unit_types.lord_masatora_unit.name",
@@ -5129,6 +5327,11 @@
           "id": "unit_types.ren_sato.name",
           "source": "Ren Sato",
           "text": "Ren Sato"
+        },
+        {
+          "id": "unit_types.risen_guard.name",
+          "source": "Risen Guard",
+          "text": "Guarda Erguido"
         },
         {
           "id": "unit_types.rowan_vale.name",
@@ -5447,8 +5650,8 @@
         },
         {
           "id": "dialogues.deepwood_coop.lines.0.text",
-          "source": "My company begins on the southern trail. We can cut the courier off beyond the cedar wall.",
-          "text": "Mi compañía empieza en el sendero sur. Podemos interceptar al mensajero más allá del muro de cedros."
+          "source": "We know every root and shortcut on the south trail. We'll sneak around the ridge and cut that courier off at the bridges!",
+          "text": "Conocemos cada raíz y atajo del sendero sur. ¡Rodearemos la colina y cortaremos el paso a ese mensajero en los puentes!"
         },
         {
           "id": "dialogues.deepwood_coop.lines.1.speaker",
@@ -5457,13 +5660,13 @@
         },
         {
           "id": "dialogues.deepwood_coop.lines.1.text",
-          "source": "Do not hurry to meet us. Win your route first; we rendezvous at the watch road.",
-          "text": "No os apresuréis a reuniros con nosotros. Ganad primero vuestra ruta; nos encontraremos en el camino de la atalaya."
+          "source": "Keep them busy up north, Rowan! A river otter on a brook map? They don't stand a chance—see you on the watch road!",
+          "text": "¡Mantenlos ocupados al norte, Rowan! ¿Una nutria en un mapa de río? ¡No tienen ninguna oportunidad — nos vemos en el camino de la vigía!"
         },
         {
           "id": "dialogues.deepwood_coop.name",
           "source": "Separate Trails",
-          "text": "Senderos Separados"
+          "text": "Sendas Separadas"
         },
         {
           "id": "dialogues.deepwood_orders.lines.0.speaker",
@@ -5472,8 +5675,8 @@
         },
         {
           "id": "dialogues.deepwood_orders.lines.0.text",
-          "source": "The old track is narrow. The archers can watch a clearing without standing inside it.",
-          "text": "La vieja senda es estrecha. Los arqueros pueden vigilar un claro sin entrar en él."
+          "source": "Watch the bushes—archers love hiding in these clearings. Duck behind the big trees before stepping out into the open!",
+          "text": "Ojo con los arbustos — a los arqueros les encanta esconderse en estos claros. ¡Cúbrete detrás de los árboles grandes antes de salir al descubierto!"
         },
         {
           "id": "dialogues.deepwood_orders.lines.1.speaker",
@@ -5482,18 +5685,8 @@
         },
         {
           "id": "dialogues.deepwood_orders.lines.1.text",
-          "source": "We clear the near ambush, use the rock line as cover, and reach the eastern courier.",
-          "text": "Eliminaremos la emboscada cercana, usaremos las rocas como cobertura y alcanzaremos al mensajero del este."
-        },
-        {
-          "id": "dialogues.deepwood_orders.lines.2.speaker",
-          "source": "Tomas",
-          "text": "Tomas"
-        },
-        {
-          "id": "dialogues.deepwood_orders.lines.2.text",
-          "source": "If you get close enough, try talking to the courier. He may know more than he lets on.",
-          "text": "Si te acercas lo suficiente, intenta hablar con el mensajero. Puede que sepa más de lo que dice."
+          "source": "Let's clear the ambush ahead, then catch up to that courier by the river. Talk to him if you get close—maybe he'll spill the beans!",
+          "text": "Despejemos la emboscada de enfrente y luego alcancemos a ese mensajero junto al río. Habla con él si te acercas — ¡a lo mejor suelta la sopa!"
         },
         {
           "id": "dialogues.deepwood_orders.name",
@@ -5507,8 +5700,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.0.text",
-          "source": "Vere's seal orders the March to burn Cedar villages.",
-          "text": "El sello de Vere ordena a la Marca quemar las aldeas de Cedro."
+          "source": "Unbelievable! This note has Castellan Vere's own stamp—ordering guards to start fights in the Cedar woods!",
+          "text": "¡Increíble! Esta nota lleva el sello del mismísimo Castellano Vere — ¡ordenando a los guardias buscar pelea en el bosque de Cedro!"
         },
         {
           "id": "dialogues.deepwood_won.lines.1.speaker",
@@ -5517,8 +5710,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.1.text",
-          "source": "The courier's orders bear Masatora's seal. Each court is feeding the other's fear.",
-          "text": "Las órdenes del mensajero llevan el sello de Masatora. Cada corte alimenta el miedo de la otra."
+          "source": "And the courier's bag has Lord Masatora's seal saying the exact same thing! Wait... why is the wax freezing cold? And why does it smell like a spooky basement?",
+          "text": "¡Y la bolsa del mensajero tiene el sello de Lord Masatora diciendo exactamente lo mismo! Espera... ¿por qué la cera está helada? ¿Y por qué huele a sótano tenebroso?"
         },
         {
           "id": "dialogues.deepwood_won.lines.2.speaker",
@@ -5527,8 +5720,8 @@
         },
         {
           "id": "dialogues.deepwood_won.lines.2.text",
-          "source": "Cedar Watch can show both capitals the same signal. We hold it long enough for both to answer.",
-          "text": "La Atalaya de Cedro puede enviar la misma señal a ambas capitales. La defenderemos hasta que las dos respondan."
+          "source": "Creepy wax or not, we have to warn everyone! Let's climb to Cedar Watch and light the big signal fire so both valleys see the truth!",
+          "text": "Cera rara o no, ¡tenemos que avisar a todos! ¡Subamos a la Vigía de Cedro y encendamos la gran fogata para que ambos valles vean la verdad!"
         },
         {
           "id": "dialogues.deepwood_won.name",
@@ -5542,8 +5735,8 @@
         },
         {
           "id": "dialogues.defeat.lines.0.text",
-          "source": "The road is still here, even if we lost it today.",
-          "text": "El camino sigue aquí, aunque hoy lo hayamos perdido."
+          "source": "Whoa, back to the trees, Rowan! No shame in regrouping—we can patch up and give it another shot!",
+          "text": "¡Uy, de vuelta a los árboles, Rowan! No pasa nada por reagruparse — ¡nos curamos y lo intentamos otra vez!"
         },
         {
           "id": "dialogues.defeat.lines.1.speaker",
@@ -5552,8 +5745,8 @@
         },
         {
           "id": "dialogues.defeat.lines.1.text",
-          "source": "Then we remember where the line broke and take it again.",
-          "text": "Entonces recordaremos dónde se rompió la línea y la recuperaremos."
+          "source": "Now we know all their tricks. Let's catch our breath and come back stronger!",
+          "text": "Ahora ya conocemos todos sus trucos. ¡Tomemos aire y volvamos más fuertes!"
         },
         {
           "id": "dialogues.defeat.name",
@@ -5567,8 +5760,8 @@
         },
         {
           "id": "dialogues.ending.lines.0.text",
-          "source": "The March sent a new bell for the gate tower.",
-          "text": "La Marca ha enviado una campana nueva para la torre de la puerta."
+          "source": "Great news from the border tower! The spooky crypts under Twin Gate are locked tight, and the March made a shiny new bell for the arch!",
+          "text": "¡Grandes noticias desde la torre fronteriza! Las criptas tenebrosas bajo la Puerta Gemela quedaron bien cerradas, ¡y la Marca hizo una campana reluciente nueva para el arco!"
         },
         {
           "id": "dialogues.ending.lines.1.speaker",
@@ -5577,8 +5770,8 @@
         },
         {
           "id": "dialogues.ending.lines.1.text",
-          "source": "Hang it beside Cedar's drum. One signal should never command two realms in secret again.",
-          "text": "Colgadla junto al tambor de Cedro. Una sola señal nunca volverá a dar órdenes a dos reinos en secreto."
+          "source": "Awesome—hang it right next to the Cedar drum where everybody can see it. No sneaky villains—living OR skeleton—are ever starting a fake fight here again!",
+          "text": "¡Genial — cuélguenla junto al tambor de Cedro donde todos la vean! ¡Ningún villano tramposo — vivo O esqueleto — volverá a inventar una pelea falsa aquí!"
         },
         {
           "id": "dialogues.ending.name",
@@ -5592,13 +5785,13 @@
         },
         {
           "id": "dialogues.ending_ledger.lines.0.text",
-          "source": "The ledger names the officers who paid for the false seals. The judges of both courts have their own copy.",
-          "text": "El registro nombra a los oficiales que pagaron por los sellos falsos. Los jueces de ambas cortes tienen su propia copia."
+          "source": "That secret notebook we found listed every sneaky trickster who helped fake the orders! Both valleys got a copy, and the jail cells are totally full!",
+          "text": "¡Esa libreta secreta que encontramos tenía el nombre de cada tramposo que ayudó a falsificar las órdenes! ¡Ambos valles tienen su copia y las celdas están llenas!"
         },
         {
           "id": "dialogues.ending_ledger.name",
           "source": "The Names in the Ledger",
-          "text": "Los nombres del registro"
+          "text": "Los Nombres en el Registro"
         },
         {
           "id": "dialogues.ending_witness.lines.0.speaker",
@@ -5607,13 +5800,13 @@
         },
         {
           "id": "dialogues.ending_witness.lines.0.text",
-          "source": "Our witness spoke before both courts. Nobody could claim the other realm had written the orders alone.",
-          "text": "Nuestra testigo declaró ante las dos cortes. Nadie pudo decir que el otro reino había escrito las órdenes por su cuenta."
+          "source": "Hana showed her copied scrolls to both councils in front of everyone. With a Cedar fox and a March knight standing side by side, nobody doubted a word!",
+          "text": "Hana mostró sus pergaminos copiados ante ambos consejos frente a todos. ¡Con una zorra de Cedro y un caballero de la Marca hombro con hombro, nadie dudó una palabra!"
         },
         {
           "id": "dialogues.ending_witness.name",
           "source": "The Witness Speaks",
-          "text": "Habla la testigo"
+          "text": "La Testigo Habla"
         },
         {
           "id": "dialogues.ford_coop.lines.0.speaker",
@@ -5622,13 +5815,13 @@
         },
         {
           "id": "dialogues.ford_coop.lines.0.text",
-          "source": "Cedar will draw the archers downstream. Rowan, take the witness across whichever bridge opens first.",
-          "text": "Cedro atraerá a los arqueros río abajo. Rowan, cruza con la testigo por el primer puente que quede libre."
+          "source": "I'll dash across the south bridge and distract their archers! Rowan, punch through the north bridge and get Hana across!",
+          "text": "¡Yo cruzaré corriendo el puente sur para distraer a sus arqueros! ¡Rowan, abre paso por el puente norte y pasa a Hana!"
         },
         {
           "id": "dialogues.ford_coop.name",
           "source": "Split Crossing",
-          "text": "Cruce en Dos Frentes"
+          "text": "Cruce Dividido"
         },
         {
           "id": "dialogues.ford_orders.lines.0.speaker",
@@ -5637,8 +5830,8 @@
         },
         {
           "id": "dialogues.ford_orders.lines.0.text",
-          "source": "I kept a copy of the orders. Get me to the far end of either bridge and I'll take them to the courts.",
-          "text": "Guardé una copia de las órdenes. Llévenme al otro extremo de cualquiera de los puentes y se la llevaré a las cortes."
+          "source": "Both bridges lead to the signal beacons on the far bank. Once I reach either one, the lookout riders can race me straight to town!",
+          "text": "Los dos puentes llevan a los faros de señal en la otra orilla. ¡En cuanto llegue a cualquiera, los jinetes vigías me llevarán volando al pueblo!"
         },
         {
           "id": "dialogues.ford_orders.lines.1.speaker",
@@ -5647,13 +5840,48 @@
         },
         {
           "id": "dialogues.ford_orders.lines.1.text",
-          "source": "Open one crossing and get her to a signal post on the east bank. Keep her out of bow range until the way is clear.",
-          "text": "Abran un paso y llévenla a un poste de señales en la orilla este. Manténganla fuera del alcance de los arcos hasta despejar el camino."
+          "source": "Stay close, Hana—we'll block those archers on the high bank and clear whichever bridge opens up first!",
+          "text": "Quédate cerca, Hana — ¡bloquearemos a los arqueros de la orilla alta y despejaremos el primer puente que se abra!"
         },
         {
           "id": "dialogues.ford_orders.name",
           "source": "Across the Ford",
           "text": "Al Otro Lado del Vado"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.0.speaker",
+          "source": "Witness",
+          "text": "Testigo"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.0.text",
+          "source": "Whoa, hold those swords! The courier told me you were coming. I'm Hana, a Cedar clerk—I copied Masatora's real orders before they burned the office!",
+          "text": "¡Alto, bajen esas espadas! El mensajero me avisó que venían. Soy Hana, escribana de Cedro — ¡copié las órdenes reales de Masatora antes de que quemaran la oficina!"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.1.speaker",
+          "source": "Rowan",
+          "text": "Rowan"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.1.text",
+          "source": "You snuck those scrolls out all by yourself? That takes serious guts!",
+          "text": "¿Sacaste esos pergaminos a escondidas tú sola? ¡Eso sí que es valentía!"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.2.speaker",
+          "source": "Witness",
+          "text": "Testigo"
+        },
+        {
+          "id": "dialogues.ford_recruit.lines.2.text",
+          "source": "My ears caught them bragging about a fake war, and I wasn't letting that slide! Help me cross the river and I'll show both councils myself!",
+          "text": "¡Mis orejas los oyeron presumiendo de una guerra falsa y no iba a dejarlo pasar! ¡Ayúdenme a cruzar el río y yo misma se lo mostraré a ambos consejos!"
+        },
+        {
+          "id": "dialogues.ford_recruit.name",
+          "source": "The Clerk at the Ford",
+          "text": "La Escribana del Vado"
         },
         {
           "id": "dialogues.gate_coop.lines.0.speaker",
@@ -5662,8 +5890,8 @@
         },
         {
           "id": "dialogues.gate_coop.lines.0.text",
-          "source": "Rowan takes the high approach. I take the lower court. We meet at the keep doors with both armies intact.",
-          "text": "Rowan tomará el acceso superior. Yo tomaré el patio inferior. Nos reuniremos ante las puertas de la fortaleza con ambos ejércitos intactos."
+          "source": "I KNEW something smelled like old graveyard dirt! Take the upper stairs, Rowan—Ren and I will sweep the lower courtyard!",
+          "text": "¡Yo SABÍA que algo olía a tierra vieja de cementerio! Toma las escaleras de arriba, Rowan — ¡Ren y yo barremos el patio de abajo!"
         },
         {
           "id": "dialogues.gate_coop.lines.1.speaker",
@@ -5672,8 +5900,8 @@
         },
         {
           "id": "dialogues.gate_coop.lines.1.text",
-          "source": "Separate openings, one throne room. Neither route can wait for the other to do the work.",
-          "text": "Entradas separadas, una sala del trono. Ninguna ruta puede esperar a que la otra haga el trabajo."
+          "source": "An otter, a lynx, and two knights versus a skeleton army? Nobody back home is EVER going to believe this! Let's go!",
+          "text": "¿Una nutria, un lince y dos caballeros contra un ejército de esqueletos? ¡Nadie en casa nos lo va a creer JAMÁS! ¡Vamos!"
         },
         {
           "id": "dialogues.gate_coop.name",
@@ -5687,8 +5915,8 @@
         },
         {
           "id": "dialogues.gate_coop_victory.lines.0.text",
-          "source": "Cedar heard the truth from its own soldiers, not from a foreign court.",
-          "text": "Cedro oyó la verdad de sus propios soldados, no de una corte extranjera."
+          "source": "Boom! Masatora's skeleton squad just collapsed into a pile of very noisy spare parts!",
+          "text": "¡Bum! ¡El escuadrón de esqueletos de Masatora acaba de derrumbarse en una pila de repuestos muy ruidosos!"
         },
         {
           "id": "dialogues.gate_coop_victory.lines.1.speaker",
@@ -5697,8 +5925,8 @@
         },
         {
           "id": "dialogues.gate_coop_victory.lines.1.text",
-          "source": "And the March heard it from mine. That is how this peace begins.",
-          "text": "Y la Marca la oyó de los míos. Así empieza esta paz."
+          "source": "Couldn't have done it without Cedar's nose for trouble! That's a friendship no fake bell can ever break!",
+          "text": "¡No lo habríamos logrado sin el olfato de Cedro para los líos! ¡Esa es una amistad que ninguna campana falsa podrá romper!"
         },
         {
           "id": "dialogues.gate_coop_victory.name",
@@ -5712,23 +5940,33 @@
         },
         {
           "id": "dialogues.gate_orders.lines.0.text",
-          "source": "The outer routes avoid the glaive, but his reserves can close them before we reach the keep.",
-          "text": "Las rutas exteriores evitan la guja, pero sus reservas pueden cerrarlas antes de que lleguemos a la fortaleza."
+          "source": "Yikes—the whole courtyard is crawling with walking skeletons! Push through the big double doors to open up Masatora's hall!",
+          "text": "¡Caramba — todo el patio está lleno de esqueletos caminando! ¡Empuja por las grandes puertas dobles para abrir el salón de Masatora!"
         },
         {
           "id": "dialogues.gate_orders.lines.1.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.gate_orders.lines.1.text",
+          "source": "Careful around his Gatefall blast: it zaps whoever he aims at AND every square next to them in a plus shape. Don't bunch up!",
+          "text": "Cuidado con su golpe Caída de la Puerta: alcanza a su objetivo Y a cada casilla vecina en forma de cruz. ¡No se amontonen!"
+        },
+        {
+          "id": "dialogues.gate_orders.lines.2.speaker",
           "source": "Rowan",
           "text": "Rowan"
         },
         {
-          "id": "dialogues.gate_orders.lines.1.text",
-          "source": "Break each guard post, open the double doors, then advance together when the throne room is revealed.",
-          "text": "Destruid cada puesto de guardia, abrid las puertas dobles y avanzad juntos cuando quede al descubierto la sala del trono."
+          "id": "dialogues.gate_orders.lines.2.text",
+          "source": "Steel and Cedar aren't letting a bunch of bossy bones run our valley! Clear the yard and send Masatora back to bed—for good!",
+          "text": "¡Acero y Cedro no van a dejar que un montón de huesos mandones gobiernen nuestro valle! ¡Despeja el patio y manda a Masatora de vuelta a la cama — para siempre!"
         },
         {
           "id": "dialogues.gate_orders.name",
           "source": "The Twin Gate",
-          "text": "Las Puertas Gemelas"
+          "text": "La Puerta Gemela"
         },
         {
           "id": "dialogues.gate_parley.lines.0.speaker",
@@ -5737,8 +5975,8 @@
         },
         {
           "id": "dialogues.gate_parley.lines.0.text",
-          "source": "One gate, one law, one hand on the sword. That is peace that lasts.",
-          "text": "Una puerta, una ley, una mano en la espada. Esa es la paz que perdura."
+          "source": "Haha! Surprise! Living guards are SO much trouble—they yawn, shiver in the rain, and always ask for lunch breaks. Skeletons? Zero snacks, zero naps, ALL guarding!",
+          "text": "¡Jaja! ¡Sorpresa! Los guardias vivos dan DEMASIADO problema — bostezan, tiritan bajo la lluvia y siempre piden hora del almuerzo. ¿Esqueletos? ¡Cero meriendas, cero siestas, PURO vigilar!"
         },
         {
           "id": "dialogues.gate_parley.lines.1.speaker",
@@ -5747,23 +5985,23 @@
         },
         {
           "id": "dialogues.gate_parley.lines.1.text",
-          "source": "That is fear made permanent. The gate opens for both realms, or for neither.",
-          "text": "Eso es el miedo hecho permanente. La puerta se abre para ambos reinos, o para ninguno."
+          "source": "The fake bell, the guards who don't breathe... you're an undead skeleton lord! You tried to start a war just to collect more bones?!",
+          "text": "La campana falsa, los guardias que no respiran... ¡eres un señor esqueleto no-muerto! ¡¿Intentaste empezar una guerra solo para juntar más huesos?!"
         },
         {
           "id": "dialogues.gate_parley.lines.2.speaker",
-          "source": "Tomas",
-          "text": "Tomas"
+          "source": "Masatora",
+          "text": "Masatora"
         },
         {
           "id": "dialogues.gate_parley.lines.2.text",
-          "source": "When Masatora raises his glaive, Gatefall strikes his mark and the four tiles beside it. Leave a gap between us inside those doors.",
-          "text": "Cuando Masatora alza su guja, Caída de la Puerta golpea su objetivo y las cuatro casillas de al lado. Dejemos espacio entre nosotros dentro de esas puertas."
+          "source": "Hey, 'recruiting' sounds way nicer than 'grave-robbing'! Step through the big double doors and meet my night shift—hope you packed extra bandages!",
+          "text": "¡Oye, 'reclutar' suena mucho más bonito que 'saquear tumbas'! Cruza las grandes puertas dobles y conoce a mi turno de noche — ¡espero que trajeras vendas extra!"
         },
         {
           "id": "dialogues.gate_parley.name",
           "source": "What Peace Costs",
-          "text": "El Precio de la Paz"
+          "text": "Lo que Cuesta la Paz"
         },
         {
           "id": "dialogues.opening.lines.0.speaker",
@@ -5772,8 +6010,8 @@
         },
         {
           "id": "dialogues.opening.lines.0.text",
-          "source": "The treaty bell rang from an abandoned orchard. Someone wants the March to answer with steel.",
-          "text": "La campana del tratado sonó en un huerto abandonado. Alguien quiere que la Marca responda con acero."
+          "source": "That peace bell only rings if someone invades—so why is it going off in an empty apple orchard?! Someone's trying to trick us into a fight!",
+          "text": "Esa campana de paz solo suena si alguien invade — ¡¿entonces por qué suena en un huerto de manzanas vacío?! ¡Alguien intenta engañarnos para pelear!"
         },
         {
           "id": "dialogues.opening.lines.1.speaker",
@@ -5782,8 +6020,8 @@
         },
         {
           "id": "dialogues.opening.lines.1.text",
-          "source": "Then we reach the bell before a frightened patrol becomes a war.",
-          "text": "Entonces llegaremos a la campana antes de que una patrulla asustada se convierta en una guerra."
+          "source": "Uh-oh. Every guard for miles just heard it. If we don't figure out who pulled that rope fast, both valleys are going to brawl before dinner!",
+          "text": "Uy, mal asunto. Todos los guardias en kilómetros acaban de oírla. Si no averiguamos rápido quién tiró de la cuerda, ¡los dos valles se pelearán antes de la cena!"
         },
         {
           "id": "dialogues.opening.lines.2.speaker",
@@ -5792,8 +6030,8 @@
         },
         {
           "id": "dialogues.opening.lines.2.text",
-          "source": "Stay close. We learn who gave the order, and we leave witnesses alive to refute it.",
-          "text": "Manteneos cerca. Averiguaremos quién dio la orden y dejaremos testigos vivos para desmentirla."
+          "source": "Stick with me, Tomas. We're marching straight to that bell, stopping the prankster, and finding out who's behind this!",
+          "text": "Quédate conmigo, Tomas. ¡Vamos directo a esa campana, frenamos al bromista y descubrimos quién está detrás de esto!"
         },
         {
           "id": "dialogues.opening.name",
@@ -5807,8 +6045,8 @@
         },
         {
           "id": "dialogues.orchard_coop.lines.0.text",
-          "source": "Cedar heard the same false signal. Ren and I will hold the lower road while you take the bell.",
-          "text": "Cedro oyó la misma señal falsa. Ren y yo defenderemos el camino inferior mientras vosotros tomáis la campana."
+          "source": "My ears are STILL ringing from that bell, Commander! You knights take the top road—Ren and I will pounce down the south lane!",
+          "text": "¡Todavía me zumban las orejas por esa campana, Comandante! Ustedes caballeros tomen el camino de arriba — ¡Ren y yo saltaremos por el sendero del sur!"
         },
         {
           "id": "dialogues.orchard_coop.lines.1.speaker",
@@ -5817,8 +6055,8 @@
         },
         {
           "id": "dialogues.orchard_coop.lines.1.text",
-          "source": "Two armies, two approaches. If either route folds, the other one gets surrounded.",
-          "text": "Dos ejércitos, dos rutas. Si una cede, la otra quedará rodeada."
+          "source": "First time teaming up with humans and it's over a noisy bell! Hold the high ground, Rowan—we'll handle the archers down here!",
+          "text": "¡Primera vez haciendo equipo con humanos y es por una campana ruidosa! Defiende la parte alta, Rowan — ¡nosotros nos encargamos de los arqueros abajo!"
         },
         {
           "id": "dialogues.orchard_coop.name",
@@ -5832,8 +6070,8 @@
         },
         {
           "id": "dialogues.orchard_orders.lines.0.text",
-          "source": "Use the road to close the distance. I can mend you, but only if I can reach you.",
-          "text": "Usa el camino para acercarte. Puedo curarte, pero solo si estás a mi alcance."
+          "source": "Stay on the dirt road so we reach them fast! My bell heals your bumps and scrapes from nearby, so keep me close behind you.",
+          "text": "¡Sigue por el camino de tierra para alcanzarlos rápido! Mi campana cura tus golpes desde cerca, así que mantenme justo detrás de ti."
         },
         {
           "id": "dialogues.orchard_orders.lines.1.speaker",
@@ -5842,8 +6080,8 @@
         },
         {
           "id": "dialogues.orchard_orders.lines.1.text",
-          "source": "We focus one threat at a time, then end the turn together.",
-          "text": "Nos centraremos en una amenaza a la vez y terminaremos el turno juntos."
+          "source": "Good plan—let's team up on one raider at a time instead of letting all three gang up on us!",
+          "text": "Buen plan — ¡vamos contra un atacante a la vez en lugar de dejar que los tres nos rodeen!"
         },
         {
           "id": "dialogues.orchard_orders.lines.2.speaker",
@@ -5852,13 +6090,13 @@
         },
         {
           "id": "dialogues.orchard_orders.lines.2.text",
-          "source": "Something caught the light beside the bell. Stop there and look before we leave.",
-          "text": "Algo brilló junto a la campana. Detente allí y mira antes de que nos vayamos."
+          "source": "Hey, look! Something shiny is glowing in the grass next to the bell. Step over there before we finish—whoever rang it dropped something!",
+          "text": "¡Oye, mira! Algo brillante reluce en la hierba junto a la campana. Pasa por ahí antes de terminar — ¡quien la tocó dejó caer algo!"
         },
         {
           "id": "dialogues.orchard_orders.name",
           "source": "The First Exchange",
-          "text": "El Primer Enfrentamiento"
+          "text": "El Primer Cruce"
         },
         {
           "id": "dialogues.orchard_won.lines.0.speaker",
@@ -5867,8 +6105,8 @@
         },
         {
           "id": "dialogues.orchard_won.lines.0.text",
-          "source": "Their purses carry coins from both courts.",
-          "text": "Sus bolsas llevan monedas de ambas cortes."
+          "source": "Whoa, look at this sergeant's coin pouch: March silver AND Cedar copper stuffed in the same pocket!",
+          "text": "¡Guau, mira la bolsa de monedas de este sargento: plata de la Marca Y cobre de Cedro metidos en el mismo bolsillo!"
         },
         {
           "id": "dialogues.orchard_won.lines.1.speaker",
@@ -5877,8 +6115,8 @@
         },
         {
           "id": "dialogues.orchard_won.lines.1.text",
-          "source": "Then this is not a border mistake. The courier trail enters Cedar Deepwood.",
-          "text": "Entonces esto no es un error fronterizo. El rastro de los mensajeros entra en el Bosque Profundo de Cedro."
+          "source": "Aha! This wasn't an accident—someone paid raiders to fake a border fight. Look at those footprints heading east into Cedar Deepwood!",
+          "text": "¡Ajá! Esto no fue un accidente — alguien pagó a bandidos para fingir una pelea en la frontera. ¡Mira esas huellas hacia el este, rumbo al Bosque de Cedro!"
         },
         {
           "id": "dialogues.orchard_won.lines.2.speaker",
@@ -5887,8 +6125,8 @@
         },
         {
           "id": "dialogues.orchard_won.lines.2.text",
-          "source": "I can use the sergeant's sword for a harder hit up close, or keep my bell ready for enemies two tiles away. I can mend wounds with either in hand.",
-          "text": "Con la espada del sargento pego más fuerte de cerca. Con la campana alcanzo a enemigos a dos casillas. Puedo curar con cualquiera de las dos en mano."
+          "source": "Oh, I grabbed the sergeant's sword too! It hits way harder up close, though I still like bonking foes with my bell—and I can heal either way!",
+          "text": "¡Ah, también recogí la espada del sargento! Pega mucho más fuerte de cerca, aunque sigo prefiriendo sonar mi campana desde lejos — ¡y puedo curar igual!"
         },
         {
           "id": "dialogues.orchard_won.name",
@@ -5902,13 +6140,13 @@
         },
         {
           "id": "dialogues.storehouse_coop.lines.0.text",
-          "source": "Cedar takes the lower path around the garden wall. Keep them busy at the front.",
-          "text": "Cedro tomará el camino de abajo, rodeando el muro del jardín. Manténganlos ocupados en la entrada."
+          "source": "We'll sneak around the garden wall so he can't run away! Trap the Seal Keeper inside the yard!",
+          "text": "¡Rodearemos el muro del jardín para que no escape! ¡Atrapen al Guardián del Sello dentro del patio!"
         },
         {
           "id": "dialogues.storehouse_coop.name",
           "source": "Around the Garden",
-          "text": "Rodear el Jardín"
+          "text": "Rodeando el Jardín"
         },
         {
           "id": "dialogues.storehouse_orders.lines.0.speaker",
@@ -5917,8 +6155,8 @@
         },
         {
           "id": "dialogues.storehouse_orders.lines.0.text",
-          "source": "The seal keeper is packing up. Search the glint inside the yard before you strike him down. The ledger is tucked into his medicine cache.",
-          "text": "El guardián del sello está recogiendo sus cosas. Busca el destello dentro del patio antes de derrotarlo. El registro está escondido entre sus medicinas."
+          "source": "That note led us right to their sneaky storeroom, and the Seal Keeper is already packing up! Check the shiny stash inside the walls before beating him—his secret notebook is in there!",
+          "text": "¡Esa nota nos trajo directo a su almacén secreto, y el Guardián del Sello ya está empacando! Revisa el brillo dentro de los muros antes de vencerlo — ¡ahí está su libreta secreta!"
         },
         {
           "id": "dialogues.storehouse_orders.name",
@@ -5932,8 +6170,8 @@
         },
         {
           "id": "dialogues.village_coop.lines.0.text",
-          "source": "Cedar enters by the south lane and cuts off Vere's escape.",
-          "text": "Cedro entrará por la calle sur y cortará la huida de Vere."
+          "source": "Not a single dog in town is barking at Vere's guards, Rowan—they're all hiding under the apple carts! We'll take the south cottages and block the gate!",
+          "text": "¡Ni un solo perro del pueblo les ladra a los guardias de Vere, Rowan — todos están escondidos bajo los carros de manzanas! ¡Tomaremos las casitas del sur y cerraremos la puerta!"
         },
         {
           "id": "dialogues.village_coop.lines.1.speaker",
@@ -5942,23 +6180,23 @@
         },
         {
           "id": "dialogues.village_coop.lines.1.text",
-          "source": "I can break the Gate Shield in the south. Rowan, take the one at the square and we'll meet there.",
-          "text": "Yo me encargo del Escudo de la Puerta al sur. Rowan, ve por el de la plaza y nos vemos allí."
+          "source": "Gross, something smells super dusty! Leave the south Gate Shield to me—my scout knife pokes right past it. Meet you by the well!",
+          "text": "¡Puaj, aquí huele súper polvoriento! Déjame el Escudo de la Puerta del sur a mí — mi cuchillo pasa directo por su guardia. ¡Nos vemos en el pozo!"
         },
         {
           "id": "dialogues.village_coop.name",
           "source": "Streets Apart",
-          "text": "Calles Separadas"
+          "text": "Calles Aparte"
         },
         {
           "id": "dialogues.village_orders.lines.0.speaker",
-          "source": "Rowan",
-          "text": "Rowan"
+          "source": "Vere",
+          "text": "Vere"
         },
         {
           "id": "dialogues.village_orders.lines.0.text",
-          "source": "The north gate reaches the square quickly, but the alleys leave no room to turn.",
-          "text": "La puerta norte lleva a la plaza rápidamente, pero los callejones no dejan espacio para maniobrar."
+          "source": "Quit lecturing me about winter snacks, Vale! My guards haven't needed dinner, bedtime, or a heartbeat since autumn—UH, I MEAN since autumn training! Hold the square!",
+          "text": "¡Basta de sermones sobre meriendas de invierno, Vale! Mis guardias no necesitan cena, hora de dormir ni latido desde otoño — ¡EJEM, QUIERO DECIR, desde el entrenamiento de otoño! ¡Bloqueen la plaza!"
         },
         {
           "id": "dialogues.village_orders.lines.1.speaker",
@@ -5967,8 +6205,8 @@
         },
         {
           "id": "dialogues.village_orders.lines.1.text",
-          "source": "The south lane is longer and safer. Keep the houses between us and their archers.",
-          "text": "La calle sur es más larga y segura. Mantened las casas entre nosotros y sus arqueros."
+          "source": "Wait... did Castellan Vere just say his guards don't need a HEARTBEAT?! Watch out for those red Gate Shields—your Concord Sword cracks them right open!",
+          "text": "Espera... ¿el Castellano Vere acaba de decir que sus guardias no necesitan LATIDO?! Ojo con esos Escudos de la Puerta rojos — ¡tu Espada de Concordia los parte en dos!"
         },
         {
           "id": "dialogues.village_orders.lines.2.speaker",
@@ -5977,8 +6215,8 @@
         },
         {
           "id": "dialogues.village_orders.lines.2.text",
-          "source": "I can break a Gate Shield's guard. Check the attack forecast before you commit.",
-          "text": "Puedo romper la guardia de un Escudo de la Puerta. Mira el pronóstico de ataque antes de decidir."
+          "source": "Heartbeat or not, I'll smash their shields myself! Check the fight forecast first, and let's rush straight for Vere at the east gate!",
+          "text": "¡Con latido o sin latido, yo mismo romperé sus escudos! Mira la vista previa del combate primero, ¡y vamos directo a por Vere en la puerta este!"
         },
         {
           "id": "dialogues.village_orders.name",
@@ -5992,8 +6230,8 @@
         },
         {
           "id": "dialogues.village_won.lines.0.text",
-          "source": "Masatora never wanted a partner. He has sealed himself inside Twin Gate Keep.",
-          "text": "Masatora nunca quiso un socio. Se ha encerrado en la Fortaleza de las Puertas Gemelas."
+          "source": "OW! Watch the ribs! Do you know how hard it is to snap a bone back in without glue?! ...AHEM! I mean, buckle my armor! Lord Masatora already locked Twin Gate Keep!",
+          "text": "¡AY! ¡Cuidado con las costillas! ¡¿Sabes lo difícil que es volver a encajar un hueso sin pegamento?! ...¡EJEM! Quiero decir, ¡abrochar mi armadura! ¡Lord Masatora ya cerró la Fortaleza de la Puerta Gemela!"
         },
         {
           "id": "dialogues.village_won.lines.1.speaker",
@@ -6002,8 +6240,18 @@
         },
         {
           "id": "dialogues.village_won.lines.1.text",
-          "source": "The record survives you. I will carry it through those doors and end this before either realm can deny it.",
-          "text": "El registro te sobrevivirá. Lo llevaré a través de esas puertas y pondré fin a esto antes de que cualquiera de los reinos pueda negar la verdad."
+          "source": "Snap a BONE back in?! Tomas, he didn't even get a scratch—he just rattled like a broom closet! What is Masatora hiding in that keep?!",
+          "text": "¡¿Encajar un HUESO?! Tomas, ni siquiera tiene un rasguño — ¡solo sonó como un armario de escobas traqueteando! ¡¿Qué está escondiendo Masatora ahí dentro?!"
+        },
+        {
+          "id": "dialogues.village_won.lines.2.speaker",
+          "source": "Tomas",
+          "text": "Tomas"
+        },
+        {
+          "id": "dialogues.village_won.lines.2.text",
+          "source": "I've got a super spooky feeling we're about to find out! Catch your breath—whatever's behind those doors probably doesn't take naps either!",
+          "text": "¡Tengo un presentimiento súper espeluznante de que estamos a punto de averiguarlo! Toma aire — ¡lo que espera tras esas puertas seguro que tampoco duerme siesta!"
         },
         {
           "id": "dialogues.village_won.name",
@@ -6017,8 +6265,8 @@
         },
         {
           "id": "dialogues.watch_coop.lines.0.text",
-          "source": "Cedar holds the eastern steps. Rowan, keep the western court and the commander line intact.",
-          "text": "Cedro defenderá las escaleras del este. Rowan, mantén intactos el patio oeste y la línea del comandante."
+          "source": "We'll guard the eastern steps, Rowan! Even if those raiders smell weirdly dusty, they're not putting out our signal fire!",
+          "text": "¡Nosotros cuidamos las escaleras del este, Rowan! Aunque esos bandidos huelan rarísimo a polvo viejo, ¡no van a apagar nuestra fogata!"
         },
         {
           "id": "dialogues.watch_coop.lines.1.speaker",
@@ -6027,8 +6275,8 @@
         },
         {
           "id": "dialogues.watch_coop.lines.1.text",
-          "source": "We will trade warnings across the courtyard. Neither front is a reserve for the other.",
-          "text": "Intercambiaremos avisos a través del patio. Ningún frente sirve de reserva para el otro."
+          "source": "My whiskers are twitching like crazy—and not the good fish-dinner kind! Survive twelve rounds, and Tomas owes us the biggest feast ever!",
+          "text": "¡Mis bigotes no paran de temblar — y no es la buena sensación de pescado frito! ¡Aguantemos doce rondas y Tomas nos debe el banquete más grande de la historia!"
         },
         {
           "id": "dialogues.watch_coop.name",
@@ -6042,8 +6290,8 @@
         },
         {
           "id": "dialogues.watch_orders.lines.0.text",
-          "source": "Twelve rounds until the last beacon answers. First the west road, then the east steps. The north ridge won't stay quiet for long.",
-          "text": "Doce rondas hasta que responda la última almenara. Primero, el camino del oeste. Luego, las escaleras del este. La cresta del norte no tardará en agitarse."
+          "source": "The hilltop fire is blazing! We just need to hold out for twelve rounds so both valleys answer. Wait—did those raiders just sprint uphill without panting ONCE?!",
+          "text": "¡La fogata de la cima ya arde! Solo hay que aguantar doce rondas para que ambos valles respondan. Espera — ¡¿esos atacantes acaban de subir corriendo cuesta arriba sin jadear NI UNA VEZ?!"
         },
         {
           "id": "dialogues.watch_orders.lines.1.speaker",
@@ -6052,13 +6300,13 @@
         },
         {
           "id": "dialogues.watch_orders.lines.1.text",
-          "source": "Keep the signal lit and stay close enough to meet the next wave. We don't need to chase every retreat.",
-          "text": "Mantengan la señal encendida y quédense cerca para recibir la próxima oleada. No hace falta perseguir a cada enemigo que se retire."
+          "source": "Not even a tiny wheeze in heavy armor? Weird! Either way, hold the ruined court and keep that fire burning!",
+          "text": "¿Ni un resoplido cargando armadura pesada? ¡Qué raro! De todos modos, ¡defiende el patio en ruinas y mantén vivo el fuego!"
         },
         {
           "id": "dialogues.watch_orders.name",
           "source": "Twelve Rounds",
-          "text": "Doce rondas"
+          "text": "Doce Rondas"
         },
         {
           "id": "dialogues.watch_won.lines.0.speaker",
@@ -6067,8 +6315,8 @@
         },
         {
           "id": "dialogues.watch_won.lines.0.text",
-          "source": "Both capitals answered. The lie is exposed.",
-          "text": "Ambas capitales han respondido. La mentira ha quedado al descubierto."
+          "source": "Look at the sky—blue lanterns over the March and green fires above the Cedar woods! Both sides got our message!",
+          "text": "¡Mira el cielo — faroles azules sobre la Marca y fuegos verdes sobre el bosque de Cedro! ¡Ambos bandos recibieron nuestro mensaje!"
         },
         {
           "id": "dialogues.watch_won.lines.1.speaker",
@@ -6077,8 +6325,8 @@
         },
         {
           "id": "dialogues.watch_won.lines.1.text",
-          "source": "Vere is barricading Gate Village with the treaty record. We take the streets before he burns it.",
-          "text": "Vere está levantando barricadas en la Aldea de la Puerta con el registro del tratado en su poder. Tomaremos las calles antes de que lo queme."
+          "source": "Their fake war is busted! Now Castellan Vere is blocking Gate Village to burn the real peace papers. Let's hurry before he strikes a match!",
+          "text": "¡Se acabó su guerra falsa! Ahora el Castellano Vere está cerrando la Aldea de la Puerta para quemar los papeles reales de paz. ¡Corramos antes de que prenda un fósforo!"
         },
         {
           "id": "dialogues.watch_won.name",
@@ -6216,6 +6464,11 @@
           "text": "Hoja de la corte"
         },
         {
+          "id": "unit_types.crypt_blade.name",
+          "source": "Crypt Blade",
+          "text": "Hoja de la Cripta"
+        },
+        {
           "id": "unit_types.ford_witness.name",
           "source": "Cedar Witness",
           "text": "Testigo de Cedro"
@@ -6229,6 +6482,16 @@
           "id": "unit_types.gate_shield.name",
           "source": "Gate Shield",
           "text": "Escudo de la Puerta"
+        },
+        {
+          "id": "unit_types.grave_stalker.name",
+          "source": "Grave Stalker",
+          "text": "Acechador de Tumbas"
+        },
+        {
+          "id": "unit_types.hollow_mystic.name",
+          "source": "Hollow Mystic",
+          "text": "Místico Hueco"
         },
         {
           "id": "unit_types.lord_masatora_unit.name",
@@ -6259,6 +6522,11 @@
           "id": "unit_types.ren_sato.name",
           "source": "Ren Sato",
           "text": "Ren Sato"
+        },
+        {
+          "id": "unit_types.risen_guard.name",
+          "source": "Risen Guard",
+          "text": "Guardia Alzado"
         },
         {
           "id": "unit_types.rowan_vale.name",

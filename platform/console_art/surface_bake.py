@@ -176,7 +176,7 @@ def village_ruts(colour, x, y, well):
 
 @lru_cache(maxsize=8)
 def channel_water(side):
-    """Longitudinal shoals and streaks survive the console's scroll animation."""
+    """Longitudinal shoals, luminous caustics, and foam streaks survive scroll animation."""
     image = Image.new("RGB", (side, side))
     pixels = image.load()
     for y in range(side):
@@ -185,10 +185,12 @@ def channel_water(side):
             across = x / (side - 1)
             outer = min(across / .34, (1 - across) / .22)
             shoal = 1 - smooth(outer)
-            ripples = .07 * (1 + sin(3 * phase + across * 18 + .51 * sin(phase + across * 14)))
-            foam = smooth((shoal - .54) / .39) * smooth((sin(2 * phase + across * 37) - .30) / .70)
-            colour = blended((30, 107, 116), (105, 181, 157), shoal * .84 + ripples)
-            pixels[x, y] = blended(colour, (187, 211, 165), foam * .74)
+            ripples = .11 * (1 + sin(3 * phase + across * 18 + .55 * sin(phase + across * 14)))
+            caustic = smooth((sin(2 * phase - across * 24 + .7 * sin(phase + across * 11)) - .42) / .58)
+            foam = smooth((shoal - .48) / .38) * smooth((sin(2 * phase + across * 37) - .22) / .78)
+            colour = blended((24, 96, 118), (94, 178, 176), min(1.0, shoal * .78 + ripples))
+            colour = blended(colour, (176, 232, 224), caustic * .34)
+            pixels[x, y] = blended(colour, (226, 242, 222), foam * .82)
     return image
 
 
@@ -197,8 +199,18 @@ def floor_edges(kind, x, y, kind_at):
     natural = (2, 6, 7, 9, 10, 11)
     for direction, (dx, dy) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
         neighbour = kind_at(x + dx, y + dy)
-        if neighbour == 0 or (kind in (1, 12) and neighbour in (*natural, 8)):
-            edges.append((direction, neighbour))
+        if neighbour is None or neighbour == kind:
+            continue
+        if neighbour == 0:
+            edges.append((direction, neighbour, "bank"))
+        elif kind in (1, 12) and neighbour in (*natural, 8):
+            edges.append((direction, neighbour, "hard"))
+        elif kind in natural and neighbour in natural:
+            edges.append((direction, neighbour, "soft"))
+        elif (kind == 12 and neighbour == 1) or (kind == 1 and neighbour == 12):
+            edges.append((direction, neighbour, "soft"))
+        elif kind in natural and neighbour in (1, 12):
+            edges.append((direction, neighbour, "shoulder"))
     return edges
 
 
@@ -233,7 +245,7 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
     light_pixels = light.load()
     has_shade = light.getbbox() is not None
     warm_route = 1.95 + max(0, height - 9) * .23
-    water = channel_water(32 if n64 else side) if n64 and water_axis else None
+    water = channel_water(32) if n64 else None
     if water is not None and water_axis == "horizontal":
         water = water.transpose(Image.Transpose.TRANSPOSE)
 
@@ -278,14 +290,29 @@ def bake_tiles(repo, width, height, kind_at, identities, content_id, theme, side
             colour = village_paving(colour, wx, wy, well, n64)
             if kind in (1, 12):
                 colour = village_ruts(colour, wx, wy, well)
-        for direction, material in edges:
-            bank = material == 0
+        for direction, material, mode in edges:
+            bank = mode == "bank"
             across = (v, 1 - u, 1 - v, u)[direction]
             along = cx + u if direction % 2 == 0 else cy + v
             drift = .052 * sin(along * 9) + .035 * sin(along * 19)
-            reach = (.51 if bank else .40) + drift * 1.55
-            amount = smooth((reach - across) / (.28 if bank else .32))
-            stain = .69 if bank else .90
+            if bank:
+                reach = .51 + drift * 1.55
+                amount = smooth((reach - across) / .28)
+                stain = .69
+            elif mode == "hard":
+                reach = .40 + drift * 1.55
+                amount = smooth((reach - across) / .32)
+                stain = .90
+            elif mode == "soft":
+                # Symmetrical organic feathering across natural/road seams so
+                # neighbouring tiles meet seamlessly instead of on 90-degree squares.
+                reach = .30 + drift * 1.35
+                amount = smooth((reach - across) / .30)
+                stain = .50
+            else:  # shoulder
+                reach = .18 + drift * 1.0
+                amount = smooth((reach - across) / .18)
+                stain = .28
             colour = blended(colour, accent_pixels_for(material)[ix, iy], amount * stain)
             if bank:
                 wet = smooth((.21 + drift * .5 - across) / .21)

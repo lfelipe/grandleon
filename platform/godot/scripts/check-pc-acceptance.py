@@ -138,7 +138,7 @@ def main():
     # harness can observe the engine process and its own output. The standalone
     # acceptance run below exercises the packaged launcher.
     native_windows = windows and not args.wine
-    runtime = "Godot_v4.7.2-stable_win64.exe" if windows else "godot"
+    runtime = "Godot_v4.8-stable_win64.exe" if windows else "godot"
     result_path = output / "exported-game.txt"
     export_root = output / "exported games revisão"
     command = prefix + [str(source / runtime), "--headless"]

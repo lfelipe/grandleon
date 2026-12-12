@@ -1,4 +1,3 @@
-0001-Support-optional-zero-run-encoded-PS1-textures.patch
 0002-Allow-painted-vertex-modulation-on-static-meshes.patch
 0003-Reduce-redundant-PlayStation-visibility-arithmetic.patch
 0004-Skip-identity-rotation-and-scale-work-on-PlayStation.patch
@@ -23,3 +22,4 @@
 0023-Recover-PlayStation-camera-coordinates-only-for-clipping.patch
 0024-Reduce-PlayStation-visibility-and-packet-costs.patch
 0025-Read-scalar-PlayStation-projection-values-through-CPU-registers.patch
+0026-Pack-PlayStation-atlas-coordinates-with-one-saturation-operation.patch

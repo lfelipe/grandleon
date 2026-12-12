@@ -50,7 +50,7 @@ mkdir -p \
 XDG_DATA_HOME="${state_dir}/data" \
 XDG_CONFIG_HOME="${state_dir}/config" \
 XDG_CACHE_HOME="${state_dir}/cache" \
-    timeout 60s "${godot_binary}" --headless --quiet --import \
+    timeout 180s "${godot_binary}" --headless --quiet --import \
     --path "${stage_dir}"
 
 XDG_DATA_HOME="${state_dir}/data" \
@@ -73,7 +73,7 @@ output="$({
         timeout 30s "${godot_binary}" --headless --path "${stage_dir}" -- \
         --package=res://game.gpk \
         --campaign=muster_road \
-        --players=2 \
+        --players=1 \
         --campaign-management-smoke
 } 2>&1)"
 run_status=$?

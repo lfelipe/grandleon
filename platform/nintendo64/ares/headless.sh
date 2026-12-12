@@ -180,7 +180,7 @@ stdbuf -oL -eL ares \
     "${input_settings[@]}" \
     --setting "Input/Defocus=Allow" \
     --setting "General/HomebrewMode=true" \
-    --setting "Nintendo64/ExpansionPak=false" \
+    --setting "Nintendo64/ExpansionPak=${ARES_EXPANSION_PAK:-false}" \
     --setting "General/AutoSaveMemory=true" \
     --setting "Paths/Saves=${saves}/" \
     "${rom}" > "${log}" 2>&1 &

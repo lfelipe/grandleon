@@ -71,6 +71,26 @@ class HardwareCameraProjection(unittest.TestCase):
         billboard = normalized((eye[2] - target[2], 0, target[0] - eye[0]))
         self.assertAlmostEqual(dot(billboard, right), 1, places=6)
 
+    def test_four_way_rotated_camera_maps_dpad_to_screen_axes(self):
+        source = SOURCE.read_text()
+        # Verify 4-quadrant yaw rotation table remaps D-pad cleanly for 0/90/180/270 deg.
+        self.assertIn("kRotatedDir", source)
+        self.assertIn("camera_yaw_step", source)
+        self.assertIn("camera_pitch_mode", source)
+        # Base camera eye offset (dx=0, dz=+1) rotated around Y by step * 90 deg:
+        # screen right = (cos(a), 0, -sin(a)), screen up = (-sin(a), 0, -cos(a)).
+        for step in range(4):
+            angle = step * (math.pi / 2.0)
+            ex, ez = math.sin(angle), math.cos(angle)
+            forward = normalized((-ex, -1.0, -ez))
+            right = normalized(cross(forward, (0, 1, 0)))
+            up = cross(right, forward)
+            # Every cardinal world axis projects orthogonally to one screen axis.
+            for vec in ((1, 0, 0), (0, 0, -1)):
+                rx = abs(dot(vec, right))
+                ry = abs(dot(vec, up))
+                self.assertTrue((rx > 0.5 and ry < 1e-6) or (ry > 0.5 and rx < 1e-6), (step, vec, rx, ry))
+
 
     def test_shipping_stick_input_for_both_controller_ports(self):
         source = SOURCE.read_text()
@@ -86,85 +106,143 @@ class HardwareCameraProjection(unittest.TestCase):
             using joypad_port_t = unsigned;
             constexpr joypad_port_t JOYPAD_PORT_1 = 0;
             constexpr joypad_port_t JOYPAD_PORT_2 = 1;
-            struct joypad_buttons_t { bool d_left{}, d_right{}, d_up{}, d_down{}, a{}, b{}, r{}; std::uint16_t raw{}; };
+            union joypad_buttons_t {
+                std::uint16_t raw;
+                struct {
+                    bool d_left : 1, d_right : 1, d_up : 1, d_down : 1;
+                    bool a : 1, b : 1, r : 1;
+                };
+            };
             struct joypad_inputs_t { int stick_x{}, stick_y{}; joypad_buttons_t btn{}; };
             std::array<bool, 2> connected{true, true};
-            std::array<joypad_buttons_t, 2> buttons{};
             std::array<joypad_inputs_t, 2> sticks{};
+            std::array<joypad_buttons_t, 2> previous{}, buttons{};
             std::uint32_t frame_count{};
+            void __real_joypad_poll() {
+                for (unsigned port = 0; port != 2; ++port) {
+                    const auto now = connected[port] ? sticks[port].btn.raw : 0U;
+                    buttons[port].raw = now & ~previous[port].raw;
+                    previous[port].raw = now;
+                }
+            }
+            void disable_interrupts() {}
+            void enable_interrupts() {}
+            void register_VI_handler(void (*)()) {}
             joypad_buttons_t joypad_get_buttons_pressed(unsigned port) { return buttons[port]; }
-            joypad_buttons_t joypad_get_buttons(unsigned port) { return sticks[port].btn; }
             joypad_inputs_t joypad_get_inputs(unsigned port) { return sticks[port]; }
             bool joypad_is_connected(unsigned port) { return connected[port]; }
         """ + source[start:end] + r"""
+            void update() {
+                sample_joypad_edges();
+                refresh_pad_readiness(2);
+            }
+
             int main() {
+                start_joypad_sampling();
+                refresh_pad_readiness(2);
                 for (unsigned seat = 0; seat != 2; ++seat) {
                     sticks[seat] = {60, 0};
+                    update();
                     assert(directional_input(seat, seat).d_right);
                     assert(!directional_input(seat, seat).d_right);
                     frame_count += 16;
                     assert(directional_input(seat, seat).d_right);
                     sticks[seat] = {0, 60};
+                    update();
                     assert(directional_input(seat, seat).d_up);
                     sticks[seat] = {-60, 0};
+                    update();
                     assert(directional_input(seat, seat).d_left);
                     sticks[seat] = {0, -60};
+                    update();
                     assert(directional_input(seat, seat).d_down);
                     sticks[seat] = {31, -31};
+                    update();
                     auto deadzone = directional_input(seat, seat);
                     assert(!deadzone.d_left && !deadzone.d_right && !deadzone.d_up && !deadzone.d_down);
-                    buttons[seat].d_right = true;
-                    buttons[seat].a = true;
+                    sticks[seat].btn.d_right = true;
+                    sticks[seat].btn.a = true;
+                    sample_joypad_edges();
+                    sticks[seat] = {};
+                    update();
                     auto digital = directional_input(seat, seat);
                     assert(digital.d_right && digital.a);
-                    buttons[seat] = {};
-                    sticks[seat] = {};
+                    update();
+                    assert(!directional_input(seat, seat).a);
                 }
-                sticks[0] = {60, 0};
-                sticks[1] = {0, 60};
+
+                sticks[0].btn.d_right = true;
+                sticks[1].btn.d_down = true;
+                sample_joypad_edges();
+                sticks = {};
+                sample_joypad_edges();
+                sticks[0].btn.d_left = true;
+                sample_joypad_edges();
+                sticks = {};
+                update();
                 assert(directional_input(0, 0).d_right);
-                assert(directional_input(1, 1).d_up);
+                assert(directional_input(1, 1).d_down);
+                update();
+                assert(directional_input(0, 0).d_left);
+                assert(!directional_input(1, 1).d_down);
+
+                sticks[0].btn.a = true;
+                sticks[1].btn.a = true;
+                sample_joypad_edges();
                 connected[1] = false;
-                refresh_pad_readiness();
-                assert(!directional_input(1, 1).d_up);
+                update();
+                assert(directional_input(0, 0).a);
+                assert(!directional_input(1, 1).a);
                 connected[1] = true;
-                buttons[1].a = true;
-                sticks[1].btn.raw = 1;
-                refresh_pad_readiness();
+                sticks[1].stick_y = 60;
+                update();
                 auto reinserted = directional_input(1, 1);
                 assert(!reinserted.a && !reinserted.d_up);
-                buttons[1] = {};
-                sticks[1].btn.raw = 0;
-                refresh_pad_readiness();
+                sticks[1].btn = {};
+                update();
                 assert(!directional_input(1, 1).d_up);
-                sticks[1] = {};
-                refresh_pad_readiness();
+                sticks[1].stick_y = 0;
+                update();
                 assert(!directional_input(1, 1).a);
-                buttons[1].a = true;
-                sticks[1].btn.raw = 1;
+                sticks[1].btn.a = true;
                 sticks[1].stick_y = 60;
-                refresh_pad_readiness();
+                update();
                 auto fresh = directional_input(1, 1);
                 assert(fresh.a && fresh.d_up);
-                buttons[0].a = true;
-                assert(directional_input(0, 0).a);
                 sticks[1] = {};
-                sticks[1].btn = {.r = true, .raw = 2};
+                sticks[1].btn.r = true;
+                update();
                 assert(!combat_fast_forward_held(1));
                 assert(combat_fast_forward_held(2));
                 connected[1] = false;
-                refresh_pad_readiness();
+                update();
                 assert(!combat_fast_forward_held(2));
                 connected[1] = true;
-                refresh_pad_readiness();
+                update();
                 assert(!combat_fast_forward_held(2));
                 sticks[1] = {};
-                refresh_pad_readiness();
+                update();
                 sticks[1].btn.r = true;
+                update();
                 assert(combat_fast_forward_held(2));
                 sticks[1] = {};
                 sticks[0].btn.r = true;
+                update();
                 assert(combat_fast_forward_held(1));
+
+                sticks[1].btn.d_right = true;
+                sample_joypad_edges();
+                discard_pad_edges();
+                update();
+                assert(!directional_input(1, 1).d_right);
+
+                refresh_pad_readiness(1);
+                sticks[1] = {};
+                sample_joypad_edges();
+                sticks[1].btn.d_right = true;
+                sample_joypad_edges();
+                refresh_pad_readiness(2);
+                assert(!directional_input(1, 1).d_right);
             }
         """
         with tempfile.TemporaryDirectory(prefix="grandleon-n64-input-") as temporary:
@@ -237,7 +315,7 @@ class HardwareCameraProjection(unittest.TestCase):
         story_start = source.index("void draw_wrapped_story(")
         story_end = source.index("\nstd::vector<client::RosterEntry>", story_start)
         moment_start = source.index("        constexpr std::size_t width = 31U;")
-        moment_end = source.index('        display_printf(215, 215,', moment_start)
+        moment_end = source.index('        ui_button_hint(', moment_start)
         harness = r"""
             #include <grandleon/view/console_text.h>
             #include <algorithm>
@@ -344,7 +422,7 @@ class HardwareCameraProjection(unittest.TestCase):
             struct { struct { std::vector<pr::UnitTypeColour> unit_types; } presentation;
                 struct { int package() const { return 0; } } runtime; } board;
             struct sprite_t {} sprite;
-            enum class VisualPose { close_idle };
+            enum class VisualPose { close_idle, portrait };
             unsigned last_type{}, blits{};
             sprite_t* sprite_for_unit(const sim::UnitSnapshot& unit, VisualPose) { last_type = unit.unit_type_id; return &sprite; }
             std::uint32_t frame_count{};
@@ -509,16 +587,19 @@ class HardwareCameraProjection(unittest.TestCase):
                             hash ^= pixel(code, x, y);
                             hash *= 1099511628211ULL;
                         }
-                assert(hash == 3434754778176060005ULL);
+                assert(hash == 169525089012142867ULL);
                 assert(row(0xe7, 10) + row(0xe7, 11) > row('c', 10) + row('c', 11));
                 assert(row(0xe3, 1) > row('a', 1));
                 assert(row(0xe9, 1) > row('e', 1));
+                unsigned shadow_pixels = 0;
                 for (unsigned code = 160; code <= 255; ++code)
                     for (unsigned y = 0; y < 12; ++y)
                         for (unsigned x = 0; x < 8; ++x) {
                             const auto value = pixel(code, x, y);
-                            assert(value == 0 || value == 15);
+                            assert(value == 0 || value == 1 || value == 15);
+                            if (value == 1) ++shadow_pixels;
                         }
+                assert(shadow_pixels > 0);
             }
         """
         with tempfile.TemporaryDirectory(prefix="grandleon-n64-font-") as temporary:

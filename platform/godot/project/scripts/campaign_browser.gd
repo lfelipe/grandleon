@@ -11,6 +11,8 @@ var rows: VBoxContainer
 var scroll: ScrollContainer
 var status: Label
 var source_input: LineEdit
+var add_source_button: Button
+var sources_bar: HFlowContainer
 var search_input: LineEdit
 var installed_only: CheckButton
 var previous_page: Button
@@ -22,6 +24,7 @@ var refresh_button: Button
 var back_button: Button
 var busy := false
 var refreshing := false
+var _update_dialog: ConfirmationDialog
 var _waiting_for_list := false
 var _rendered_page_entries: Array = []
 var _rendered_language := ""
@@ -65,9 +68,12 @@ func _ready() -> void:
 	source_input.custom_minimum_size.y = 56
 	source_input.text_submitted.connect(func(_text: String): _add_source())
 	source_row.add_child(source_input)
-	var add := _button("catalog.add")
-	add.pressed.connect(_add_source)
-	source_row.add_child(add)
+	add_source_button = _button("catalog.add")
+	add_source_button.pressed.connect(_add_source)
+	source_row.add_child(add_source_button)
+	sources_bar = HFlowContainer.new()
+	sources_bar.visible = false
+	column.add_child(sources_bar)
 	var filters := HBoxContainer.new()
 	column.add_child(filters)
 	search_input = LineEdit.new()
@@ -119,12 +125,28 @@ func _ready() -> void:
 	catalog.request_entries()
 
 func open() -> void:
-	refresh_catalog()
+	_render_sources()
+	if not (catalog.has_method("is_busy") and catalog.is_busy()):
+		refresh_catalog()
 	show()
-	back_button.grab_focus()
+	if not _play_buttons.is_empty() and not _play_buttons[0].disabled:
+		_play_buttons[0].grab_focus()
+	elif not _available_package_buttons.is_empty() and not _available_package_buttons[0].disabled:
+		_available_package_buttons[0].grab_focus()
+	elif search_input != null and not OS.has_feature("android"):
+		search_input.grab_focus()
+	else:
+		back_button.grab_focus()
+
+func has_open_dialog() -> bool:
+	return _update_dialog != null and is_instance_valid(_update_dialog) and _update_dialog.visible
 
 func close() -> void:
 	if busy and not refreshing: return
+	if has_open_dialog():
+		catalog.cancel_update()
+		_update_dialog.queue_free()
+		_update_dialog = null
 	hide()
 	closed.emit()
 
@@ -135,9 +157,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func refresh_catalog() -> void:
 	if busy: return
+	if catalog.has_method("is_busy") and catalog.is_busy():
+		return
 	busy = true
 	refreshing = true
 	refresh_button.disabled = true
+	if add_source_button != null: add_source_button.disabled = true
 	status.text = _t("catalog.loading")
 	_render_entries()
 	var result: Dictionary = await catalog.refresh()
@@ -147,10 +172,18 @@ func refresh_catalog() -> void:
 	refreshing = false
 	busy = false
 	refresh_button.disabled = false
-	var partial := false
+	if add_source_button != null: add_source_button.disabled = false
+	var failed_details: PackedStringArray = []
 	for source: Dictionary in result.get("sources", []):
-		if not source.get("ok", false): partial = true
-	status.text = (_t("catalog.partial") if partial else _t("catalog.ready")) if result.get("ok", false) else _error(result)
+		if not source.get("ok", false):
+			var host := str(source.get("url", "")).get_slice("/", 2)
+			var reason := _error({"error": source.get("error", "network_error")})
+			failed_details.append(("%s: %s" % [host, reason]) if not host.is_empty() else reason)
+	if result.get("ok", false):
+		status.text = (_t("catalog.partial") + " (" + "; ".join(failed_details) + ")") if not failed_details.is_empty() else _t("catalog.ready")
+	else:
+		status.text = _error(result)
+	_render_sources()
 	_render_entries()
 
 func _add_source() -> void:
@@ -160,7 +193,42 @@ func _add_source() -> void:
 		status.text = _error(result)
 		return
 	source_input.clear()
+	_render_sources()
 	refresh_catalog()
+
+func _remove_source(url: String) -> void:
+	if busy or not catalog.has_method("remove_source"): return
+	var result: Dictionary = catalog.remove_source(url)
+	if not result.get("ok", false):
+		status.text = _error(result)
+		return
+	_render_sources()
+	_render_entries()
+
+func _render_sources() -> void:
+	if sources_bar == null or catalog == null or not catalog.has_method("sources"):
+		return
+	for child: Node in sources_bar.get_children():
+		sources_bar.remove_child(child)
+		child.queue_free()
+	var list: Array = catalog.sources()
+	var custom_count := 0
+	for source: Dictionary in list:
+		var url := str(source.get("url", ""))
+		if url.is_empty(): continue
+		custom_count += 1
+		var host := url.get_slice("/", 2)
+		var label := host if not host.is_empty() else url
+		if str(source.get("status", "")) == "offline" and not str(source.get("reason", "")).is_empty():
+			label += " (!)"
+		var chip := Button.new()
+		chip.text = "✕ " + label
+		chip.tooltip_text = url
+		chip.custom_minimum_size = Vector2(0, 42)
+		chip.disabled = busy
+		chip.pressed.connect(_remove_source.bind(url))
+		sources_bar.add_child(chip)
+	sources_bar.visible = custom_count > 1 or (custom_count == 1 and str(list[0].get("status", "")) == "offline")
 
 func _display_entries(entries: Array) -> void:
 	catalog_entries = entries
@@ -320,6 +388,15 @@ func _build_card(entry: Dictionary) -> PanelContainer:
 		_play_buttons.append(play)
 		play.pressed.connect(_play.bind(entry))
 		actions.add_child(play)
+		if catalog.has_method("uninstall"):
+			var remove := Button.new()
+			remove.text = "Remove"
+			remove.custom_minimum_size = Vector2(0, 56)
+			remove.mouse_filter = Control.MOUSE_FILTER_PASS
+			remove.set_meta("catalog_action", [entry.get("key", ""), "catalog.remove"])
+			_available_package_buttons.append(remove)
+			remove.pressed.connect(_uninstall.bind(entry))
+			actions.add_child(remove)
 	var repair: Dictionary = entry.get("repair_entry", {})
 	if not repair.is_empty():
 		_add_package_action(actions, "catalog.repair", repair)
@@ -388,12 +465,17 @@ func _add_package_action(actions: HFlowContainer, key: String, entry: Dictionary
 	actions.add_child(button)
 
 func _install(entry: Dictionary, accept_fresh_start := false) -> void:
+	if _waiting_for_list:
+		await catalog.wait_for_entries()
+		if busy and is_inside_tree():
+			await get_tree().process_frame
 	if busy: return
 	var focus := get_viewport().gui_get_focus_owner()
 	var action_key: Array = focus.get_meta("catalog_action", []) if focus != null else []
 	busy = true
 	refresh_button.disabled = true
 	back_button.disabled = true
+	if add_source_button != null: add_source_button.disabled = true
 	_render_entries()
 	status.text = _t("catalog.downloading")
 	var result: Dictionary = await catalog.install(entry, accept_fresh_start)
@@ -403,8 +485,10 @@ func _install(entry: Dictionary, accept_fresh_start := false) -> void:
 	busy = false
 	refresh_button.disabled = false
 	back_button.disabled = false
+	if add_source_button != null: add_source_button.disabled = false
 	if result.get("error") == "save_incompatible":
 		var dialog := ConfirmationDialog.new()
+		_update_dialog = dialog
 		dialog.exclusive = true
 		dialog.title = _t("catalog.update_title", {"version": str(entry.version)})
 		dialog.dialog_text = _t("catalog.update_incompatible")
@@ -416,9 +500,11 @@ func _install(entry: Dictionary, accept_fresh_start := false) -> void:
 			button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			button.custom_minimum_size = Vector2(mini(180, maxi(90, (int(size.x) - 80) / 2)), 56)
 		dialog.confirmed.connect(func():
+			_update_dialog = null
 			dialog.queue_free()
 			_install(entry, true))
 		dialog.canceled.connect(func():
+			_update_dialog = null
 			catalog.cancel_update()
 			dialog.queue_free())
 		add_child(dialog)
@@ -429,6 +515,13 @@ func _install(entry: Dictionary, accept_fresh_start := false) -> void:
 	_render_entries()
 	if not action_key.is_empty() and get_viewport().gui_get_focus_owner() == installed_only:
 		_focus_action(action_key)
+
+func _uninstall(entry: Dictionary) -> void:
+	if busy or not catalog.has_method("uninstall"): return
+	var result: Dictionary = catalog.uninstall(entry)
+	if not result.get("ok", false):
+		status.text = _error(result)
+	_render_entries()
 
 func _play(entry: Dictionary) -> void:
 	var launch: Dictionary = catalog.read_launch(entry)

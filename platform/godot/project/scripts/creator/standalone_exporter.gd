@@ -14,8 +14,8 @@ const REQUIRED_SHELL_FILES := [
 ]
 const WINDOWS_SHELL_FILES := [
 	"BUILD-INFO.txt",
-	"Godot_v4.7.2-stable_win64.exe",
-	"Godot_v4.7.2-stable_win64_console.exe",
+	"Godot_v4.8-stable_win64.exe",
+	"Godot_v4.8-stable_win64_console.exe",
 	"launch-pc.cmd",
 	"project/project.godot",
 	"project/bin/grandleon_godot.dll",
@@ -40,18 +40,29 @@ const EXCLUDED_FILES := [
 	"project/army_editor.tscn",
 	"project/gear_editor.tscn",
 	"project/game_settings.tscn",
+	"project/shop_editor.tscn",
 	"project/translations_editor.tscn",
+	"project/scripts/creator/battle_goals.gd",
+	"project/scripts/creator/campaign_roster.gd",
+	"project/scripts/creator/conversation_editor.gd",
 	"project/scripts/creator/creator_screen.gd",
+	"project/scripts/creator/creator_shell.gd",
 	"project/scripts/creator/first_battle.gd",
 	"project/scripts/creator/campaign_editor.gd",
 	"project/scripts/creator/document_transfer.gd",
+	"project/scripts/creator/inventory_editor.gd",
 	"project/scripts/creator/mobile_creator_layout.gd",
 	"project/scripts/creator/local_campaigns.gd",
 	"project/scripts/creator/portable_campaign_exporter.gd",
+	"project/scripts/creator/project_content_dependency_index.gd",
 	"project/scripts/creator/campaign_readiness.gd",
 	"project/scripts/creator/console_builder.gd",
 	"project/scripts/creator/console-builder-wsl.sh",
 	"project/scripts/creator/map_editor.gd",
+	"project/scripts/creator/role_matchups_editor.gd",
+	"project/scripts/creator/shop_editor.gd",
+	"project/scripts/creator/stage_events.gd",
+	"project/scripts/creator/starting_stats_editor.gd",
 	"project/scripts/creator/story_editor.gd",
 	"project/scripts/creator/army_editor.gd",
 	"project/scripts/creator/gear_editor.gd",
@@ -187,7 +198,10 @@ func export_player(project_id: String, campaign_id := "") -> Dictionary:
 	var game_id := str(project.get("gameId", "game"))
 	var package_id := str(project.get("packageId", project_id))
 	var platform_suffix := "-windows" if OS.has_feature("windows") else "-linux"
-	var stem := _safe_stem(game_id) + platform_suffix
+	var stem := _safe_stem(game_id)
+	if campaigns.size() > 1 and not campaign_id.is_empty():
+		stem += "-" + _safe_stem(campaign_id)
+	stem += platform_suffix
 	if DirAccess.make_dir_recursive_absolute(export_root) != OK:
 		return _failure(
 			"export_directory_failed",
@@ -213,6 +227,13 @@ func export_player(project_id: String, campaign_id := "") -> Dictionary:
 	) or not _write_text(staging.path_join("DEFAULT-CAMPAIGN"), campaign_id + "\n"):
 		_remove_tree(staging)
 		return _failure("write_failed", "The player launch metadata could not be written.")
+	var godot_cfg_path := staging.path_join("project/project.godot")
+	var authored_title := str(project.get("title", "")).strip_edges()
+	if not authored_title.is_empty() and FileAccess.file_exists(godot_cfg_path):
+		var cfg_text := FileAccess.get_file_as_string(godot_cfg_path)
+		var safe_title := authored_title.replace("\\", "\\\\").replace("\"", "\\\"")
+		cfg_text = cfg_text.replace("config/name=\"Grandleon PC\"", "config/name=\"%s\"" % safe_title)
+		_write_text(godot_cfg_path, cfg_text)
 	var digest := _sha256(compiled.package)
 	var info := _export_build_info(
 		FileAccess.get_file_as_string(staging.path_join("BUILD-INFO.txt")),

@@ -7,11 +7,13 @@ var board: CanvasItem
 var timers: Dictionary = {}
 var random := RandomNumberGenerator.new()
 var _motion_enabled := true
+var _last_projected_anchor := Vector2(-99999.0, -99999.0)
 
 
 func set_motion_enabled(enabled: bool) -> void:
 	if _motion_enabled == enabled: return
 	_motion_enabled = enabled
+	_last_projected_anchor = Vector2(-99999.0, -99999.0)
 	queue_redraw()
 
 
@@ -21,14 +23,19 @@ func set_cells(cells: Array) -> void:
 		var cell := Vector2i(int(entry.x), int(entry.y))
 		next[cell] = timers[cell] if timers.has(cell) else random.randf_range(0.9, 3.8)
 	timers = next
+	_last_projected_anchor = Vector2(-99999.0, -99999.0)
 	set_process(not timers.is_empty())
 	queue_redraw()
 
 
 func _process(delta: float) -> void:
 	if not _motion_enabled:
-		# The cue is steady, but its projected position follows the camera.
-		queue_redraw()
+		if is_instance_valid(board) and board.visible and not timers.is_empty():
+			var sample_cell: Vector2i = timers.keys()[0]
+			var projected: Vector2 = board.screen_position_for_glint(sample_cell)
+			if projected.distance_squared_to(_last_projected_anchor) > 0.25:
+				_last_projected_anchor = projected
+				queue_redraw()
 		return
 	var redraw := false
 	for cell: Vector2i in timers:

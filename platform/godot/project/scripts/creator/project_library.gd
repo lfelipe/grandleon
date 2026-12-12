@@ -5,6 +5,7 @@ extends RefCounted
 const ProjectArchive = preload("res://scripts/creator/project_archive.gd")
 const PROJECT_FILE := "project.json"
 const PREVIOUS_FILE := "project.previous.json"
+const EDITOR_DRAFT_FILE := "editor.draft.json"
 const RECOVERY_DIRECTORY := "recovered"
 const CURRENT_SCHEMA_VERSION := "1.5.0"
 const PREVIOUS_RELEASE_SCHEMA_VERSION := "1.4.0"
@@ -14,6 +15,7 @@ const MIGRATABLE_SCHEMA_VERSIONS := [PREVIOUS_RELEASE_SCHEMA_VERSION, LEGACY_SCH
 var root_path: String
 var compiler: RefCounted
 var archive
+var _editor_base_hashes: Dictionary = {}
 
 
 func _init(path: String = "user://projects") -> void:
@@ -108,6 +110,30 @@ func duplicate_project(project_id: String) -> Dictionary:
 		return loaded
 	var copy_title := _unique_copy_title(str(loaded.project.get("title", "Untitled Game")))
 	return _copy_project_source(project_id, loaded.source, copy_title)
+
+
+func delete_project(project_id: String) -> Dictionary:
+	if not _valid_project_id(project_id):
+		return _failure("invalid_project_id", "That project identifier is not valid.")
+	var target := _project_path(project_id)
+	if not DirAccess.dir_exists_absolute(target):
+		return _failure("project_not_found", "That project is no longer in the library.")
+	_remove_tree(target)
+	if DirAccess.dir_exists_absolute(target):
+		return _failure("delete_failed", "The project directory could not be removed.")
+	return {"ok": true, "id": project_id}
+
+
+func dismiss_migration_backup(project_id: String) -> Dictionary:
+	if not _valid_project_id(project_id):
+		return _failure("invalid_project_id", "That project identifier is not valid.")
+	var recovery_dir := _project_path(project_id).path_join(RECOVERY_DIRECTORY)
+	if not DirAccess.dir_exists_absolute(recovery_dir):
+		return {"ok": true, "removed": false}
+	_remove_tree(recovery_dir)
+	if DirAccess.dir_exists_absolute(recovery_dir):
+		return _failure("delete_failed", "The migration recovery copy could not be removed.")
+	return {"ok": true, "removed": true}
 
 
 func recover_project_copy(project_id: String) -> Dictionary:
@@ -432,6 +458,9 @@ func save_source(project_id: String, source: String) -> Dictionary:
 		)
 	if bool(upgraded.get("migrated", false)):
 		migration = _completed_migration(migration)
+	if _editor_base_hashes.has(project_id):
+		_editor_base_hashes[project_id] = source.sha256_text()
+		discard_editor_draft(project_id)
 	return {
 		"ok": true,
 		"diagnostics": checked.diagnostics,
@@ -440,6 +469,48 @@ func save_source(project_id: String, source: String) -> Dictionary:
 		"recovery": _recovery_details(),
 		"source": source,
 	}
+
+
+func load_editor_source(project_id: String, recover_draft := OS.has_feature("android")) -> Dictionary:
+	var loaded := load_source(project_id)
+	if not loaded.ok or not recover_draft:
+		return loaded
+	var base: String = loaded.source
+	var hash := base.sha256_text()
+	_editor_base_hashes[project_id] = hash
+	var path := _project_path(project_id).path_join(EDITOR_DRAFT_FILE)
+	if not FileAccess.file_exists(path):
+		return loaded
+	var draft: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not draft is Dictionary or draft.get("base", "") != hash or not draft.get("source") is String:
+		return loaded
+	var document: Variant = JSON.parse_string(draft.source)
+	if document is Dictionary and document.get("packageId", "") == project_id:
+		loaded.base_source = base
+		loaded.source = draft.source
+		loaded.project = document
+		loaded.draft_recovered = true
+	return loaded
+
+
+func save_editor_draft(project_id: String, source: String) -> void:
+	var base: String = _editor_base_hashes.get(project_id, "")
+	if base.is_empty() or source.is_empty():
+		return
+	var directory := _project_path(project_id)
+	var target := directory.path_join(EDITOR_DRAFT_FILE)
+	var staged := directory.path_join(".%s.tmp" % _new_uuid())
+	var contents := JSON.stringify({"base": base, "source": source}).to_utf8_buffer()
+	if not _write_bytes(staged, contents) or not _replace_source_file(staged, target):
+		if FileAccess.file_exists(staged):
+			DirAccess.remove_absolute(staged)
+
+
+func discard_editor_draft(project_id: String) -> void:
+	if _valid_project_id(project_id):
+		var target := _project_path(project_id).path_join(EDITOR_DRAFT_FILE)
+		if FileAccess.file_exists(target):
+			DirAccess.remove_absolute(target)
 
 
 func load_source(project_id: String) -> Dictionary:
@@ -640,7 +711,7 @@ func _integer_numbers(value: Variant) -> Variant:
 	return value
 
 
-func list_projects() -> Array[Dictionary]:
+func list_projects(sort_mode := "recent") -> Array[Dictionary]:
 	var projects: Array[Dictionary] = []
 	if not DirAccess.dir_exists_absolute(root_path):
 		return projects
@@ -649,6 +720,7 @@ func list_projects() -> Array[Dictionary]:
 	for project_id in directories:
 		if not _valid_project_id(project_id):
 			continue
+		var modified_at := _project_modified_time(project_id)
 		var inspected := inspect_source(project_id)
 		if inspected.ok:
 			var notice: Dictionary = _project_listing_notice(
@@ -658,6 +730,7 @@ func list_projects() -> Array[Dictionary]:
 				"id": project_id,
 				"title": str(inspected.project.get("title", "Untitled Game")),
 				"game_id": str(inspected.project.get("gameId", "")),
+				"modified_at": modified_at,
 				"readable": true,
 				"project": inspected.project,
 				"migration": inspected.migration,
@@ -670,6 +743,7 @@ func list_projects() -> Array[Dictionary]:
 				"id": project_id,
 				"title": "Unreadable project",
 				"game_id": "",
+				"modified_at": modified_at,
 				"readable": false,
 				"project": {},
 				"migration": inspected.get("migration", _migration_details()),
@@ -678,7 +752,33 @@ func list_projects() -> Array[Dictionary]:
 				"notice": "CANNOT OPEN  /  %s" % inspected.message,
 				"notice_kind": "failure",
 			})
+	if sort_mode == "name":
+		projects.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ta := str(a.get("title", "")).to_lower()
+			var tb := str(b.get("title", "")).to_lower()
+			if ta != tb:
+				return ta < tb
+			return str(a.get("id", "")) < str(b.get("id", ""))
+		)
+	elif sort_mode == "recent":
+		projects.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ma := int(a.get("modified_at", 0))
+			var mb := int(b.get("modified_at", 0))
+			if ma != mb:
+				return ma > mb
+			return str(a.get("id", "")) < str(b.get("id", ""))
+		)
 	return projects
+
+
+func _project_modified_time(project_id: String) -> int:
+	var primary := _project_path(project_id).path_join(PROJECT_FILE)
+	if FileAccess.file_exists(primary):
+		return int(FileAccess.get_modified_time(primary))
+	var previous := _project_path(project_id).path_join(PREVIOUS_FILE)
+	if FileAccess.file_exists(previous):
+		return int(FileAccess.get_modified_time(previous))
+	return 0
 
 
 func _project_listing_notice(migration: Dictionary, recovery: Dictionary) -> Dictionary:

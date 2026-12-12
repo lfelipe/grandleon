@@ -49,7 +49,7 @@ func _draw() -> void:
 	drawn_targets.clear()
 	drawn_merchant = false
 	if player == null or player.board == null or not player.board.is_visible_in_tree(): return
-	if player.battle_visual_visibility.is_empty() or player.snapshot.get("outcome") != "ongoing": return
+	if (player.battle_visual_visibility.is_empty() and not player.snapshot.has("player_sight")) or player.snapshot.get("outcome") != "ongoing": return
 	if player._dialogue_visible() or player._stage_overview_active() or not player.combat_board_snapshots.is_empty(): return
 	var board = player.board
 	var view := get_viewport_rect().grow(16)
@@ -75,9 +75,33 @@ func _draw() -> void:
 			_draw_badge(to_local(point), targets[id])
 
 
+var _badge_icons := {}
+const BADGE_ICON_PATHS := {
+	"reach_tiles": "res://art/icons/badge_reach.png",
+	"protect_target": "res://art/icons/badge_protect.png",
+	"defeat_target": "res://art/icons/badge_defeat.png",
+	"merchant": "res://art/icons/badge_merchant.png",
+}
+
+
+func _badge_icon(kind: String) -> Texture2D:
+	if not _badge_icons.has(kind):
+		var path := String(BADGE_ICON_PATHS.get(kind, ""))
+		_badge_icons[kind] = (
+			ResourceLoader.load(path, "Texture2D") as Texture2D
+			if not path.is_empty() and ResourceLoader.exists(path, "Texture2D")
+			else null
+		)
+	return _badge_icons[kind] as Texture2D
+
+
 func _draw_badge(at: Vector2, kind: String) -> void:
 	var ink := Color("14232d")
-	draw_circle(at, 11.0, ink, true, -1, true)
+	draw_circle(at, 13.0, ink, true, -1, true)
+	var icon := _badge_icon(kind)
+	if icon != null:
+		draw_texture_rect(icon, Rect2(at - Vector2(10.5, 10.5), Vector2(21, 21)), false)
+		return
 	match kind:
 		"reach_tiles":
 			var gold := Color("ffdb83")

@@ -7,6 +7,13 @@
   "contentRevision": "0.2.0",
   "characterStyleId": "scifi",
   "characterFigureId": "first",
+  "titleScreen": {
+    "subtitle": "Grandleon Demo",
+    "creditLine": "Grandleon Demo - github.com/lfelipe/grandleon",
+    "emblemId": "star_compass",
+    "typographyStyle": "clean_scifi",
+    "paletteId": "frost_silver"
+  },
   "weaponTypes": [
     {
       "id": "blade",

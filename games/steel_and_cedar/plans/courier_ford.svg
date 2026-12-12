@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-label="A crossing with two bridges"><style>text{font-family:system-ui,sans-serif}.label{font-size:14px;fill:#e9e3cf}</style><rect width="1000" height="600" fill="#172820"/>
 <text x="32" y="45" fill="#f2ead5" font-size="27">Courier Ford</text>
 <text x="32" y="74" fill="#c6d0bc" font-size="15">Playable layout · 10×7 · source revision 0.6.0</text>
-<rect x="57.00" y="110.00" width="60.10" height="60.10" fill="#63835b"/>
-<rect x="117.00" y="110.00" width="60.10" height="60.10" fill="#63835b"/>
+<rect x="57.00" y="110.00" width="60.10" height="60.10" fill="#7e8278"/>
+<rect x="117.00" y="110.00" width="60.10" height="60.10" fill="#7e8278"/>
 <rect x="177.00" y="110.00" width="60.10" height="60.10" fill="#63835b"/>
 <rect x="237.00" y="110.00" width="60.10" height="60.10" fill="#a9bf85"/>
 <rect x="297.00" y="110.00" width="60.10" height="60.10" fill="#d8b78a"/>
@@ -11,8 +11,8 @@
 <rect x="477.00" y="110.00" width="60.10" height="60.10" fill="#63835b"/>
 <rect x="537.00" y="110.00" width="60.10" height="60.10" fill="#63835b"/>
 <rect x="597.00" y="110.00" width="60.10" height="60.10" fill="#8c9c70"/>
-<rect x="57.00" y="170.00" width="60.10" height="60.10" fill="#a9bf85"/>
-<rect x="117.00" y="170.00" width="60.10" height="60.10" fill="#a9bf85"/>
+<rect x="57.00" y="170.00" width="60.10" height="60.10" fill="#7e8278"/>
+<rect x="117.00" y="170.00" width="60.10" height="60.10" fill="#7e8278"/>
 <rect x="177.00" y="170.00" width="60.10" height="60.10" fill="#d8b78a"/>
 <rect x="237.00" y="170.00" width="60.10" height="60.10" fill="#d8b78a"/>
 <rect x="297.00" y="170.00" width="60.10" height="60.10" fill="#d8b78a"/>
@@ -71,6 +71,7 @@
 <rect x="477.00" y="470.00" width="60.10" height="60.10" fill="#63835b"/>
 <rect x="537.00" y="470.00" width="60.10" height="60.10" fill="#63835b"/>
 <rect x="597.00" y="470.00" width="60.10" height="60.10" fill="#8c9c70"/>
+<text x="117.00" y="191.60" text-anchor="middle" fill="#313b2c" font-size="74.40">♣</text>
 <text x="447.00" y="210.80" text-anchor="middle" fill="#313b2c" font-size="37.20">!</text>
 <text x="447.00" y="450.80" text-anchor="middle" fill="#313b2c" font-size="37.20">!</text>
 <circle cx="267.00" cy="200.00" r="19.80" fill="#a9dde7" stroke="#172820"/><text x="267.00" y="204.00" text-anchor="middle" fill="#172820" font-size="11" font-weight="700">S</text>

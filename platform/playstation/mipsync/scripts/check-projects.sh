@@ -112,5 +112,16 @@ GRANDLEON_PLAYSTATION_TOOLCHAIN_IMAGE=$toolchain \
 GRANDLEON_PLAYSTATION_EMULATOR_IMAGE=$emulator \
     "$mipsync_dir/tests/run-audio-probe.sh" "$work/steel" "$work/steel-audio"
 
+if test -n "${GRANDLEON_PLAYSTATION_EVIDENCE_DIR:-}"; then
+    evidence=$GRANDLEON_PLAYSTATION_EVIDENCE_DIR
+    mkdir -p "$evidence" "$evidence/budgets"
+    cp "$work/steel-audio/"*.png "$evidence/"
+    cp "$work/demo-probe/project.log" "$evidence/demo-launch.log"
+    cp "$work/steel-probe/project.log" "$evidence/steel-launch.log"
+    for stage in "$work/steel/stages/"*; do
+        cp "$stage/final-linked-budget.json" "$evidence/budgets/steel-$(basename "$stage").json"
+    done
+fi
+
 printf 'Mipsync project export gate passed: demo=%s steel=%s\n' \
     "$demo_update" "$steel_update"

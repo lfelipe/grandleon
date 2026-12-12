@@ -84,7 +84,7 @@ bool read_battle_action(BattleReader& reader, BattleAction& action, [[maybe_unus
     auto& command = action.command;
     std::uint8_t type{};
     std::uint32_t category{};
-    if (!reader.read(type) || type > static_cast<std::uint8_t>(sim::CommandType::receive_purchase) ||
+    if (!reader.read(type) || type > static_cast<std::uint8_t>(sim::CommandType::undo_move) ||
         !reader.read(action.buying_player) || !reader.read(command.destination.x) || !reader.read(command.destination.y) ||
         !reader.read(command.unit_id) || !reader.read(command.target_id) || !reader.read(command.ability_id) ||
         !reader.read(command.weapon_id) || !reader.read(command.item_id) || !reader.read(command.ground_item_id) ||

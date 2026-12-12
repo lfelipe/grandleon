@@ -242,6 +242,11 @@ inline constexpr std::uint64_t presentation_figure_record_id = 5;
 // project written before it existed and a current project asking for those
 // defaults remain the same package shape.
 inline constexpr std::uint64_t presentation_preferences_record_id = 6;
+// Optional project title-screen branding metadata (emblem, typography style,
+// palette preset, backdrop preset, title music track, subtitle, credit line).
+// Sparse: absent when every field holds its default so existing packages remain
+// byte-identical.
+inline constexpr std::uint64_t presentation_title_screen_record_id = 7;
 
 struct RecordSource final {
     std::uint64_t stable_id{};

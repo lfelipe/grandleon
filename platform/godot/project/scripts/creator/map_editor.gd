@@ -3,6 +3,8 @@ extends Control
 
 const SceneryStyle = preload("res://scripts/scenery_style.gd")
 const ArtLibrary = preload("res://scripts/art_library.gd")
+const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
 const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const InventoryEditor = preload("res://scripts/creator/inventory_editor.gd")
@@ -34,6 +36,18 @@ const LANDMARKS := {
 	"landmark_village_well": {"kind": "village_well", "source_id": "mountain_village_well", "label_key": "map.landmark.village_well", "clear_terrain": "paved"},
 	"landmark_watchtower": {"kind": "watchtower", "source_id": "mountain_watchtower", "label_key": "map.landmark.watchtower", "clear_terrain": "paved"},
 	"landmark_walled_garden": {"kind": "walled_garden", "source_id": "mountain_walled_garden", "label_key": "map.landmark.walled_garden", "clear_terrain": "grass"},
+	"landmark_smithy": {"kind": "smithy", "source_id": "mountain_smithy", "label_key": "map.landmark.smithy", "clear_terrain": "paved"},
+	"landmark_windmill": {"kind": "windmill", "source_id": "mountain_windmill", "label_key": "map.landmark.windmill", "clear_terrain": "farmland"},
+	"landmark_chapel": {"kind": "chapel", "source_id": "mountain_chapel", "label_key": "map.landmark.chapel", "clear_terrain": "paved"},
+	"landmark_lighthouse": {"kind": "lighthouse", "source_id": "mountain_lighthouse", "label_key": "map.landmark.lighthouse", "clear_terrain": "sand"},
+	"landmark_shrine_gate": {"kind": "shrine_gate", "source_id": "mountain_shrine_gate", "label_key": "map.landmark.shrine_gate", "clear_terrain": "paved"},
+	"landmark_crystal_obelisk": {"kind": "crystal_obelisk", "source_id": "mountain_crystal_obelisk", "label_key": "map.landmark.crystal_obelisk", "clear_terrain": "ruins"},
+	"landmark_bunker_turret": {"kind": "bunker_turret", "source_id": "mountain_bunker_turret", "label_key": "map.landmark.bunker_turret", "clear_terrain": "paved"},
+	"landmark_harbor_tavern": {"kind": "harbor_tavern", "source_id": "mountain_harbor_tavern", "label_key": "map.landmark.harbor_tavern", "clear_terrain": "paved"},
+	"landmark_desert_oasis": {"kind": "desert_oasis", "source_id": "mountain_desert_oasis", "label_key": "map.landmark.desert_oasis", "clear_terrain": "sand"},
+	"landmark_swamp_cypress": {"kind": "swamp_cypress", "source_id": "mountain_swamp_cypress", "label_key": "map.landmark.swamp_cypress", "clear_terrain": "swamp"},
+	"landmark_pirate_shipwreck": {"kind": "pirate_shipwreck", "source_id": "mountain_pirate_shipwreck", "label_key": "map.landmark.pirate_shipwreck", "clear_terrain": "sand"},
+	"landmark_scifi_relay_array": {"kind": "scifi_relay_array", "source_id": "mountain_scifi_relay_array", "label_key": "map.landmark.scifi_relay_array", "clear_terrain": "paved"},
 	"landmark_house": {
 		"kind": "village_house",
 		"source_id": "mountain_village_house",
@@ -115,6 +129,22 @@ var hidden_item_move: Button
 var hidden_item_cell := Vector2i.ZERO
 var moving_hidden_item := ""
 var rectangle_anchor := -1
+var desktop_map_zoom := 1.0
+var mouse_brush_active := false
+var mouse_brush_terrain: Array = []
+var mouse_brush_last := -1
+var show_tactical_ranges := false
+var range_overlay_button: Button
+var brush_span := 1
+var mobile_tools: PanelContainer
+var drawer_button: Button
+var board_preview_button: Button
+var board_preview: GrandleonBoardView3D
+var board_preview_slot: Control
+var board_preview_timer: Timer
+var mobile_map_gestures := preload("res://scripts/mobile_input.gd").new()
+var mobile_transforming := false
+var toolbar_redo_button: Button
 var inventory_editor: Control
 var placement_inventory_button: Button
 var forces_inventory_button: Button
@@ -352,6 +382,8 @@ var dependency_id := ""
 
 
 func _ready() -> void:
+	if OS.has_feature("android"): OS.low_processor_usage_mode = true
+	set_meta("mobile_editor_root", true)
 	_fit_mobile_canvas()
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	if library == null:
@@ -359,11 +391,38 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	preview_players = clampi(CreatorContext.map_preview_players, 1, 2)
+	art.configure_profile(GraphicsProfiles.new().profile(""))
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "map", _navigate_to)
 	_load_project()
 
 
+func _navigate_to(destination_id: String) -> void:
+	if dirty and not _save():
+		return
+	_remember_battle_selection()
+	CreatorShell.open_destination(self, destination_id, "res://map_editor.tscn")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+		"tools": {
+			KEY_B: func(): _select_tool("brush"),
+			KEY_F: func(): _select_tool("fill"),
+			KEY_R: func(): _select_tool("rectangle"),
+			KEY_I: _eyedropper_focus,
+			KEY_1: _set_brush_span.bind(1),
+			KEY_2: _set_brush_span.bind(2),
+			KEY_3: _set_brush_span.bind(3),
+			KEY_P: _toggle_3d_preview,
+		},
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		if inventory_editor != null and inventory_editor.visible:
@@ -421,6 +480,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			rectangle_anchor = -1
 			_refresh_grid(anchor)
 			_set_status(_t("map.visibility.rectangle_ready"), false)
+		elif active_tool == "rectangle" and rectangle_anchor >= 0:
+			var anchor := rectangle_anchor
+			rectangle_anchor = -1
+			_refresh_grid(anchor)
+			_set_status("RECTANGLE CANCELLED", false)
+		elif active_tool == "add_unit" and not pending_placement.is_empty():
+			pending_placement = {}
+			active_tool = "unit"
+			_update_tool_selection()
+			_set_status("FINISHED PLACING UNITS", false)
 		else:
 			_request_projects()
 		if viewport != null: viewport.set_input_as_handled()
@@ -430,11 +499,12 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("map.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("map.error.open", {"message": loaded.message}), true)
 		return
 	source = loaded.source
+	dirty = bool(loaded.get("draft_recovered", false))
 	if not _read_source():
 		return
 	title_label.text = _t("map.project_title", {
@@ -495,7 +565,7 @@ func _apply_diagnostic_focus(diagnostic: Dictionary) -> void:
 			if str(compiler.stable_source_id(prefix + str(placement.get("id", "")))) != object_id:
 				continue
 			selected_placement_id = str(placement.get("id", ""))
-			active_tool = "move"
+			active_tool = "unit"
 			if focus_index < 0:
 				var placement_x := int(placement.get("x", -1))
 				var placement_y := int(placement.get("y", -1))
@@ -894,7 +964,9 @@ func _refresh_palette() -> void:
 	):
 		selected_terrain = names[0]
 	for name: String in names:
-		var button := _button(_terrain_label(name), 250 if OS.has_feature("android") else 330, 54)
+		var button := _button(_terrain_label(name), 0 if OS.has_feature("android") else 330, 54)
+		if OS.has_feature("android"):
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.icon = _terrain_icon(name, 0)
 		button.tooltip_text = (
 			_t("map.terrain." + name + ".help") if name.contains("_castle_")
@@ -911,9 +983,12 @@ func _select_terrain(name: String) -> void:
 		mobile_pan_button.set_pressed_no_signal(false)
 		mobile_pan_mode = false
 		_update_mobile_pan_filters()
-		if mobile_map_zoom < 1.0:
-			mobile_map_zoom = 1.0
-			_refresh_grid()
+		if mobile_map_zoom < 0.6:
+			mobile_map_zoom = 0.6
+			_apply_mobile_zoom_in_place()
+	if drawer_button != null and drawer_button.visible and mobile_tools != null:
+		mobile_tools.visible = false
+		drawer_button.text = "☰  " + _terrain_label(name)
 	var landmark := _landmark_definition_for_source(name)
 	if not landmark.is_empty():
 		_select_tool(str(landmark.tool))
@@ -941,9 +1016,12 @@ func _select_tool(name: String) -> void:
 		mobile_pan_button.set_pressed_no_signal(false)
 		mobile_pan_mode = false
 		_update_mobile_pan_filters()
-		if mobile_map_zoom < 1.0:
-			mobile_map_zoom = 1.0
-			_refresh_grid()
+		if mobile_map_zoom < 0.6:
+			mobile_map_zoom = 0.6
+			_apply_mobile_zoom_in_place()
+	if drawer_button != null and drawer_button.visible and mobile_tools != null:
+		mobile_tools.visible = false
+		drawer_button.text = "☰  " + _terrain_label(name)
 	if deployment_editing and name != "deployment":
 		_reset_deployment_edit()
 	if patrol_editing and name != "patrol":
@@ -995,12 +1073,16 @@ func _update_tool_selection() -> void:
 
 
 func _update_palette_selection() -> void:
+	if drawer_button != null:
+		drawer_button.text = "☰  " + _terrain_label(selected_terrain)
 	for name: String in palette_buttons:
 		var button: Button = palette_buttons[name]
 		button.text = ("● " if name == selected_terrain else "  ") + _terrain_label(name)
 
 
 func _refresh_grid(focus_index := -1) -> void:
+	if board_preview != null and board_preview_slot.visible:
+		board_preview_timer.start()
 	for child in grid.get_children():
 		grid.remove_child(child)
 		child.queue_free()
@@ -1041,6 +1123,9 @@ func _refresh_grid(focus_index := -1) -> void:
 	var patrol_cells: Array[int] = []
 	var objective_targets_by_cell: Dictionary = {}
 	var exit_names_by_cell: Dictionary = {}
+	var entry_names_by_cell: Dictionary = {}
+	var tactical_move_cells: Dictionary = {}
+	var tactical_attack_cells: Dictionary = {}
 	var discoveries_by_cell: Dictionary = {}
 	var encounter := _current_encounter()
 	if not encounter.is_empty():
@@ -1069,12 +1154,17 @@ func _refresh_grid(focus_index := -1) -> void:
 				continue
 			for tile: Dictionary in area.tiles:
 				var cell_index := int(tile.y) * width + int(tile.x)
-				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
-				exit_names_by_cell[cell_index].append(str(area.name))
+				if not entry_names_by_cell.has(cell_index): entry_names_by_cell[cell_index] = []
+				entry_names_by_cell[cell_index].append(str(area.name))
 		if objective_area_painting:
+			var target_dict := entry_names_by_cell if painting_entry_area else exit_names_by_cell
 			for cell_index: int in objective_area_cells:
-				if not exit_names_by_cell.has(cell_index): exit_names_by_cell[cell_index] = []
-				exit_names_by_cell[cell_index].append(entry_area_name.text if painting_entry_area else _objective_form_name())
+				if not target_dict.has(cell_index): target_dict[cell_index] = []
+				target_dict[cell_index].append(entry_area_name.text if painting_entry_area else _objective_form_name())
+		if show_tactical_ranges:
+			var ranges := _compute_selected_unit_ranges(node, width, height)
+			tactical_move_cells = ranges.move
+			tactical_attack_cells = ranges.attack
 		for placement_value: Variant in node.get("placements", []):
 			if not placement_value is Dictionary:
 				continue
@@ -1092,10 +1182,12 @@ func _refresh_grid(focus_index := -1) -> void:
 			placements_by_cell[placement_cell].append(placement)
 	grid.columns = outer_width
 	var tile_size := clampi(
-		floori(minf(830.0 / outer_width, 620.0 / outer_height)), 34, 96
+		floori(minf(830.0 / outer_width, 620.0 / outer_height) * desktop_map_zoom), 34, 144
 	)
 	if OS.has_feature("android"):
-		tile_size = roundi(maxf(48 * load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport()) / maxf(scale.x, 0.1), 96) * mobile_map_zoom)
+		var dp := float(load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport())) / maxf(scale.x, 0.1)
+		var min_tile := 18 * dp if mobile_pan_mode and mobile_map_zoom < 0.55 else 36 * dp
+		tile_size = roundi(maxf(min_tile, maxf(48 * dp, 96) * mobile_map_zoom))
 	var ring_index := 0
 	var manual_terrain: Array = outside.get("terrain", [])
 	for outer_y in range(-outside_depth, height + outside_depth):
@@ -1173,7 +1265,19 @@ func _refresh_grid(focus_index := -1) -> void:
 				exit_badge.position = Vector2(tile_size * 0.70, tile_size * 0.56)
 				exit_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				cell.add_child(exit_badge)
-				cell.tooltip_text += "\n" + ", ".join(exit_names_by_cell[index])
+				cell.tooltip_text += "\nExit: " + ", ".join(exit_names_by_cell[index])
+			if entry_names_by_cell.has(index):
+				var entry_badge := _label("⇢", clampi(tile_size / 3, 12, 25), Color("69d9ff"))
+				entry_badge.position = Vector2(2, tile_size * 0.56)
+				entry_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(entry_badge)
+				cell.tooltip_text += "\nEntry area: " + ", ".join(entry_names_by_cell[index])
+			if show_tactical_ranges and (tactical_move_cells.has(index) or tactical_attack_cells.has(index)):
+				var range_tint := ColorRect.new()
+				range_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				range_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				range_tint.color = Color(0.25, 0.78, 1.0, 0.28) if tactical_move_cells.has(index) else Color(1.0, 0.35, 0.38, 0.28)
+				cell.add_child(range_tint)
 			if discoveries_by_cell.has(index):
 				var discovery: Dictionary = discoveries_by_cell[index]
 				var marker := _label("✦", clampi(tile_size / 3, 12, 26), Color("ffe085"))
@@ -1689,7 +1793,7 @@ func _paint_cell(index: int) -> void:
 		_rectangle_at(index, width, terrain)
 	else:
 		var changed := terrain.duplicate()
-		changed[index] = selected_terrain
+		_paint_brush(changed, index, width)
 		_apply_terrain(changed, index, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
 
 
@@ -1910,19 +2014,24 @@ func _add_unit_at(index: int, width: int) -> void:
 		battle_only
 	)
 	if not added.ok:
-		_set_status(_t("map.error.add_refused", {"detail": _diagnostic_code(added)}), true)
+		_set_status(_t("map.error.add_refused", {"detail": _diagnostic_detail(added)}), true)
 		_focus_cell(index)
 		return
 	_push_undo(source)
 	source = added.source
 	redo_stack.clear()
 	dirty = true
-	pending_placement = {}
-	active_tool = "unit"
+	var keep_stamping := str(pending_placement.get("member_id", "")).is_empty()
+	if not keep_stamping:
+		pending_placement = {}
+		active_tool = "unit"
 	_read_source()
 	_refresh_maps_after_edit(index)
 	_update_tool_selection()
-	_set_status(_t("map.status.character_added", {"name": display_name.to_upper()}), false)
+	var added_msg := _t("map.status.character_added", {"name": display_name.to_upper()})
+	if keep_stamping:
+		added_msg += "  ·  Click another tile to place another (Esc to finish)"
+	_set_status(added_msg, false)
 
 
 func _remove_unit_at(index: int, width: int) -> void:
@@ -3551,12 +3660,12 @@ func _refresh_objective_targets() -> void:
 		if source_key.is_empty() or seen.has(source_key):
 			continue
 		seen.append(source_key)
+		var display_label := str(member_names.get(source_key, _placement_display_name(placement)))
+		if member_id.is_empty():
+			display_label = "%s (%d, %d)" % [display_label, int(placement.get("x", 0)), int(placement.get("y", 0))]
 		objective_targets.append({
 			"id": source_key,
-			"name": str(member_names.get(
-				source_key,
-				_placement_display_name(placement)
-			)),
+			"name": display_label,
 			"side": str(placement.get("side", "second")),
 		})
 	objective_target_index = clampi(
@@ -4098,10 +4207,20 @@ func _toggle_force_scaling() -> void:
 	source = updated.source
 	redo_stack.clear()
 	dirty = true
+	var saved_mode := force_mode
+	var saved_behavior := force_behavior
+	var saved_round := int(forces_round_input.value)
+	var saved_every := int(forces_every_input.value)
+	var saved_times := int(forces_times_input.value)
 	_read_source()
 	_refresh_maps_after_edit(0)
 	_collect_force_candidates(selected_id)
 	_load_force_draft()
+	force_mode = saved_mode
+	force_behavior = saved_behavior
+	forces_round_input.set_value_no_signal(saved_round)
+	forces_every_input.set_value_no_signal(saved_every)
+	forces_times_input.set_value_no_signal(saved_times)
 	_update_forces_view()
 	_set_status(
 		_t("map.status.unsaved_detail", {"detail": _t(
@@ -4183,12 +4302,26 @@ func _force_edit() -> Dictionary:
 	return {}
 
 
-func _accept_force_edit(edit: Dictionary, message: String) -> void:
+func _accept_force_edit(
+	edit: Dictionary,
+	message: String,
+	preserve_levels := false,
+	preserve_schedule := false
+) -> void:
 	var candidate_source := JSON.stringify(_integer_numbers(edit.project), "  ", true) + "\n"
 	var checked: Dictionary = compiler.compile_source_json(candidate_source)
 	if not CampaignReadiness.allows_draft_opening(checked):
 		_set_status(_t("map.error.force_schedule_refused", {"detail": _diagnostic_detail(checked)}), true)
 		return
+	var saved_levels := {}
+	if preserve_levels:
+		for field: String in forces_level_inputs:
+			saved_levels[field] = forces_level_inputs[field].value
+	var saved_mode := force_mode
+	var saved_behavior := force_behavior
+	var saved_round := forces_round_input.value
+	var saved_every := forces_every_input.value
+	var saved_times := forces_times_input.value
 	if candidate_source != source:
 		_push_undo(source)
 		source = candidate_source
@@ -4198,6 +4331,16 @@ func _accept_force_edit(edit: Dictionary, message: String) -> void:
 		_refresh_maps_after_edit(-1)
 	_collect_force_candidates(str(edit.placement.id))
 	_load_force_draft()
+	if preserve_levels:
+		for field: String in saved_levels:
+			if forces_level_inputs.has(field):
+				forces_level_inputs[field].set_value_no_signal(float(saved_levels[field]))
+	if preserve_schedule:
+		force_mode = saved_mode
+		force_behavior = saved_behavior
+		forces_round_input.value = saved_round
+		forces_every_input.value = saved_every
+		forces_times_input.value = saved_times
 	_update_forces_view()
 	_set_status(_t("map.status.unsaved_detail", {"detail": message}) if checked.ok else _diagnostic_detail(checked), not checked.ok)
 
@@ -4219,7 +4362,7 @@ func _apply_force_schedule() -> void:
 			forces_times_input.apply()
 			placement.arrival.every = int(forces_every_input.value)
 			placement.arrival.times = int(forces_times_input.value)
-	_accept_force_edit(edit, _t("map.forces.updated_opening" if force_mode == "opening" else "map.forces.updated_wave"))
+	_accept_force_edit(edit, _t("map.forces.updated_opening" if force_mode == "opening" else "map.forces.updated_wave"), true, false)
 
 
 func _toggle_force_levels() -> void:
@@ -4241,7 +4384,7 @@ func _apply_force_levels() -> void:
 			target.erase(field)
 		else:
 			target[field] = level
-	_accept_force_edit(edit, _t("map.forces.levels_updated"))
+	_accept_force_edit(edit, _t("map.forces.levels_updated"), false, true)
 
 
 func _refresh_force_level_preview() -> void:
@@ -4578,7 +4721,7 @@ func _close_surroundings() -> void:
 
 
 func _cycle_surroundings_mode() -> void:
-	var modes := ["continue", "fill", "blend"]
+	var modes := ["continue", "fill", "blend", "solid", "manual"]
 	var current := modes.find(surroundings_mode)
 	surroundings_mode = modes[(current + 1) % modes.size()] if current >= 0 else modes[0]
 	_update_surroundings_view()
@@ -5200,7 +5343,7 @@ func _play_draft() -> void:
 		return
 	var compiled: Dictionary = compiler.compile_source_json(str(preview.source))
 	if not compiled.ok:
-		_set_status(_t("map.error.not_playable", {"detail": _diagnostic_code(compiled)}), true)
+		_set_status(_t("map.error.not_playable", {"detail": _diagnostic_detail(compiled)}), true)
 		return
 	if dirty and not _save():
 		return
@@ -5240,6 +5383,8 @@ func _request_projects() -> void:
 		discard_armed_until = Time.get_ticks_msec() + 3500
 		_set_status(_t("map.error.unsaved_changes"), true)
 		return
+	if dirty and OS.has_feature("android"):
+		library.discard_editor_draft(project_id)
 	get_tree().change_scene_to_file("res://campaign_editor.tscn")
 
 
@@ -5327,6 +5472,8 @@ func _update_actions() -> void:
 	save_button.disabled = not dirty
 	undo_button.disabled = undo_stack.is_empty()
 	redo_button.disabled = redo_stack.is_empty()
+	if toolbar_redo_button != null:
+		toolbar_redo_button.disabled = redo_stack.is_empty()
 	play_button.disabled = maps.is_empty()
 	delete_map_button.disabled = maps.is_empty()
 
@@ -5350,6 +5497,7 @@ func _build_interface() -> void:
 	if OS.has_feature("android"): subtitle.hide()
 
 	var toolbar := HBoxContainer.new()
+	toolbar.set_meta("mobile_editor_toolbar", true)
 	toolbar.position = Vector2(80, 148)
 	toolbar.size = Vector2(1760, 62)
 	if OS.has_feature("android"):
@@ -5360,10 +5508,13 @@ func _build_interface() -> void:
 	save_button = _button(_t("map.save"), 150, 58)
 	save_button.pressed.connect(_save)
 	toolbar.add_child(save_button)
-	undo_button = _button(_t("map.undo"), 130, 58)
+	undo_button = _button(_t("map.undo"), 120, 58)
 	undo_button.pressed.connect(_undo)
 	toolbar.add_child(undo_button)
-	play_button = _button(_t("map.test_battle"), 240, 58)
+	toolbar_redo_button = _button(_t("map.redo"), 110, 58)
+	toolbar_redo_button.pressed.connect(_redo)
+	toolbar.add_child(toolbar_redo_button)
+	play_button = _button(_t("map.test_battle"), 220, 58)
 	play_button.tooltip_text = _t("map.test_battle_tooltip")
 	play_button.pressed.connect(_play_draft)
 	toolbar.add_child(play_button)
@@ -5382,6 +5533,7 @@ func _build_interface() -> void:
 	if OS.has_feature("android"): toolbar_hint.hide()
 
 	var tools_panel := PanelContainer.new()
+	mobile_tools = tools_panel
 	tools_panel.position = Vector2(80, 232)
 	tools_panel.size = Vector2(410, 760)
 	if OS.has_feature("android"):
@@ -5407,7 +5559,8 @@ func _build_interface() -> void:
 	tools_column.add_child(encounter_select)
 	var tool_label := _label(_t("map.tool_label"), 17, Color("69d9ff"))
 	tools_column.add_child(tool_label)
-	var tool_row := HBoxContainer.new()
+	var tool_row := BoxContainer.new()
+	tool_row.set_meta("mobile_wrap_actions", true)
 	tool_row.add_theme_constant_override("separation", 6)
 	tools_column.add_child(tool_row)
 	for tool_name: String in ["brush", "fill", "rectangle"]:
@@ -5416,6 +5569,12 @@ func _build_interface() -> void:
 		tool_button.pressed.connect(_select_tool.bind(tool_name))
 		tool_row.add_child(tool_button)
 		tool_buttons[tool_name] = tool_button
+	var size_picker := OptionButton.new()
+	size_picker.tooltip_text = _t("map.brush_size")
+	for side in range(1, 4):
+		size_picker.add_item("%d×%d" % [side, side], side)
+	size_picker.item_selected.connect(func(index: int): _set_brush_span(index + 1))
+	tool_row.add_child(size_picker)
 	setup_button = _button(_t("map.setup.open"), 330, 52)
 	setup_button.add_theme_font_size_override("font_size", 15)
 	setup_button.tooltip_text = _t("map.setup.open_tooltip")
@@ -5517,6 +5676,8 @@ func _build_interface() -> void:
 		palette_scroll.custom_minimum_size.y = 280
 		var mobile_palette := GridContainer.new()
 		mobile_palette.columns = 2
+		mobile_palette.set_meta("mobile_fit_columns", true)
+		mobile_palette.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		palette_list = mobile_palette
 		palette_list.add_theme_constant_override("h_separation", 12)
 		palette_list.add_theme_constant_override("v_separation", 12)
@@ -5555,9 +5716,13 @@ func _build_interface() -> void:
 	board_column.add_child(experience_tabs)
 	var board_title := _label(_t("map.board"), 17, Color("69d9ff"))
 	if OS.has_feature("android"):
-		var map_controls := HBoxContainer.new()
+		var map_controls := BoxContainer.new()
 		map_controls.add_theme_constant_override("separation", 12)
+		map_controls.set_meta("mobile_wrap_actions", true)
 		board_column.add_child(map_controls)
+		drawer_button = _button("", 180, 126)
+		drawer_button.pressed.connect(func(): mobile_tools.visible = not mobile_tools.visible)
+		map_controls.add_child(drawer_button)
 		mobile_pan_button = _button(_t("map.mobile.pan"), 220, 126)
 		mobile_pan_button.toggle_mode = true
 		mobile_pan_button.toggled.connect(_mobile_set_pan)
@@ -5571,7 +5736,32 @@ func _build_interface() -> void:
 		map_controls.add_child(overview)
 		board_title.text = _t("map.mobile.paint_hint")
 		board_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	board_column.add_child(board_title)
+	else:
+		var desktop_controls := HBoxContainer.new()
+		desktop_controls.add_theme_constant_override("separation", 8)
+		board_column.add_child(desktop_controls)
+		desktop_controls.add_child(board_title)
+		var spacer := Control.new()
+		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		desktop_controls.add_child(spacer)
+		range_overlay_button = _button("RANGES", 110, 34)
+		range_overlay_button.toggle_mode = true
+		range_overlay_button.tooltip_text = "Show movement and attack reach for the selected unit (or first ally)."
+		range_overlay_button.toggled.connect(func(on: bool) -> void:
+			show_tactical_ranges = on
+			_refresh_grid()
+		)
+		desktop_controls.add_child(range_overlay_button)
+		board_preview_button = _button(_t("map.preview_3d"), 164, 34)
+		board_preview_button.toggle_mode = true
+		board_preview_button.pressed.connect(_toggle_3d_preview)
+		desktop_controls.add_child(board_preview_button)
+		for zitem: Dictionary in [{"text": "−", "factor": 0.8}, {"text": "+", "factor": 1.25}, {"text": "FIT", "factor": 0.0}]:
+			var zbtn := _button(zitem.text, 56 if zitem.text != "FIT" else 70, 34)
+			zbtn.pressed.connect(_desktop_zoom_map.bind(float(zitem.factor)))
+			desktop_controls.add_child(zbtn)
+	if OS.has_feature("android"):
+		board_column.add_child(board_title)
 	target_budget_label = _label(_t("map.targets.checking"), 15, Color("a9bdc9"))
 	target_budget_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	target_budget_label.custom_minimum_size.y = 24
@@ -5590,6 +5780,16 @@ func _build_interface() -> void:
 	board_column.add_child(target_budget_details)
 	var board_scroll := ScrollContainer.new()
 	mobile_board_scroll = board_scroll
+	board_preview_slot = Control.new()
+	board_preview_slot.clip_contents = true
+	board_preview_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	board_preview_slot.hide()
+	board_column.add_child(board_preview_slot)
+	board_preview_timer = Timer.new()
+	board_preview_timer.one_shot = true
+	board_preview_timer.wait_time = 0.15
+	board_preview_timer.timeout.connect(_refresh_3d_preview)
+	add_child(board_preview_timer)
 	board_scroll.follow_focus = OS.has_feature("android")
 	board_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6666,6 +6866,12 @@ func _build_more_overlay() -> void:
 	new_map_button.pressed.connect(_more_new_map)
 	column.add_child(new_map_button)
 	more_first_button = new_map_button
+	var blank_map_button := _button("NEW STANDALONE MAP", 680, 64)
+	blank_map_button.pressed.connect(func() -> void:
+		more_layer.visible = false
+		_create_map()
+	)
+	column.add_child(blank_map_button)
 	var army_button := _button(_t("map.more.army"), 680, 70)
 	army_button.pressed.connect(_more_army)
 	column.add_child(army_button)
@@ -6974,6 +7180,7 @@ func _build_placement_overlay() -> void:
 	placement_layer = Control.new()
 	placement_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	placement_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	placement_layer.z_index = 40
 	placement_layer.visible = false
 	add_child(placement_layer)
 	var shade := ColorRect.new()
@@ -7163,7 +7370,7 @@ func _select_entry_area(index: int) -> void:
 	for placement: Dictionary in node.get("placements", []):
 		if placement.has("memberId") or placement.has("arrival") or placement.has("talk") or other_waves.has(placement.id):
 			continue
-		var item := entry_area_waves.add_item(_placement_display_name(placement))
+		var item := entry_area_waves.add_item("%s (%d, %d)" % [_placement_display_name(placement), int(placement.get("x", 0)), int(placement.get("y", 0))])
 		entry_area_waves.set_item_metadata(item, placement.id)
 		if placement.id in area.get("wavePlacementIds", []): entry_area_waves.select(item, false)
 
@@ -7631,6 +7838,7 @@ func _build_surroundings_overlay() -> void:
 	surroundings_layer = Control.new()
 	surroundings_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	surroundings_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	surroundings_layer.z_index = 40
 	surroundings_layer.visible = false
 	add_child(surroundings_layer)
 	var shade := ColorRect.new()
@@ -7905,6 +8113,61 @@ func _delete_reason(reason: String) -> String:
 func _set_status(message: String, failure: bool) -> void:
 	status_label.text = message
 	status_label.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
+	if failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
+
+
+func _desktop_zoom_map(factor: float) -> void:
+	if factor <= 0.0:
+		desktop_map_zoom = 1.0
+	else:
+		desktop_map_zoom = clampf(desktop_map_zoom * factor, 0.5, 2.5)
+	_refresh_grid()
+
+
+func _compute_selected_unit_ranges(node: Dictionary, width: int, height: int) -> Dictionary:
+	var move_cells := {}
+	var attack_cells := {}
+	var target: Dictionary = {}
+	for p: Variant in node.get("placements", []):
+		if not p is Dictionary or not _placement_visible_in_preview(p):
+			continue
+		if not selected_placement_id.is_empty() and str(p.get("id", "")) == selected_placement_id:
+			target = p
+			break
+		if target.is_empty() and str(p.get("side", "")) == "first":
+			target = p
+	if target.is_empty():
+		return {"move": move_cells, "attack": attack_cells}
+	var unit_type_id := str(target.get("unitTypeId", ""))
+	var move_range := 4
+	var min_atk := 1
+	var max_atk := 1
+	for ut: Variant in project.get("unitTypes", []):
+		if not ut is Dictionary or str(ut.get("id", "")) != unit_type_id:
+			continue
+		var class_id := str(ut.get("classId", ""))
+		for cls: Variant in project.get("classes", []):
+			if cls is Dictionary and str(cls.get("id", "")) == class_id:
+				move_range = int(cls.get("baseStats", {}).get("movement", 4))
+				break
+		var weapons: Array = ut.get("startingWeaponIds", [])
+		if not weapons.is_empty():
+			for w: Variant in project.get("weapons", []):
+				if w is Dictionary and str(w.get("id", "")) == str(weapons[0]):
+					min_atk = int(w.get("minimumRange", 1))
+					max_atk = int(w.get("maximumRange", 1))
+					break
+		break
+	var origin := _placement_preview_position(target)
+	for ty in height:
+		for tx in width:
+			var dist := absi(tx - origin.x) + absi(ty - origin.y)
+			if dist > 0 and dist <= move_range:
+				move_cells[ty * width + tx] = true
+			elif dist > move_range and dist <= move_range + max_atk and dist >= min_atk:
+				attack_cells[ty * width + tx] = true
+	return {"move": move_cells, "attack": attack_cells}
 
 
 func _label(value: String, size: int, colour: Color) -> Label:
@@ -7995,11 +8258,88 @@ func _fit_mobile_canvas() -> void:
 	load("res://scripts/mobile_layout.gd").fit_canvas(self)
 	if OS.has_feature("android"):
 		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+		_layout_map_drawer.call_deferred()
+
+
+func _layout_map_drawer() -> void:
+	if drawer_button == null or board_panel == null:
+		return
+	var layout := preload("res://scripts/mobile_layout.gd")
+	var compact := layout.current_rect(get_viewport()).size.x / layout.units_per_dp(get_viewport()) < 720
+	if drawer_button.visible == compact and mobile_tools.get_meta("drawer_initialized", false):
+		return
+	mobile_tools.set_meta("drawer_initialized", true)
+	drawer_button.visible = compact
+	drawer_button.text = "☰  " + _terrain_label(selected_terrain)
+	mobile_tools.visible = not compact
+	mobile_tools.z_index = 12 if compact else 0
+	board_panel.position.x = 40 if compact else 670
+	board_panel.size.x = 1840 if compact else 1210
+	mobile_tools.position.y = 394 if compact else 260
+	mobile_tools.size.y = 615 if compact else 748
+
+
+func _any_modal_visible() -> bool:
+	if drawer_button != null and drawer_button.visible and mobile_tools != null and mobile_tools.visible:
+		return true
+	for layer: Control in [dependency_layer, talk_layer, conversation_editor, hidden_item_layer, inventory_editor, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
+		if layer != null and layer.visible:
+			return true
+	return false
 
 
 func _input(event: InputEvent) -> void:
+	if board_preview != null and board_preview_slot.visible and event is InputEventMouseButton and event.pressed and board_preview_slot.get_global_rect().has_point(event.position):
+		match event.button_index:
+			MOUSE_BUTTON_LEFT: board_preview.rotate_view(1)
+			MOUSE_BUTTON_RIGHT: board_preview.rotate_view(-1)
+			MOUSE_BUTTON_WHEEL_UP: board_preview.zoom_view(1.15)
+			MOUSE_BUTTON_WHEEL_DOWN: board_preview.zoom_view(1.0 / 1.15)
+			_: return
+		get_viewport().set_input_as_handled()
+		return
+	if _mobile_map_transform(event): return
 	if _mobile_pan_input(event): return
 	if objective_area_painting: return
+	# Desktop Ctrl+Wheel zoom and click-drag brush painting.
+	if not OS.has_feature("android") and grid != null and grid.is_visible_in_tree() and not _any_modal_visible():
+		if event is InputEventMouseButton and event.ctrl_pressed and event.pressed and mobile_board_scroll != null and mobile_board_scroll.get_global_rect().has_point(event.position):
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_desktop_zoom_map(1.15)
+				get_viewport().set_input_as_handled()
+				return
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_desktop_zoom_map(0.87)
+				get_viewport().set_input_as_handled()
+				return
+		if event is InputEventMouseButton and event.pressed and event.alt_pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var cell := _touch_cell_at(event.position)
+			if cell >= 0:
+				_eyedropper_at(cell)
+				get_viewport().set_input_as_handled()
+				return
+		if active_tool == "brush" and selected_terrain != "paved_castle_door":
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+				if event.pressed and _touch_cell_at(event.position) >= 0:
+					mouse_brush_active = true
+					mouse_brush_terrain = _current_map().get("terrain", []).duplicate()
+					mouse_brush_last = -1
+				elif not event.pressed and mouse_brush_active:
+					var painted_last := mouse_brush_last
+					var painted_terrain := mouse_brush_terrain
+					mouse_brush_active = false
+					mouse_brush_terrain = []
+					mouse_brush_last = -1
+					if painted_last >= 0:
+						_apply_terrain(painted_terrain, painted_last, _t("map.edit.painted", {"terrain": _terrain_label(selected_terrain)}))
+			elif event is InputEventMouseMotion and mouse_brush_active and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+				var cell := _touch_board_cell(event.position)
+				if cell != null:
+					var idx := int(cell.get_meta("terrain_index", -1))
+					if idx >= 0 and idx < mouse_brush_terrain.size() and idx != mouse_brush_last:
+						_paint_brush(mouse_brush_terrain, idx, int(_current_map().width))
+						cell.self_modulate = Color("69d9ff")
+						mouse_brush_last = idx
 	# The brush consumes real touch events itself. Ignore their synthesized
 	# mouse events on the board so a stroke cannot also trigger a button click.
 	if not mobile_pan_mode and active_tool == "brush" and event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and grid != null and _touch_cell_at(event.position) >= 0:
@@ -8011,8 +8351,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if mobile_pan_mode or active_tool != "brush" or grid == null or not grid.is_visible_in_tree(): return
 	if event is InputEventScreenTouch and event.pressed and touch_brush_pointer < 0:
-		for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
-			if layer != null and layer.visible: return
+		if _any_modal_visible(): return
 		if _touch_cell_at(event.position) < 0: return
 	elif touch_brush_pointer < 0: return
 	_terrain_touch(event)
@@ -8054,12 +8393,14 @@ func _touch_brush_at(position: Vector2) -> void:
 			if cell is Control and footprint.cells.has(int(cell.get_meta("terrain_index", -1))):
 				cell.self_modulate = Color("69d9ff")
 	else:
-		touch_brush_terrain[index] = selected_terrain
+		_paint_brush(touch_brush_terrain, index, int(_current_map().width))
 		child.self_modulate = Color("69d9ff")
 	touch_brush_last = index
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"
@@ -8097,18 +8438,28 @@ func _mobile_set_pan(enabled: bool) -> void:
 	mobile_pan_pointer = -1
 	mobile_pan_mode = enabled
 	_update_mobile_pan_filters()
-	if not enabled and mobile_map_zoom < 1.0:
-		mobile_map_zoom = 1.0
+	if not enabled and mobile_map_zoom < 0.6:
+		mobile_map_zoom = 0.6
+		_apply_mobile_zoom_in_place()
+
+
+func _apply_mobile_zoom_in_place() -> void:
+	if grid == null or not OS.has_feature("android"):
 		_refresh_grid()
+		return
+	var dp := float(load("res://scripts/mobile_layout.gd").units_per_dp(get_viewport())) / maxf(scale.x, 0.1)
+	var min_tile := 18 * dp if mobile_pan_mode and mobile_map_zoom < 0.55 else 36 * dp
+	var tile_size := roundi(maxf(min_tile, maxf(48 * dp, 96) * mobile_map_zoom))
+	var target := Vector2(tile_size, tile_size)
+	for child: Node in grid.get_children():
+		if child is Control:
+			child.custom_minimum_size = target
 
 
 func _mobile_zoom_map(factor: float) -> void:
 	_cancel_touch_brush()
-	mobile_map_zoom = clampf(mobile_map_zoom * factor, 0.4, 3.0)
-	if mobile_map_zoom < 1.0:
-		mobile_pan_mode = true
-		if mobile_pan_button != null: mobile_pan_button.set_pressed_no_signal(true)
-	_refresh_grid()
+	mobile_map_zoom = clampf(mobile_map_zoom * factor, 0.6, 3.0)
+	_apply_mobile_zoom_in_place()
 
 
 func _mobile_overview() -> void:
@@ -8128,10 +8479,9 @@ func _update_mobile_pan_filters() -> void:
 
 func _mobile_pan_input(event: InputEvent) -> bool:
 	if not mobile_pan_mode or mobile_board_scroll == null or not mobile_board_scroll.is_visible_in_tree(): return false
-	for layer: Control in [dependency_layer, talk_layer, look_layer, surroundings_layer, interior_visibility_layer, objective_layer, entry_areas_layer, forces_layer, moments_layer, placement_layer, resize_layer, copy_setup_layer, setup_layer, chapter_layer, rename_layer, more_layer]:
-		if layer != null and layer.visible:
-			mobile_pan_pointer = -1
-			return false
+	if _any_modal_visible():
+		mobile_pan_pointer = -1
+		return false
 	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION and mobile_board_scroll.get_global_rect().has_point(event.position):
 		get_viewport().set_input_as_handled()
 		return true
@@ -8148,3 +8498,115 @@ func _mobile_pan_input(event: InputEvent) -> bool:
 	else: return false
 	get_viewport().set_input_as_handled()
 	return true
+
+
+func _mobile_map_transform(event: InputEvent) -> bool:
+	if not OS.has_feature("android") or mobile_board_scroll == null or _any_modal_visible():
+		return false
+	if event is InputEventScreenTouch:
+		if event.pressed and not mobile_board_scroll.get_global_rect().has_point(event.position):
+			return false
+		if not event.pressed and not mobile_map_gestures.tracks(event.index):
+			return false
+	elif not event is InputEventScreenDrag or not mobile_map_gestures.tracks(event.index):
+		return false
+	var gesture: Dictionary = mobile_map_gestures.handle(event)
+	if mobile_map_gestures.is_transforming():
+		if not mobile_transforming:
+			mobile_transforming = true
+			_cancel_touch_brush()
+		if gesture.get("kind") == "transform":
+			var scale_factor := maxf(get_global_transform().get_scale().x, 0.1)
+			var factor := float(gesture.factor)
+			if absf(factor - 1.0) > 0.02:
+				var before := mobile_map_zoom
+				_mobile_zoom_map(factor)
+				var zoom := mobile_map_zoom / before
+				var anchor := (Vector2(gesture.center) - mobile_board_scroll.get_global_rect().position) / scale_factor
+				mobile_board_scroll.set_deferred("scroll_horizontal", roundi((mobile_board_scroll.scroll_horizontal + anchor.x) * zoom - anchor.x - gesture.pan.x / scale_factor))
+				mobile_board_scroll.set_deferred("scroll_vertical", roundi((mobile_board_scroll.scroll_vertical + anchor.y) * zoom - anchor.y - gesture.pan.y / scale_factor))
+			else:
+				mobile_board_scroll.scroll_horizontal -= roundi(gesture.pan.x / scale_factor)
+				mobile_board_scroll.scroll_vertical -= roundi(gesture.pan.y / scale_factor)
+		get_viewport().set_input_as_handled()
+		return true
+	if mobile_transforming:
+		mobile_transforming = false
+		get_viewport().set_input_as_handled()
+		return true
+	return false
+
+
+func _set_brush_span(value: int) -> void:
+	brush_span = clampi(value, 1, 3)
+	_select_tool("brush")
+
+
+func _paint_brush(cells: Array, index: int, width: int) -> void:
+	for y in brush_span:
+		for x in mini(brush_span, width - index % width):
+			var target := index + y * width + x
+			if target < cells.size():
+				cells[target] = selected_terrain
+
+
+func _eyedropper_focus() -> void:
+	var control := get_viewport().gui_get_focus_owner()
+	var index := int(control.get_meta("terrain_index", -1)) if control != null else -1
+	if index < 0:
+		index = _touch_cell_at(get_global_mouse_position())
+	_eyedropper_at(index)
+
+
+func _eyedropper_at(index: int) -> void:
+	var tiles: Array = _current_map().get("terrain", [])
+	if index >= 0 and index < tiles.size() and palette_buttons.has(str(tiles[index])):
+		_select_terrain(str(tiles[index]))
+		_select_tool("brush")
+
+
+func _toggle_3d_preview() -> void:
+	if board_preview_slot == null or board_preview_button == null or _current_map().is_empty():
+		return
+	var show := not board_preview_slot.visible
+	board_preview_slot.visible = show
+	if OS.has_feature("android"):
+		mobile_board_scroll.visible = not show
+	else:
+		# Desktop keeps the 2D painting grid visible alongside the live 3D board.
+		mobile_board_scroll.visible = true
+	board_preview_button.set_pressed_no_signal(show)
+	if show and board_preview == null:
+		board_preview = GrandleonBoardView3D.new()
+		board_preview.set_profile("voxel-sprites", GraphicsProfiles.new().profile("voxel-sprites"))
+		board_preview_slot.add_child(board_preview)
+		board_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board_preview.set_ambient_motion_enabled(false)
+	if show:
+		_refresh_3d_preview()
+
+
+func _refresh_3d_preview() -> void:
+	if board_preview == null or not board_preview_slot.visible:
+		return
+	var draft := _current_map()
+	var kinds: Array = []
+	var features: Array = []
+	for value: Variant in draft.get("terrain", []):
+		var name := str(value)
+		kinds.append(art.terrain_kind_for_source(name))
+		features.append(name.trim_prefix("paved_") if name.begins_with("paved_castle_") else
+			name.trim_prefix("mountain_") if name.begins_with("mountain_") else "")
+	var units: Array = []
+	var encounter := _current_encounter()
+	for placement: Dictionary in encounter.get("node", {}).get("placements", []):
+		if not _placement_visible_in_preview(placement):
+			continue
+		var at := _placement_preview_position(placement)
+		var figure: Dictionary = compiler.source_character_preview(source, str(placement.get("unitTypeId", "")))
+		if figure.get("ok", false):
+			figure.merge({"id": units.size() + 1, "x": at.x, "y": at.y, "on_board": true,
+				"health": 1, "maximum_health": 1, "side": str(placement.get("side", "first"))}, true)
+			units.append(figure)
+	board_preview.configure({"width": int(draft.width), "height": int(draft.height), "units": units},
+		kinds, _project_theme_index(), {}, features)

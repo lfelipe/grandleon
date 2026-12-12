@@ -10,7 +10,10 @@ const DEFAULT_READING_FRAME := Rect2(170, 680, 1580, 300)
 const BackdropMotes = preload("res://scripts/backdrop_motes.gd")
 const ConversationLighting = preload("res://shaders/conversation_lighting.gdshader")
 
+static var _texture_cache: Dictionary = {}
+
 var _selection: Dictionary = {}
+var _fade_tween: Tween
 var _layer_nodes: Array[TextureRect] = []
 var _tone: ColorRect
 var _safe_scrim: Panel
@@ -75,7 +78,15 @@ func present(selection: Dictionary) -> bool:
 		return false
 	var textures: Array[Texture2D] = []
 	for value: Variant in paths_value:
-		var resource: Resource = load(String(value))
+		var path := String(value)
+		var resource: Resource = _texture_cache.get(path)
+		if resource == null:
+			if not ResourceLoader.exists(path):
+				clear()
+				return false
+			resource = load(path)
+			if resource is Texture2D:
+				_texture_cache[path] = resource
 		if not resource is Texture2D:
 			clear()
 			return false
@@ -86,11 +97,13 @@ func present(selection: Dictionary) -> bool:
 		material = ShaderMaterial.new()
 		material.shader = ConversationLighting
 		for parameter: String in ["ambient", "warm"]:
-			var rgb: Array = lighting[parameter]
-			material.set_shader_parameter(parameter, Vector3(rgb[0], rgb[1], rgb[2]))
+			var rgb_val: Variant = lighting.get(parameter)
+			if rgb_val is Array and rgb_val.size() >= 3:
+				material.set_shader_parameter(parameter, Vector3(float(rgb_val[0]), float(rgb_val[1]), float(rgb_val[2])))
 		for parameter: String in ["focus", "radius"]:
-			var coordinate: Array = lighting[parameter]
-			material.set_shader_parameter(parameter, Vector2(coordinate[0], coordinate[1]))
+			var coord_val: Variant = lighting.get(parameter)
+			if coord_val is Array and coord_val.size() >= 2:
+				material.set_shader_parameter(parameter, Vector2(float(coord_val[0]), float(coord_val[1])))
 	for texture: Texture2D in textures:
 		var layer := TextureRect.new()
 		layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -114,6 +127,14 @@ func present(selection: Dictionary) -> bool:
 	_add_reading_scrim()
 	_selection = selection.duplicate(true)
 	visible = true
+	if _fade_tween != null:
+		_fade_tween.kill()
+	if _motion_enabled and DisplayServer.get_name() != "headless":
+		modulate.a = 0.0
+		_fade_tween = create_tween()
+		_fade_tween.tween_property(self, "modulate:a", 1.0, 0.16)
+	else:
+		modulate.a = 1.0
 	return true
 
 

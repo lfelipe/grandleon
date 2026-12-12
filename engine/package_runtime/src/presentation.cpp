@@ -62,6 +62,17 @@ public:
         return true;
     }
 
+    bool string(std::string& value, std::size_t max_bytes) {
+        std::uint16_t size = 0;
+        if (!u16(size) || size > max_bytes || remaining() < size) return false;
+        value.assign(
+            reinterpret_cast<const char*>(bytes_ + cursor_),
+            static_cast<std::size_t>(size)
+        );
+        cursor_ += size;
+        return true;
+    }
+
     bool skip_string() {
         std::uint16_t size = 0;
         if (!u16(size) || remaining() < size) return false;
@@ -423,6 +434,30 @@ PresentationLoadResult load_presentation(const LoadedPackage& package) {
             return fail();
         }
         presentation.battle_closeups = battle_closeups != 0U;
+    }
+
+    const RecordView* title_screen = package.find(
+        SectionType::presentation,
+        package_format::presentation_title_screen_record_id
+    );
+    if (title_screen != nullptr) {
+        Reader reader(package, *title_screen);
+        std::uint8_t version = 0;
+        TitleScreenPresentation ts;
+        if (
+            !reader.u8(version) || version != 1U ||
+            !reader.u8(ts.emblem) || ts.emblem >= title_emblem_count ||
+            !reader.u8(ts.typography) || ts.typography >= title_typography_count ||
+            !reader.u8(ts.palette) || ts.palette >= title_palette_count ||
+            !reader.u8(ts.backdrop) || ts.backdrop >= title_backdrop_count ||
+            !reader.u8(ts.title_music) || ts.title_music >= title_music_count ||
+            !reader.string(ts.subtitle, 256U) ||
+            !reader.string(ts.credit_line, 256U) ||
+            !reader.finished()
+        ) {
+            return fail();
+        }
+        presentation.title_screen = std::move(ts);
     }
 
     result.presentation = std::move(presentation);

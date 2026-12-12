@@ -3,7 +3,7 @@
   "upstream_base": "58dfc4dbc70c4d78f35fff134a13ed3fc10bb525",
   "merged_pull_request": "https://github.com/KasaBranca/Mipsync/pull/2",
   "removed_local_patches": 6,
-  "remaining_patch": "tools/upstream_patches/engines/mipsync/0001-Support-optional-zero-run-encoded-PS1-textures.patch",
+  "remaining_patch": "https://github.com/lfelipe/grandleon/blob/v0.6.0/tools/upstream_patches/engines/mipsync/0001-Support-optional-zero-run-encoded-PS1-textures.patch",
   "remaining_patch_submitted": true,
   "remaining_patch_pull_request": "https://github.com/KasaBranca/Mipsync/pull/3",
   "source_equivalence": {

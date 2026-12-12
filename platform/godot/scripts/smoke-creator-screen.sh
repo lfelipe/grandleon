@@ -40,7 +40,7 @@ mkdir -p "${state_dir}/data" "${state_dir}/config" "${state_dir}/cache"
 XDG_DATA_HOME="${state_dir}/data" \
 XDG_CONFIG_HOME="${state_dir}/config" \
 XDG_CACHE_HOME="${state_dir}/cache" \
-    timeout 60s "${godot_binary}" --headless --quiet --import \
+    timeout 180s "${godot_binary}" --headless --quiet --import \
     --path "${stage_dir}"
 XDG_DATA_HOME="${state_dir}/data" \
 XDG_CONFIG_HOME="${state_dir}/config" \
@@ -62,3 +62,9 @@ XDG_CONFIG_HOME="${state_dir}/config" \
 XDG_CACHE_HOME="${state_dir}/cache" \
     timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
     --script "${repo_root}/platform/godot/tests/shop_authoring_test.gd"
+mkdir -p "${state_dir}/fixes-data" "${state_dir}/fixes-config" "${state_dir}/fixes-cache"
+XDG_DATA_HOME="${state_dir}/fixes-data" \
+XDG_CONFIG_HOME="${state_dir}/fixes-config" \
+XDG_CACHE_HOME="${state_dir}/fixes-cache" \
+    timeout 60s "${godot_binary}" --headless --path "${stage_dir}" \
+    --script "${repo_root}/platform/godot/tests/editor_workflow_fixes_test.gd"

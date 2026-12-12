@@ -1,0 +1,35 @@
+From 427061322196c97292d73fe052f12872e991a969 Mon Sep 17 00:00:00 2001
+From: Luis Felipe Strano Moraes <luis.strano@gmail.com>
+Date: Sat, 5 Dec 2026 15:15:27 -0800
+Subject: [PATCH] Pack PlayStation atlas coordinates with one saturation
+ operation
+
+---
+ templates/ps1/starter/runtime/render.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/templates/ps1/starter/runtime/render.c b/templates/ps1/starter/runtime/render.c
+index b0e85a2..0e8aaa5 100644
+--- a/templates/ps1/starter/runtime/render.c
++++ b/templates/ps1/starter/runtime/render.c
+@@ -2514,11 +2514,14 @@ static inline uint32_t cached_packet_texture_color(uint32_t color) {
+     return ((color >> 1) & 0x007f7f7f) + (color & 0x00010101);
+ }
+ 
+-static inline uint32_t cached_packet_uv(const ps1_uv8* uvs, int uoff, int voff,
++static inline uint32_t cached_packet_uv(const ps1_uv8* uvs, uint8_t uoff, uint8_t voff,
+                                          uint16_t corner, uint16_t texture_state) {
+     const ps1_uv8 uv = uvs[corner];
+-    return (uint32_t)clamp_u8(uoff + uv.u) |
+-           ((uint32_t)clamp_u8(voff + uv.v) << 8) |
++    /* Each unsigned sum fits in nine bits. Saturate both lanes to bytes. */
++    const uint32_t sums = ((uint32_t)(voff + uv.v) << 16) | (uint32_t)(uoff + uv.u);
++    const uint32_t overflow = sums & 0x01000100u;
++    const uint32_t saturated = sums | (overflow - (overflow >> 8));
++    return (saturated & 0xffu) | ((saturated >> 8) & 0xff00u) |
+            ((uint32_t)texture_state << 16);
+ }
+ 
+-- 
+2.53.0
+

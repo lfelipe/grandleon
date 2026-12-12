@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--godot', type=Path, default=ROOT / 'build-tools/godot-4.7.2/Godot_v4.7.2-stable_linux.x86_64')
+    parser.add_argument('--godot', type=Path, default=ROOT / 'build-tools/godot-4.8/Godot_v4.8-stable_linux.x86_64')
     args = parser.parse_args()
     spec = importlib.util.spec_from_file_location('android_builder', Path(__file__).with_name('build-android.py'))
     builder = importlib.util.module_from_spec(spec)

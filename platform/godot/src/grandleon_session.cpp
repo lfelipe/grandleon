@@ -93,6 +93,18 @@ const char* terrain_feature_name(std::uint64_t terrain_id) {
         {core::stable_content_id_v1("mountain_village_well"), "village_well"},
         {core::stable_content_id_v1("mountain_watchtower"), "watchtower"},
         {core::stable_content_id_v1("mountain_walled_garden"), "walled_garden"},
+        {core::stable_content_id_v1("mountain_smithy"), "smithy"},
+        {core::stable_content_id_v1("mountain_windmill"), "windmill"},
+        {core::stable_content_id_v1("mountain_chapel"), "chapel"},
+        {core::stable_content_id_v1("mountain_lighthouse"), "lighthouse"},
+        {core::stable_content_id_v1("mountain_shrine_gate"), "shrine_gate"},
+        {core::stable_content_id_v1("mountain_crystal_obelisk"), "crystal_obelisk"},
+        {core::stable_content_id_v1("mountain_bunker_turret"), "bunker_turret"},
+        {core::stable_content_id_v1("mountain_harbor_tavern"), "harbor_tavern"},
+        {core::stable_content_id_v1("mountain_desert_oasis"), "desert_oasis"},
+        {core::stable_content_id_v1("mountain_swamp_cypress"), "swamp_cypress"},
+        {core::stable_content_id_v1("mountain_pirate_shipwreck"), "pirate_shipwreck"},
+        {core::stable_content_id_v1("mountain_scifi_relay_array"), "scifi_relay_array"},
     };
     for (const Feature& feature : settlement_features) {
         if (terrain_id == feature.id) return feature.name;
@@ -1139,7 +1151,17 @@ gd::Dictionary GrandleonSession::package_presentation(
         return result;
     }
     result["ok"] = true;
+    result["theme"] = static_cast<int>(presentation.presentation.theme);
     result["battle_closeups"] = presentation.presentation.battle_closeups;
+    gd::Dictionary title_screen;
+    title_screen["emblem"] = static_cast<int>(presentation.presentation.title_screen.emblem);
+    title_screen["typography"] = static_cast<int>(presentation.presentation.title_screen.typography);
+    title_screen["palette"] = static_cast<int>(presentation.presentation.title_screen.palette);
+    title_screen["backdrop"] = static_cast<int>(presentation.presentation.title_screen.backdrop);
+    title_screen["title_music"] = static_cast<int>(presentation.presentation.title_screen.title_music);
+    title_screen["subtitle"] = text(presentation.presentation.title_screen.subtitle);
+    title_screen["credit_line"] = text(presentation.presentation.title_screen.credit_line);
+    result["title_screen"] = title_screen;
     return result;
 }
 
@@ -1243,6 +1265,16 @@ gd::Dictionary GrandleonSession::inspect_campaign(
     result["inventoryMode"] = checked.definition.inventory_mode == sim::InventoryMode::carried ? "carried" : "legacy";
     result["languages"] = languages;
     result["title"] = text(pr::content_name(loaded.package, pf::SectionType::manifest, pf::manifest_title_record_id));
+    result["theme"] = static_cast<int>(art.theme);
+    gd::Dictionary title_screen;
+    title_screen["emblem"] = static_cast<int>(art.title_screen.emblem);
+    title_screen["typography"] = static_cast<int>(art.title_screen.typography);
+    title_screen["palette"] = static_cast<int>(art.title_screen.palette);
+    title_screen["backdrop"] = static_cast<int>(art.title_screen.backdrop);
+    title_screen["title_music"] = static_cast<int>(art.title_screen.title_music);
+    title_screen["subtitle"] = text(art.title_screen.subtitle);
+    title_screen["credit_line"] = text(art.title_screen.credit_line);
+    result["title_screen"] = title_screen;
     return result;
 }
 
@@ -1940,6 +1972,31 @@ gd::Dictionary GrandleonSession::movement_plan(
     gd::Dictionary plan;
     plan["tiles"] = positions_array(route.tiles);
     plan["cost"] = route.cost;
+    // Forecast from the intended tile with the move's action point already
+    // spent. Work on the public snapshot so this cannot suggest hidden units.
+    auto moved = latest_snapshot_;
+    const auto id = static_cast<sim::UnitId>(unit_id);
+    const auto actor = std::find_if(moved.units.begin(), moved.units.end(),
+        [id](const auto& unit) { return unit.id == id; });
+    if (actor != moved.units.end()) {
+        actor->position = destination;
+        actor->has_moved = true;
+        if (moved.turn_order == sim::TurnOrder::side_blocks) {
+            ++actor->spent_action_points;
+        } else {
+            if (moved.active_unit_id == 0) {
+                moved.active_unit_id = id;
+                moved.remaining_action_points = actor->action_points;
+            }
+            if (moved.remaining_action_points > 0) --moved.remaining_action_points;
+        }
+        std::vector<sim::Position> targets;
+        for (const auto& unit : moved.units) {
+            if (unit.side != actor->side && sim::on_board(unit) &&
+                sim::forecast_attack(moved, id, unit.id, latest_weapons_, 0U)) targets.push_back(unit.position);
+        }
+        plan["attack_targets"] = positions_array(targets);
+    }
     return plan;
 }
 
@@ -2018,6 +2075,8 @@ void GrandleonSession::submit_intent(
     client::Intent intent;
     if (kind == "move") {
         intent.kind = client::IntentKind::move_to;
+    } else if (kind == "undo_move") {
+        intent.kind = client::IntentKind::undo_move;
     } else if (kind == "attack") {
         intent.kind = client::IntentKind::attack;
         intent.weapon_id = static_cast<std::uint64_t>(content_id);
@@ -2170,6 +2229,7 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
     result["remaining_action_points"] = snapshot.remaining_action_points;
     result["round"] = static_cast<std::int64_t>(snapshot.round);
     result["activation_count"] = signed_id(snapshot.activation_count);
+    result["undo_move_unit"] = signed_id(snapshot.undo_move_unit);
     result["outcome"] = outcome_name(snapshot.outcome);
     result["turn_order"] = turn_order_name(snapshot.turn_order);
     if (snapshot.turn_order == sim::TurnOrder::initiative) {
@@ -2182,6 +2242,13 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
     result["deploying"] = snapshot.deploying;
     result["inventory_mode"] = snapshot.inventory_mode == sim::InventoryMode::carried ? "carried" : "legacy";
     result["collecting_loot"] = snapshot.collecting_loot;
+    gd::PackedByteArray move_cost;
+    move_cost.resize(static_cast<int64_t>(snapshot.movement_cost.size()));
+    for (std::size_t tile = 0; tile < snapshot.movement_cost.size(); ++tile) {
+        const bool known = snapshot.player_sight.empty() || snapshot.player_sight[tile] != sim::SightTile::unseen;
+        move_cost.set(static_cast<int64_t>(tile), known ? snapshot.movement_cost[tile] : 0);
+    }
+    result["move_cost"] = move_cost;
     if (snapshot.battle_merchant || package_.find(pf::SectionType::weapon_condition, campaign_id_) != nullptr)
         result["native_battle_journal"] = true;
     if (!snapshot.player_sight.empty()) {
@@ -2242,6 +2309,9 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
         gd::Dictionary row;
         row["id"] = signed_id(unit.id);
         row["unit_type_id"] = signed_id(unit.unit_type_id);
+        const auto type_name = pr::content_name(package_, pf::SectionType::unit_types, unit.unit_type_id);
+        row["role_name"] = text(pr::localized_content_name(
+            package_, language_, pf::SectionType::unit_types, unit.unit_type_id, type_name));
         row["side"] = side_name(unit.side);
         row["player"] = unit.local_player;
         row["x"] = unit.position.x;
@@ -2249,6 +2319,11 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
         row["health"] = unit.health;
         row["maximum_health"] = unit.maximum_health;
         row["movement"] = unit.movement;
+        row["attack"] = unit.strength + unit.power;
+        row["defense"] = unit.defense;
+        row["resistance"] = unit.resistance;
+        row["accuracy"] = std::clamp<int>(unit.accuracy + unit.skill + unit.luck, 0, 100);
+        row["avoid"] = int(unit.evasion) + unit.luck;
         row["action_points"] = unit.action_points;
         row["spent_action_points"] = unit.spent_action_points;
         row["has_acted"] = unit.has_acted;
@@ -2271,6 +2346,9 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
                     campaign::BattleEntityId{unit.id}
                 );
             row["member_id"] = signed_id(persistent.value);
+            const auto member = std::find_if(display_roster.begin(), display_roster.end(),
+                [persistent](const auto& entry) { return entry.member == persistent; });
+            if (member != display_roster.end()) row["level"] = member->progression.level;
         } else {
             const std::string_view placement_name = pr::content_name(
                 package_, pf::SectionType::placement_names, unit.id
@@ -2334,11 +2412,17 @@ gd::Dictionary GrandleonSession::snapshot_dictionary(
         row["carried_inventory"] = owned;
         if (!unit.weapon_condition.empty()) {
             gd::Array entries;
+            bool marked_equipped = false;
             for (const auto& carried : sim::carried_entries(unit)) {
                 const auto& stack = carried.stack;
                 auto entry = stack_dictionary(stack);
                 entry["usable"] = stack.category == core::ContentCategory::item ||
                     std::find(unit.weapon_ids.begin(), unit.weapon_ids.end(), stack.content_id) != unit.weapon_ids.end();
+                const bool is_equipped = !marked_equipped &&
+                    stack.category == core::ContentCategory::weapon &&
+                    !unit.weapon_ids.empty() && unit.weapon_ids.front() == stack.content_id;
+                entry["equipped"] = is_equipped;
+                if (is_equipped) marked_equipped = true;
                 if (carried.copy_selector != 0) entry["weapon_copy_id"] = signed_id(carried.copy_selector);
                 if (carried.condition.copy_id != 0) entry["uses"] = carried.condition.uses;
                 entries.push_back(entry);

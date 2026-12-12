@@ -20,7 +20,7 @@ the `.cue`. The image works with compatible emulators and FPGA systems. It
 intentionally has no Sony licence sector, so it will not boot on an unmodified
 retail PlayStation.
 
-See [Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md) for
+See [Playing on Nintendo 64 and PlayStation](../../docs/EDITOR.md) for
 controls and more detail. The hashes in `SHA256SUMS` identify the exact files
 tested for this review.
 

@@ -6,10 +6,16 @@ signal ready_requested(player: int, value: bool)
 signal session_menu_requested
 const Layout = preload("res://scripts/mobile_layout.gd")
 var density_override := 0.0
+var text_scale := 1.0
 var player_id := 1
 var ready_to_leave := false
+var partner_ready := false
 var connected := true
 var row := 0
+var _last_node_id := 0
+var _transient_feedback := ""
+var _last_bought_name := ""
+var _last_action_kind := "buy"
 var panel: PanelContainer
 var scroll: ScrollContainer
 var column: VBoxContainer
@@ -96,6 +102,13 @@ func _ready() -> void:
 	hide()
 
 func present(value: Dictionary) -> void:
+	var next_node := int(value.get("node_id", 0))
+	if next_node != _last_node_id:
+		_last_node_id = next_node
+		row = 0
+		_transient_feedback = ""
+		_last_bought_name = ""
+		if scroll != null: scroll.scroll_vertical = 0
 	company = value.duplicate(true)
 	recipient.clear()
 	# A non-fielded living recruit can receive equipment, but show active
@@ -115,22 +128,43 @@ func present(value: Dictionary) -> void:
 	_rebuild()
 	call_deferred("_highlight_row")
 
+func set_text_scale(value: float) -> void:
+	text_scale = clampf(value, 1.0, 1.20)
+	_queue_layout()
+
+func purchase_succeeded() -> void:
+	_set_pending(false)
+	PCAudio.play_cue("ui_select")
+	if not _last_bought_name.is_empty():
+		var hero := _member()
+		var hero_name := str(hero.get("name", ""))
+		_transient_feedback = "%s → %s" % [_last_bought_name, hero_name] if not hero_name.is_empty() else _last_bought_name
+		feedback.text = _transient_feedback
+	_last_bought_name = ""
+
 func _member() -> Dictionary:
 	for value: Dictionary in company.get("roster", []):
 		if int(value.member_id) == member_id: return value
 	return {}
 func _select_member(index: int) -> void:
 	member_id = int(recipient.get_item_metadata(index))
+	_transient_feedback = ""
 	_rebuild()
 func _rebuild() -> void:
-	heading.text = ("%dP · " % player_id if int(company.get("local_players", 1)) > 1 else "") + _t("title")
+	var multi := int(company.get("local_players", 1)) > 1
+	var partner_tag := ""
+	if multi:
+		var other := 2 if player_id == 1 else 1
+		partner_tag = "  ·  %dP: %s" % [other, _t("ready") + " ✓" if partner_ready else _t("title")]
+	heading.text = (("%dP · " % player_id) if multi else "") + _t("title") + partner_tag
 	recipient_label.text = _t("recipient")
 	help_label.text = _t("help")
-	continue_button.text = _t("keep_shopping" if ready_to_leave else ("ready" if int(company.get("local_players", 1)) > 1 else "continue"))
+	continue_button.text = _t("keep_shopping" if ready_to_leave else ("ready" if multi else "continue"))
 	menu_button.text = Localization.text("player.touch.menu")
 	for child: Node in offers_column.get_children(): offers_column.remove_child(child); child.queue_free()
 	buttons.clear()
-	wallet.text = Localization.text("player.pack.gold", {"amount":int(company.get("gold", 0))})
+	var gold_text := Localization.text("player.pack.gold", {"amount":int(company.get("gold", 0))})
+	wallet.text = ("Shared · " + gold_text) if multi else gold_text
 	var hero := _member()
 	var used := 0
 	var names: Array[String] = []
@@ -141,31 +175,71 @@ func _rebuild() -> void:
 	var limited: bool = hero.get("states_carry_capacity", false)
 	pack.text = Localization.text("player.pack.slots", {"used":used, "capacity":capacity}) if limited else Localization.text("player.pack.unlimited", {"used":used})
 	if not names.is_empty(): pack.text += "\n" + ", ".join(names)
-	feedback.text = _t("no_recipient") if hero.is_empty() else ""
+	feedback.text = _t("no_recipient") if hero.is_empty() else _transient_feedback
 	for offer: Dictionary in company.get("shop_offers", []):
 		var stock := _t("remaining", {"count":int(offer.remaining)}) if offer.get("limited", false) else _t("unlimited")
+		var details: PackedStringArray = [stock]
+		var category := str(offer.get("category", ""))
+		if category == "weapon":
+			details.append("Weapon")
+		elif category == "item":
+			details.append("Item")
+		if offer.has("uses") and int(offer.get("uses", 0)) > 0:
+			details.append(Localization.text("player.pack.weapon_uses", {"uses": int(offer.uses)}))
+		if offer.has("usable_by_member_ids") and offer.usable_by_member_ids is Array and not hero.is_empty():
+			details.append("Can use" if offer.usable_by_member_ids.has(member_id) else "Carry only")
 		var blocked := ""
 		if hero.is_empty(): blocked = _t("no_recipient")
 		elif offer.get("limited", false) and int(offer.remaining) == 0: blocked = _t("sold_out")
 		elif limited and used >= capacity: blocked = _t("full")
 		elif int(company.get("gold", 0)) < int(offer.price): blocked = _t("not_enough_gold")
-		var button := _button(offers_column, _t("buy", {"name":offer.name, "price":int(offer.price)}), _buy.bind(int(offer.offer_id)))
+		if not blocked.is_empty():
+			details.append(blocked)
+		var button := _button(offers_column, _t("buy", {"name":offer.name, "price":int(offer.price)}), _buy.bind(int(offer.offer_id), str(offer.name)))
+		var offer_icon := _offer_icon(category, str(offer.name))
+		if offer_icon != null:
+			button.icon = offer_icon
+			button.expand_icon = true
+			button.add_theme_constant_override("icon_max_width", roundi(28.0 * text_scale))
 		button.set_meta("offer_id", int(offer.offer_id))
 		button.set_meta("blocked", not blocked.is_empty())
 		button.disabled = not blocked.is_empty()
 		buttons.append(button)
-		_label(offers_column, stock + (" · " + blocked if not blocked.is_empty() else ""))
+		_label(offers_column, " · ".join(details))
 	_set_pending(pending)
-	if ready_to_leave: feedback.text = (_t("no_recipient") + "\n" if recipient.item_count == 0 else "") + _t("ready_wait")
+	if not connected:
+		feedback.text = Localization.text("lan.partner_left")
+	elif ready_to_leave:
+		feedback.text = (_t("no_recipient") + "\n" if recipient.item_count == 0 else "") + _t("ready_wait")
 	_queue_layout()
 	_highlight_row()
-func _buy(offer: int) -> void:
+func _offer_icon(category: String, item_name: String) -> Texture2D:
+	var lowered := item_name.to_lower()
+	var path := "res://art/icons/item_potion.png"
+	if category == "weapon":
+		if lowered.contains("bow") or lowered.contains("sling") or lowered.contains("rifle") or lowered.contains("crossbow"):
+			path = "res://art/icons/weapon_bow.png"
+		elif lowered.contains("staff") or lowered.contains("wand") or lowered.contains("rod") or lowered.contains("tome") or lowered.contains("focus"):
+			path = "res://art/icons/weapon_staff.png"
+		elif lowered.contains("halberd") or lowered.contains("spear") or lowered.contains("lance") or lowered.contains("glaive") or lowered.contains("axe"):
+			path = "res://art/icons/weapon_polearm.png"
+		else:
+			path = "res://art/icons/weapon_sword.png"
+	return ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+
+
+func _buy(offer: int, offer_name := "") -> void:
 	if pending or ready_to_leave or not connected or member_id == 0: return
+	_last_action_kind = "buy"
+	_last_bought_name = offer_name
+	_transient_feedback = ""
 	_set_pending(true)
 	feedback.text = _t("saving")
 	purchase_requested.emit(player_id, member_id, offer)
 func _continue() -> void:
 	if pending or not connected: return
+	_last_action_kind = "ready"
+	_transient_feedback = ""
 	_set_pending(true)
 	ready_requested.emit(player_id, not ready_to_leave)
 func _set_pending(value: bool) -> void:
@@ -176,16 +250,30 @@ func _set_pending(value: bool) -> void:
 	menu_button.disabled = value
 func submission_refused() -> void:
 	_set_pending(false)
-	feedback.text = _t("refused")
+	_last_bought_name = ""
+	PCAudio.play_cue("ui_cancel")
+	_transient_feedback = Localization.text("lan.partner_left") if not connected else (_t("ready_wait") if _last_action_kind == "ready" else _t("refused"))
+	feedback.text = _transient_feedback
 func resume_focus() -> void:
 	_highlight_row()
 func handle_input(event: InputEvent, controls) -> bool:
+	if recipient != null and recipient.get_popup().visible:
+		return false
+	if event is InputEventAction:
+		for action: StringName in [&"ui_up", &"ui_down", &"ui_left", &"ui_right"]:
+			if event.is_action(action):
+				return true
+		return false
 	if event is InputEventKey and event.pressed:
-		if event.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
-			move_choice(Vector2i(int(event.keycode == KEY_RIGHT) - int(event.keycode == KEY_LEFT), int(event.keycode == KEY_DOWN) - int(event.keycode == KEY_UP)))
+		if event.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_W, KEY_S, KEY_A, KEY_D]:
+			var dx := int(event.keycode in [KEY_RIGHT, KEY_D]) - int(event.keycode in [KEY_LEFT, KEY_A])
+			var dy := int(event.keycode in [KEY_DOWN, KEY_S]) - int(event.keycode in [KEY_UP, KEY_W])
+			move_choice(Vector2i(dx, dy))
 			return true
 		if event.echo: return false
-		if event.keycode == KEY_ESCAPE: session_menu_requested.emit(); return true
+		if event.keycode == KEY_ESCAPE:
+			if not pending: session_menu_requested.emit()
+			return true
 		if event.keycode in [KEY_ENTER, KEY_SPACE]: activate_choice(); return true
 	if event is InputEventJoypadButton and event.pressed:
 		match event.button_index:
@@ -194,11 +282,14 @@ func handle_input(event: InputEvent, controls) -> bool:
 			JOY_BUTTON_DPAD_LEFT: move_choice(Vector2i.LEFT); return true
 			JOY_BUTTON_DPAD_RIGHT: move_choice(Vector2i.RIGHT); return true
 		if controls.matches("confirm", event.button_index): activate_choice(); return true
-		if controls.matches("cancel", event.button_index): session_menu_requested.emit(); return true
+		if controls.matches("cancel", event.button_index):
+			if not pending: session_menu_requested.emit()
+			return true
 		if controls.matches("menu", event.button_index): _continue(); return true
 	return false
 func move_choice(direction: Vector2i) -> void:
 	if pending: return
+	_transient_feedback = ""
 	if direction.y != 0: row = posmod(row + direction.y, buttons.size() + 2)
 	elif direction.x != 0 and row == 0: _cycle_recipient(direction.x)
 	_highlight_row()
@@ -218,17 +309,26 @@ func _highlight_row() -> void:
 	for index in choices.size():
 		var choice: Button = choices[index]
 		if index == row:
+			var border := Color("69d9ff") if player_id == 1 else Color("ffca63")
 			var style := StyleBoxFlat.new()
 			style.bg_color = Color("162e3d")
-			style.border_color = Color("69d9ff") if player_id == 1 else Color("ffca63")
+			style.border_color = border
 			style.set_border_width_all(2)
 			choice.add_theme_stylebox_override("normal", style)
-		else: choice.remove_theme_stylebox_override("normal")
+			var disabled_style := StyleBoxFlat.new()
+			disabled_style.bg_color = Color("10202b")
+			disabled_style.border_color = border
+			disabled_style.set_border_width_all(2)
+			choice.add_theme_stylebox_override("disabled", disabled_style)
+		else:
+			choice.remove_theme_stylebox_override("normal")
+			choice.remove_theme_stylebox_override("disabled")
 	if row > 0 and row < choices.size() - 1: scroll.ensure_control_visible(choices[row])
-func update_state(is_ready: bool, is_pending: bool, is_connected := true) -> void:
+func update_state(is_ready: bool, is_pending: bool, is_connected := true, is_partner_ready := false) -> void:
 	ready_to_leave = is_ready
 	pending = is_pending
 	connected = is_connected
+	partner_ready = is_partner_ready
 	_rebuild()
 func _density() -> float:
 	return density_override if density_override > 0 else (Layout.units_per_dp(get_viewport()) if OS.has_feature("android") else 1.0)
@@ -241,12 +341,14 @@ func _layout() -> void:
 	if panel == null: return
 	var d := _density()
 	var safe := Rect2(Vector2.ZERO, size)
-	var font := maxi(20, roundi(16 * d))
+	var font := roundi(maxf(20.0, 16.0 * d) * text_scale)
 	for control: Node in find_children("*", "Control", true, false):
 		if control is Label: control.add_theme_font_size_override("font_size", font)
 		if control is Button:
 			control.custom_minimum_size.y = maxf(58, 48 * d)
 			control.add_theme_font_size_override("font_size", font)
+	if recipient != null and recipient.get_popup() != null:
+		recipient.get_popup().add_theme_font_size_override("font_size", font)
 	var margin := 24.0 * maxf(1, d * 0.5)
 	var content := header.get_combined_minimum_size().y + column.get_combined_minimum_size().y + maxf(continue_button.get_combined_minimum_size().y, menu_button.get_combined_minimum_size().y) + 80
 	panel.size = Vector2(minf(safe.size.x - margin * 2, maxf(1000, 390 * d)), minf(content, safe.size.y - margin * 2))

@@ -5,12 +5,17 @@ var leaf_mesh: ArrayMesh
 var snow_mesh: ArrayMesh
 var rock_mesh: ArrayMesh
 var branch_mesh: CylinderMesh
-var foliage_texture: ImageTexture
-var bark_texture: ImageTexture
+var foliage_texture: Texture2D
+var bark_texture: Texture2D
+var foliage_normal: ImageTexture
+var bark_normal: ImageTexture
+var grass_blades := 24
 var materials: Dictionary = {}
 var grass_mesh: ArrayMesh
 var motion_enabled := true
 var theme := 0
+var _grass_chunks: Dictionary = {}
+var _border_tree_chunks: Dictionary = {}
 const LEAF_TONES := [
 	[Color("547443"), Color("627b43"), Color("426b49"), Color("647e4c")],
 	[Color("b46c38"), Color("a87e3e"), Color("93533b"), Color("b58a4d")],
@@ -27,7 +32,13 @@ func set_theme(value: int) -> void:
 
 
 func _init() -> void:
-	leaf_mesh = _weathered_sphere(0.12, 713)
+	var mobile := OS.has_feature("android")
+	var tree := Engine.get_main_loop() as SceneTree
+	var settings := tree.root.get_node_or_null(^"RenderQuality") if tree != null else null
+	var quality: Dictionary = settings.profile(settings.effective()) if mobile and settings != null else {}
+	var tree_lod: Vector2i = quality.get("tree_lod", Vector2i(16, 8))
+	grass_blades = int(quality.get("grass_blades", 24))
+	leaf_mesh = _weathered_sphere(0.12, 713, tree_lod.x, tree_lod.y)
 	snow_mesh = _weathered_sphere(0.08, 713, 8, 4)
 	rock_mesh = _weathered_sphere(0.29, 491)
 	branch_mesh = CylinderMesh.new()
@@ -36,8 +47,11 @@ func _init() -> void:
 	branch_mesh.height = 1.0
 	branch_mesh.radial_segments = 10
 	branch_mesh.rings = 0
-	foliage_texture = _grain_texture(false)
-	bark_texture = _grain_texture(true)
+	foliage_texture = _authored_or_grain_texture("res://art/materials/foliage_canopy.png", false)
+	bark_texture = _authored_or_grain_texture("res://art/materials/tree_bark.png", true)
+	if not mobile:
+		foliage_normal = _grain_normal(foliage_texture)
+		bark_normal = _grain_normal(bark_texture)
 	grass_mesh = ArrayMesh.new()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -67,6 +81,14 @@ func _weathered_sphere(strength: float, seed_value: int, segments := 16, rings :
 	return mesh
 
 
+func _authored_or_grain_texture(path: String, bark: bool) -> Texture2D:
+	if ResourceLoader.exists(path, "Texture2D"):
+		var loaded := ResourceLoader.load(path, "Texture2D")
+		if loaded is Texture2D:
+			return loaded as Texture2D
+	return _grain_texture(bark)
+
+
 func _grain_texture(bark: bool) -> ImageTexture:
 	var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
 	var noise := FastNoiseLite.new()
@@ -82,17 +104,32 @@ func _grain_texture(bark: bool) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
+func _grain_normal(texture: Texture2D) -> ImageTexture:
+	var height := texture.get_image()
+	if height == null:
+		return null
+	if height.is_compressed():
+		height = height.duplicate()
+		height.decompress()
+	height.bump_map_to_normal_map(2.0)
+	height.generate_mipmaps()
+	return ImageTexture.create_from_image(height)
+
+
 func _material(key: String, colour: Color, bark := false) -> StandardMaterial3D:
 	if not materials.has(key):
 		var material := StandardMaterial3D.new()
 		material.albedo_color = colour
 		material.albedo_texture = bark_texture if bark else foliage_texture
+		material.normal_texture = bark_normal if bark else foliage_normal
+		material.normal_enabled = material.normal_texture != null
+		material.normal_scale = 0.24
 		material.roughness = 0.94
 		materials[key] = material
 	return materials[key]
 
 
-func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material: Material) -> void:
+func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material: Material, shadows := true) -> void:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.mesh = mesh
@@ -102,13 +139,13 @@ func _batch(parent: Node3D, mesh: Mesh, transforms: Array[Transform3D], material
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = multimesh
 	instance.material_override = material
+	if mesh == grass_mesh or not shadows:
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 
 
-func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours := 2) -> Node3D:
-	var tree_root := Node3D.new()
-	tree_root.set_meta("ambient_tree", true)
-	parent.add_child(tree_root)
+func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours := 2,
+		border_height := NAN) -> Node3D:
 	var variation := posmod(seed_value, 4)
 	var phase := float(posmod(seed_value * 73, 360)) * PI / 180.0
 	var scale_value := 0.88 + float(posmod(seed_value * 19, 29)) * 0.01
@@ -118,7 +155,7 @@ func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours
 		crown = [0.80, 1.18, 0.92, 1.05][variation]
 		stature = [1.11, 0.90, 1.23, 1.02][variation]
 		stature *= 0.76 if woodland_neighbours <= 1 else 1.10 if woodland_neighbours >= 4 else 1.0
-	tree_root.scale = Vector3(crown, stature, crown) * scale_value
+	var tree_scale := Vector3(crown, stature, crown) * scale_value
 	var branches: Array[Transform3D] = []
 	var leaves: Array[Transform3D] = []
 	var height := 0.68 if orchard else 0.83
@@ -151,19 +188,56 @@ func tree(parent: Node3D, seed_value: int, orchard := false, woodland_neighbours
 		leaves.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.48, 0.45, 0.44) if orchard else Vector3(0.30, 0.42, 0.28)), Vector3(0, 0.87 if orchard else 1.12, 0)))
 	var tones: Array = LEAF_TONES[theme]
 	var bark: Color = [Color("65503b"), Color("65503b"), Color("646663"), Color("47413b")][theme]
+	if not is_nan(border_height):
+		var world := parent.transform * Transform3D(Basis.from_scale(tree_scale), Vector3.UP * border_height)
+		_queue_border_tree(world, 0, branches, bark)
+		if not leaves.is_empty():
+			_queue_border_tree(world, variation + 1, leaves, tones[variation])
+		return null
+	var tree_root := Node3D.new()
+	tree_root.set_meta("ambient_tree", true)
+	tree_root.scale = tree_scale
+	parent.add_child(tree_root)
 	_batch(tree_root, branch_mesh, branches, _material("bark", bark, true))
 	if not leaves.is_empty():
 		_batch(tree_root, snow_mesh if theme == 2 else leaf_mesh, leaves, _material("leaves_%d" % variation, tones[variation]))
 	return tree_root
 
 
-func seasonal_cutout(texture: Texture2D) -> ShaderMaterial:
-	var key := "seasonal_cutout_%d" % texture.get_instance_id()
+func _queue_border_tree(world: Transform3D, palette: int, parts: Array[Transform3D], colour: Color) -> void:
+	var page := Vector3i(floori(world.origin.x / 6.0), floori(world.origin.z / 6.0), palette)
+	var key := "border_tree_%d" % palette
+	if not materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/border_trees.gdshader")
+		material.set_shader_parameter("tree_colour", colour)
+		material.set_shader_parameter("grain", bark_texture if palette == 0 else foliage_texture)
+		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
+		materials[key] = material
+	if not _border_tree_chunks.has(page):
+		var batch: Array[Transform3D] = []
+		_border_tree_chunks[page] = batch
+	var batch: Array[Transform3D] = _border_tree_chunks[page]
+	for part in parts:
+		batch.append(world * part)
+
+
+func flush_border_trees(parent: Node3D) -> void:
+	for page: Vector3i in _border_tree_chunks:
+		var mesh: Mesh = branch_mesh if page.z == 0 else snow_mesh if theme == 2 else leaf_mesh
+		_batch(parent, mesh, _border_tree_chunks[page], materials["border_tree_%d" % page.z], false)
+	_border_tree_chunks.clear()
+
+
+func seasonal_cutout(texture: Texture2D, season := -1) -> ShaderMaterial:
+	if season < 0:
+		season = theme
+	var key := "seasonal_cutout_%d_%d" % [texture.get_instance_id(), season]
 	if not materials.has(key):
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/seasonal_cutout.gdshader")
 		material.set_shader_parameter("source_texture", texture)
-		material.set_shader_parameter("season", theme)
+		material.set_shader_parameter("season", season)
 		materials[key] = material
 	return materials[key]
 
@@ -186,9 +260,10 @@ func rock(parent: Node3D, at: Vector3, size: Vector3, seed_value: int) -> void:
 func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sampler := Callable(),
 		row_ends := Vector2.ZERO, growth := 1.0) -> void:
 	var transforms: Array[Transform3D] = []
-	for i in 24:
+	var blades := 24 if crop else grass_blades
+	for i in blades:
 		var phase := float(posmod(seed_value * 31 + i * 137, 360)) * PI / 180.0
-		var radius := 0.30 * sqrt((float(i) + 0.5) / 24.0)
+		var radius := 0.30 * sqrt((float(i) + 0.5) / float(blades))
 		var at := Vector3(cos(phase) * radius, top, sin(phase) * radius)
 		if crop:
 			at.x = float(i % 3 - 1) * 0.26
@@ -206,7 +281,22 @@ func grass(parent: Node3D, seed_value: int, top: float, crop := false, height_sa
 		material.set_shader_parameter("blade_colour", crop_tones[theme] if crop else grass_tones[theme])
 		material.set_shader_parameter("motion_strength", 1.0 if motion_enabled else 0.0)
 		materials[key] = material
-	_batch(parent, grass_mesh, transforms, materials[key])
+	if not OS.has_feature("android"):
+		_batch(parent, grass_mesh, transforms, materials[key])
+		return
+	var page := Vector3i(floori(parent.position.x / 6.0), floori(parent.position.z / 6.0), int(crop))
+	if not _grass_chunks.has(page):
+		var batch: Array[Transform3D] = []
+		_grass_chunks[page] = batch
+	var batch: Array[Transform3D] = _grass_chunks[page]
+	for transform in transforms:
+		batch.append(parent.transform * transform)
+
+
+func flush_grass(parent: Node3D) -> void:
+	for page: Vector3i in _grass_chunks:
+		_batch(parent, grass_mesh, _grass_chunks[page], materials["crop_blades" if page.z else "grass_blades"])
+	_grass_chunks.clear()
 
 
 func bamboo(parent: Node3D, seed_value: int, top: float, height_sampler := Callable()) -> void:

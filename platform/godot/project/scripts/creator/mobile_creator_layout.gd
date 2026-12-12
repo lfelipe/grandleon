@@ -140,7 +140,7 @@ static func apply_tree(node: Node, sizes: Dictionary) -> void:
 		node.columns = clampi(floori((node.size.x + gap) / (widest + gap)), 1, original)
 	if node is ScrollContainer:
 		node.follow_focus = true
-	if node is PanelContainer and not node.get_parent() is Container and node.get_child_count() == 1:
+	if node is PanelContainer and not node.get_meta("mobile_keep_contents", false) and not node.get_parent() is Container and node.get_child_count() == 1:
 		var contents := node.get_child(0)
 		if contents is Container and not contents is ScrollContainer:
 			var scroll := ScrollContainer.new()
@@ -213,7 +213,16 @@ static func _original(node: Node, key: String, value: Variant) -> Variant:
 
 
 static func keyboard_pan_delta(field: Rect2, keyboard_top: float, padding: float) -> float:
-	return maxf(0, field.end.y - keyboard_top + padding)
+	var raw := maxf(0.0, field.end.y - keyboard_top + padding)
+	var max_keep_top := maxf(0.0, field.position.y - padding)
+	return minf(raw, max_keep_top)
+
+
+func _refit_screen() -> void:
+	if screen.has_method("_fit_mobile_canvas"):
+		screen.call("_fit_mobile_canvas")
+	else:
+		MobileLayout.fit_canvas(screen)
 
 
 func _process(_delta: float) -> void:
@@ -222,7 +231,7 @@ func _process(_delta: float) -> void:
 	var height := DisplayServer.virtual_keyboard_get_height()
 	if height <= 0:
 		if last_keyboard_height > 0:
-			MobileLayout.fit_canvas(screen)
+			_refit_screen()
 			schedule()
 		last_keyboard_height = 0
 		return
@@ -232,7 +241,7 @@ func _process(_delta: float) -> void:
 	# Android's IME may overlay the window without a viewport resize. Recompute
 	# from the original safe canvas every frame, then pan only enough to keep
 	# the actual editing field above the keyboard. Do not accumulate offsets.
-	MobileLayout.fit_canvas(screen)
+	_refit_screen()
 	var viewport_size := screen.get_viewport().get_visible_rect().size
 	var window := Vector2(DisplayServer.window_get_size())
 	var stretch := minf(window.x / maxf(viewport_size.x, 1), window.y / maxf(viewport_size.y, 1))

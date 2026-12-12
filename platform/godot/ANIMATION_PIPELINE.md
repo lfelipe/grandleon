@@ -89,14 +89,9 @@ never from predicted simulation state. Combat poses remain on the original
 action sheet. Missing or invalid directional metadata falls back to the
 existing side silhouette, preserving safe behavior for external art packs.
 
-The source/profile audit is `platform/console_art/check-directional-art.py`.
-It reports complete 112/112 coverage and a 931,840-byte CI4 projection per
-compact platform. The console
-generator publishes project-specific coverage and budget, but the N64 and PS1
-production renderers stay unchanged until gameplay captures and performance
-measurements pass their active hardware-review gate. Generation
-provenance and the exact cell contract are in
-`project/art/characters/DIRECTIONAL_ART.md` and its batch records.
+The verification script `platform/console_art/check-directional-art.py` validates
+complete 112/112 coverage and projected console memory budgets. The sheet layout
+and team-mask contract live in `project/art/characters/README.md`.
 
 ## Optional close attack view
 

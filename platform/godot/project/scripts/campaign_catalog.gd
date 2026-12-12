@@ -222,6 +222,58 @@ func add_source(url: String) -> Dictionary:
 	_entries_changed()
 	return {"ok": true, "source": source.duplicate(true)}
 
+func remove_source(url: String) -> Dictionary:
+	_ensure_loaded()
+	if _busy:
+		return _error("busy")
+	url = url.strip_edges()
+	var kept: Array = []
+	var urls: Array = []
+	var removed_key := ""
+	for source: Dictionary in _sources:
+		if str(source.get("url", "")) == url:
+			removed_key = str(source.get("key", ""))
+		else:
+			kept.append(source)
+			urls.append(str(source.get("url", "")))
+	if removed_key.is_empty():
+		return _error("invalid_url")
+	if not _write_atomic(storage_root.path_join("sources.json"), JSON.stringify(urls).to_utf8_buffer()):
+		return _error("storage_error")
+	_sources = kept
+	_catalogs.erase(removed_key)
+	_catalog_loads.erase(removed_key)
+	_entries_changed()
+	return {"ok": true}
+
+func is_busy() -> bool:
+	return _busy
+
+func uninstall(entry: Dictionary) -> Dictionary:
+	_ensure_loaded()
+	if _busy:
+		return _error("busy")
+	var pointer := _installed_pointer(entry)
+	var global_pointer := ProjectSettings.globalize_path(pointer)
+	if not FileAccess.file_exists(pointer):
+		return _error("not_installed")
+	var installed := installed_entry(entry)
+	if DirAccess.remove_absolute(global_pointer) != OK:
+		return _error("storage_error")
+	if not installed.is_empty():
+		var blob := str(installed.get("path", ""))
+		if not blob.is_empty() and FileAccess.file_exists(blob):
+			var still_used := false
+			for other: Dictionary in entries_snapshot():
+				if other.get("installed", false) and str(other.get("path", "")) == blob and str(other.get("key", "")) != str(entry.get("key", "")):
+					still_used = true
+					break
+			if not still_used:
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(blob))
+				_damaged_packages.erase(blob)
+	_entries_changed()
+	return {"ok": true}
+
 func _version_ok(version: Variant) -> bool:
 	return version is String and _matches("^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$", version)
 
@@ -547,9 +599,14 @@ func refresh() -> Dictionary:
 	_busy = false
 	_entries_changed()
 	var any_ready := false
+	var first_error := ""
 	for source_result: Dictionary in results:
 		any_ready = any_ready or source_result.ok
-	return {"ok": any_ready, "sources": results, "error": "" if any_ready else "network_error"}
+		if not source_result.ok and first_error.is_empty():
+			first_error = str(source_result.get("error", ""))
+	if first_error.is_empty():
+		first_error = "network_error"
+	return {"ok": any_ready, "sources": results, "error": "" if any_ready else first_error}
 
 func _inspect(bytes: PackedByteArray, entry: Dictionary, verify_languages := false) -> Dictionary:
 	if bytes.size() != int(entry.package.sizeBytes):

@@ -15,10 +15,7 @@ is a transparent 4×2 sheet with 443×443 cells in row-major order:
 7. relay cast;
 8. hurt or defeat.
 
-The images were generated specifically for this project, then trimmed to exact
-cell boundaries. The runtime consumes these committed PNGs directly;
-screenshots of them in play are therefore implementation evidence rather than
-concept art.
+The runtime consumes these committed PNGs directly.
 
 Each curated sheet has an adjacent `*_team_mask.png`. Godot uses that mask to
 render blue, red, green, violet, amber, or bone clothing and armour while
@@ -27,12 +24,12 @@ A missing or malformed mask keeps the source colour. A missing sheet or invalid
 character binding restores only that character's generated 32-pixel fallback.
 Neither fallback changes portable game content, packages, or rules.
 
-Bindings, masks, pivots, and timing live in
-`content/graphics_profiles.json`. The human review images and regeneration
-commands are in the [artwork guide](../../../../../docs/ARTWORK.md). The
-[generation and tweak guide](../../../../../docs/ARTWORK_GENERATION.md) records
-the authoring model, surviving prompts, design rules, and the safe process for
-changing one character without drifting the rest of its roster.
+Bindings, masks, pivots, and timing live in `content/graphics_profiles.json`.
+Every character body also has a companion `*_directions_hd.png` (1772×886 RGBA,
+4×2 cells with north idle/walk on the top row and south idle/walk on the bottom
+row, pivot `(0.5, 0.94)`) and matching `512×512` dialogue portrait under
+`platform/godot/project/art/portraits/`. See the [artwork library guide](../../../../../docs/EDITOR.md)
+for an overview of built-in styles and roles.
 
 `relay_commander.glb` is an imported, skinned 3D character. It contains a
 sixteen-bone humanoid skeleton, seven material surfaces, and six in-place clips
@@ -56,5 +53,5 @@ The Full Voxel profile binds imported GLBs for the four
 Last Signal encounter identities: commander, rogue, stormcaller, and beast.
 Knight, archer, mage, and healer keep the procedural voxel fallback until they
 receive authored GLBs. This is separate from the complete eight-archetype sprite
-roster. See the [artwork guide](../../../../../docs/ARTWORK.md) for the
+roster. See the [artwork guide](../../../../../docs/EDITOR.md) for the
 human-facing coverage table and previews.

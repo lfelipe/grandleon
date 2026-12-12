@@ -129,10 +129,10 @@ cmake -E copy "${repo_root}/assets/audio/VSCO-2-CE-LICENSE.txt" \
 cmake -E copy "${repo_root}/assets/fonts/spleen/LICENSE" \
     "${temporary_dir}/licenses/SPLEEN-LICENSE.txt"
 cmake -E copy \
-    "${repo_root}/third_party/godot/4.7.2/LICENSE.txt" \
+    "${repo_root}/third_party/godot/4.8/LICENSE.txt" \
     "${temporary_dir}/licenses/GODOT-LICENSE.txt"
 cmake -E copy \
-    "${repo_root}/third_party/godot/4.7.2/COPYRIGHT.txt" \
+    "${repo_root}/third_party/godot/4.8/COPYRIGHT.txt" \
     "${temporary_dir}/licenses/GODOT-COPYRIGHT.txt"
 cmake -E copy \
     "${repo_root}/third_party/godot-cpp/10.0.0-stable/LICENSE.md" \

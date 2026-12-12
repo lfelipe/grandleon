@@ -27,7 +27,7 @@ func _open() -> void:
 	if slots.size() != 3:
 		_fail("native session did not publish three checkpoint slots")
 		return
-	if not session.start_package(package, "muster_road", 2, save_root, "en"):
+	if not session.start_package(package, "muster_road", 1, save_root, "en"):
 		_fail("campaign could not start: " + String(session.last_error()))
 
 

@@ -26,7 +26,7 @@ platform/nintendo64/scripts/build-n64.sh \
 ```
 
 Open `build-n64/platform/nintendo64/grandleon_n64.z64` and choose one or two
-players at the title screen. [Capture and export evidence](../../docs/COMPONENT_BACKLOG.md#study-05-inventory)
+players at the title screen.
 
 ## Regenerate the campaign
 
@@ -35,4 +35,4 @@ repeatable. Run it after changing style, archetype, placement or terrain tables,
 then compile `source/project.json` normally.
 
 Console controls, exports, and graphics limits are documented in
-[Playing on Nintendo 64 and PlayStation](../../docs/CONSOLE_RENDERER.md).
+[Playing on Nintendo 64 and PlayStation](../../docs/EDITOR.md).

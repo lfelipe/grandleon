@@ -2,6 +2,9 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
+const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
+const BackdropResolver = preload("res://scripts/conversation_backdrop_resolver.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const ProjectContentDependencyIndex = preload(
 	"res://scripts/creator/project_content_dependency_index.gd"
@@ -12,6 +15,8 @@ const SCENE_TARGET_KINDS := ["story", "encounter", "terminal"]
 const BACKDROPS := [
 	"throne_hall", "night_camp", "deep_wood", "mountain_dusk",
 	"open_sea", "star_field", "crypt",
+	"tavern_hearth", "village_square", "war_tent",
+	"ancient_ruins", "desert_bazaar", "command_bridge",
 ]
 
 var library
@@ -43,6 +48,16 @@ var scene_filter_summary: Label
 var dialogue_name_label: Label
 var backdrop_select: OptionButton
 var preview_wash: ColorRect
+var preview_backdrop_texture: TextureRect
+var backdrop_resolver
+var transcript_list: ItemList
+var custom_speaker_input: LineEdit
+var custom_speaker_button: Button
+var rename_scene_input: LineEdit
+var rename_scene_button: Button
+var inline_move_up_button: Button
+var inline_move_down_button: Button
+var inline_delete_line_button: Button
 var preview_portrait: TextureRect
 var preview_caption: Label
 var line_counter: Label
@@ -105,15 +120,35 @@ func _ready() -> void:
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	art = ArtLibrary.new()
+	art.configure_profile(GraphicsProfiles.new().profile(""))
+	backdrop_resolver = BackdropResolver.new()
 	project_id = CreatorContext.project_id
 	preferred_story_target = CreatorContext.story_target.duplicate()
 	story_return_scene = CreatorContext.story_return_scene
 	preview_players_hint = CreatorContext.story_preview_players
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "story", _navigate_to)
 	_load_project()
 
 
+func _navigate_to(destination_id: String) -> void:
+	if not _commit_visible_line(false):
+		return
+	if dirty and not _save():
+		return
+	_remember_story_context()
+	CreatorShell.open_destination(self, destination_id, "res://story_editor.tscn")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		if delete_scene_layer != null and delete_scene_layer.visible:
@@ -133,12 +168,13 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("story.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("story.error.open", {"message": str(loaded.message)}), true)
 		return
 	source = str(loaded.source)
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	if not _read_source(CreatorContext.dialogue_id):
 		return
 	title_label.text = _t("story.project_title", {
@@ -388,7 +424,10 @@ func _select_dialogue(index: int) -> void:
 		return
 	var previous_index := dialogue_index
 	if not _commit_visible_line(false):
-		dialogue_select.select(previous_index)
+		for opt in dialogue_select.item_count:
+			if int(dialogue_select.get_item_metadata(opt)) == previous_index:
+				dialogue_select.select(opt)
+				break
 		return
 	dialogue_index = index
 	line_index = 0
@@ -474,8 +513,17 @@ func _refresh_line() -> void:
 	var dialogue := _current_dialogue()
 	var lines := _current_lines()
 	dialogue_name_label.text = _current_dialogue_name()
+	if rename_scene_input != null:
+		rename_scene_input.text = _current_dialogue_name()
 	var available := not lines.is_empty()
 	line_index = clampi(line_index, 0, maxi(0, lines.size() - 1))
+	_refresh_transcript_list(lines)
+	if inline_move_up_button != null:
+		inline_move_up_button.disabled = not available or line_index <= 0
+	if inline_move_down_button != null:
+		inline_move_down_button.disabled = not available or line_index >= lines.size() - 1
+	if inline_delete_line_button != null:
+		inline_delete_line_button.disabled = lines.size() <= 1
 	line_counter.text = (
 		_t("story.line.counter", {"current": line_index + 1, "total": lines.size()})
 		if available else _t("story.line.none")
@@ -542,6 +590,16 @@ func _refresh_scene_preview() -> void:
 		Color(0.055, 0.025, 0.075, 0.72),
 	]
 	preview_wash.color = washes[clampi(backdrop_index, 0, washes.size() - 1)]
+	if preview_backdrop_texture != null:
+		preview_backdrop_texture.texture = null
+		if backdrop_resolver != null and backdrop_index > 0:
+			var resolved_bg: Dictionary = backdrop_resolver.resolve_for_conversation(
+				str(dialogue.get("id", "")), backdrop_index, false
+			)
+			var paths: Array = resolved_bg.get("layer_paths", [])
+			if not paths.is_empty() and ResourceLoader.exists(str(paths[0])):
+				preview_backdrop_texture.texture = load(str(paths[0]))
+		preview_wash.color.a = 0.25 if preview_backdrop_texture.texture != null else washes[clampi(backdrop_index, 0, washes.size() - 1)].a
 	preview_portrait.texture = null
 	var lines := _current_lines()
 	if lines.is_empty() or line_index < 0 or line_index >= lines.size():
@@ -561,6 +619,10 @@ func _refresh_scene_preview() -> void:
 		source, unit_type_id
 	)
 	if not resolved.ok:
+		return
+	var authored_portrait: Texture2D = art.character_portrait_texture(resolved)
+	if authored_portrait != null:
+		preview_portrait.texture = authored_portrait
 		return
 	var frame: Dictionary = art.character_frame(resolved, "idle")
 	var portrait := AtlasTexture.new()
@@ -881,7 +943,10 @@ func _commit_visible_line(announce: bool) -> bool:
 
 
 func _undo() -> void:
-	if not _commit_visible_line(false):
+	if line_form_dirty:
+		line_form_dirty = false
+		_refresh_line()
+		_set_status(_t("story.status.undo"), false)
 		return
 	if undo_stack.is_empty():
 		return
@@ -1517,7 +1582,10 @@ func _request_leave(destination: String) -> void:
 		"army":
 			get_tree().change_scene_to_file("res://army_editor.tscn")
 		_:
-			CreatorContext.clear()
+			if dirty and OS.has_feature("android"):
+				library.discard_editor_draft(project_id)
+			CreatorContext.hub_action = ""
+			CreatorContext.hub_return_scene = ""
 			get_tree().change_scene_to_file("res://creator.tscn")
 
 
@@ -1546,6 +1614,12 @@ func _backdrop_label(backdrop_id: String) -> String:
 		"open_sea": "story.backdrop.open_sea",
 		"star_field": "story.backdrop.star_field",
 		"crypt": "story.backdrop.crypt",
+		"tavern_hearth": "story.backdrop.tavern_hearth",
+		"village_square": "story.backdrop.village_square",
+		"war_tent": "story.backdrop.war_tent",
+		"ancient_ruins": "story.backdrop.ancient_ruins",
+		"desert_bazaar": "story.backdrop.desert_bazaar",
+		"command_bridge": "story.backdrop.command_bridge",
 	}.get(backdrop_id, ""))
 	return _t(message_id) if not message_id.is_empty() else backdrop_id.replace("_", " ").to_upper()
 
@@ -1735,8 +1809,23 @@ func _build_interface() -> void:
 	scene_actions.add_child(sequence_button)
 	dialogue_name_label = _label("", 25, Color("f2f7f9"))
 	dialogue_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dialogue_name_label.custom_minimum_size.y = 44
+	dialogue_name_label.custom_minimum_size.y = 36
 	scene_column.add_child(dialogue_name_label)
+	var rename_row := HBoxContainer.new()
+	rename_row.add_theme_constant_override("separation", 6)
+	scene_column.add_child(rename_row)
+	rename_scene_input = LineEdit.new()
+	rename_scene_input.placeholder_text = "Rename scene"
+	rename_scene_input.max_length = 120
+	rename_scene_input.custom_minimum_size = Vector2(280, 42)
+	rename_scene_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rename_scene_input.add_theme_font_size_override("font_size", 16)
+	rename_scene_input.text_submitted.connect(func(_v: String): _rename_current_scene())
+	rename_row.add_child(rename_scene_input)
+	rename_scene_button = _button("RENAME", 110, 42)
+	rename_scene_button.add_theme_font_size_override("font_size", 14)
+	rename_scene_button.pressed.connect(_rename_current_scene)
+	rename_row.add_child(rename_scene_button)
 	scene_column.add_child(_label(_t("story.backdrop.label"), 16, Color("69d9ff")))
 	backdrop_select = OptionButton.new()
 	backdrop_select.custom_minimum_size = Vector2(420, 48)
@@ -1747,8 +1836,14 @@ func _build_interface() -> void:
 	backdrop_select.item_selected.connect(_select_backdrop)
 	scene_column.add_child(backdrop_select)
 	var preview := Control.new()
-	preview.custom_minimum_size = Vector2(420, 190)
+	preview.custom_minimum_size = Vector2(420, 170)
 	scene_column.add_child(preview)
+	preview_backdrop_texture = TextureRect.new()
+	preview_backdrop_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	preview_backdrop_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	preview_backdrop_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	preview_backdrop_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.add_child(preview_backdrop_texture)
 	preview_wash = ColorRect.new()
 	preview_wash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	preview_wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1791,25 +1886,59 @@ func _build_interface() -> void:
 	next_button = _button(_t("story.line.next"), 250, 56)
 	next_button.pressed.connect(_cycle_line.bind(1))
 	navigation.add_child(next_button)
-	add_line_button = _button(_t("story.line.add"), 280, 56)
+	add_line_button = _button(_t("story.line.add"), 240, 52)
 	add_line_button.pressed.connect(_add_line_after)
 	navigation.add_child(add_line_button)
+	inline_move_up_button = _button("▲ UP", 100, 52)
+	inline_move_up_button.tooltip_text = "Move this line earlier"
+	inline_move_up_button.pressed.connect(_move_line.bind(-1))
+	navigation.add_child(inline_move_up_button)
+	inline_move_down_button = _button("▼ DOWN", 110, 52)
+	inline_move_down_button.tooltip_text = "Move this line later"
+	inline_move_down_button.pressed.connect(_move_line.bind(1))
+	navigation.add_child(inline_move_down_button)
+	inline_delete_line_button = _button("DEL", 88, 52)
+	inline_delete_line_button.tooltip_text = "Delete this line"
+	inline_delete_line_button.pressed.connect(_delete_line)
+	navigation.add_child(inline_delete_line_button)
+	transcript_list = ItemList.new()
+	transcript_list.custom_minimum_size = Vector2(0, 118)
+	transcript_list.add_theme_font_size_override("font_size", 16)
+	transcript_list.item_selected.connect(_select_transcript_line)
+	editor_column.add_child(transcript_list)
 	editor_column.add_child(_label(_t("story.speaker.label"), 16, Color("69d9ff")))
+	var speaker_row := HBoxContainer.new()
+	speaker_row.add_theme_constant_override("separation", 10)
+	editor_column.add_child(speaker_row)
 	speaker_select = OptionButton.new()
-	speaker_select.custom_minimum_size = Vector2(1120, 58)
-	speaker_select.add_theme_font_size_override("font_size", 20)
+	speaker_select.custom_minimum_size = Vector2(680, 54)
+	speaker_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speaker_select.add_theme_font_size_override("font_size", 19)
 	speaker_select.item_selected.connect(_mark_line_form_dirty)
-	editor_column.add_child(speaker_select)
+	speaker_row.add_child(speaker_select)
+	custom_speaker_input = LineEdit.new()
+	custom_speaker_input.placeholder_text = "Custom speaker (e.g. Narrator)"
+	custom_speaker_input.max_length = 80
+	custom_speaker_input.custom_minimum_size = Vector2(270, 54)
+	custom_speaker_input.add_theme_font_size_override("font_size", 17)
+	custom_speaker_input.text_submitted.connect(func(_v: String): _use_custom_speaker())
+	speaker_row.add_child(custom_speaker_input)
+	custom_speaker_button = _button("USE NAME", 140, 54)
+	custom_speaker_button.add_theme_font_size_override("font_size", 15)
+	custom_speaker_button.pressed.connect(_use_custom_speaker)
+	speaker_row.add_child(custom_speaker_button)
 	editor_column.add_child(_label(_t("story.dialogue.label"), 16, Color("69d9ff")))
 	dialogue_text = TextEdit.new()
 	dialogue_text.placeholder_text = _t("story.dialogue.placeholder")
-	dialogue_text.custom_minimum_size = Vector2(1120, 300)
-	dialogue_text.add_theme_font_size_override("font_size", 22)
+	dialogue_text.custom_minimum_size = Vector2(0, 210)
+	dialogue_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dialogue_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dialogue_text.add_theme_font_size_override("font_size", 21)
 	dialogue_text.text_changed.connect(_mark_line_form_dirty)
 	editor_column.add_child(dialogue_text)
 	editor_column.add_child(_label(
 		_t("story.dialogue.help"),
-		17, Color("718896")
+		16, Color("718896")
 	))
 
 	empty_label = _label("", 24, Color("718896"))
@@ -1821,16 +1950,16 @@ func _build_interface() -> void:
 	add_child(empty_label)
 
 	status_label = _label(_t("story.opening"), 17, Color("a9bdc9"))
-	status_label.position = Vector2(82, 980)
-	status_label.size = Vector2(1750, 54)
+	status_label.position = Vector2(82, 996)
+	status_label.size = Vector2(1040, 46)
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(status_label)
 	var controls_hint := _label(
 		_t("story.controls_hint"),
 		16, Color("718896")
 	)
-	controls_hint.position = Vector2(700, 1018)
-	controls_hint.size = Vector2(1130, 34)
+	controls_hint.position = Vector2(1140, 1004)
+	controls_hint.size = Vector2(690, 34)
 	controls_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(controls_hint)
 	_build_more_layer()
@@ -2199,6 +2328,85 @@ func _set_status(message: String, failure: bool) -> void:
 		new_scene_feedback.text = message
 		new_scene_feedback.add_theme_color_override("font_color", Color("ff7a83") if failure else Color("72e08f"))
 		if failure: _reveal_new_scene_feedback.call_deferred()
+	elif failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
+
+
+func _refresh_transcript_list(lines: Array) -> void:
+	if transcript_list == null:
+		return
+	transcript_list.clear()
+	for i in lines.size():
+		var entry: Dictionary = lines[i] if lines[i] is Dictionary else {}
+		var sp := str(entry.get("speaker", ""))
+		var txt := str(entry.get("text", "")).replace("\n", " ").left(90)
+		transcript_list.add_item("%d. %s: %s" % [i + 1, sp, txt])
+	if line_index >= 0 and line_index < transcript_list.item_count:
+		transcript_list.select(line_index)
+
+
+func _select_transcript_line(index: int) -> void:
+	if index < 0 or index == line_index:
+		return
+	if not _commit_visible_line(false):
+		if line_index >= 0 and line_index < transcript_list.item_count:
+			transcript_list.select(line_index)
+		return
+	line_index = index
+	_refresh_line()
+
+
+func _use_custom_speaker() -> void:
+	if custom_speaker_input == null:
+		return
+	var custom := custom_speaker_input.text.strip_edges()
+	if custom.is_empty():
+		_set_status("ENTER A SPEAKER NAME FIRST", true)
+		return
+	var seen := {}
+	for i in speaker_select.item_count:
+		var meta: Variant = speaker_select.get_item_metadata(i)
+		if meta is Dictionary and str(meta.get("speaker", "")) == custom and str(meta.get("unit_type_id", "")).is_empty():
+			speaker_select.select(i)
+			custom_speaker_input.text = ""
+			_mark_line_form_dirty()
+			return
+	var added_idx := _add_speaker_choice(seen, custom, "", true)
+	if added_idx >= 0:
+		custom_speaker_input.text = ""
+		_mark_line_form_dirty()
+
+
+func _rename_current_scene() -> void:
+	if rename_scene_input == null or dialogues.is_empty():
+		return
+	var new_name := rename_scene_input.text.strip_edges()
+	if new_name.is_empty():
+		_set_status("ENTER A SCENE NAME", true)
+		return
+	if not _commit_visible_line(false):
+		return
+	var dialogue := _current_dialogue()
+	if dialogue.is_empty() or new_name == str(dialogue.get("name", "")):
+		return
+	var candidate := project.duplicate(true)
+	var list: Array = candidate.get("dialogues", [])
+	for i in list.size():
+		if list[i] is Dictionary and str(list[i].get("id", "")) == str(dialogue.get("id", "")):
+			list[i]["name"] = new_name
+			break
+	var candidate_source := JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"
+	var checked: Dictionary = compiler.compile_source_json(candidate_source)
+	if not checked.ok:
+		_set_status(_t("story.error.not_changed", {"detail": _diagnostic_detail(checked)}), true)
+		return
+	_push_history(undo_stack, source)
+	redo_stack.clear()
+	source = candidate_source
+	dirty = source != saved_source
+	_read_source()
+	_refresh_dialogues()
+	_set_status("SCENE RENAMED  /  %s" % new_name.to_upper(), false)
 
 
 func _reveal_new_scene_feedback() -> void:
@@ -2261,6 +2469,10 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and (dirty or line_form_dirty) and library != null:
+		if line_form_dirty:
+			_commit_visible_line(false)
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

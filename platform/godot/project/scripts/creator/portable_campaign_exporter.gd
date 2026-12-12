@@ -26,7 +26,10 @@ func export_campaign_package(project_id: String, campaign_id: String, destinatio
 	# Keep custom files in the editable archive until asset packs are supported.
 	if library.has_unsupported_player_assets(project_id): return _failure("unsupported_assets")
 	var compiled: Dictionary = compiler.compile_source_json(str(loaded.source))
-	if not compiled.get("ok", false): return _failure("project_not_playable")
+	if not compiled.get("ok", false):
+		var failed := _failure("project_not_playable")
+		failed["diagnostics"] = compiled.get("diagnostics", [])
+		return failed
 	var bytes: PackedByteArray = compiled.package
 	if bytes.is_empty() or bytes.size() > MAXIMUM_BYTES: return _failure("package_too_large")
 	var inspector: RefCounted = ClassDB.instantiate("GrandleonSession")

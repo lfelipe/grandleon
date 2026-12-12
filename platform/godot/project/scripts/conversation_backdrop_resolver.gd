@@ -16,6 +16,8 @@ const TERRAIN_NAMES := [
 const AUTHORED_BACKDROPS := [
 	"", "throne_hall", "night_camp", "deep_wood", "mountain_dusk",
 	"open_sea", "star_field", "crypt",
+	"tavern_hearth", "village_square", "war_tent",
+	"ancient_ruins", "desert_bazaar", "command_bridge",
 ]
 
 var _manifest: Dictionary = {}
@@ -49,7 +51,7 @@ func resolve_for_conversation(
 	}
 	var story_plates: Dictionary = _manifest.get("story_plates", {})
 	var story_plate := String(story_plates.get(backdrop_id, ""))
-	if not story_plate.is_empty():
+	if not story_plate.is_empty() and ResourceLoader.exists(story_plate):
 		fallback.mode = "plate"
 		fallback.source = "authored"
 		fallback.layer_paths = [story_plate]

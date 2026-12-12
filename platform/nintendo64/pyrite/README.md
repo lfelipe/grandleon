@@ -229,8 +229,7 @@ with C-Up during development.
 
 The Pyrite editor is not part of the runtime workflow. The checked-in scene is
 a small declarative boot shell; the official headless CLI generates and builds
-the engine project. See `PARITY.md` for the fail-closed cutover checklist and
-`THIRD_PARTY.md` before distribution.
+the engine project. See `THIRD_PARTY.md` before distribution.
 
 Campaigns with legacy shared supplies show the company store before battle.
 Use Left and Right to choose a hero, A to give a copy, B to return one, and

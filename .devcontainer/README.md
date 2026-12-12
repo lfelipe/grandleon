@@ -7,7 +7,7 @@ out gate-ready.
 It is a **convenience, not the definition of the build**. The gate runs on a
 plain machine against the versions listed in [../CODING.md](../CODING.md), and
 the build must keep working there. If the two ever disagree, the plain machine
-is right. [../docs/SETUP.md](../docs/SETUP.md) is the same environment built by
+is right. [../CODING.md](../CODING.md) is the same environment built by
 hand.
 
 ## Using it

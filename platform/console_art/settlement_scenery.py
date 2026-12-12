@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import struct
 from stone_keep import face_normal, lit_colour
 from scenery_style import FOREST_PALETTES, HOUSE_FAMILIES
 from landscape_paint import shade_model
@@ -198,13 +199,61 @@ def modular_castle_placements(identities, width, height, hidden_cells, content_i
     return result
 
 
-def write_n64_header(repo: Path, output: Path, theme: int = 0) -> None:
+def _batch_material(kind: str, part: dict) -> int:
+    """Classify each settlement part into one of five N64 material passes.
+
+    0 = castle_masonry (stone walls, towers, ruins, wells)
+    1 = bridge_wood    (carts, bell frames, well roofs, beacon timber, doors)
+    2 = tree_detail    (orchard trees, garden hedges/foliage)
+    3 = surface_detail (metal bells, stone/iron accents, visual covers)
+    4 = emissive       (unlit self-glowing signal beacon flames & gate lanterns)
+    """
+    r, g, b = part.get("colour", (160, 160, 160))
+    if (kind.startswith("signal_beacon_") and r > g + 25 and g > b + 12) or (
+        kind == "castle_door" and r > 205 and g > 150 and b < 130
+    ):
+        return 4
+    if kind == "visual_cover":
+        return 3
+    if kind.startswith("orchard_tree_"):
+        return 2 if g > r + 6 and g > b + 6 else 1
+    if kind in ("watchtower", "castle_gate") and r >= g + 10 and g > b + 10:
+        return 1
+    if part.get("masonry"):
+        return 0
+    if kind == "walled_garden" and g > r + 8 and g > b + 6:
+        return 2
+    if kind in ("abandoned_cart", "orchard_bell", "castle_door") or (
+        kind in ("village_well", "walled_garden") and r > b + 14
+    ):
+        return 1
+    if kind.startswith("signal_beacon_") and r > b + 16 and g < 200:
+        return 1
+    if kind.startswith(("town_wall", "watchtower", "watch_ruin_", "castle_wall", "castle_dais", "castle_roof")):
+        return 0
+    return 3
+
+
+def _box_uv(point: list[float], normal: tuple[float, float, float]) -> tuple[float, float]:
+    px, py, pz = point
+    nx, ny, nz = abs(normal[0]), abs(normal[1]), abs(normal[2])
+    if ny >= nx and ny >= nz:
+        return (px * 1.15, pz * 1.15)
+    if nx >= nz:
+        return (pz * 1.15, -py * 1.15)
+    return (px * 1.15, -py * 1.15)
+
+
+def write_n64_header(repo: Path, output: Path, theme: int = 0, binary_output: Path | None = None) -> None:
     models = load_models(repo, theme)
     vertices, indices, batches, descriptors = [], [], [], []
     for kind in KINDS:
         batch_start = len(batches)
         for part in models[kind]:
             points, source_indices = part["vertices"], part["indices"]
+            material = _batch_material(kind, part)
+            source_uvs = part["uvs"]
+            has_authored_uvs = any(abs(u) > 1e-4 or abs(v) > 1e-4 for u, v in source_uvs)
             # Keep each RSP load even-aligned and within its 32-vertex cache.
             remap, local_vertices, local_indices = {}, [], []
             def flush():
@@ -215,36 +264,56 @@ def write_n64_header(repo: Path, output: Path, theme: int = 0) -> None:
                 count = len(local_vertices)
                 if count & 1:
                     vertices.append(local_vertices[-1])
-                batches.append((first, count + (count & 1), len(indices), len(local_indices), part["masonry"]))
+                batches.append((first, count + (count & 1), len(indices), len(local_indices), material))
                 indices.extend(local_indices)
                 remap.clear(); local_vertices.clear(); local_indices.clear()
             for offset in range(0, len(source_indices), 3):
                 face = source_indices[offset:offset + 3]
-                colour = lit_colour(part["colour"], face_normal(points, face))
+                normal = face_normal(points, face)
+                colour = lit_colour(part["colour"], normal)
                 keys = []
                 for old in face:
                     r, g, b = shade_model(kind, points[old], colour)
-                    keys.append((old, (r << 24) | (g << 16) | (b << 8) | 255))
+                    uv = source_uvs[old] if has_authored_uvs else _box_uv(points[old], normal)
+                    if material == 2:
+                        # Map foliage onto rows 0..23 of tree_detail.sprite (avoids bark band).
+                        u_q = round((uv[0] % 1.0) * 992)
+                        v_q = round((uv[1] % 1.0) * 680)
+                    else:
+                        u_q = round(uv[0] * 1024)
+                        v_q = round(uv[1] * 1024)
+                    keys.append((old, (r << 24) | (g << 16) | (b << 8) | 255, u_q, v_q))
                 if len(remap) + sum(key not in remap for key in keys) > 32:
                     flush()
                 for key in keys:
-                    old, rgba = key
+                    old, rgba, u_q, v_q = key
                     if key not in remap:
                         remap[key] = len(local_vertices)
-                        uv = part["uvs"][old]
-                        local_vertices.append((*[round(v * 52) for v in points[old]], round(uv[0]*1024), round(uv[1]*1024), rgba))
+                        local_vertices.append((*[round(v * 52) for v in points[old]], u_q, v_q, rgba))
                     local_indices.append(remap[key])
             flush()
         descriptors.append((batch_start, len(batches) - batch_start))
-    lines = ["// Generated Godot settlement geometry. Do not edit.", "#pragma once", "#include <array>", "#include <cstdint>",
+    lines = ["// Generated Godot settlement geometry. Do not edit.", "#pragma once", "#include <array>", "#include <cstddef>", "#include <cstdint>",
              "namespace grandleon::nintendo64::pyrite::settlement_art {",
-             "struct Vertex { std::int16_t x,y,z,u,v; std::uint32_t colour; };",
-             "struct Batch { std::uint16_t first; std::uint8_t count; std::uint16_t index_first,index_count; bool masonry; };",
+             "struct Vertex { std::int16_t x,y,z,u,v,pad; std::uint32_t colour; };",
+             "static_assert(sizeof(Vertex) == 16U);",
+             "struct Batch { std::uint16_t first; std::uint8_t count; std::uint16_t index_first,index_count; std::uint8_t material; };",
              "struct Model { std::uint16_t first,count; };",
-             f"inline constexpr std::array<Vertex,{len(vertices)}> vertices = {{{{"]
-    lines += ["{" + ",".join(str(v) for v in vertex) + "}," for vertex in vertices]
-    lines += ["}};", f"inline constexpr std::array<std::uint8_t,{len(indices)}> indices = {{{{", ",".join(map(str,indices)), "}};",
-              f"inline constexpr std::array<Batch,{len(batches)}> batches = {{{{"]
+             f"inline constexpr std::size_t vertex_count = {len(vertices)}U;",
+             f"inline constexpr std::size_t index_count = {len(indices)}U;"]
+    if binary_output is not None:
+        blob = bytearray()
+        for v in vertices:
+            blob.extend(struct.pack(">hhhhhHI", v[0], v[1], v[2], v[3], v[4], 0, v[5]))
+        blob.extend(bytes(indices))
+        binary_output.write_bytes(blob)
+        lines.append("inline constexpr bool vertices_in_dfs = true;")
+    else:
+        lines.append("inline constexpr bool vertices_in_dfs = false;")
+        lines.append(f"inline constexpr std::array<Vertex,{len(vertices)}> vertices = {{{{")
+        lines += ["{" + ",".join(str(v) for v in vertex[:-1]) + f",0,{vertex[-1]}" + "}," for vertex in vertices]
+        lines += ["}};", f"inline constexpr std::array<std::uint8_t,{len(indices)}> indices = {{{{", ",".join(map(str,indices)), "}};"]
+    lines.append(f"inline constexpr std::array<Batch,{len(batches)}> batches = {{{{")
     lines += ["{" + ",".join(str(v).lower() for v in batch) + "}," for batch in batches]
     lines += ["}};", f"inline constexpr std::array<Model,{len(descriptors)}> models = {{{{"]
     lines += ["{" + ",".join(map(str,model)) + "}," for model in descriptors]

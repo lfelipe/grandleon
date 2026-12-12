@@ -97,8 +97,8 @@ func rebuild(project: Dictionary) -> void:
 	_index_project()
 
 
-func where_used(category: String, content_id: String) -> Array[Dictionary]:
-	var key := _key(_normalize_category(category), content_id)
+func where_used(category: String, content_id: String, scope := "") -> Array[Dictionary]:
+	var key := _key(_normalize_category(category), content_id, scope)
 	var result: Array[Dictionary] = []
 	for value: Variant in _uses.get(key, []):
 		if value is Dictionary:
@@ -106,11 +106,11 @@ func where_used(category: String, content_id: String) -> Array[Dictionary]:
 	return result
 
 
-func can_delete(category: String, content_id: String) -> bool:
-	return bool(deletion_decision(category, content_id).get("allowed", false))
+func can_delete(category: String, content_id: String, scope := "") -> bool:
+	return bool(deletion_decision(category, content_id, scope).get("allowed", false))
 
 
-func deletion_decision(category: String, content_id: String) -> Dictionary:
+func deletion_decision(category: String, content_id: String, scope := "") -> Dictionary:
 	var normalized := _normalize_category(category)
 	var clean_id := content_id.strip_edges()
 	var label := str(CATEGORY_LABELS.get(normalized, normalized.replace("_", " ")))
@@ -132,11 +132,11 @@ func deletion_decision(category: String, content_id: String) -> Dictionary:
 			"reason": "library_content",
 			"category": normalized,
 			"id": clean_id,
-			"name": _display_name(normalized, clean_id),
+			"name": _display_name(normalized, clean_id, scope),
 			"summary": "This %s belongs to the shared art library and cannot be deleted from the project." % label,
-			"uses": where_used(normalized, clean_id),
+			"uses": where_used(normalized, clean_id, scope),
 		}
-	if not _definitions.has(_key(normalized, clean_id)):
+	if not _definitions.has(_key(normalized, clean_id, scope)):
 		return {
 			"allowed": false,
 			"blocked": true,
@@ -147,8 +147,8 @@ func deletion_decision(category: String, content_id: String) -> Dictionary:
 			"summary": "The %s could not be found, so no deletion was attempted." % label,
 			"uses": [],
 		}
-	var uses := where_used(normalized, clean_id)
-	var name := _display_name(normalized, clean_id)
+	var uses := where_used(normalized, clean_id, scope)
+	var name := _display_name(normalized, clean_id, scope)
 	if uses.is_empty():
 		return {
 			"allowed": true,
@@ -189,31 +189,39 @@ func _register_definitions() -> void:
 		if not campaign_value is Dictionary:
 			continue
 		var campaign: Dictionary = campaign_value
+		var campaign_id := str(campaign.get("id", ""))
 		_register("campaign", campaign)
 		for member_value: Variant in _array(campaign.get("roster", [])):
 			if member_value is Dictionary:
 				_register("roster_member", member_value)
+				_register("roster_member", member_value, campaign_id)
 		var flow: Dictionary = _dictionary(campaign.get("flow", {}))
 		for node_value: Variant in _array(flow.get("nodes", [])):
 			if not node_value is Dictionary:
 				continue
 			var node: Dictionary = node_value
+			var node_id := str(node.get("id", ""))
+			var placement_scope := "%s/%s" % [campaign_id, node_id]
 			_register("campaign_node", node)
+			_register("campaign_node", node, campaign_id)
 			if str(node.get("kind", "")) == "encounter":
 				_register("battle", node)
+				_register("battle", node, campaign_id)
 			for recruit_value: Variant in _array(node.get("recruits", [])):
 				if recruit_value is Dictionary:
 					_register("roster_member", recruit_value)
+					_register("roster_member", recruit_value, campaign_id)
 			for placement_value: Variant in _array(node.get("placements", [])):
 				if placement_value is Dictionary:
 					_register("placement", placement_value)
+					_register("placement", placement_value, placement_scope)
 
 
-func _register(category: String, value: Dictionary) -> void:
+func _register(category: String, value: Dictionary, scope := "") -> void:
 	var content_id := str(value.get("id", ""))
 	if content_id.is_empty():
 		return
-	var key := _key(category, content_id)
+	var key := _key(category, content_id, scope)
 	if not _definitions.has(key):
 		_definitions[key] = str(value.get("name", content_id.replace("_", " ")))
 
@@ -297,7 +305,7 @@ func _index_units() -> void:
 		var pair := _dictionary(pairs[index])
 		for key in ["strongRoleId", "weakRoleId"]:
 			_record("unit_type", str(pair.get(key, "")), "Army",
-				"A combat matchup uses this role.", "$.roleMatchups.pairs[%d].%s" % [index, key], "", "")
+				"A combat matchup uses this role.", "$.roleMatchups.pairs[%d].%s" % [index, key], "project", str(_project.get("gameId", "")))
 	var units := _array(_project.get("unitTypes", []))
 	for index in units.size():
 		var value: Variant = units[index]
@@ -378,7 +386,7 @@ func _index_campaigns() -> void:
 		for node_value: Variant in nodes:
 			if node_value is Dictionary:
 				node_kinds[str(node_value.get("id", ""))] = str(node_value.get("kind", ""))
-		_index_node_reference(str(flow.get("entryNodeId", "")), node_kinds, "Campaign %s starts at this campaign step." % _quote(campaign_name), base_path + ".flow.entryNodeId", "campaign", campaign_id)
+		_index_node_reference(str(flow.get("entryNodeId", "")), node_kinds, "Campaign %s starts at this campaign step." % _quote(campaign_name), base_path + ".flow.entryNodeId", "campaign", campaign_id, campaign_id)
 		for node_index in nodes.size():
 			_index_campaign_node(nodes[node_index], node_index, campaign, campaign_index, node_kinds)
 
@@ -423,7 +431,7 @@ func _index_campaign_node(
 		base_path + ".battleMerchant.itemId", owner_kind, node_id)
 	var placements := _array(node.get("placements", []))
 	for placement_index in placements.size():
-		_index_placement(placements[placement_index], placement_index, owner_label, campaign_name, base_path, node_id)
+		_index_placement(placements[placement_index], placement_index, owner_label, campaign_name, base_path, node_id, campaign_id)
 	var discoveries := _array(node.get("hiddenItems", []))
 	for discovery_index in discoveries.size():
 		var discovery := _dictionary(discoveries[discovery_index])
@@ -440,9 +448,10 @@ func _index_campaign_node(
 		_record("dialogue", str(area.get("dialogueId", "")), "Battles",
 			"Entry area %s in %s plays this scene." % [area_name, owner_label],
 			area_path + ".dialogueId", owner_kind, node_id)
+		var placement_scope := "%s/%s" % [campaign_id, node_id]
 		_index_id_array(area, "wavePlacementIds", "placement", "Battles",
 			"Entry area %s in %s sends in this reinforcement." % [area_name, owner_label],
-			area_path, owner_kind, node_id)
+			area_path, owner_kind, node_id, placement_scope)
 	var moments := _array(node.get("moments", []))
 	for moment_index in moments.size():
 		var moment_value: Variant = moments[moment_index]
@@ -453,7 +462,8 @@ func _index_campaign_node(
 		var moment_path := base_path + ".moments[%d]" % moment_index
 		_record("dialogue", str(moment.get("dialogueId", "")), "Battles", "%s in %s plays this scene." % [moment_name.capitalize(), owner_label], moment_path + ".dialogueId", "battle", node_id)
 		var when := _dictionary(moment.get("when", {}))
-		_record("placement", str(when.get("placementId", "")), "Battles", "%s in %s watches this battle unit." % [moment_name.capitalize(), owner_label], moment_path + ".when.placementId", "battle", node_id)
+		var moment_scope := "%s/%s" % [campaign_id, node_id]
+		_record("placement", str(when.get("placementId", "")), "Battles", "%s in %s watches this battle unit." % [moment_name.capitalize(), owner_label], moment_path + ".when.placementId", "battle", node_id, moment_scope)
 	var transitions := _array(node.get("transitions", []))
 	for transition_index in transitions.size():
 		var transition_value: Variant = transitions[transition_index]
@@ -461,7 +471,7 @@ func _index_campaign_node(
 			continue
 		var transition: Dictionary = transition_value
 		var transition_path := base_path + ".transitions[%d]" % transition_index
-		_index_node_reference(str(transition.get("targetNodeId", "")), node_kinds, "%s in campaign %s leads to this campaign step." % [owner_label, _quote(campaign_name)], transition_path + ".targetNodeId", owner_kind, node_id)
+		_index_node_reference(str(transition.get("targetNodeId", "")), node_kinds, "%s in campaign %s leads to this campaign step." % [owner_label, _quote(campaign_name)], transition_path + ".targetNodeId", owner_kind, node_id, campaign_id)
 		_index_condition(transition.get("when", {}), "%s in campaign %s" % [owner_label, _quote(campaign_name)], transition_path + ".when", owner_kind, node_id)
 
 
@@ -489,7 +499,8 @@ func _index_placement(
 	battle_label: String,
 	campaign_name: String,
 	base_path: String,
-	battle_id: String
+	battle_id: String,
+	campaign_id := ""
 ) -> void:
 	if not value is Dictionary:
 		return
@@ -497,7 +508,7 @@ func _index_placement(
 	var placement_name := _name(placement, str(placement.get("id", "unit")).replace("_", " ").capitalize())
 	var path := base_path + ".placements[%d]" % placement_index
 	_record("unit_type", str(placement.get("unitTypeId", "")), "Battles", "%s fields %s as this character in campaign %s." % [battle_label, _quote(placement_name), _quote(campaign_name)], path + ".unitTypeId", "battle", battle_id)
-	_record("roster_member", str(placement.get("memberId", "")), "Battles", "%s fields this roster member as %s." % [battle_label, _quote(placement_name)], path + ".memberId", "battle", battle_id)
+	_record("roster_member", str(placement.get("memberId", "")), "Battles", "%s fields this roster member as %s." % [battle_label, _quote(placement_name)], path + ".memberId", "battle", battle_id, campaign_id)
 
 
 func _index_grants(
@@ -537,11 +548,12 @@ func _index_node_reference(
 	label: String,
 	path: String,
 	owner_category: String,
-	owner_id: String
+	owner_id: String,
+	campaign_id := ""
 ) -> void:
-	_record("campaign_node", node_id, "Campaigns", label, path, owner_category, owner_id)
+	_record("campaign_node", node_id, "Campaigns", label, path, owner_category, owner_id, campaign_id)
 	if str(node_kinds.get(node_id, "")) == "encounter":
-		_record("battle", node_id, "Campaigns", label.replace("campaign step", "battle"), path, owner_category, owner_id)
+		_record("battle", node_id, "Campaigns", label.replace("campaign step", "battle"), path, owner_category, owner_id, campaign_id)
 
 
 func _index_id_array(
@@ -552,11 +564,12 @@ func _index_id_array(
 	label: String,
 	base_path: String,
 	owner_category: String,
-	owner_id: String
+	owner_id: String,
+	scope := ""
 ) -> void:
 	var ids := _array(owner.get(field, []))
 	for index in ids.size():
-		_record(category, str(ids[index]), section, label, "%s.%s[%d]" % [base_path, field, index], owner_category, owner_id)
+		_record(category, str(ids[index]), section, label, "%s.%s[%d]" % [base_path, field, index], owner_category, owner_id, scope)
 
 
 func _record(
@@ -566,11 +579,24 @@ func _record(
 	label: String,
 	path: String,
 	owner_category: String,
-	owner_id: String
+	owner_id: String,
+	scope := ""
 ) -> void:
 	if content_id.is_empty():
 		return
-	var key := _key(category, content_id)
+	_record_under_key(_key(category, content_id), section, label, path, owner_category, owner_id)
+	if not scope.is_empty():
+		_record_under_key(_key(category, content_id, scope), section, label, path, owner_category, owner_id)
+
+
+func _record_under_key(
+	key: String,
+	section: String,
+	label: String,
+	path: String,
+	owner_category: String,
+	owner_id: String
+) -> void:
 	if not _uses.has(key):
 		_uses[key] = []
 	var entries: Array = _uses[key]
@@ -587,8 +613,8 @@ func _record(
 	_uses[key] = entries
 
 
-func _display_name(category: String, content_id: String) -> String:
-	return str(_definitions.get(_key(category, content_id), content_id.replace("_", " ")))
+func _display_name(category: String, content_id: String, scope := "") -> String:
+	return str(_definitions.get(_key(category, content_id, scope), content_id.replace("_", " ")))
 
 
 func _normalize_category(category: String) -> String:
@@ -596,8 +622,10 @@ func _normalize_category(category: String) -> String:
 	return str(CATEGORY_ALIASES.get(normalized, normalized))
 
 
-func _key(category: String, content_id: String) -> String:
-	return "%s\u001f%s" % [category, content_id.strip_edges()]
+func _key(category: String, content_id: String, scope := "") -> String:
+	if scope.is_empty():
+		return "%s\u001f%s" % [category, content_id.strip_edges()]
+	return "%s\u001f%s\u001f%s" % [category, scope.strip_edges(), content_id.strip_edges()]
 
 
 func _name(value: Dictionary, fallback: String) -> String:

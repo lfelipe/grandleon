@@ -697,6 +697,12 @@ SessionError play_battle(
                 command.carried_category = intent.carried_category;
             } else if (intent.kind == IntentKind::finish_collection) {
                 command.type = sim::CommandType::finish_collection;
+            } else if (intent.kind == IntentKind::undo_move) {
+                if (shared_sight || !loaded.visual_visibility.hidden_cells.empty()) {
+                    presenter.refused(sim::CommandError::invalid_command);
+                    continue;
+                }
+                command.type = sim::CommandType::undo_move;
             } else if (intent.kind == IntentKind::move_to) {
                 command.type = sim::CommandType::move;
                 command.destination = intent.destination;

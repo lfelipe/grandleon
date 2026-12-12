@@ -12,6 +12,7 @@ var question_text: TextEdit
 var answer_rows: VBoxContainer
 var add_question_button: Button
 var remove_question_button: Button
+var clear_questions_button: Button
 var add_answer_button: Button
 var apply_button: Button
 var feedback: Label
@@ -58,11 +59,18 @@ func _ready() -> void:
 	form.add_child(question_select)
 	add_question_button = _button(form, "conversation.editor.add_question", _add_question)
 	remove_question_button = _button(form, "conversation.editor.remove_question", _remove_question)
+	clear_questions_button = Button.new()
+	clear_questions_button.text = "CLEAR ALL QUESTIONS (REVERT TO SIMPLE TALK)"
+	clear_questions_button.custom_minimum_size.y = 52
+	clear_questions_button.pressed.connect(func() -> void: applied.emit([], next_reply_id))
+	form.add_child(clear_questions_button)
 	question_text = TextEdit.new()
 	question_text.placeholder_text = Localization.text("conversation.editor.question")
 	question_text.custom_minimum_size.y = 106
 	question_text.text_changed.connect(func() -> void:
 		questions[selected].text = question_text.text
+		if selected >= 0 and selected < question_select.item_count:
+			question_select.set_item_text(selected, _question_label(selected))
 	)
 	form.add_child(question_text)
 	answer_rows = VBoxContainer.new()
@@ -142,8 +150,18 @@ func _show_question(index: int) -> void:
 			_button(row, "conversation.editor.remove_answer", _remove_answer.bind(int(answer.id)))
 	add_question_button.disabled = questions.size() >= 32 or next_reply_id > 32766
 	remove_question_button.visible = index > 0
-	remove_question_button.disabled = _used_as_follow_up(int(question.id))
+	var blocker := _follow_up_referrer(int(question.id))
+	remove_question_button.disabled = not blocker.is_empty()
+	remove_question_button.tooltip_text = (
+		"Referenced by %s. Change that answer's destination first." % blocker
+		if not blocker.is_empty() else ""
+	)
 	add_answer_button.disabled = question.answers.size() >= 4 or next_reply_id > 32767
+	var orphans := _orphan_question_numbers()
+	if not orphans.is_empty():
+		feedback.text = "Unreachable follow-up question(s): %s. Link an earlier answer to them." % ", ".join(orphans)
+	else:
+		feedback.text = ""
 
 func _question_label(index: int) -> String:
 	var words := str(questions[index].text).strip_edges().replace("\n", " ")
@@ -166,10 +184,22 @@ func _add_answer() -> void:
 	_show_question(selected)
 
 func _used_as_follow_up(identity: int) -> bool:
-	for question: Dictionary in questions:
+	return not _follow_up_referrer(identity).is_empty()
+
+func _follow_up_referrer(identity: int) -> String:
+	for pos in questions.size():
+		var question: Dictionary = questions[pos]
 		for answer: Dictionary in question.answers:
-			if int(answer.get("nextQuestionId", 0)) == identity: return true
-	return false
+			if int(answer.get("nextQuestionId", 0)) == identity:
+				return _question_label(pos)
+	return ""
+
+func _orphan_question_numbers() -> PackedStringArray:
+	var result := PackedStringArray()
+	for pos in range(1, questions.size()):
+		if not _used_as_follow_up(int(questions[pos].id)):
+			result.append("Q%d" % (pos + 1))
+	return result
 
 func _remove_question() -> void:
 	questions.remove_at(selected)

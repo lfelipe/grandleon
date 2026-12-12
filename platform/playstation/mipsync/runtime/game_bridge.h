@@ -10,6 +10,7 @@ int grandleon_game_world_packets_stable(void);
 int grandleon_platform_fast_held(unsigned players);
 int grandleon_game_static_packets_stable(void);
 int grandleon_game_combat_view_active(void);
+void grandleon_game_screen_shake(int8_t* ox, int8_t* oy);
 int grandleon_game_overview_active(void);
 int grandleon_game_scroll_display(void);
 void grandleon_world_packet_cache_capture(uint32_t* ot, char** next_packet);
@@ -238,7 +239,18 @@ typedef struct grandleon_ui_state {
     uint16_t legal_tile_count;
     uint8_t route_cost, item_preview;
     uint8_t wear_kind;
+    int8_t combat_pan_x;
     uint16_t weapon_uses, counter_uses;
+    const char* toast;
+    int8_t yaw_step;
+    int16_t sky_parallax_x;
+    uint8_t card_present, story_line, story_count;
+    uint8_t board_width, board_height;
+    const char* combat_callout;
+    uint8_t can_undo;
+    uint8_t inspector_move_cost;
+    int8_t inspector_elev;
+    uint8_t danger_all;
 } grandleon_ui_state;
 
 typedef struct grandleon_health_preview {
@@ -249,6 +261,7 @@ typedef struct grandleon_close_fighter {
     const char* name;
     grandleon_health_preview hp;
     int8_t impact_age;
+    unsigned portrait_texture;
 } grandleon_close_fighter;
 
 enum grandleon_projectile { GRANDLEON_PROJECTILE_NONE, GRANDLEON_PROJECTILE_ARROW,
@@ -259,7 +272,19 @@ typedef struct grandleon_battle_impact {
     int16_t health, maximum, before, amount;
     int8_t age;
     uint8_t missed, projectile;
+    uint8_t style, element, high_impact;
 } grandleon_battle_impact;
+
+typedef struct grandleon_board_unit_marker {
+    int32_t foot[3];
+    int32_t head[3];
+    int16_t health;
+    int16_t maximum;
+    uint8_t team; /* 0=P1, 1=P2, 2=enemy */
+    uint8_t acted;
+} grandleon_board_unit_marker;
+
+unsigned grandleon_game_board_units(grandleon_board_unit_marker* out, unsigned capacity);
 
 enum grandleon_action_kind {
     GRANDLEON_ACTION_ATTACK = 0,

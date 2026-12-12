@@ -46,7 +46,11 @@ func localized_state() -> Dictionary: return native.localized_state()
 func localized_dialogue(id: int) -> Dictionary: return native.localized_dialogue(id)
 func checkpoint_slots() -> Array: return native.checkpoint_slots()
 func checkpoint_save_ready() -> bool: return not _replaying and not shop.busy() and native.checkpoint_save_ready()
-func save_checkpoint(slot: int) -> bool: return checkpoint_save_ready() and native.save_checkpoint(slot)
+func save_checkpoint(slot: int) -> bool:
+	if not checkpoint_save_ready():
+		_error = Localization.text("player.shop.saving" if shop.busy() else "player.save.auto_no_checkpoint")
+		return false
+	return native.save_checkpoint(slot)
 func is_restoring() -> bool: return _replaying
 func query_tiles(kind: String, id: int, content := 0, copy := 0) -> Array:
 	return [] if _replaying else native.query_tiles(kind, id, content, copy)
@@ -302,13 +306,17 @@ func set_backgrounded(value: bool) -> void:
 		_events.append_array(events)
 
 func load_checkpoint(slot: int) -> bool:
-	if shop.busy(): return false
+	if shop.busy():
+		_error = Localization.text("player.shop.saving")
+		return false
 	if not native.load_checkpoint(slot): return false
 	_native_slot = slot
 	_clear_recovery()
 	return true
 func reset_progress() -> bool:
-	if shop.busy(): return false
+	if shop.busy():
+		_error = Localization.text("player.shop.saving")
+		return false
 	if not native.reset_progress(): return false
 	_native_slot = 0
 	_clear_recovery()

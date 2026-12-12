@@ -89,6 +89,13 @@ public:
     [[nodiscard]] simulation::Position cursor(std::uint8_t player = 0U) const {
         return players_[player < local_players_ ? player : 0U].cursor;
     }
+    void focus(simulation::Position target, std::uint8_t player) {
+        if (player < local_players_ && target.x >= 0 && target.y >= 0 &&
+            target.x < snapshot_.width && target.y < snapshot_.height) {
+            players_[player].cursor = target;
+            active_player_ = player;
+        }
+    }
     [[nodiscard]] simulation::UnitId selected(std::uint8_t player = 0U) const {
         return players_[player < local_players_ ? player : 0U].selected;
     }

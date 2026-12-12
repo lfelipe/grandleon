@@ -34,8 +34,15 @@ class ConsoleCaptureTimingTest(unittest.TestCase):
             "capture_frames": [2, 5], "length_in_capture_frames": 3, "ms": 50,
         })
         self.assertEqual(report["horizontal"]["mean_image_changes_per_second"], 24)
+        self.assertIsNone(report["horizontal"]["entry_hold"])
         self.assertEqual(report["transition"]["hold_counts_by_capture_frames"], {2: 2})
+        self.assertEqual(report["transition"]["entry_hold"], {
+            "capture_frames": [2, 5], "length_in_capture_frames": 3, "ms": 50,
+        })
         self.assertEqual(report["vertical"]["hold_counts_by_capture_frames"], {1: 2, 2: 1})
+        self.assertEqual(report["vertical"]["entry_hold"], {
+            "capture_frames": [5, 7], "length_in_capture_frames": 2, "ms": 33.3333,
+        })
 
         with self.assertRaisesRegex(ValueError, "crop changes"):
             measure_holds(hashes, timestamps, Fraction(1, 60), [("horizontal", 2, 7)], (0, 3))
@@ -66,6 +73,11 @@ class ConsoleCaptureTimingTest(unittest.TestCase):
             report = measure_holds(hashes, timestamps, clock, [("scroll", 2, 8)], (0, 2))
             self.assertEqual(report["scroll"]["hold_counts_by_capture_frames"], {2: 1, 3: 1})
             self.assertEqual(report["scroll"]["longest_hold"]["capture_frames"], [2, 5])
+            entry = measure_holds(hashes, timestamps, clock, [("transition", 3, 8)])["transition"]
+            self.assertEqual(entry["entry_hold"], {
+                "capture_frames": [2, 5], "length_in_capture_frames": 3, "ms": 50,
+            })
+            self.assertEqual(entry["longest_hold"]["length_in_capture_frames"], 2)
 
 
 if __name__ == "__main__":

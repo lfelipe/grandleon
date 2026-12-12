@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const PortableCampaignExporter = preload("res://scripts/creator/portable_campaign_exporter.gd")
 const DocumentTransfer = preload("res://scripts/creator/document_transfer.gd")
 const StandaloneExporter = preload("res://scripts/creator/standalone_exporter.gd")
@@ -18,6 +19,8 @@ var status_label: Label
 var first_button: Button
 var language_select: OptionButton
 var project_filter: LineEdit
+var project_sort_select: OptionButton
+var project_sort_mode := "recent"
 var project_buttons: Dictionary = {}
 var project_campaign_selects: Dictionary = {}
 var project_notice_labels: Dictionary = {}
@@ -30,25 +33,43 @@ var migration_continue := Callable()
 var pending_import: Dictionary = {}
 var new_campaign_layer: Control
 var new_campaign_title: LineEdit
+var new_campaign_feedback: Label
 var new_campaign_create_button: Button
+var new_campaign_blank_button: Button
 var project_actions_layer: Control
 var project_actions_title: Label
 var project_actions_first_button: Button
+var project_actions_dismiss_backup_button: Button
 var project_actions_id := ""
 var project_actions_name := ""
+var delete_project_layer: Control
+var delete_project_body: Label
+var delete_project_confirm_button: Button
+var delete_project_cancel_button: Button
+var delete_project_id := ""
+var delete_project_name := ""
 var export_layer: Control
 var export_title: Label
+var export_meta_label: Label
+var export_warning_label: Label
 var export_status_label: Label
 var export_first_button: Button
 var export_campaign_select: OptionButton
 var export_linux_button: Button
 var export_nintendo_64_button: Button
 var export_playstation_button: Button
+var export_review_button: Button
+var export_open_folder_button: Button
+var export_settings_button: Button
+var export_last_output_dir := ""
+var export_return_scene := ""
+var export_last_elapsed := -1
 var export_project_id := ""
 var export_project_name := ""
 var export_campaign_id := ""
 var rename_layer: Control
 var rename_input: LineEdit
+var rename_feedback: Label
 var rename_project_id := ""
 var import_layer: Control
 var import_list: VBoxContainer
@@ -69,6 +90,7 @@ var screenshot_frames := -1
 
 
 func _ready() -> void:
+	if OS.has_feature("android"): OS.low_processor_usage_mode = true
 	_fit_mobile_canvas()
 	get_viewport().size_changed.connect(_fit_mobile_canvas)
 	PCNavigation.set_ui_button_bridge(true)
@@ -89,16 +111,28 @@ func _ready() -> void:
 		first_button.grab_focus()
 	if CreatorContext.hub_action == "export":
 		CreatorContext.hub_action = ""
+		export_return_scene = CreatorContext.hub_return_scene if CreatorContext.get("hub_return_scene") else ("res://first_battle.tscn" if CreatorContext.guided_workflow else "res://campaign_editor.tscn")
+		if "hub_return_scene" in CreatorContext:
+			CreatorContext.hub_return_scene = ""
 		var loaded: Dictionary = library.load_source(CreatorContext.project_id)
 		if bool(loaded.get("ok", false)):
 			_open_export_center(CreatorContext.project_id, str(loaded.project.get("title", "")))
+	elif not CreatorContext.project_id.is_empty() and project_buttons.has(CreatorContext.project_id):
+		_focus_project(CreatorContext.project_id)
 
 
 func _process(_delta: float) -> void:
 	if console_builder != null and console_builder.busy():
 		var build: Dictionary = console_builder.poll()
 		if not bool(build.get("running", false)):
+			export_last_elapsed = -1
 			_finish_console_export(build)
+		else:
+			var elapsed := int(build.get("elapsed_seconds", 0))
+			if elapsed != export_last_elapsed:
+				export_last_elapsed = elapsed
+				var target_title := "NINTENDO 64 ROM" if str(build.get("target", "")) == "nintendo64" else "PLAYSTATION BIN / CUE"
+				_set_export_status("%s (%ds)" % [_t("creator.export.console_working", {"target": target_title}), elapsed], false)
 	if screenshot_frames > 0:
 		screenshot_frames -= 1
 	elif screenshot_frames == 0:
@@ -116,6 +150,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var viewport := get_viewport()
 		if migration_layer != null and migration_layer.visible:
 			_close_migration()
+		elif delete_project_layer != null and delete_project_layer.visible:
+			_close_delete_project()
 		elif new_campaign_layer != null and new_campaign_layer.visible:
 			_close_new_campaign()
 		elif export_layer != null and export_layer.visible and console_builder != null and console_builder.busy():
@@ -151,6 +187,7 @@ func _build_interface() -> void:
 	add_child(background)
 
 	var header := Label.new()
+	header.name = "CreatorHeading"
 	header.text = _t("creator.header")
 	header.position = Vector2(80, 54)
 	header.size = Vector2(1760, 54)
@@ -176,6 +213,7 @@ func _build_interface() -> void:
 	add_child(language_select)
 
 	var title := Label.new()
+	title.name = "CreatorTitle"
 	title.text = _t("creator.title")
 	title.position = Vector2(80, 112)
 	title.size = Vector2(1760, 72)
@@ -197,6 +235,7 @@ func _build_interface() -> void:
 	add_child(explanation)
 
 	var actions_panel := PanelContainer.new()
+	actions_panel.set_meta("mobile_keep_contents", true)
 	hub_actions_panel = actions_panel
 	actions_panel.position = Vector2(80, 280)
 	actions_panel.size = Vector2(560, 650)
@@ -207,6 +246,7 @@ func _build_interface() -> void:
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
 	add_child(actions_panel)
+	actions_panel.resized.connect(_place_compact_project_list)
 	var actions := BoxContainer.new()
 	actions.vertical = true
 	hub_actions = actions
@@ -252,13 +292,26 @@ func _build_interface() -> void:
 	projects_column.add_theme_constant_override("separation", 12)
 	projects_panel.add_child(projects_column)
 	projects_column.add_child(_label(_t("creator.projects.heading"), 18, Color("69d9ff")))
+	var filter_row := HBoxContainer.new()
+	filter_row.add_theme_constant_override("separation", 10)
+	projects_column.add_child(filter_row)
 	project_filter = LineEdit.new()
 	project_filter.placeholder_text = "SEARCH PROJECTS"
 	project_filter.clear_button_enabled = true
-	project_filter.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 1040, 54)
+	project_filter.custom_minimum_size = Vector2(0 if OS.has_feature("android") else 790, 54)
+	project_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	project_filter.add_theme_font_size_override("font_size", 18)
 	project_filter.text_changed.connect(_filter_projects)
-	projects_column.add_child(project_filter)
+	filter_row.add_child(project_filter)
+	project_sort_select = OptionButton.new()
+	project_sort_select.custom_minimum_size = Vector2(220, 54)
+	project_sort_select.add_theme_font_size_override("font_size", 17)
+	project_sort_select.add_item("RECENT")
+	project_sort_select.set_item_metadata(0, "recent")
+	project_sort_select.add_item("A – Z")
+	project_sort_select.set_item_metadata(1, "name")
+	project_sort_select.item_selected.connect(_select_project_sort)
+	filter_row.add_child(project_sort_select)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -273,6 +326,7 @@ func _build_interface() -> void:
 	projects_column.add_child(status_label)
 	_build_new_campaign_layer()
 	_build_project_actions_layer()
+	_build_delete_project_layer()
 	_build_export_layer()
 	_build_rename_layer()
 	_build_import_layer()
@@ -413,15 +467,24 @@ func _build_new_campaign_layer() -> void:
 	)
 	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(guidance)
+	new_campaign_feedback = _label("", 17, Color("ff7a83"))
+	new_campaign_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	new_campaign_feedback.visible = false
+	column.add_child(new_campaign_feedback)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 14)
 	column.add_child(actions)
 	new_campaign_create_button = _button(_t("first_battle.new_create"))
-	new_campaign_create_button.custom_minimum_size = Vector2(470, 82)
+	new_campaign_create_button.custom_minimum_size = Vector2(400, 82)
 	new_campaign_create_button.pressed.connect(_create_named_campaign)
 	actions.add_child(new_campaign_create_button)
+	new_campaign_blank_button = _button("BLANK PROJECT")
+	new_campaign_blank_button.custom_minimum_size = Vector2(280, 82)
+	new_campaign_blank_button.tooltip_text = "Start from an empty project with no starter heroes, maps, or campaigns."
+	new_campaign_blank_button.pressed.connect(_create_empty_project)
+	actions.add_child(new_campaign_blank_button)
 	var cancel := _button(_t("common.back"))
-	cancel.custom_minimum_size = Vector2(300, 82)
+	cancel.custom_minimum_size = Vector2(220, 82)
 	cancel.pressed.connect(_close_new_campaign)
 	actions.add_child(cancel)
 
@@ -438,52 +501,104 @@ func _build_project_actions_layer() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	project_actions_layer.add_child(shade)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(530, 100)
-	panel.size = Vector2(860, 880)
+	panel.position = Vector2(530, 60)
+	panel.size = Vector2(860, 960)
 	panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 22, Color("69d9ff"))
 	)
 	project_actions_layer.add_child(panel)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 10)
-	panel.add_child(column)
+	scroll.add_child(column)
 	column.add_child(_label(_t("creator.project_options.heading"), 18, Color("69d9ff")))
 	project_actions_title = _label("CAMPAIGN", 34, Color("f2f7f9"))
 	project_actions_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	project_actions_title.custom_minimum_size.y = 64
+	project_actions_title.custom_minimum_size.y = 56
 	column.add_child(project_actions_title)
 	project_actions_first_button = _button(_t("creator.project_options.outline"))
-	project_actions_first_button.custom_minimum_size.y = 72
+	project_actions_first_button.custom_minimum_size.y = 68
 	project_actions_first_button.pressed.connect(_campaign_selected_project)
 	column.add_child(project_actions_first_button)
 	var settings := _button(_t("creator.project_options.settings"))
-	settings.custom_minimum_size.y = 72
+	settings.custom_minimum_size.y = 68
 	settings.pressed.connect(_settings_selected_project)
 	column.add_child(settings)
 	var army := _button(_t("creator.project_options.army"))
-	army.custom_minimum_size.y = 72
+	army.custom_minimum_size.y = 68
 	army.pressed.connect(_army_selected_project)
 	column.add_child(army)
 	var translations := _button(_t("creator.project_options.translations"))
-	translations.custom_minimum_size.y = 72
+	translations.custom_minimum_size.y = 68
 	translations.pressed.connect(_translations_selected_project)
 	column.add_child(translations)
 	var rename := _button(_t("creator.project_options.rename"))
-	rename.custom_minimum_size.y = 72
+	rename.custom_minimum_size.y = 68
 	rename.pressed.connect(_rename_selected_project)
 	column.add_child(rename)
 	var duplicate := _button(_t("creator.project_options.copy"))
-	duplicate.custom_minimum_size.y = 72
+	duplicate.custom_minimum_size.y = 68
 	duplicate.pressed.connect(_duplicate_selected_project)
 	column.add_child(duplicate)
 	var export := _button(_t("creator.project_options.export"))
-	export.custom_minimum_size.y = 72
+	export.custom_minimum_size.y = 68
 	export.pressed.connect(_export_selected_project)
 	column.add_child(export)
+	project_actions_dismiss_backup_button = _button("CLEAR OLD MIGRATION BACKUP")
+	project_actions_dismiss_backup_button.custom_minimum_size.y = 64
+	project_actions_dismiss_backup_button.visible = false
+	project_actions_dismiss_backup_button.pressed.connect(_dismiss_selected_migration_backup)
+	column.add_child(project_actions_dismiss_backup_button)
+	var delete_btn := _button("DELETE PROJECT")
+	delete_btn.custom_minimum_size.y = 68
+	delete_btn.add_theme_color_override("font_color", Color("ff9fa6"))
+	delete_btn.pressed.connect(_request_delete_selected_project)
+	column.add_child(delete_btn)
 	var back := _button(_t("common.back"))
-	back.custom_minimum_size.y = 72
+	back.custom_minimum_size.y = 68
 	back.pressed.connect(_close_project_actions)
 	column.add_child(back)
+
+
+func _build_delete_project_layer() -> void:
+	delete_project_layer = Control.new()
+	delete_project_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	delete_project_layer.visible = false
+	delete_project_layer.z_index = 45
+	add_child(delete_project_layer)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.01, 0.02, 0.035, 0.9)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	delete_project_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(460, 290)
+	panel.size = Vector2(1000, 440)
+	panel.add_theme_stylebox_override("panel", _panel(Color("0c1d29"), 22, Color("ff7a83")))
+	delete_project_layer.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 18)
+	panel.add_child(column)
+	column.add_child(_label("DELETE PROJECT", 26, Color("ff7a83")))
+	delete_project_body = _label("", 20, Color("dbe8ee"))
+	delete_project_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	delete_project_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(delete_project_body)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 16)
+	column.add_child(actions)
+	delete_project_confirm_button = _button("DELETE PERMANENTLY")
+	delete_project_confirm_button.custom_minimum_size = Vector2(420, 76)
+	delete_project_confirm_button.add_theme_color_override("font_color", Color("ff9fa6"))
+	delete_project_confirm_button.pressed.connect(_confirm_delete_project)
+	actions.add_child(delete_project_confirm_button)
+	delete_project_cancel_button = _button(_t("common.cancel"))
+	delete_project_cancel_button.custom_minimum_size = Vector2(320, 76)
+	delete_project_cancel_button.pressed.connect(_close_delete_project)
+	actions.add_child(delete_project_cancel_button)
 
 
 func _build_export_layer() -> void:
@@ -516,6 +631,13 @@ func _build_export_layer() -> void:
 	export_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	export_title.custom_minimum_size.y = 48
 	column.add_child(export_title)
+	export_meta_label = _label("", 16, Color("a9bdc9"))
+	export_meta_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(export_meta_label)
+	export_warning_label = _label("", 17, Color("ffca63"))
+	export_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	export_warning_label.visible = false
+	column.add_child(export_warning_label)
 	var explanation := _label(
 		_t("creator.export.explanation"),
 		18,
@@ -570,6 +692,24 @@ func _build_export_layer() -> void:
 	export_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	export_status_label.custom_minimum_size.y = 50
 	column.add_child(export_status_label)
+	var utility_row := HBoxContainer.new()
+	utility_row.add_theme_constant_override("separation", 12)
+	column.add_child(utility_row)
+	export_review_button = _button("REVIEW & FIX CAMPAIGN")
+	export_review_button.custom_minimum_size = Vector2(0, 64)
+	export_review_button.visible = false
+	export_review_button.pressed.connect(_open_review_from_export)
+	utility_row.add_child(export_review_button)
+	export_settings_button = _button("GAME SETTINGS")
+	export_settings_button.custom_minimum_size = Vector2(0, 64)
+	export_settings_button.visible = false
+	export_settings_button.pressed.connect(_open_settings_from_export)
+	utility_row.add_child(export_settings_button)
+	export_open_folder_button = _button("OPEN EXPORT FOLDER")
+	export_open_folder_button.custom_minimum_size = Vector2(0, 64)
+	export_open_folder_button.visible = false
+	export_open_folder_button.pressed.connect(_open_last_export_folder)
+	utility_row.add_child(export_open_folder_button)
 	var back := _button("BACK")
 	back.custom_minimum_size.y = 68
 	back.pressed.connect(_close_export_center)
@@ -578,6 +718,9 @@ func _build_export_layer() -> void:
 
 func _open_new_campaign() -> void:
 	new_campaign_title.text = _t("first_battle.new_default")
+	if new_campaign_feedback != null:
+		new_campaign_feedback.text = ""
+		new_campaign_feedback.visible = false
 	new_campaign_layer.visible = true
 	new_campaign_title.grab_focus()
 	new_campaign_title.select_all()
@@ -609,19 +752,26 @@ func _create_empty_project(open_editor := true) -> void:
 	)
 
 
+func _set_new_campaign_error(message: String) -> void:
+	_set_status(message, true)
+	if new_campaign_feedback != null:
+		new_campaign_feedback.text = message
+		new_campaign_feedback.visible = true
+
+
 func _create_campaign_from(template_path: String, title: String, open_editor: bool) -> void:
 	var clean_title := title.strip_edges()
 	if clean_title.is_empty():
-		_set_status("GIVE THE CAMPAIGN A NAME", true)
+		_set_new_campaign_error("GIVE THE CAMPAIGN A NAME")
 		new_campaign_title.grab_focus()
 		return
 	var source := FileAccess.get_file_as_string(template_path)
 	if source.is_empty():
-		_set_status("PROJECT TEMPLATE IS NOT AVAILABLE", true)
+		_set_new_campaign_error("PROJECT TEMPLATE IS NOT AVAILABLE")
 		return
 	var created: Dictionary = library.create_project(clean_title, source)
 	if not created.ok:
-		_set_status("CREATE FAILED  /  %s" % created.message, true)
+		_set_new_campaign_error("CREATE FAILED  /  %s" % created.message)
 		new_campaign_title.grab_focus()
 		return
 	new_campaign_layer.visible = false
@@ -647,8 +797,67 @@ func _open_project_actions(project_id: String, title: String) -> void:
 	project_actions_id = project_id
 	project_actions_name = title
 	project_actions_title.text = title
+	if project_actions_dismiss_backup_button != null:
+		var inspected: Dictionary = library.inspect_source(project_id)
+		var has_old_backup := str(inspected.get("migration", {}).get("status", "")) == "previously_completed"
+		project_actions_dismiss_backup_button.visible = has_old_backup
 	project_actions_layer.visible = true
 	project_actions_first_button.grab_focus()
+
+
+func _dismiss_selected_migration_backup() -> void:
+	if project_actions_id.is_empty():
+		return
+	var cleared: Dictionary = library.dismiss_migration_backup(project_actions_id)
+	if not cleared.ok:
+		_set_status("BACKUP CLEANUP FAILED  /  %s" % str(cleared.get("message", "")), true)
+		return
+	project_actions_dismiss_backup_button.visible = false
+	_refresh_projects()
+	_set_status("MIGRATION RECOVERY COPY REMOVED", false)
+
+
+func _request_delete_selected_project() -> void:
+	if project_actions_id.is_empty():
+		return
+	delete_project_id = project_actions_id
+	delete_project_name = project_actions_name
+	project_actions_layer.visible = false
+	delete_project_body.text = (
+		"Delete “%s” from this library?\n\nThis removes the editable project folder permanently. "
+		+ "Export an editable backup first if you may want it later."
+	) % delete_project_name
+	delete_project_layer.visible = true
+	delete_project_cancel_button.grab_focus()
+
+
+func _close_delete_project() -> void:
+	delete_project_layer.visible = false
+	delete_project_id = ""
+	delete_project_name = ""
+	if not project_actions_id.is_empty():
+		project_actions_layer.visible = true
+		project_actions_first_button.call_deferred("grab_focus")
+
+
+func _confirm_delete_project() -> void:
+	var target_id := delete_project_id
+	var target_name := delete_project_name
+	delete_project_layer.visible = false
+	delete_project_id = ""
+	delete_project_name = ""
+	project_actions_id = ""
+	project_actions_name = ""
+	var deleted: Dictionary = library.delete_project(target_id)
+	if not deleted.ok:
+		_set_status("DELETE FAILED  /  %s" % str(deleted.get("message", "")), true)
+		return
+	if CreatorContext.project_id == target_id:
+		CreatorContext.clear()
+	_refresh_projects()
+	_set_status("DELETED PROJECT  /  %s" % target_name, false)
+	if first_button != null and first_button.is_inside_tree():
+		first_button.call_deferred("grab_focus")
 
 
 func _close_project_actions() -> void:
@@ -721,6 +930,11 @@ func _open_export_center(project_id: String, title: String) -> void:
 	export_project_id = project_id
 	export_project_name = title
 	export_title.text = title
+	export_last_output_dir = ""
+	if export_review_button != null:
+		export_review_button.visible = false
+	if export_open_folder_button != null:
+		export_open_folder_button.visible = false
 	export_layer.visible = true
 	_refresh_export_campaigns()
 	_refresh_export_center()
@@ -728,7 +942,24 @@ func _open_export_center(project_id: String, title: String) -> void:
 
 
 func _refresh_export_center() -> void:
-	export_campaign_button.disabled = export_campaign_id.is_empty()
+	var busy: bool = console_builder != null and bool(console_builder.busy())
+	export_campaign_button.disabled = export_campaign_id.is_empty() or busy
+	var loaded: Dictionary = library.load_source(export_project_id)
+	if loaded.ok:
+		var revision := str(loaded.project.get("contentRevision", "0.1.0"))
+		var game_id := str(loaded.project.get("gameId", ""))
+		if export_meta_label != null:
+			export_meta_label.text = "CONTENT REVISION %s  ·  ID: %s" % [revision, game_id]
+		var warnings: PackedStringArray = []
+		if bool(loaded.project.get("invulnerableForTesting", false)):
+			warnings.append("WARNING: Testing invulnerability is ON in Game Settings. Turn it off before sharing a finished game.")
+		if library.has_unsupported_player_assets(export_project_id):
+			warnings.append("NOTE: Project has files in assets/. Playable, PC, and Console exports use built-in art and sound.")
+		if export_warning_label != null:
+			export_warning_label.text = "\n".join(warnings)
+			export_warning_label.visible = not warnings.is_empty()
+		if export_settings_button != null:
+			export_settings_button.visible = bool(loaded.project.get("invulnerableForTesting", false)) or not revision.is_empty()
 	if OS.has_feature("android"):
 		export_linux_button.disabled = true
 		export_linux_button.text = _t("creator.export.pc_only")
@@ -736,15 +967,14 @@ func _refresh_export_center() -> void:
 		_set_export_status(_t("creator.export.choose"), false)
 		return
 	var available: Dictionary = standalone_exporter.availability()
-	export_linux_button.disabled = not bool(available.ok) or export_campaign_id.is_empty()
+	export_linux_button.disabled = not bool(available.ok) or export_campaign_id.is_empty() or busy
 	if available.ok:
 		export_linux_button.text = (
 			"PC GAME  /  READY\nStandalone player build without creator tools or saves"
 		)
 	else:
 		export_linux_button.text = (
-			"PC GAME  /  PLAYER SHELL NOT INSTALLED\n"
-			+ "Install the full PC release to enable this target"
+			"PC GAME  /  PLAYER SHELL NOT INSTALLED\n%s" % str(available.get("message", "Install the full PC release to enable this target"))
 		)
 	export_linux_button.tooltip_text = str(available.message)
 	_refresh_console_export_availability()
@@ -797,6 +1027,8 @@ func _select_export_campaign(index: int) -> void:
 	export_campaign_id = str(export_campaign_select.get_item_metadata(index))
 	CreatorContext.choose_campaign(export_campaign_id)
 	if export_layer.visible:
+		var busy: bool = console_builder != null and bool(console_builder.busy())
+		export_campaign_button.disabled = export_campaign_id.is_empty() or busy
 		_refresh_linux_export_availability()
 		_refresh_console_export_availability()
 		_set_export_status("STARTING CAMPAIGN  /  %s" % export_campaign_select.get_item_text(index), false)
@@ -807,12 +1039,42 @@ func _close_export_center() -> void:
 		_set_export_status("BUILD IN PROGRESS  /  WAIT FOR THE CONSOLE ARTIFACT", false)
 		return
 	export_layer.visible = false
+	var return_scene := export_return_scene
+	export_return_scene = ""
 	export_campaign_id = ""
+	if not return_scene.is_empty():
+		get_tree().change_scene_to_file(return_scene)
+		return
 	if not project_actions_id.is_empty():
 		project_actions_layer.visible = true
 		project_actions_first_button.call_deferred("grab_focus")
 	else:
 		_focus_project(export_project_id)
+
+
+func _open_review_from_export() -> void:
+	if export_project_id.is_empty():
+		return
+	CreatorContext.open_project(export_project_id)
+	if not export_campaign_id.is_empty():
+		CreatorContext.choose_campaign(export_campaign_id)
+	CreatorContext.hub_action = "review"
+	get_tree().change_scene_to_file("res://campaign_editor.tscn")
+
+
+func _open_settings_from_export() -> void:
+	if export_project_id.is_empty():
+		return
+	CreatorContext.open_project(export_project_id)
+	if not export_campaign_id.is_empty():
+		CreatorContext.choose_campaign(export_campaign_id)
+	get_tree().change_scene_to_file("res://game_settings.tscn")
+
+
+func _open_last_export_folder() -> void:
+	if OS.has_feature("android") or export_last_output_dir.is_empty():
+		return
+	OS.shell_open(export_last_output_dir)
 
 
 func _export_portable_from_center() -> void:
@@ -823,6 +1085,11 @@ func _export_portable_from_center() -> void:
 	if OS.has_feature("android"):
 		document_transfer.save_document(str(exported.path), str(exported.name))
 		return
+	export_last_output_dir = str(exported.path).get_base_dir()
+	if export_open_folder_button != null:
+		export_open_folder_button.visible = true
+	if export_review_button != null:
+		export_review_button.visible = false
 	var archive_name := str(exported.name).to_upper()
 	_set_export_status("READY  /  %s" % archive_name, false)
 	_set_status("EXPORTED  /  %s" % archive_name, false)
@@ -844,9 +1111,20 @@ func _build_linux_export() -> void:
 		export_project_id, export_campaign_id
 	)
 	if not built.ok:
-		_set_export_status("BUILD FAILED  /  %s" % built.message, true)
+		var detail := _first_diagnostic_message(built.get("diagnostics", []))
+		var message := str(built.message)
+		if not detail.is_empty():
+			message += "\n" + detail
+		_set_export_status("BUILD FAILED  /  %s" % message, true)
+		if export_review_button != null:
+			export_review_button.visible = true
 		_refresh_linux_export_availability()
 		return
+	export_last_output_dir = str(built.path).get_base_dir()
+	if export_open_folder_button != null:
+		export_open_folder_button.visible = true
+	if export_review_button != null:
+		export_review_button.visible = false
 	var bundle_name := str(built.name).to_upper()
 	_set_export_status("READY  /  %s  /  PLAYER-ONLY PC GAME" % bundle_name, false)
 	_set_status("BUILT PC GAME  /  %s" % bundle_name, false)
@@ -907,22 +1185,43 @@ func _start_console_export(target: String) -> void:
 		target, export_project_id, export_campaign_id
 	)
 	if not started.ok:
-		_set_export_status("BUILD FAILED  /  %s" % str(started.message).to_upper(), true)
+		var detail := _first_diagnostic_message(started.get("diagnostics", []))
+		var message := str(started.message).to_upper()
+		if not detail.is_empty():
+			message += "\n" + detail
+		_set_export_status("BUILD FAILED  /  %s" % message, true)
+		if export_review_button != null:
+			export_review_button.visible = true
 		_refresh_console_export_availability()
 		return
+	export_last_elapsed = 0
 	export_first_button.disabled = true
+	export_campaign_button.disabled = true
+	export_campaign_select.disabled = true
 	export_linux_button.disabled = true
+	if export_review_button != null:
+		export_review_button.visible = false
 	_refresh_console_export_availability()
 	_set_export_status(_t("creator.export.console_working", {"target": started.message}), false)
 
 
 func _finish_console_export(result: Dictionary) -> void:
 	export_first_button.disabled = false
+	export_campaign_button.disabled = export_campaign_id.is_empty()
+	export_campaign_select.disabled = export_campaign_select.item_count <= 1
 	_refresh_linux_export_availability()
 	_refresh_console_export_availability()
 	if not result.ok:
 		_set_export_status("BUILD FAILED  /  %s" % str(result.get("message", "UNKNOWN ERROR")).to_upper(), true)
+		if export_review_button != null:
+			export_review_button.visible = true
 		return
+	if result.has("path") and not str(result.path).is_empty() and not OS.has_feature("android"):
+		export_last_output_dir = str(result.path).get_base_dir()
+		if export_open_folder_button != null:
+			export_open_folder_button.visible = true
+	if export_review_button != null:
+		export_review_button.visible = false
 	var target := "NINTENDO 64 ROM" if str(result.target) == "nintendo64" else "PLAYSTATION BIN / CUE"
 	var status := "READY  /  %s  /  %s" % [str(result.name).to_upper(), target]
 	var warnings := PackedStringArray(result.get("warnings", []))
@@ -976,6 +1275,10 @@ func _build_rename_layer() -> void:
 	rename_input.add_theme_font_size_override("font_size", 23)
 	rename_input.text_submitted.connect(_apply_rename_from_text)
 	column.add_child(rename_input)
+	rename_feedback = _label("", 17, Color("ff7a83"))
+	rename_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rename_feedback.visible = false
+	column.add_child(rename_feedback)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 16)
 	column.add_child(actions)
@@ -1057,9 +1360,14 @@ func _build_import_layer() -> void:
 	import_refresh_button.pressed.connect(_refresh_import_inbox)
 	actions.add_child(import_refresh_button)
 	var browse := _button("BROWSE FILES")
-	browse.custom_minimum_size = Vector2(330, 76)
+	browse.custom_minimum_size = Vector2(280, 76)
 	browse.pressed.connect(_open_import_dialog)
 	actions.add_child(browse)
+	if not OS.has_feature("android"):
+		var open_inbox := _button("OPEN INBOX FOLDER")
+		open_inbox.custom_minimum_size = Vector2(260, 76)
+		open_inbox.pressed.connect(func(): OS.shell_open(library.import_directory()))
+		actions.add_child(open_inbox)
 	var cancel := _button("BACK")
 	cancel.custom_minimum_size = Vector2(230, 76)
 	cancel.pressed.connect(_close_import)
@@ -1093,7 +1401,7 @@ func _refresh_projects() -> void:
 	project_notice_labels.clear()
 	for child in project_list.get_children():
 		child.queue_free()
-	var projects: Array[Dictionary] = library.list_projects()
+	var projects: Array[Dictionary] = library.list_projects(project_sort_mode)
 	if projects.is_empty():
 		var empty := _label(
 			"No campaigns yet. Choose New Campaign to make one you can play immediately.",
@@ -1106,7 +1414,8 @@ func _refresh_projects() -> void:
 	var matches := 0
 	for project: Dictionary in projects:
 		var title := str(project.get("title", "Untitled Game"))
-		if not query.is_empty() and not title.to_lower().contains(query):
+		var game_id := str(project.get("game_id", ""))
+		if not query.is_empty() and not title.to_lower().contains(query) and not game_id.to_lower().contains(query):
 			continue
 		matches += 1
 		var entry := VBoxContainer.new()
@@ -1191,6 +1500,13 @@ func _filter_projects(_value: String) -> void:
 	_refresh_projects()
 
 
+func _select_project_sort(index: int) -> void:
+	if project_sort_select == null or index < 0 or index >= project_sort_select.item_count:
+		return
+	project_sort_mode = str(project_sort_select.get_item_metadata(index))
+	_refresh_projects()
+
+
 func _project_campaign_choices(project: Dictionary) -> Array[Dictionary]:
 	var choices: Array[Dictionary] = []
 	for value: Variant in project.get("campaigns", []):
@@ -1230,7 +1546,13 @@ func _project_progress(project: Dictionary) -> String:
 	var campaign_summary := ""
 	if campaigns.size() > 1:
 		campaign_summary = "%d CAMPAIGNS  ·  " % campaigns.size()
-	return "READY TO TEST  ·  %s%d BATTLE%s  ·  %d STORY SCENE%s" % [
+	var status_tag := "READY TO TEST"
+	if campaigns.size() == 1 and campaigns[0] is Dictionary:
+		var readiness := CampaignReadiness.playable_export(project, str(campaigns[0].get("id", "")))
+		if not readiness.ok:
+			status_tag = "NEEDS SETUP"
+	return "%s  ·  %s%d BATTLE%s  ·  %d STORY SCENE%s" % [
+		status_tag,
 		campaign_summary,
 		battles, "" if battles == 1 else "S",
 		dialogues.size(), "" if dialogues.size() == 1 else "S",
@@ -1389,6 +1711,9 @@ func _format_bytes(bytes: int) -> String:
 func _open_rename(project_id: String, title: String) -> void:
 	rename_project_id = project_id
 	rename_input.text = title
+	if rename_feedback != null:
+		rename_feedback.text = ""
+		rename_feedback.visible = false
 	rename_layer.visible = true
 	rename_input.grab_focus()
 	rename_input.select_all()
@@ -1408,7 +1733,11 @@ func _apply_rename_from_text(_value: String) -> void:
 func _apply_rename() -> void:
 	var renamed: Dictionary = library.rename_project(rename_project_id, rename_input.text)
 	if not renamed.ok:
-		_set_status("RENAME FAILED  /  %s" % renamed.message, true)
+		var message := "RENAME FAILED  /  %s" % renamed.message
+		_set_status(message, true)
+		if rename_feedback != null:
+			rename_feedback.text = message
+			rename_feedback.visible = true
 		rename_input.grab_focus()
 		return
 	var project_id := rename_project_id
@@ -1497,7 +1826,6 @@ func _play_selected_project(project_id: String, selector: OptionButton) -> void:
 
 
 func _play_project(project_id: String, selected_campaign_id := "") -> void:
-	CreatorContext.clear()
 	var loaded: Dictionary = _prepare_project_open(project_id, _play_project.bind(project_id, selected_campaign_id))
 	if not loaded.ok:
 		return
@@ -1508,9 +1836,10 @@ func _play_project(project_id: String, selected_campaign_id := "") -> void:
 	var compiled: Dictionary = compiler.compile_source_json(loaded.source)
 	if not compiled.ok:
 		var first := "project_incomplete"
+		var detail := _first_diagnostic_message(compiled.diagnostics)
 		if not compiled.diagnostics.is_empty():
 			first = str(compiled.diagnostics[0].get("code", first))
-		_set_status("NOT PLAYABLE YET  /  %s" % first.to_upper(), true)
+		_set_status("NOT PLAYABLE YET  /  %s" % (detail if not detail.is_empty() else first.to_upper()), true)
 		return
 	var campaigns: Array = loaded.project.get("campaigns", [])
 	if campaigns.is_empty():
@@ -1520,12 +1849,14 @@ func _play_project(project_id: String, selected_campaign_id := "") -> void:
 		_set_status("CHOOSE WHICH CAMPAIGN TO TEST", true)
 		return
 	var campaign := ""
+	var selected_campaign: Dictionary = {}
 	for value: Variant in campaigns:
 		if not value is Dictionary:
 			continue
 		var candidate := str(value.get("id", ""))
 		if selected_campaign_id.is_empty() or candidate == selected_campaign_id:
 			campaign = candidate
+			selected_campaign = value
 			break
 	if campaign.is_empty():
 		if selected_campaign_id.is_empty():
@@ -1533,8 +1864,43 @@ func _play_project(project_id: String, selected_campaign_id := "") -> void:
 		else:
 			_set_status("CAMPAIGN NOT FOUND  /  REFRESH THE PROJECT", true)
 		return
-	LaunchContext.stage_package(compiled.package, campaign)
+	var mode := str(selected_campaign.get("playerMode", "choice"))
+	var players := 2 if mode == "two" else 1
+	var guidance := CampaignReadiness.guidance(selected_campaign, players, _t)
+	if not guidance.is_empty():
+		if mode == "choice" and players == 1:
+			var coop_guidance := CampaignReadiness.guidance(selected_campaign, 2, _t)
+			if coop_guidance.is_empty():
+				players = 2
+				guidance = ""
+	if not guidance.is_empty():
+		_set_status("NOT PLAYABLE YET  /  %s" % guidance, true)
+		return
+	CreatorContext.open_project(project_id)
+	CreatorContext.choose_campaign(campaign)
+	LaunchContext.stage_package(
+		compiled.package,
+		campaign,
+		true,
+		players,
+		"res://creator.tscn",
+		str(selected_campaign.get("name", campaign))
+	)
 	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _first_diagnostic_message(diagnostics: Variant) -> String:
+	if not diagnostics is Array or diagnostics.is_empty():
+		return ""
+	var first: Variant = diagnostics[0]
+	if first is Dictionary:
+		var message := str(first.get("message", "")).strip_edges()
+		if not message.is_empty():
+			return message
+		var code := str(first.get("code", "")).strip_edges()
+		if not code.is_empty():
+			return code.replace("_", " ")
+	return ""
 
 
 func _open_home() -> void:
@@ -1563,20 +1929,33 @@ func _rebuild_localized_interface() -> void:
 	first_button = null
 	language_select = null
 	project_filter = null
+	project_sort_select = null
 	project_list = null
 	status_label = null
 	project_buttons.clear()
 	project_campaign_selects.clear()
 	project_notice_labels.clear()
 	new_campaign_layer = null
+	new_campaign_feedback = null
+	new_campaign_blank_button = null
 	project_actions_layer = null
+	project_actions_dismiss_backup_button = null
 	project_actions_id = ""
 	project_actions_name = ""
+	delete_project_layer = null
+	delete_project_id = ""
+	delete_project_name = ""
 	export_layer = null
+	export_meta_label = null
+	export_warning_label = null
+	export_review_button = null
+	export_open_folder_button = null
+	export_settings_button = null
 	export_project_id = ""
 	export_project_name = ""
 	export_campaign_id = ""
 	rename_layer = null
+	rename_feedback = null
 	rename_project_id = ""
 	import_layer = null
 	import_buttons.clear()
@@ -1646,47 +2025,97 @@ func _export_campaign_from_center() -> void:
 	var exported := _export_campaign_package(export_project_id, export_campaign_id)
 	if not exported.get("ok", false):
 		var code := str(exported.get("code", "project_not_playable"))
-		if code not in ["native_compiler_unavailable", "campaign_selection_required", "solo_army_missing", "player_one_ownership_missing", "player_two_ownership_missing", "unsupported_assets", "project_not_playable", "package_too_large", "storage_error"]:
+		if code not in [
+			"native_compiler_unavailable", "campaign_selection_required",
+			"solo_army_missing", "player_one_ownership_missing", "player_two_ownership_missing",
+			"missing_opening_opponent", "unsupported_assets", "project_not_playable",
+			"package_too_large", "storage_error"
+		]:
 			code = "project_not_playable"
-		_set_export_status(_t("creator.export.error." + code), true)
+		var message := _t("creator.export.error." + code)
+		var gaps: Variant = exported.get("gaps", [])
+		if gaps is Array and not gaps.is_empty():
+			message += " (%s)" % ", ".join(PackedStringArray(gaps))
+		else:
+			var detail := _first_diagnostic_message(exported.get("diagnostics", []))
+			if not detail.is_empty():
+				message += "\n" + detail
+		_set_export_status(message, true)
+		if export_review_button != null:
+			export_review_button.visible = code not in ["native_compiler_unavailable", "storage_error"]
 		return
+	if export_review_button != null:
+		export_review_button.visible = false
 	if OS.has_feature("android"):
 		document_transfer.save_document(str(exported.bundle_path), str(exported.bundle_name))
 	else:
+		export_last_output_dir = str(exported.bundle_path).get_base_dir()
+		if export_open_folder_button != null:
+			export_open_folder_button.visible = true
 		_set_export_status(_t("creator.export.ready", {"path": str(exported.bundle_path)}), false)
 
 
 func _fit_mobile_canvas() -> void:
-	load("res://scripts/mobile_layout.gd").fit_canvas(self)
-	if OS.has_feature("android"):
-		load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
-		var mobile = load("res://scripts/mobile_layout.gd")
-		_layout_mobile_hub(mobile.current_rect(get_viewport()).size.x / mobile.units_per_dp(get_viewport()) < 720)
+	if not OS.has_feature("android"):
+		return
+	var mobile := preload("res://scripts/mobile_layout.gd")
+	var safe := mobile.current_rect(get_viewport())
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	position = safe.position
+	size = safe.size
+	load("res://scripts/creator/mobile_creator_layout.gd").install.call_deferred(self)
+	var density: float = mobile.units_per_dp(get_viewport())
+	_layout_mobile_hub(safe.size.x / density < 720, 48 * density)
 
 
-func _layout_mobile_hub(compact: bool) -> void:
+func _layout_mobile_hub(compact: bool, touch_height := 126.0) -> void:
 	if hub_actions_panel == null: return
 	hub_explanation.visible = not compact
 	hub_actions_title.visible = not compact
 	hub_hint.visible = not compact
 	hub_actions.vertical = not compact
-	for child: Node in hub_actions.get_children():
-		if child is Button:
-			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			child.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			if not child.has_meta("hub_full_text"): child.set_meta("hub_full_text", child.text)
-			var key := "new" if child == first_button else ("home" if child == hub_home_button else "import")
-			child.text = _t("creator.mobile." + key) if compact else str(child.get_meta("hub_full_text"))
+	var margin := 40.0
+	var width := maxf(size.x - 2 * margin, 1)
+	var language_width := minf(420.0, width * 0.33)
+	language_select.position = Vector2(size.x - margin - language_width, 32)
+	language_select.size.x = language_width
+	var heading := get_node(^"CreatorHeading") as Label
+	heading.position.x = margin
+	heading.size.x = maxf(1, width - language_width - 24)
+	var title := get_node(^"CreatorTitle") as Label
+	title.position.x = margin
+	title.size.x = width
+	hub_explanation.position.x = margin
+	hub_explanation.size.x = width
+	var action_top := 206.0 if compact else 286.0
+	var height := maxf(size.y - action_top - margin, 1)
+	hub_actions_panel.position = Vector2(margin, action_top)
 	if compact:
-		hub_actions_panel.position = Vector2(80, 216)
-		hub_actions_panel.size = Vector2(1760, 194)
-		hub_projects_panel.position = Vector2(80, 434)
-		hub_projects_panel.size = Vector2(1760, 576)
+		var chrome := hub_actions_panel.get_theme_stylebox("panel").get_minimum_size().y
+		var action_height := maxf(128, touch_height + chrome)
+		for child: Node in hub_actions.get_children():
+			if child is Button:
+				child.custom_minimum_size.x = 0
+				child.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hub_actions_panel.size = Vector2(width, action_height)
+		_place_compact_project_list()
 	else:
-		hub_actions_panel.position = Vector2(80, 310)
-		hub_actions_panel.size = Vector2(560, 700)
-		hub_projects_panel.position = Vector2(680, 310)
-		hub_projects_panel.size = Vector2(1160, 700)
+		var sidebar := minf(560, width * 0.31)
+		hub_actions_panel.size = Vector2(sidebar, height)
+		hub_projects_panel.position = Vector2(margin + sidebar + 26, action_top)
+		hub_projects_panel.size = Vector2(maxf(width - sidebar - 26, 1), height)
+
+
+func _place_compact_project_list() -> void:
+	if hub_projects_panel == null or hub_actions == null or hub_actions.vertical:
+		return
+	var actions_rect := hub_actions_panel.get_rect()
+	var projects_top := actions_rect.end.y + 14
+	hub_projects_panel.position = Vector2(actions_rect.position.x, projects_top)
+	hub_projects_panel.size = Vector2(actions_rect.size.x, maxf(size.y - projects_top - actions_rect.position.x, 1))
 
 
 func _notification(what: int) -> void:

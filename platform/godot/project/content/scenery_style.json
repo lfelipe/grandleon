@@ -19,7 +19,19 @@
       "art/map_features/nature_house_bower.png",
       "art/map_features/nature_house_rootlodge.png",
       "art/map_features/undead_house_crypt.png",
-      "art/map_features/undead_house_manor.png"
+      "art/map_features/undead_house_manor.png",
+      "art/map_features/sengoku_house_teahouse.png",
+      "art/map_features/sengoku_house_dojo.png",
+      "art/map_features/pirates_house_warehouse.png",
+      "art/map_features/pirates_house_cottage.png",
+      "art/map_features/scifi_house_comms.png",
+      "art/map_features/scifi_house_medbay.png",
+      "art/map_features/mythical_house_sanctuary.png",
+      "art/map_features/mythical_house_library.png",
+      "art/map_features/nature_house_treehouse.png",
+      "art/map_features/nature_house_greenhouse.png",
+      "art/map_features/undead_house_mausoleum.png",
+      "art/map_features/undead_house_belltower.png"
     ],
     "placements": [
       {
@@ -96,34 +108,112 @@
       ],
       "sengoku": [
         4,
-        5
+        5,
+        16,
+        17
       ],
       "pirates": [
         6,
-        7
+        7,
+        18,
+        19
       ],
       "scifi": [
         8,
-        9
+        9,
+        20,
+        21
       ],
       "mythical": [
         10,
-        11
+        11,
+        22,
+        23
       ],
       "nature": [
         12,
-        13
+        13,
+        24,
+        25
       ],
       "undead": [
         14,
-        15
+        15,
+        26,
+        27
       ]
     }
   },
   "ancientGrove": {
     "drawing": "art/map_features/ancient_tree_cluster_2x2.png",
-    "pixelSize": 0.00172,
+    "pixelSize": 0.00182,
     "centreAboveGround": 0.62,
     "portableCanvasSide": 2.49
+  },
+  "landmarks": {
+    "abandoned_cart": {
+      "drawing": "art/map_features/landmark_abandoned_cart.png",
+      "portableCanvasSide": 1.88
+    },
+    "village_well": {
+      "drawing": "art/map_features/landmark_village_well.png",
+      "portableCanvasSide": 1.86
+    },
+    "watchtower": {
+      "drawing": "art/map_features/landmark_watchtower.png",
+      "portableCanvasSide": 2.34
+    },
+    "walled_garden": {
+      "drawing": "art/map_features/landmark_walled_garden.png",
+      "portableCanvasSide": 1.98
+    },
+    "desert_oasis": {
+      "drawing": "art/map_features/desert_oasis_2x2.png",
+      "portableCanvasSide": 2.30
+    },
+    "swamp_cypress": {
+      "drawing": "art/map_features/swamp_cypress_2x2.png",
+      "portableCanvasSide": 2.36
+    },
+    "pirate_shipwreck": {
+      "drawing": "art/map_features/pirate_shipwreck_2x2.png",
+      "portableCanvasSide": 2.28
+    },
+    "scifi_relay_array": {
+      "drawing": "art/map_features/scifi_relay_array_2x2.png",
+      "portableCanvasSide": 2.32
+    },
+    "smithy": {
+      "drawing": "art/map_features/landmark_smithy.png",
+      "portableCanvasSide": 1.98
+    },
+    "windmill": {
+      "drawing": "art/map_features/landmark_windmill.png",
+      "portableCanvasSide": 2.28
+    },
+    "chapel": {
+      "drawing": "art/map_features/landmark_chapel.png",
+      "portableCanvasSide": 2.10
+    },
+    "lighthouse": {
+      "drawing": "art/map_features/landmark_lighthouse.png",
+      "portableCanvasSide": 2.38
+    },
+    "shrine_gate": {
+      "drawing": "art/map_features/landmark_shrine_gate.png",
+      "portableCanvasSide": 2.15
+    },
+    "crystal_obelisk": {
+      "drawing": "art/map_features/landmark_crystal_obelisk.png",
+      "portableCanvasSide": 2.18
+    },
+    "bunker_turret": {
+      "drawing": "art/map_features/landmark_bunker_turret.png",
+      "portableCanvasSide": 1.98
+    },
+    "harbor_tavern": {
+      "drawing": "art/map_features/landmark_harbor_tavern.png",
+      "portableCanvasSide": 2.02
+    }
   }
 }

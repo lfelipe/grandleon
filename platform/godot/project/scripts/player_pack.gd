@@ -7,6 +7,7 @@ var seat := 0
 var unit_id := 0
 var incoming_id := 0
 var density_override := 0.0
+var text_scale := 1.0
 var panel: PanelContainer
 var scroll: ScrollContainer
 var rows: VBoxContainer
@@ -58,13 +59,20 @@ func _ready() -> void:
 func _density() -> float:
 	return density_override if density_override > 0 else (Layout.units_per_dp(get_viewport()) if OS.has_feature("android") else 1.0)
 
+func set_text_scale(value: float) -> void:
+	text_scale = clampf(value, 1.0, 1.20)
+	if visible and not actor.is_empty():
+		_rebuild()
+	else:
+		_queue_layout()
+
 func _layout() -> void:
 	layout_queued = false
 	var safe := Layout.current_rect(get_viewport())
 	var d := _density()
 	var margin := 16.0 * d
 	var button_height := maxf(54, 48 * d)
-	var button_font := roundi(maxf(20, 17 * d))
+	var button_font := roundi(maxf(20.0, 17.0 * d) * text_scale)
 	if leave.custom_minimum_size.y != button_height: leave.custom_minimum_size.y = button_height
 	if leave.get_theme_font_size("font_size") != button_font: leave.add_theme_font_size_override("font_size", button_font)
 	# The scroll area shrinks to a short list; long lists keep the same safe cap.
@@ -116,16 +124,35 @@ func _label(value: String, heading := false) -> void:
 	var label := Label.new()
 	label.text = value
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", roundi(maxf(23 if heading else 18, (20 if heading else 16) * _density())))
+	label.add_theme_font_size_override("font_size", roundi(maxf(23.0 if heading else 18.0, (20.0 if heading else 16.0) * _density()) * text_scale))
 	label.add_theme_color_override("font_color", Color("ffca63") if heading else Color("dcebf0"))
 	rows.add_child(label)
 
-func _button(value: String, action: Callable, metadata: Dictionary = {}) -> Button:
+func _entry_icon(category: String, item_name: String) -> Texture2D:
+	var lowered := item_name.to_lower()
+	var path := "res://art/icons/item_potion.png"
+	if category == "weapon":
+		if lowered.contains("bow") or lowered.contains("sling") or lowered.contains("rifle") or lowered.contains("crossbow"):
+			path = "res://art/icons/weapon_bow.png"
+		elif lowered.contains("staff") or lowered.contains("wand") or lowered.contains("rod") or lowered.contains("tome") or lowered.contains("focus"):
+			path = "res://art/icons/weapon_staff.png"
+		elif lowered.contains("halberd") or lowered.contains("spear") or lowered.contains("lance") or lowered.contains("glaive") or lowered.contains("axe"):
+			path = "res://art/icons/weapon_polearm.png"
+		else:
+			path = "res://art/icons/weapon_sword.png"
+	return ResourceLoader.load(path, "Texture2D") as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+
+
+func _button(value: String, action: Callable, metadata: Dictionary = {}, icon: Texture2D = null) -> Button:
 	var button := Button.new()
 	button.text = value
 	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	button.custom_minimum_size.y = maxf(54, 48 * _density())
-	button.add_theme_font_size_override("font_size", roundi(maxf(18, 16 * _density())))
+	button.add_theme_font_size_override("font_size", roundi(maxf(18.0, 16.0 * _density()) * text_scale))
+	if icon != null:
+		button.icon = icon
+		button.expand_icon = true
+		button.add_theme_constant_override("icon_max_width", roundi(28.0 * text_scale))
 	button.pressed.connect(action)
 	button.set_meta("pack_action", metadata)
 	rows.add_child(button)
@@ -151,45 +178,86 @@ func _rebuild() -> void:
 			incoming_number = index + 1
 			break
 	if incoming.is_empty(): incoming_id = 0
+	var held_weapon_totals := {}
+	for stack: Dictionary in held:
+		if str(stack.get("category", "")) == "weapon" and stack.has("uses"):
+			var key := str(stack.get("name", ""))
+			held_weapon_totals[key] = int(held_weapon_totals.get(key, 0)) + 1
+	var held_weapon_seen := {}
 	if not incoming.is_empty():
 		_label(_text("found", {"name": weapon_label(incoming, incoming_number)}), true)
 		_label(_text("exchange_help"))
 		for index in held.size():
 			var stack: Dictionary = held[index]
 			var copy := int(stack.get("weapon_copy_id", 0))
-			_button(_text("exchange", {"name": weapon_label(stack, index + 1)}),
+			var wnum := 0
+			if str(stack.get("category", "")) == "weapon" and stack.has("uses"):
+				var wkey := str(stack.get("name", ""))
+				if int(held_weapon_totals.get(wkey, 0)) > 1:
+					held_weapon_seen[wkey] = int(held_weapon_seen.get(wkey, 0)) + 1
+					wnum = int(held_weapon_seen[wkey])
+			_button(_text("exchange", {"name": weapon_label(stack, wnum)}),
 				_send.bind("exchange_carried", incoming_id, str(stack.category), int(stack.id), copy),
 				{"kind": "exchange_carried", "id": stack.id, "weapon_copy_id": copy})
 	else:
 		if not piles.is_empty():
 			_label(_text("ground"), true)
+			var pile_weapon_totals := {}
+			for pile: Dictionary in piles:
+				if str(pile.get("category", "")) == "weapon" and pile.has("uses"):
+					var pkey := str(pile.get("name", ""))
+					pile_weapon_totals[pkey] = int(pile_weapon_totals.get(pkey, 0)) + 1
+			var pile_weapon_seen := {}
 			for index in piles.size():
 				var pile: Dictionary = piles[index]
+				var pnum := 0
+				if str(pile.get("category", "")) == "weapon" and pile.has("uses"):
+					var pkey := str(pile.get("name", ""))
+					if int(pile_weapon_totals.get(pkey, 0)) > 1:
+						pile_weapon_seen[pkey] = int(pile_weapon_seen.get(pkey, 0)) + 1
+						pnum = int(pile_weapon_seen[pkey])
 				var full: bool = actor.get("states_carry_capacity", false) and count >= int(actor.get("carry_capacity", 0))
-				_button(_text("choose_exchange" if full else "pickup", {"name": weapon_label(pile, index + 1), "count": int(pile.count)}), _choose_ground.bind(int(pile.ground_item_id), full), {"kind": "ground", "ground": pile.ground_item_id})
+				_button(_text("choose_exchange" if full else "pickup", {"name": weapon_label(pile, pnum), "count": int(pile.count)}), _choose_ground.bind(int(pile.ground_item_id), full), {"kind": "ground", "ground": pile.ground_item_id}, _entry_icon(str(pile.get("category", "")), str(pile.get("name", ""))))
 		_label(_text("carrying"), true)
 		if held.is_empty(): _label(_text("empty"))
 		for index in held.size():
 			var stack: Dictionary = held[index]
 			var copy := int(stack.get("weapon_copy_id", 0))
-			var name := weapon_label(stack, index + 1)
+			var wnum := 0
+			if str(stack.get("category", "")) == "weapon" and stack.has("uses"):
+				var wkey := str(stack.get("name", ""))
+				if int(held_weapon_totals.get(wkey, 0)) > 1:
+					held_weapon_seen[wkey] = int(held_weapon_seen.get(wkey, 0)) + 1
+					wnum = int(held_weapon_seen[wkey])
+			var name := weapon_label(stack, wnum)
 			var detail := _text("stack", {"name": name, "count": int(stack.count)})
 			if stack.get("equipped", false): detail += " · " + _text("equipped")
 			elif not stack.get("usable", true): detail += " · " + _text("cannot_use")
 			_label(detail)
-			if str(stack.category) == "item" and not collecting:
+			if str(stack.category) == "item" and not collecting and bool(stack.get("usable", true)):
 				var forecast: Variant = item_forecast.call(unit_id, int(stack.id)) if item_forecast.is_valid() else null
+				var unusable_now: bool = forecast != null and forecast.is_empty()
 				var label := forecast_label(_text("use", {"name": stack.name}), actor, forecast)
-				_button(label, _send.bind("item", 0, "item", int(stack.id)), {"kind": "item", "id": stack.id}).disabled = forecast != null and forecast.is_empty()
+				if unusable_now and int(actor.get("health", 0)) >= int(actor.get("maximum_health", 1)):
+					label += " · Full HP"
+				_button(label, _send.bind("item", 0, "item", int(stack.id)), {"kind": "item", "id": stack.id}, _entry_icon("item", str(stack.name))).disabled = unusable_now
 			_button(_text("drop", {"name": name}),
 				_send.bind("drop_carried", 0, str(stack.category), int(stack.id), copy),
 				{"kind": "drop_carried", "id": stack.id, "weapon_copy_id": copy})
 	leave.text = _text("leave" if incoming_id != 0 else "back")
 	leave.disabled = false
 	buttons.append(leave)
-	# Leave is the safe initial choice for an exchange; no item is preselected.
-	var available := buttons.filter(func(button: Button): return not button.disabled)
-	call_deferred("_focus", leave if incoming_id != 0 else available[0])
+	# Never default initial focus onto dropping a carried item/equipped weapon;
+	# prefer pickup or a usable item, otherwise Back/Leave.
+	var initial_focus: Button = leave
+	if incoming_id == 0:
+		for button: Button in buttons:
+			if button.disabled or button == leave: continue
+			var meta: Dictionary = button.get_meta("pack_action", {})
+			if str(meta.get("kind", "")) != "drop_carried":
+				initial_focus = button
+				break
+	call_deferred("_focus", initial_focus)
 
 func _focus(button: Button) -> void:
 	if visible and is_instance_valid(button) and button.is_inside_tree(): button.grab_focus()
@@ -213,7 +281,19 @@ func _leave() -> void:
 	else: hide()
 
 func handle_input(event: InputEvent, controls) -> bool:
-	if pending: return true
+	if event is InputEventAction:
+		for action: StringName in [&"ui_up", &"ui_down", &"ui_left", &"ui_right"]:
+			if event.is_action(action):
+				return true
+		return false
+	if pending:
+		if (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE) or (
+			event is InputEventJoypadButton and event.pressed and controls.matches("cancel", event.button_index)
+		):
+			if LANSession.active() and not LANSession.connected:
+				pending = false
+				_leave()
+		return true
 	var direction := 0
 	var accept := false
 	var cancel := false

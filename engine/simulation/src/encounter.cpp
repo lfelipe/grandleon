@@ -2801,6 +2801,60 @@ void Encounter::start_collection_if_available(CommandResult& result) {
 }
 
 CommandResult Encounter::apply(const Command& command) {
+    if (command.type == CommandType::undo_move) {
+        const auto record = reversible_move_;
+        if (record.unit == 0U || record.unit != command.unit_id)
+            return {CommandError::invalid_command, {}};
+#ifdef GRANDLEON_WEAPON_CONDITION
+        if (command.weapon_copy_id != 0U) return {CommandError::invalid_command, {}};
+#endif
+        auto* unit = find_unit(state_.units, record.unit);
+        unit->position = record.origin;
+        unit->has_moved = false;
+        unit->spent_action_points = record.spent_points;
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+        unit->patrol_waypoint = record.waypoint;
+#endif
+        state_.active_unit_id = record.previous_actor;
+        state_.remaining_action_points = record.remaining_points;
+        --state_.activation_count;
+        reversible_move_ = {};
+        return {};
+    }
+
+    ReversibleMove candidate{};
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+    const auto sight_before = command.type == CommandType::move && sight_rules_active(state_)
+        ? state_.player_sight
+        : std::vector<SightTile>{};
+#endif
+    if (command.type == CommandType::move && !state_.collecting_loot) {
+        if (const auto* unit = find_unit(state_.units, command.unit_id);
+            unit && unit->side == state_.active_side) {
+            candidate.unit = unit->id;
+            candidate.previous_actor = state_.active_unit_id;
+            candidate.origin = unit->position;
+            candidate.spent_points = unit->spent_action_points;
+            candidate.remaining_points = state_.remaining_action_points;
+#ifndef GRANDLEON_SIMULATION_WITHOUT_PATROLS
+            candidate.waypoint = unit->patrol_waypoint;
+#endif
+        }
+    }
+    auto result = apply_command(command);
+    if (result) {
+#ifndef GRANDLEON_SIMULATION_WITHOUT_ALLIED_SIGHT
+        const bool sight_changed = sight_rules_active(state_) && sight_before != state_.player_sight;
+#else
+        constexpr bool sight_changed = false;
+#endif
+        reversible_move_ = candidate.unit != 0U && !sight_changed && result.events.size() == 1U &&
+            result.events.front().type == EventType::unit_moved ? candidate : ReversibleMove{};
+    }
+    return result;
+}
+
+CommandResult Encounter::apply_command(const Command& command) {
     CommandResult result;
 #ifdef GRANDLEON_WEAPON_CONDITION
     if (command.weapon_copy_id != 0 && command.type != CommandType::attack &&
@@ -5029,7 +5083,9 @@ std::vector<Position> area_tiles(
 }
 
 EncounterSnapshot Encounter::snapshot() const {
-    return state_;
+    auto result = state_;
+    result.undo_move_unit = reversible_move_.unit;
+    return result;
 }
 
 std::uint64_t Encounter::canonical_hash() const noexcept {

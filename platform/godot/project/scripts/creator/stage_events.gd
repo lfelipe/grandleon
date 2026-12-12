@@ -13,8 +13,11 @@ static func flags(nodes: Array) -> Dictionary:
 	var found := {}
 	for node: Dictionary in nodes:
 		for placement: Dictionary in node.get("placements", []):
-			var reply := str(placement.get("talk", {}).get("replyFlagId", ""))
+			var talk: Dictionary = placement.get("talk", {})
+			var reply := str(talk.get("replyFlagId", ""))
 			if not reply.is_empty(): found[reply] = true
+			var talked := str(talk.get("flagId", ""))
+			if not talked.is_empty(): found[talked] = true
 		for discovery: Dictionary in node.get("hiddenItems", []):
 			found[str(discovery.flagId)] = true
 	return found

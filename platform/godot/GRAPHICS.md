@@ -27,7 +27,7 @@ team-colour mask, so the same character can use blue, red, green, violet,
 amber, or bone while its face, hair, equipment, and effects stay unchanged.
 Every sheet provides idle, movement, attack, ability, and hurt/defeat poses.
 The complete animated rosters and colour comparisons are in
-[the artwork guide](../../docs/ARTWORK.md).
+[the artwork guide](../../docs/EDITOR.md).
 
 ## Replacement contract
 
@@ -92,4 +92,4 @@ platform/godot/scripts/smoke-animated-characters.sh build-godot
 platform/godot/scripts/smoke-conversation-backdrops.sh build-godot
 ```
 
-For playable examples of the current artwork, see [choosing artwork](../../docs/ARTWORK.md).
+For playable examples of the current artwork, see [choosing artwork](../../docs/EDITOR.md).

@@ -33,6 +33,7 @@ extern "C" {
 #include <grandleon/campaign_runtime/statistics.hpp>
 #include <grandleon/simulation/encounter.hpp>
 #include <grandleon/simulation/carried_inventory.hpp>
+#include <grandleon/view/combat_vfx.hpp>
 #include <grandleon/storage/byte_window_storage.hpp>
 #include <grandleon/tactics/policy.hpp>
 #include <grandleon/view/motion.hpp>
@@ -43,6 +44,7 @@ extern "C" {
 #include "psx_runtime.h"
 #include <algorithm>
 #include <array>
+#include <memory>
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
 #include <bitset>
 #endif
@@ -210,6 +212,9 @@ constexpr unsigned pack_page_size = 6;
 sim::ContentId s_attack_weapon{};
 unsigned s_pause_menu_index{};
 unsigned s_pause_player{};
+bool s_quick_help{};
+const char* s_toast{};
+unsigned s_toast_until{};
 #ifdef GRANDLEON_MIPSYNC_HISTORY_TRIAL
 struct HistoryEntry {
     std::uint16_t source, target;
@@ -225,6 +230,8 @@ constexpr unsigned pause_rows = 3;
 #endif
 unsigned s_settings_menu_index{};
 unsigned s_board_zoom{GRANDLEON_ZOOM_NORMAL};
+int s_camera_yaw_step{0};
+std::int32_t s_camera_yaw_q16{0};
 unsigned s_music_volume{45U};
 unsigned s_effects_volume{75U};
 unsigned s_language_index{};
@@ -244,8 +251,10 @@ view::ConsoleDisplayOptions s_display_options{};
 std::uint16_t s_measured_fps{30U};
 unsigned s_result_frames{};
 unsigned s_result_duration{};
+unsigned s_hit_stop{};
 unsigned s_attack_sound_cue{GRANDLEON_SOUND_BLADE};
 unsigned s_counter_sound_cue{GRANDLEON_SOUND_BLADE};
+const char* s_combat_canonical_name{};
 bool s_counter_missed{};
 bool s_result_combat_audio{};
 unsigned s_camera_return_frames{};
@@ -261,6 +270,7 @@ bool s_last_result_missed{};
 bool s_last_result_restored{};
 bool s_primary_impact{};
 bool s_result_close_combat{};
+const char* s_combat_callout{};
 std::int16_t s_combat_health_before[2]{};
 std::int16_t s_last_result_damage{};
 std::int16_t s_last_result_counter_damage{};
@@ -285,6 +295,7 @@ bool s_unit_on_board[64]{};
 bool s_unit_visible[64]{};
 bool s_unit_facing_left[64]{};
 bool s_unit_acted[64]{};
+std::int8_t s_combat_pan_x{};
 bool s_visibility_revealed[GRANDLEON_VISIBILITY_FLAGS]{};
 std::array<std::uint8_t, maximum_board_cells> s_area_mask{};
 BoardMotion s_motion{};
@@ -325,6 +336,7 @@ unsigned s_camera_settle_frames{};
 bool s_scroll_scenery_active{};
 constexpr unsigned baked_pan_linger_ticks = 16;
 unsigned s_baked_pan_ticks{};
+bool s_baked_camera_handoff{};
 struct SceneryView final {
     int x{}, z{};
     unsigned page{};
@@ -368,7 +380,7 @@ bool s_campaign_completion_handled{};
 bool s_campaign_victory{true};
 camp::CampaignSave s_campaign_save{};
 camp::CampaignGraph s_campaign_graph{};
-std::optional<card::MemoryCardWindow> s_card;
+std::unique_ptr<card::MemoryCardWindow> s_card;
 std::optional<storage::ByteWindowSlotStorage> s_device;
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
 std::optional<client::CampaignBattleJournal> s_battle_journal;
@@ -384,17 +396,25 @@ constexpr char campaign_slot[] = "campaign";
 constexpr char settings_slot[] = "settings";
 
 constexpr std::uint16_t pad_start = 1U << 3U;
+constexpr std::uint16_t pad_select = 1U;
 constexpr std::uint16_t pad_up = 1U << 4U;
 constexpr std::uint16_t pad_right = 1U << 5U;
 constexpr std::uint16_t pad_down = 1U << 6U;
 constexpr std::uint16_t pad_left = 1U << 7U;
+constexpr std::uint16_t pad_directions = pad_left | pad_right | pad_up | pad_down;
 constexpr std::uint16_t pad_l2 = 1U << 8U;
 constexpr std::uint16_t pad_r2 = 1U << 9U;
+constexpr std::uint16_t pad_l1 = 1U << 10U;
 constexpr std::uint16_t pad_r1 = 1U << 11U;
 constexpr std::uint16_t pad_triangle = 1U << 12U;
 constexpr std::uint16_t pad_circle = 1U << 13U;
 constexpr std::uint16_t pad_cross = 1U << 14U;
 constexpr std::uint16_t pad_square = 1U << 15U;
+
+void toast(const char* message) {
+    s_toast = message;
+    s_toast_until = s_ambient_ticks + 60U;
+}
 constexpr unsigned close_combat_frames = 120;
 constexpr unsigned result_only_frames = 50;
 constexpr unsigned secondary_impact_frames = 20;
@@ -603,6 +623,7 @@ storage::StorageError write_campaign_bytes(const std::vector<std::uint8_t>& byte
     grandleon_platform_card_begin();
     const storage::StorageError result = s_device->write(campaign_slot, bytes);
     grandleon_platform_card_end();
+    if (result == storage::StorageError::none) toast("SAVED");
     psx::Line().text("MIPSYNC_CAMPAIGN_SAVE bytes=")
         .decimal(static_cast<unsigned>(bytes.size())).text(" status=")
         .decimal(static_cast<unsigned>(result)).flush();
@@ -936,10 +957,10 @@ bool load_saved_campaign(const storage::StorageRead& stored) {
 }
 
 void open_campaign_card(const card::FileName& name) {
-    // Reuse the same two 16 KiB buffers while inspecting a legacy card.
+    // Reuse one dynamically allocated 32 KiB card window instead of pinning it in .sbss.
     s_device.reset();
-    s_card.emplace(name);
-    if (s_card->present()) s_device.emplace(*s_card, card::card_budget());
+    s_card = std::make_unique<card::MemoryCardWindow>(name);
+    if (s_card && s_card->present()) s_device.emplace(*s_card, card::card_budget());
     s_card_available = s_device && s_device->available() && !s_device->damaged();
 }
 
@@ -1731,7 +1752,9 @@ void tick_camera() {
     const int dolly = zoom == GRANDLEON_ZOOM_CLOSE ? 200 : zoom == GRANDLEON_ZOOM_WIDE ? 300 : 256;
     std::int32_t desired_height = g_grandleon_camera_height * dolly / 256;
     std::int32_t desired_trailing = g_grandleon_camera_trailing_distance * dolly / 256;
-    std::int32_t pitch = -40 * 65536;
+    // Close zoom tilts to a dramatic diorama angle (-32 deg); wide zoom elevates
+    // to a crisp tactical overview (-48 deg).
+    std::int32_t pitch = (zoom == GRANDLEON_ZOOM_CLOSE ? -32 : zoom == GRANDLEON_ZOOM_WIDE ? -48 : -40) * 65536;
     std::int32_t fov = 45 * 65536;
     bool overview = false;
     const bool opening = s_stage_overview.active();
@@ -1746,6 +1769,7 @@ void tick_camera() {
     const int cursor_x = camera_tile.x * 2 + 1 - s_map_width;
     const int cursor_z = s_map_height - camera_tile.y * 2 - 1;
     bool distant_cursor = false;
+    s_combat_pan_x = 0;
     if (s_result_frames && s_result_close_combat) {
         const sim::Position a = s_combat_attacker_position;
         const sim::Position b = s_combat_target_position;
@@ -1766,15 +1790,18 @@ void tick_camera() {
             const int weight = std::clamp(std::min(phase + 16, 24 - phase), 0, 16);
             focus_x += (counter ? -2560 : 2560) * weight;
             fov -= weight * 16384;
+            s_combat_pan_x = static_cast<std::int8_t>((counter ? 1 : -1) * (weight * 6 / 16));
         }
     } else {
         int x = clamp_camera_focus(cursor_x, s_map_width, half_x);
         int z = clamp_camera_focus(cursor_z, s_map_height, half_z);
         if (!opening && !close_combat) {
             // Hold the view between small moves, then recenter the crossed axis.
-            // A co-op handoff or a distant target can cross the whole view at once.
-            const int visible_x = camera->position[0] / 65536;
-            const int visible_z = (camera->position[2] - desired_trailing) / 65536;
+            // Use smoothed focus instead of raw orbiting camera->position[0] so yaw peek never drifts.
+            const int visible_x = s_board_camera_focus.positioned
+                ? s_board_camera_focus.x : (camera->position[0] / 65536);
+            const int visible_z = s_board_camera_focus.positioned
+                ? s_board_camera_focus.z : ((camera->position[2] - desired_trailing) / 65536);
             distant_cursor = outside_camera_range(cursor_x - visible_x, half_x) ||
                 outside_camera_range(cursor_z - visible_z, half_z);
             if (s_board_camera_focus.positioned && !distant_cursor) {
@@ -1815,24 +1842,71 @@ void tick_camera() {
             overview = blend < 55705;
         }
     }
-    const bool snap = s_reduced_motion || opening || s_overview_snap_home || distant_cursor;
+    const bool snap = s_reduced_motion || opening || s_overview_snap_home;
+    const bool baked_handoff = s_baked_camera_handoff && distant_cursor &&
+        !s_reduced_motion && !opening && !s_overview_snap_home;
+    s_baked_camera_handoff = false;
     s_overview_snap_home = false;
     const std::int32_t previous_camera_x = camera->position[0];
     const std::int32_t previous_camera_y = camera->position[1];
     const std::int32_t previous_camera_z = camera->position[2];
+    const std::int32_t target_yaw_q16 = (opening || close_combat) ? 0 : ((s_camera_yaw_step & 3) * 90 * 65536);
+    if (snap || s_camera_yaw_q16 == target_yaw_q16) {
+        s_camera_yaw_q16 = target_yaw_q16;
+    } else {
+        // Shortest-arc 360-degree interpolation for smooth 4-way tactical rotation.
+        constexpr std::int32_t kFullTurn = 360 * 65536;
+        constexpr std::int32_t kHalfTurn = 180 * 65536;
+        std::int32_t delta = target_yaw_q16 - s_camera_yaw_q16;
+        if (delta > kHalfTurn) delta -= kFullTurn;
+        if (delta < -kHalfTurn) delta += kFullTurn;
+        std::int32_t step_delta = delta / 4;
+        if (step_delta == 0) step_delta = delta;
+        s_camera_yaw_q16 += step_delta;
+        if (s_camera_yaw_q16 < 0) s_camera_yaw_q16 += kFullTurn;
+        if (s_camera_yaw_q16 >= kFullTurn) s_camera_yaw_q16 -= kFullTurn;
+        const std::int32_t rem = target_yaw_q16 - s_camera_yaw_q16;
+        if ((rem < 0 ? -rem : rem) < 65536) s_camera_yaw_q16 = target_yaw_q16;
+    }
+    std::int32_t goal_x = focus_x;
+    std::int32_t goal_z = focus_z + desired_trailing;
+    if (s_camera_yaw_q16 != 0) {
+        // Quarter-circle sin lookup (0..90 deg in 15-deg steps, Q16) extended across all 4 quadrants.
+        constexpr std::int32_t qsin[7] = {0, 16962, 32768, 46341, 56756, 63303, 65536};
+        const auto sin_deg_q16 = [&](std::int32_t deg_q16) -> std::int32_t {
+            constexpr std::int32_t kTurn = 360 * 65536;
+            while (deg_q16 < 0) deg_q16 += kTurn;
+            while (deg_q16 >= kTurn) deg_q16 -= kTurn;
+            int sign = 1;
+            if (deg_q16 >= 180 * 65536) { deg_q16 -= 180 * 65536; sign = -1; }
+            if (deg_q16 > 90 * 65536) deg_q16 = 180 * 65536 - deg_q16;
+            const std::int32_t scaled = deg_q16 / 15;
+            const int idx = std::min(5, static_cast<int>(scaled >> 16));
+            const std::int32_t frac = scaled - (idx << 16);
+            const std::int32_t val = qsin[idx] + static_cast<std::int32_t>(
+                (static_cast<std::int64_t>(frac) * (qsin[idx + 1] - qsin[idx])) >> 16);
+            return sign * val;
+        };
+        const std::int32_t sin_q16 = sin_deg_q16(s_camera_yaw_q16);
+        const std::int32_t cos_q16 = sin_deg_q16(s_camera_yaw_q16 + 90 * 65536);
+        goal_x = focus_x + static_cast<std::int32_t>((static_cast<std::int64_t>(desired_trailing) * sin_q16) >> 16);
+        goal_z = focus_z + static_cast<std::int32_t>((static_cast<std::int64_t>(desired_trailing) * cos_q16) >> 16);
+    }
     const int pan_divisor = close_combat ? 4 : 2;
     camera->position[0] = snap
-        ? focus_x : approach(camera->position[0], focus_x, pan_divisor);
+        ? goal_x : approach(camera->position[0], goal_x, pan_divisor);
     camera->position[1] = snap
         ? desired_height : approach(camera->position[1], desired_height);
     camera->position[2] = snap
-        ? focus_z + desired_trailing
-        : approach(camera->position[2], focus_z + desired_trailing, pan_divisor);
+        ? goal_z
+        : approach(camera->position[2], goal_z, pan_divisor);
     camera->rotation[0] = pitch;
+    camera->rotation[1] = s_camera_yaw_q16;
     camera->camera_fov = fov;
-    s_static_camera_at_target = camera->position[0] == focus_x &&
+    s_static_camera_at_target = camera->position[0] == goal_x &&
         camera->position[1] == desired_height &&
-        camera->position[2] == focus_z + desired_trailing;
+        camera->position[2] == goal_z &&
+        s_camera_yaw_q16 == target_yaw_q16;
     const bool camera_moved =
         camera->position[0] != previous_camera_x ||
         camera->position[1] != previous_camera_y ||
@@ -1844,13 +1918,13 @@ void tick_camera() {
         s_baked_pan_ticks = baked_pan_linger_ticks;
     if (camera_moved) s_camera_settle_frames = 0;
     else if (s_camera_settle_frames < 8) ++s_camera_settle_frames;
-    const std::int32_t camera_x = camera->position[0] / 65536;
+    const std::int32_t camera_x = (camera->position[0] - (goal_x - focus_x)) / 65536;
     const std::int32_t camera_z = camera->position[2] / 65536;
     const std::int32_t camera_focus_z =
-        (camera->position[2] - desired_trailing) / 65536;
+        (camera->position[2] - (goal_z - focus_z)) / 65536;
     // Keep the baked ground across short gaps in a pan. Stages without a
     // bake retain the existing transition for their reduced castle shapes.
-    const bool scroll_scenery = g_grandleon_has_scroll_scenery && !snap &&
+    const bool scroll_scenery = g_grandleon_has_scroll_scenery && (!snap || baked_handoff) &&
         !close_combat && (GRANDLEON_SCROLL_FLOOR_INDEX != UINT32_MAX
             ? s_baked_pan_ticks != 0 : s_camera_settle_frames < 4U);
     s_scroll_scenery_active = scroll_scenery;
@@ -1917,28 +1991,59 @@ void tick_camera() {
              unit_x >= camera_x - half_x && unit_x <= camera_x + half_x &&
              unit_z >= camera_focus_z - half_z && unit_z <= camera_focus_z + half_z);
         if (!unit->mesh_enabled) continue;
+        unit->rotation[1] = s_camera_yaw_q16;
         unit->rotation[2] = 0;
         const bool walking = s_motion.active && id == s_motion.unit;
         const bool dim = !acting && !walking && s_unit_acted[index];
-        unit->color_r = dim ? 178 : 255;
-        unit->color_g = dim ? 190 : 255;
-        unit->color_b = dim ? 202 : 255;
+        int tr = dim ? 132 : 255;
+        int tg = dim ? 146 : 255;
+        int tb = dim ? 166 : 255;
+        if (!close_combat && g_grandleon_tile_light_count > 0u && s_map_width > 0 && s_map_height > 0) {
+            const int tx = std::clamp((static_cast<int>(unit_x) + static_cast<int>(s_map_width)) / 2, 0, static_cast<int>(s_map_width) - 1);
+            const int ty = std::clamp((static_cast<int>(s_map_height) - static_cast<int>(unit_z)) / 2, 0, static_cast<int>(s_map_height) - 1);
+            const unsigned cell = static_cast<unsigned>(ty * s_map_width + tx);
+            if (cell < g_grandleon_tile_light_count) {
+                const int light = static_cast<int>(g_grandleon_tile_light[cell]);
+                if (light < 200) {
+                    const int shade = 200 - light;
+                    tr = (tr * (256 - shade)) >> 8;
+                    tg = (tg * (256 - shade * 7 / 8)) >> 8;
+                    tb = (tb * (256 - shade * 5 / 8)) >> 8;
+                } else if (light > 200) {
+                    const int warmth = light - 200;
+                    tr = std::min(255, tr + warmth / 2);
+                    tg = std::min(255, tg + warmth / 4);
+                    tb = std::max(0, tb - warmth / 4);
+                }
+            }
+        }
+        if (acting && !s_reduced_motion) {
+            const bool counter = id == s_combat_attacker && s_combat_counter;
+            const bool receiving = counter || id == s_combat_target;
+            const int age = static_cast<int>(s_result_duration - s_result_frames) - result_impact(counter);
+            if (receiving && age >= 0 && age < 4 && !(counter ? s_counter_missed : s_last_result_missed)) {
+                tr = s_last_result_restored ? 143 : 255;
+                tg = s_last_result_restored || age < 2 ? 255 : 166;
+                tb = age < 2 ? 255 : 164;
+            }
+        }
+        unit->color_r = static_cast<uint8_t>(std::clamp(tr, 0, 255));
+        unit->color_g = static_cast<uint8_t>(std::clamp(tg, 0, 255));
+        unit->color_b = static_cast<uint8_t>(std::clamp(tb, 0, 255));
         if (!walking) {
             const auto pose = falling && fall >= 0 ? unit_pose_hurt : combat_pose_for(id);
             apply_unit_art(index, *unit, pose, close_combat ? id == s_combat_target
                           : s_unit_facing_left[index], close_combat);
             if (falling && fall >= 0 && !s_reduced_motion)
                 unit->scale[1] = unit->scale[1] * (12 - fall) / 12;
-        }
-        if (!close_combat && !s_result_frames && !s_camera_return_frames && !walking && !dim) {
-            // A few small pose updates per second preserve the cached draws
-            // between visible changes. The mesh's foot origin remains fixed.
-            const auto idle = view::idle_pose(
-                (s_ambient_ticks / 2U) & ~3U, g_grandleon_unit_ids[index],
-                !s_reduced_motion
-            );
-            unit->scale[1] = unit->scale[1] * idle.stretch_q12 / 4096;
-            unit->rotation[2] = idle.lean_q12 * 917;
+            const bool idle_pose = close_combat ? pose == unit_pose_idle && !falling
+                : !s_result_frames && !s_camera_return_frames && !dim;
+            if (idle_pose && !s_reduced_motion) {
+                // The mesh's foot origin remains fixed during idle motion.
+                const auto idle = view::idle_pose((s_ambient_ticks / 2U) & ~3U, id, true);
+                unit->scale[1] = unit->scale[1] * idle.stretch_q12 / 4096;
+                if (!close_combat) unit->rotation[2] = idle.lean_q12 * 917;
+            }
         }
     }
     if (s_stage_overview.active()) return; // Do not count the intro as player scrolling.
@@ -2001,16 +2106,15 @@ void sync_scene(const sim::EncounterSnapshot& snapshot) {
 
 bool advance_board_motion() {
     if (!s_motion.active) return false;
-    if (s_motion.frame < s_motion.total_frames) ++s_motion.frame;
-    const unsigned completed_steps = s_motion.frame /
-        board_slide_frames_per_tile;
-    if (s_motion.reveals_terrain && completed_steps != 0U &&
-        s_motion.frame % board_slide_frames_per_tile == 0U) {
-        const auto reached = s_motion.route[completed_steps - 1U];
-        const std::size_t cell = static_cast<std::size_t>(
-            reached.y * s_map_width + reached.x
-        );
-        (void)reveal_visual_visibility_at(cell);
+    unsigned steps = s_ai_active && grandleon_platform_fast_held(s_local_players) ? 3U : 1U;
+    while (steps-- && s_motion.frame < s_motion.total_frames) {
+        ++s_motion.frame;
+        if (s_motion.reveals_terrain && s_motion.frame % board_slide_frames_per_tile == 0U) {
+            const unsigned completed_steps = s_motion.frame / board_slide_frames_per_tile;
+            const auto reached = s_motion.route[completed_steps - 1U];
+            const auto cell = static_cast<std::size_t>(reached.y * s_map_width + reached.x);
+            (void)reveal_visual_visibility_at(cell);
+        }
     }
     if (s_motion.frame >= s_motion.total_frames) {
         psx::Line().text("MIPSYNC_MOVE_SETTLED unit=")
@@ -2106,6 +2210,21 @@ void begin_result(const sim::Command& command, const sim::CommandResult& result)
     }
     const auto* attacker = find_unit(s_snapshot, s_combat_attacker);
     const auto* target = find_unit(s_snapshot, s_combat_target);
+    s_combat_callout = nullptr;
+    s_combat_canonical_name = nullptr;
+    if (command.type == sim::CommandType::attack && attacker) {
+        const auto weapon = command.weapon_id != 0U ? command.weapon_id :
+            (attacker->weapon_ids.empty() ? 0U : attacker->weapon_ids.front());
+        if (weapon) {
+            s_combat_callout = grandleon_generated_equipment_name(s_language_index,
+                static_cast<unsigned>(grandleon::core::ContentCategory::weapon), weapon);
+            s_combat_canonical_name = grandleon_generated_equipment_name(0U,
+                static_cast<unsigned>(grandleon::core::ContentCategory::weapon), weapon);
+        }
+    } else if (command.type == sim::CommandType::ability) {
+        s_combat_callout = grandleon_generated_ability_name(s_language_index, command.ability_id);
+        s_combat_canonical_name = grandleon_generated_ability_name(0U, command.ability_id);
+    }
     s_combat_attacker_position = attacker ? attacker->position : command.destination;
     s_combat_target_position = target ? target->position : command.destination;
     s_combat_health_before[0] = attacker ? attacker->health : 0;
@@ -2135,6 +2254,7 @@ void begin_result(const sim::Command& command, const sim::CommandResult& result)
         unit_visible(*attacker, s_snapshot.width) && unit_visible(*target, s_snapshot.width);
     s_result_duration = s_result_close_combat ? close_combat_frames : result_only_frames;
     s_result_frames = s_result_duration;
+    s_hit_stop = 0U;
     s_camera_return_frames = 0;
 }
 
@@ -2204,6 +2324,7 @@ bool apply_command(
     }
 #endif
     if (!result) {
+        if (!s_ai_active) grandleon_audio_cue(GRANDLEON_SOUND_REFUSE);
         s_motion = {};
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
         if (result.error == sim::CommandError::checkpoint_failed || buying_player != 0U) s_battle_journal_error = result.error;
@@ -2283,6 +2404,10 @@ bool apply_command(
 #ifndef GRANDLEON_MIPSYNC_SIGHT
         retain_battle_event(event);
 #endif
+        if (event.type == sim::EventType::unit_endured) grandleon_audio_cue(GRANDLEON_SOUND_ENDURE);
+        if (event.type == sim::EventType::encounter_completed)
+            grandleon_audio_cue(event.outcome == sim::Outcome::first_side_won
+                ? GRANDLEON_SOUND_VICTORY : GRANDLEON_SOUND_DEFEAT);
         if (event.type != sim::EventType::hidden_item_found) continue;
         s_discovery = event;
         s_discovery_tick = s_ambient_ticks;
@@ -2362,7 +2487,11 @@ bool update_ai() {
         s_ai_active = false;
         return false;
     }
-    if (s_ai_delay > 0) { --s_ai_delay; return false; }
+    if (s_ai_delay > 0) {
+        const unsigned elapsed = grandleon_platform_fast_held(s_local_players) ? 5U : 1U;
+        s_ai_delay -= std::min(s_ai_delay, elapsed);
+        return false;
+    }
 #ifdef GRANDLEON_MIPSYNC_SIGHT
     sim::EncounterSnapshot snapshot = s_created->encounter.snapshot();
 #else
@@ -2439,15 +2568,29 @@ bool update_ai() {
     return true;
 }
 
-void move_cursor(std::uint16_t pressed, const sim::EncounterSnapshot& snapshot) {
-    if (pressed & pad_left) --s_cursor.x;
-    if (pressed & pad_right) ++s_cursor.x;
-    if (pressed & pad_up) --s_cursor.y;
-    if (pressed & pad_down) ++s_cursor.y;
-    if (s_cursor.x < 0) s_cursor.x = 0;
-    if (s_cursor.y < 0) s_cursor.y = 0;
-    if (s_cursor.x >= snapshot.width) s_cursor.x = snapshot.width - 1;
-    if (s_cursor.y >= snapshot.height) s_cursor.y = snapshot.height - 1;
+void move_cursor(sim::Position& cursor, std::uint16_t pressed, const sim::EncounterSnapshot& snapshot) {
+    int dx = 0, dy = 0;
+    if (pressed & pad_left) --dx;
+    if (pressed & pad_right) ++dx;
+    if (pressed & pad_up) --dy;
+    if (pressed & pad_down) ++dy;
+    // Rotate D-pad input by the active 4-way camera quadrant so movement
+    // always matches screen Up/Down/Left/Right.
+    const int quad = s_camera_yaw_step & 3;
+    int rx = dx, ry = dy;
+    if (quad == 1) { rx = dy; ry = -dx; }
+    else if (quad == 2) { rx = -dx; ry = -dy; }
+    else if (quad == 3) { rx = -dy; ry = dx; }
+    cursor.x += rx;
+    cursor.y += ry;
+    if (cursor.x < 0) cursor.x = 0;
+    if (cursor.y < 0) cursor.y = 0;
+    if (cursor.x >= snapshot.width) cursor.x = snapshot.width - 1;
+    if (cursor.y >= snapshot.height) cursor.y = snapshot.height - 1;
+}
+
+bool simultaneous_cursor_moves(std::uint16_t first, std::uint16_t second) {
+    return first && second && ((first | second) & ~pad_directions) == 0U;
 }
 
 ActionMenu action_menu(
@@ -3280,6 +3423,7 @@ bool start_encounter() {
     std::fill_n(s_unit_facing_left, std::size(s_unit_facing_left), false);
     std::fill_n(s_visibility_revealed, std::size(s_visibility_revealed), false);
     s_baked_pan_ticks = 0;
+    s_baked_camera_handoff = false;
     s_horizontal_pan_input = false;
     s_scroll_plane_stable = false;
     s_board_camera_focus = {};
@@ -3482,6 +3626,33 @@ extern "C" int grandleon_game_battle_impact(grandleon_battle_impact* output) {
         else if (cue == GRANDLEON_SOUND_ARCANE) output->projectile = GRANDLEON_PROJECTILE_MAGIC;
         else if (cue == GRANDLEON_SOUND_HEALING) output->projectile = GRANDLEON_PROJECTILE_HEAL;
     }
+    const bool is_restore = !counter && s_last_result_restored;
+    const bool is_magical = cue == GRANDLEON_SOUND_ARCANE;
+    const auto* striker_snap = find_unit(s_snapshot, striker);
+    const std::uint8_t min_reach = striker_snap ? static_cast<std::uint8_t>(striker_snap->minimum_reach) : 1U;
+    const std::uint8_t max_reach = striker_snap ? static_cast<std::uint8_t>(striker_snap->maximum_reach) : 1U;
+    const std::uint8_t power = striker_snap ? static_cast<std::uint8_t>(striker_snap->power) : 3U;
+    const std::string_view canonical_name = (!counter && s_combat_canonical_name)
+        ? std::string_view{s_combat_canonical_name} : std::string_view{};
+    const auto style = grandleon::view::classify_combat_style(
+        is_restore,
+        !counter && !s_ability_area.targets.empty(),
+        is_magical,
+        !counter && s_ability_area.targets.size() > 1U,
+        min_reach,
+        max_reach,
+        power,
+        cue == GRANDLEON_SOUND_HEAVY ? 7U : (cue == GRANDLEON_SOUND_BOW ? 1U : 0U),
+        canonical_name
+    );
+    const auto element = grandleon::view::classify_combat_element(
+        is_restore, is_magical, is_magical ? 3U : 0U, canonical_name
+    );
+    output->style = static_cast<std::uint8_t>(style);
+    output->element = static_cast<std::uint8_t>(element);
+    const int abs_amt = output->amount < 0 ? -output->amount : output->amount;
+    output->high_impact = (!output->missed && !is_restore &&
+        (unit->health <= 0 || abs_amt >= 8 || abs_amt * 2 >= unit->maximum_health)) ? 1U : 0U;
     bool receiver_drawn = false;
     bool striker_drawn = false;
     for (unsigned i = 0; i < g_grandleon_unit_count; ++i) {
@@ -3498,6 +3669,43 @@ extern "C" int grandleon_game_battle_impact(grandleon_battle_impact* output) {
     }
     if (!striker_drawn) output->projectile = GRANDLEON_PROJECTILE_NONE;
     return receiver_drawn;
+}
+
+extern "C" unsigned grandleon_game_board_units(grandleon_board_unit_marker* out, unsigned capacity) {
+    if (!out || capacity == 0U || !s_created || !*s_created) return 0U;
+    unsigned count = 0U;
+    for (unsigned i = 0U; i < g_grandleon_unit_count && count < capacity; ++i) {
+        const auto* entity = grandleon_scene_mutable_entity(g_grandleon_unit_entity_indices[i]);
+        if (!entity || !entity->mesh_enabled) continue;
+        const auto* unit = find_unit(s_snapshot, g_grandleon_unit_ids[i]);
+        if (!unit || !sim::on_board(*unit) || unit->health <= 0 || !unit_visible(*unit, s_snapshot.width)) continue;
+        // Anchor the ground shadow at terrain height under the unit's current XZ
+        // so it stays glued to the floor while the unit hops or lunges.
+        const int gx = std::clamp(
+            static_cast<int>((entity->position[0] / 65536 + s_map_width) / 2),
+            0, std::max(0, s_map_width - 1)
+        );
+        const int gy = std::clamp(
+            static_cast<int>((s_map_height - entity->position[2] / 65536) / 2),
+            0, std::max(0, s_map_height - 1)
+        );
+        const int32_t floor_y = terrain_surface(
+            sim::Position{static_cast<std::int16_t>(gx), static_cast<std::int16_t>(gy)}, s_map_width
+        );
+        auto& marker = out[count++];
+        marker.foot[0] = entity->position[0];
+        marker.foot[1] = s_result_close_combat && (s_result_frames || s_camera_return_frames)
+            ? 1024 : floor_y + 2048;
+        marker.foot[2] = entity->position[2];
+        marker.head[0] = entity->position[0];
+        marker.head[1] = entity->position[1] + entity->scale[1] + 6144;
+        marker.head[2] = entity->position[2];
+        marker.health = unit->health;
+        marker.maximum = unit->maximum_health;
+        marker.team = unit->side != sim::Side::first ? 2U : (unit->local_player == 2 ? 1U : 0U);
+        marker.acted = (unit->side == s_snapshot.active_side && unit->has_acted) ? 1U : 0U;
+    }
+    return count;
 }
 
 extern "C" uint8_t grandleon_game_movement_edges(uint16_t index) {
@@ -3695,7 +3903,9 @@ static const char* battle_unit_name(const sim::UnitSnapshot& unit) {
         }
     }
     const char* name = grandleon_generated_initiative_name(s_language_index, unit.id);
-    return *name ? name : ui(console::Message::initiative_unit);
+    if (name && *name) return name;
+    const char* generated = grandleon_generated_unit_name(unit.id);
+    return (generated && *generated) ? generated : ui(console::Message::initiative_unit);
 }
 
 #ifdef GRANDLEON_MIPSYNC_HISTORY_TRIAL
@@ -3703,7 +3913,9 @@ static const char* history_name(std::uint16_t index) {
     const auto id = g_grandleon_unit_ids[index];
     if (const auto* unit = find_unit(s_snapshot, id)) return battle_unit_name(*unit);
     const char* name = grandleon_generated_initiative_name(s_language_index, id);
-    return *name ? name : ui(console::Message::initiative_unit);
+    if (name && *name) return name;
+    const char* generated = grandleon_generated_unit_name(id);
+    return (generated && *generated) ? generated : ui(console::Message::initiative_unit);
 }
 
 extern "C" int grandleon_game_history(unsigned row, grandleon_history_row* output) {
@@ -3725,6 +3937,7 @@ extern "C" int grandleon_game_close_fighter(uint8_t side, grandleon_close_fighte
 #endif
     if (!unit) return 0;
     fighter->name = battle_unit_name(*unit);
+    fighter->portrait_texture = portrait_for_type(unit->unit_type_id);
     fighter->hp = {s_combat_health_before[side], unit->maximum_health, unit->health};
     const int age = static_cast<int>(s_result_duration - s_result_frames);
     fighter->impact_age = static_cast<std::int8_t>(age - result_impact(side == 0 && s_combat_counter));
@@ -3784,6 +3997,8 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
     if (!output) return;
     *output = {};
     output->collecting_loot = s_campaign_mode == CampaignMode::battle && s_snapshot.collecting_loot;
+    output->board_width = s_map_width;
+    output->board_height = s_map_height;
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
     if (s_merchant_purchased || s_battle_journal_error != sim::CommandError::none) {
         output->mode = GRANDLEON_UI_BATTLE_JOURNAL_NOTICE;
@@ -3874,8 +4089,17 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         s_movement_tiles_unit = 0;
     }
     output->close_combat = s_close_combat_enabled ? 1 : 0;
+    output->toast = s_ambient_ticks < s_toast_until ? s_toast : nullptr;
+    output->card_present = s_card_available;
+    output->yaw_step = static_cast<int8_t>(s_camera_yaw_step);
+    if (const auto* camera = grandleon_scene_mutable_entity(g_grandleon_camera_entity_index))
+        output->sky_parallax_x = static_cast<int16_t>(camera->position[0] / (2 * 65536) + s_camera_yaw_q16 / 21845);
     output->combat_view_active = (s_result_frames || s_camera_return_frames) &&
         s_result_close_combat ? 1 : 0;
+    output->combat_pan_x = output->combat_view_active ? s_combat_pan_x : 0;
+    if (output->combat_view_active && s_result_frames)
+        output->combat_callout = result_counter_beat(s_result_duration - s_result_frames)
+            ? ui(console::Message::counter) : s_combat_callout;
     output->cursor_on_left = s_cursor.x < s_map_width / 2 ? 1 : 0;
     output->camera_settled = s_camera_settle_frames >= 8 ? 1 : 0;
     output->campaign_menu_index = static_cast<std::uint8_t>(s_campaign_menu_index);
@@ -3915,7 +4139,12 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         switch (s_campaign_mode) {
             case CampaignMode::title:
                 output->mode = GRANDLEON_UI_TITLE;
-                output->body = ui(console::Message::campaign_tagline);
+                output->body = grandleon_generated_title_subtitle[0] != '\0'
+                    ? grandleon_generated_title_subtitle
+                    : ui(console::Message::campaign_tagline);
+                output->speaker = grandleon_generated_title_credit[0] != '\0'
+                    ? grandleon_generated_title_credit
+                    : "POWERED BY GRANDLEON";
                 output->campaign_menu_count = s_continue_available ? 4 : 3;
                 break;
             case CampaignMode::players:
@@ -4081,6 +4310,11 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
                 break;
             case CampaignMode::battle: break;
         }
+        if (story_line && node) {
+            const auto& lines = grandleon_generated_campaign_node_lines(s_language_index, node->id);
+            output->story_count = static_cast<uint8_t>(std::min<std::size_t>(lines.size(), 255U));
+            output->story_line = static_cast<uint8_t>(std::min<std::size_t>(s_story_line_index + 1U, 255U));
+        }
         if (output->mode == GRANDLEON_UI_STORY || output->mode == GRANDLEON_UI_AFTERMATH ||
             output->mode == GRANDLEON_UI_OBJECTIVE)
             output->has_more_text = *grandleon_text_page_end(output->body, 32, 10) != 0;
@@ -4187,6 +4421,7 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         output->actor_maximum = actor->maximum_health;
         output->ability_count = static_cast<std::uint8_t>(actor->ability_ids.size());
         output->local_player = actor->local_player;
+        if (output->mode == GRANDLEON_UI_MOVE) output->headline = battle_unit_name(*actor);
     }
     if (output->mode == GRANDLEON_UI_DEPLOYMENT || output->mode == GRANDLEON_UI_ATTACK ||
         output->mode == GRANDLEON_UI_ABILITY || output->mode == GRANDLEON_UI_TALK) {
@@ -4227,12 +4462,26 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
             : terrain == sim::Terrain::heights ? console::Message::high_ground : console::Message::open_ground);
         output->inspector_x = s_cursor.x + 1;
         output->inspector_y = s_cursor.y + 1;
-        if (const auto* camera = grandleon_scene_mutable_entity(g_grandleon_camera_entity_index))
-            output->cursor_on_left = (s_cursor.x * 2 + 1 - s_map_width) * 65536 <= camera->position[0];
+        output->inspector_move_cost = (known && tile < snapshot.movement_cost.size())
+            ? snapshot.movement_cost[tile] : 1U;
+        output->inspector_elev = (known && tile < g_grandleon_terrain_surface_count)
+            ? static_cast<std::int8_t>(g_grandleon_terrain_surface_y_q16[tile] / 16384) : 0;
+        output->danger_all = s_threat.showing_all() ? 1U : 0U;
+        if (hovered) {
+            output->actor_health = hovered->health;
+            output->actor_maximum = hovered->maximum_health;
+        }
+        const int focus_x_q16 = s_board_camera_focus.positioned
+            ? s_board_camera_focus.x * 65536
+            : (grandleon_scene_mutable_entity(g_grandleon_camera_entity_index)
+                ? grandleon_scene_mutable_entity(g_grandleon_camera_entity_index)->position[0] : 0);
+        output->cursor_on_left = (s_cursor.x * 2 + 1 - s_map_width) * 65536 <= focus_x_q16;
         output->inspector_kind = hovered ? (hovered->side != sim::Side::first ? 3 : hovered->has_acted ? 4
             : hovered->local_player == 2 ? 2 : 1) : 0;
+        if (hovered) output->portrait_texture = portrait_for_type(hovered->unit_type_id);
     }
     if (output->mode == GRANDLEON_UI_ACTION || output->mode == GRANDLEON_UI_PACK) {
+        output->can_undo = (actor && snapshot.undo_move_unit == actor->id) ? 1U : 0U;
         s_panel_actions = action_menu(actor, snapshot);
         output->menu_count = static_cast<std::uint16_t>(s_panel_actions.count);
         if (actor && s_menu_index < s_panel_actions.count) {
@@ -4262,6 +4511,7 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
             );
             if (forecast) {
                 output->forecast_valid = 1;
+                output->speaker = battle_unit_name(*target);
                 output->target_health = target->health;
                 output->target_maximum = target->maximum_health;
                 output->target_health_after = forecast.target_health_after;
@@ -4315,6 +4565,7 @@ extern "C" void grandleon_game_ui_state(grandleon_ui_state* output) {
         }
         if (forecast && target && forecast.covered && !forecast.spared) {
             output->forecast_valid = 1;
+            output->speaker = battle_unit_name(*target);
             output->forecast_heals = forecast.kind == sim::AbilityKind::restore;
             output->target_health = target->health;
             output->target_maximum = target->maximum_health;
@@ -4754,6 +5005,23 @@ extern "C" int grandleon_game_combat_view_active(void) {
     return (s_result_frames || s_camera_return_frames) && s_result_close_combat;
 }
 
+extern "C" void grandleon_game_screen_shake(int8_t* ox, int8_t* oy) {
+    *ox = 0;
+    *oy = 0;
+    if (s_reduced_motion || !s_result_frames) return;
+    const int elapsed = s_result_duration - s_result_frames;
+    const bool counter = result_counter_beat(elapsed);
+    const int age = elapsed - result_impact(counter);
+    if (age < 0 || age >= 5) return;
+    const bool missed = counter ? s_counter_missed : s_last_result_missed;
+    if (missed) return;
+    const auto follower = find_unit(s_snapshot, counter ? s_combat_attacker : s_combat_target);
+    const bool lethal = follower && !sim::on_board(*follower);
+    const int mag = (5 - age) > 2 ? (lethal ? 3 : 2) : 1;
+    *ox = static_cast<int8_t>((age & 1) ? mag : -mag);
+    *oy = static_cast<int8_t>((age & 2) ? 1 : -1);
+}
+
 extern "C" int grandleon_game_overview_active(void) {
     return s_campaign_mode == CampaignMode::battle && s_stage_overview.active();
 }
@@ -4881,9 +5149,35 @@ void leave_journaled_battle() {
 int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     ++s_ambient_ticks;
     std::uint16_t pressed = player_one;
-    grandleon_audio_theme(s_campaign_mode == CampaignMode::battle ? 1U
-        : s_campaign_mode == CampaignMode::prologue || s_campaign_mode == CampaignMode::aftermath ? 2U : 0U);
-    if ((player_one | player_two) & pad_cross) grandleon_audio_cue(GRANDLEON_SOUND_CONFIRM);
+    unsigned theme = grandleon_generated_title_music < 6U ? grandleon_generated_title_music : 0U;
+    if (s_campaign_mode == CampaignMode::battle) {
+        theme = g_grandleon_visibility_cell_count ? 3U : 1U;
+#ifdef GRANDLEON_MIPSYNC_SIGHT
+        if (!s_snapshot.player_sight.empty()) theme = 3U;
+#endif
+        if (s_campaign_save.state.progress.history.size() >= 3U) theme = 4U;
+        if (s_snapshot.deploying) theme = 2U;
+    } else if (s_campaign_mode == CampaignMode::aftermath || s_campaign_mode == CampaignMode::statistics ||
+               s_campaign_mode == CampaignMode::battle_rewards) {
+        theme = s_campaign_victory ? 5U : 2U;
+    } else if (s_campaign_mode == CampaignMode::prologue || s_campaign_mode == CampaignMode::objective ||
+               s_campaign_mode == CampaignMode::shop || s_campaign_mode == CampaignMode::shared_supplies) {
+        theme = 2U;
+    }
+    grandleon_audio_theme(theme);
+    const auto pad = player_one | (s_local_players == 2U ? player_two : 0U);
+    if ((pad & pad_circle) && !s_ai_active && !s_motion.active && !s_result_frames) {
+        if (s_campaign_mode != CampaignMode::battle || s_mode != InputMode::browse ||
+            s_threat.pinned() || s_threat.showing_all()) {
+            grandleon_audio_cue(GRANDLEON_SOUND_CANCEL);
+        }
+    } else if ((pad & pad_cross) && !s_ai_active && !s_motion.active && !s_result_frames) {
+        grandleon_audio_cue(
+            s_campaign_mode == CampaignMode::prologue || s_campaign_mode == CampaignMode::aftermath ||
+            s_battle_moment.active || s_conversation.active() ? GRANDLEON_SOUND_DIALOGUE : GRANDLEON_SOUND_CONFIRM);
+    } else if ((pad & pad_directions) && !s_ai_active && !s_motion.active && !s_result_frames) {
+        grandleon_audio_cue(GRANDLEON_SOUND_FOCUS);
+    }
 #ifdef GRANDLEON_MIPSYNC_BATTLE_JOURNAL
     if (s_battle_journal_error != sim::CommandError::none || s_merchant_purchased) {
         const bool first_seat = s_local_players == 1U || s_focus_player == 0U ||
@@ -5081,7 +5375,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 }
             }
         }
-        if (s_campaign_mode == CampaignMode::prologue && (pressed & pad_cross)) {
+        if (s_campaign_mode == CampaignMode::prologue && (pressed & (pad_cross | pad_start))) {
             if (advance_story()) {
                 s_continue_available = true;
                 route_after_player_names();
@@ -5137,7 +5431,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
             s_campaign_mode = CampaignMode::title;
             return 0;
         }
-        if (s_campaign_mode == CampaignMode::aftermath && (pressed & pad_cross)) {
+        if (s_campaign_mode == CampaignMode::aftermath && (pressed & (pad_cross | pad_start))) {
             if (character::defeated_without_route(s_campaign_save.state)) {
                 s_campaign_mode = CampaignMode::title;
                 return 0;
@@ -5187,13 +5481,12 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         else if (keys & (pad_left | pad_right)) s_horizontal_pan_input = true;
     } else s_horizontal_pan_input = false;
     if (s_baked_pan_ticks) {
-        constexpr auto directions = pad_left | pad_right | pad_up | pad_down;
         const auto keys = s_local_players > 1 ? player_one | player_two : player_one;
         const bool navigating = s_mode == InputMode::browse || s_mode == InputMode::move ||
             s_mode == InputMode::attack || s_mode == InputMode::ability ||
             s_mode == InputMode::talk || s_mode == InputMode::deployment;
         // Keep the cheap ground between short bursts on maps that provide it.
-        if (navigating && (keys & directions)) s_baked_pan_ticks = baked_pan_linger_ticks;
+        if (navigating && (keys & pad_directions)) s_baked_pan_ticks = baked_pan_linger_ticks;
         else --s_baked_pan_ticks;
     }
     const bool motion_was_active = advance_board_motion();
@@ -5239,7 +5532,11 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     }
     if (s_battle_moment.active) {
         const auto buttons = s_local_players == 2U ? player_one | player_two : player_one;
-        if (buttons & (pad_cross | pad_start)) advance_battle_moment();
+        if (buttons & pad_start) {
+            s_battle_moment.active = false;
+            ++s_battle_moment.dialogue_index;
+            (void)activate_pending_battle_moment();
+        } else if (buttons & pad_cross) advance_battle_moment();
         return 0;
     }
     if (s_snapshot.deploying) {
@@ -5251,13 +5548,16 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 pressed = player_two;
             }
         } else if (s_local_players > 1U && player_two != 0U) {
+            if (simultaneous_cursor_moves(player_one, player_two)) {
+                move_cursor(s_player_cursors[0], player_one, s_snapshot);
+            }
             input_player = 1U;
             pressed = player_two;
         }
         if (pressed == 0U) return 0;
         s_focus_player = input_player;
         s_cursor = s_player_cursors[input_player];
-        move_cursor(pressed, s_snapshot);
+        move_cursor(s_cursor, pressed, s_snapshot);
         if ((pressed & pad_r1) || (s_scouting && (pressed & pad_circle))) {
             s_scouting = !s_scouting;
             s_selected = 0U;
@@ -5329,6 +5629,7 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 s_mode = InputMode::browse;
             }
             else if (s_pause_menu_index == 1U) {
+                s_quick_help = false;
                 s_mode = InputMode::help;
                 psx::Line().text("MIPSYNC_BATTLE_MENU screen=help").flush();
             }
@@ -5357,8 +5658,8 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     }
 #endif
     if (s_mode == InputMode::help) {
-        if (pause_buttons & (pad_cross | pad_circle | pad_start)) {
-            s_mode = InputMode::pause;
+        if (pause_buttons & (pad_cross | pad_circle | pad_start | pad_select)) {
+            s_mode = s_quick_help ? InputMode::browse : InputMode::pause;
         }
         return 0;
     }
@@ -5369,14 +5670,17 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
     }
     const bool first_paused = (player_one & pad_start) != 0;
     const bool second_paused = s_local_players == 2U && (player_two & pad_start) != 0;
-    if ((first_paused || second_paused) &&
+    const bool first_help = (player_one & pad_select) != 0;
+    const bool second_help = s_local_players == 2U && (player_two & pad_select) != 0;
+    if ((first_paused || second_paused || first_help || second_help) &&
         (s_snapshot.outcome == sim::Outcome::ongoing || s_snapshot.collecting_loot) &&
         s_mode == InputMode::browse &&
         !s_result_frames && !s_camera_return_frames && !s_ai_active) {
         s_pause_menu_index = 0U;
-        s_pause_player = first_paused ? 0U : 1U;
-        s_mode = InputMode::pause;
-        psx::Line().text("MIPSYNC_BATTLE_MENU screen=pause").flush();
+        s_pause_player = first_paused || first_help ? 0U : 1U;
+        s_quick_help = first_help || second_help;
+        s_mode = s_quick_help ? InputMode::help : InputMode::pause;
+        psx::Line().text(s_quick_help ? "MIPSYNC_BATTLE_MENU screen=help" : "MIPSYNC_BATTLE_MENU screen=pause").flush();
         return 0;
     }
     if (s_snapshot.outcome != sim::Outcome::ongoing && !s_snapshot.collecting_loot &&
@@ -5438,7 +5742,13 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
 #endif
     if (s_result_frames) {
         const bool skip = ((player_one | (s_local_players == 2 ? player_two : 0)) & pad_circle) != 0;
-        unsigned ticks = grandleon_platform_fast_held(s_local_players) ? 3U : 1U;
+        const bool fast = grandleon_platform_fast_held(s_local_players);
+        if (!skip && !fast && s_hit_stop) {
+            --s_hit_stop;
+            return 0;
+        }
+        s_hit_stop = 0U;
+        unsigned ticks = fast ? 3U : 1U;
         while (!skip && ticks-- && s_result_frames) {
             const unsigned elapsed = s_result_duration - s_result_frames;
             const unsigned launch = s_result_close_combat ? 28U : 0U;
@@ -5457,6 +5767,12 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
             if (s_combat_counter && elapsed == static_cast<unsigned>(result_impact(true))) grandleon_audio_cue(s_counter_missed
                 ? GRANDLEON_SOUND_MISS : GRANDLEON_SOUND_IMPACT);
             --s_result_frames;
+            if (!fast && !s_reduced_motion && !s_last_result_restored &&
+                ((elapsed == impact && !s_last_result_missed) ||
+                 (s_combat_counter && elapsed == static_cast<unsigned>(result_impact(true)) && !s_counter_missed))) {
+                const bool heavy = s_last_result_damage >= 8 || s_combat_health_before[1] <= s_last_result_damage;
+                s_hit_stop = heavy ? 4U : 3U;
+            }
         }
         if (skip) s_result_frames = 0;
         if (s_result_frames == 0) {
@@ -5541,11 +5857,25 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         pressed = player_two;
     }
     if (pressed == 0) return 0;
+    if (GRANDLEON_SCROLL_FLOOR_INDEX != UINT32_MAX &&
+        s_local_players > 1U && !s_reduced_motion &&
+        input_player != s_focus_player && s_mode == InputMode::browse &&
+        (player_one == 0 || player_two == 0) &&
+        !s_selected && (pressed & ~pad_directions) == 0U) {
+        // Keep baked ground active as the camera moves between seats.
+        s_baked_pan_ticks = baked_pan_linger_ticks;
+        s_baked_camera_handoff = true;
+    }
     s_focus_player = input_player;
     s_cursor = s_player_cursors[input_player];
     sim::EncounterSnapshot snapshot = s_snapshot;
     if (snapshot.active_side != sim::Side::first ||
         (snapshot.outcome != sim::Outcome::ongoing && !snapshot.collecting_loot)) return 0;
+
+    if (s_mode == InputMode::browse && input_player == 1U && s_selected == 0U &&
+        simultaneous_cursor_moves(player_one, player_two)) {
+        move_cursor(s_player_cursors[0], player_one, snapshot);
+    }
 
 #ifdef GRANDLEON_MIPSYNC_MERCHANT
     if (s_mode == InputMode::merchant) {
@@ -5564,20 +5894,62 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
         return 0;
     }
 #endif
-    if (s_mode != InputMode::action && s_mode != InputMode::pack) move_cursor(pressed, snapshot);
+    if (s_mode != InputMode::action && s_mode != InputMode::pack) move_cursor(s_cursor, pressed, snapshot);
     if ((s_mode == InputMode::attack || s_mode == InputMode::talk) && (pressed & (pad_l2 | pad_r2)))
         cycle_legal_target((pressed & pad_l2) != 0);
+    if ((s_mode == InputMode::browse || s_mode == InputMode::move) && (pressed & pad_l1)) {
+        const unsigned limit = g_grandleon_camera_wide_available ? 3U : 2U;
+        s_board_zoom = (s_board_zoom + 1U) % limit;
+        toast(board_zoom() == GRANDLEON_ZOOM_WIDE ? "ZOOM: WIDE"
+            : board_zoom() == GRANDLEON_ZOOM_CLOSE ? "ZOOM: CLOSE" : "ZOOM: TACTICAL");
+        grandleon_audio_cue(GRANDLEON_SOUND_MOVE);
+        return 0;
+    }
+    if ((s_mode == InputMode::browse || s_mode == InputMode::move) && (pressed & (pad_l2 | pad_r2))) {
+        s_camera_yaw_step = (s_camera_yaw_step + ((pressed & pad_l2) ? 3 : 1)) & 3;
+        const char* compass[] = {"VIEW: NORTH", "VIEW: EAST", "VIEW: SOUTH", "VIEW: WEST"};
+        toast(compass[s_camera_yaw_step]);
+        grandleon_audio_cue(GRANDLEON_SOUND_MOVE);
+        return 0;
+    }
     if ((pressed & pad_triangle) && s_mode == InputMode::browse) {
         toggle_setting(0U);
+        toast(s_close_combat_enabled ? "CLOSE VIEW: ON" : "CLOSE VIEW: OFF");
+    }
+    if (s_mode == InputMode::browse && snapshot.outcome == sim::Outcome::ongoing &&
+        (pressed & pad_square)) {
+        const auto hovered = unit_at(snapshot, s_cursor);
+        const sim::UnitSnapshot* first = nullptr;
+        const sim::UnitSnapshot* next = nullptr;
+        for (const auto& candidate : snapshot.units) {
+            if (!can_control(snapshot, candidate, input_player)) continue;
+            if (!first) first = &candidate;
+            if (!hovered || candidate.id > hovered->id) {
+                if (!next || candidate.id < next->id) next = &candidate;
+            }
+        }
+        if (!next) next = first;
+        if (next) {
+            s_cursor = s_player_cursors[input_player] = next->position;
+            grandleon_audio_cue(GRANDLEON_SOUND_FOCUS);
+            sync_scene(snapshot);
+        }
+        return 0;
     }
     if (snapshot.outcome == sim::Outcome::ongoing &&
         (s_mode == InputMode::browse || s_mode == InputMode::move)) {
         const auto enemy = hovered_enemy();
+        const bool shoulder_all = (pressed & pad_r1) && !enemy && !s_threat.pinned();
         const bool shoulder = (pressed & pad_r1) && (enemy || s_threat.pinned());
         const bool confirm = (pressed & pad_cross) && s_mode == InputMode::browse && enemy;
-        const bool cancel = (pressed & pad_circle) && s_mode == InputMode::browse && s_threat.pinned();
-        if (shoulder || confirm || cancel) {
-            s_threat.toggle(cancel && !shoulder ? 0U : enemy);
+        const bool cancel = (pressed & pad_circle) && s_mode == InputMode::browse && (s_threat.pinned() || s_threat.showing_all());
+        if (shoulder_all) {
+            s_threat.toggle_all();
+            grandleon_audio_cue(GRANDLEON_SOUND_FOCUS);
+            pressed &= ~pad_r1;
+        } else if (shoulder || confirm || cancel) {
+            if (cancel && !shoulder) s_threat.clear();
+            else s_threat.toggle(enemy);
             psx::Line().text("MIPSYNC_THREAT_PIN active=").decimal(s_threat.pinned() != 0U)
                 .text(" player=").decimal(input_player + 1U).flush();
             pressed &= ~(pad_cross | pad_circle);
@@ -5602,6 +5974,19 @@ int grandleon_game_update(uint16_t player_one, uint16_t player_two) {
                 InputMode::action;
         } else if (s_mode == InputMode::action) {
             const sim::UnitSnapshot* actor = find_unit(snapshot, s_selected);
+            if (actor && snapshot.undo_move_unit == actor->id) {
+                sim::Command undo{};
+                undo.type = sim::CommandType::undo_move;
+                undo.unit_id = s_selected;
+                if (apply_command(undo, "undo_move", nullptr)) {
+                    if (const auto* restored = find_unit(s_snapshot, s_selected)) {
+                        s_cursor = s_player_cursors[input_player] = restored->position;
+                    }
+                    s_mode = InputMode::move;
+                    sync_scene(s_snapshot);
+                    return 1;
+                }
+            }
             if (actor && !actor->has_moved) s_mode = InputMode::move;
             else if (snapshot.turn_order == sim::TurnOrder::side_blocks ||
                      snapshot.collecting_loot) {

@@ -2,6 +2,7 @@
 extends Control
 
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
 const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
 const StageEvents = preload("res://scripts/creator/stage_events.gd")
@@ -141,10 +142,31 @@ func _ready() -> void:
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	project_id = CreatorContext.project_id
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "outline", _navigate_to)
 	_load_project()
+	if CreatorContext.hub_action == "review":
+		CreatorContext.hub_action = ""
+		call_deferred("_review_campaign")
+
+
+func _navigate_to(destination_id: String) -> void:
+	if destination_id == "review":
+		_review_campaign()
+		return
+	if dirty and not _save():
+		return
+	CreatorShell.open_destination(self, destination_id, "res://campaign_editor.tscn")
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		if review_dialog != null and review_dialog.visible:
@@ -174,12 +196,13 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("campaign.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("campaign.error.open", {"message": str(loaded.message)}), true)
 		return
 	source = str(loaded.get("source", ""))
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	var value: Variant = loaded.get("project", {})
 	if not value is Dictionary:
 		_set_status(_t("campaign.error.source_unreadable"), true)
@@ -202,8 +225,10 @@ func _load_project() -> void:
 	var focus := first_button
 	if CreatorContext.story_return_scene == scene_file_path:
 		var identity := str(CreatorContext.story_target.get("node_id", ""))
-		focus = ending_story_buttons.get(identity, focus)
+		focus = ending_story_buttons.get(identity, node_buttons.get(identity, focus))
 		CreatorContext.story_return_scene = ""
+	elif not CreatorContext.encounter_id.is_empty() and node_buttons.has(CreatorContext.encounter_id):
+		focus = node_buttons.get(CreatorContext.encounter_id, focus)
 	if focus != null:
 		focus.call_deferred("grab_focus")
 
@@ -358,8 +383,9 @@ func _close_dependency_review() -> void:
 
 
 func _dependency_decision(category: String, identity: String) -> Dictionary:
+	var scope := str(campaign.get("id", "")) if category in ["battle", "campaign_node", "roster_member"] else ""
 	var decision := ProjectContentDependencyIndex.new(project).deletion_decision(
-		category, identity
+		category, identity, scope
 	)
 	if (
 		category == "campaign"
@@ -644,19 +670,27 @@ func _primary_route(nodes: Array, entry_id: String) -> Array[Dictionary]:
 		var current: Dictionary = by_id[current_id]
 		result.append(current)
 		var next_id := ""
+		var best_rank := 3
 		var best_priority := 2147483647
-		var chosen_event := true
 		for transition_value: Variant in current.get("transitions", []):
 			if not transition_value is Dictionary:
 				continue
 			var transition: Dictionary = transition_value
 			var target := str(transition.get("targetNodeId", ""))
+			if target.is_empty():
+				continue
 			var priority := int(transition.get("priority", 0))
 			var triggered := StageEvents.reads(transition.get("when", {}), event_flags)
-			if target.is_empty() or (triggered and not chosen_event) or (triggered == chosen_event and priority >= best_priority):
+			var cond_kind := _outcome_condition_kind(transition)
+			var rank := 0
+			if triggered:
+				rank = 2
+			elif cond_kind == "defeat":
+				rank = 1
+			if rank > best_rank or (rank == best_rank and priority >= best_priority):
 				continue
+			best_rank = rank
 			best_priority = priority
-			chosen_event = triggered
 			next_id = target
 		current_id = next_id
 	return result
@@ -910,7 +944,14 @@ func _add_node_button(node: Dictionary, battle_number: int, alternate: bool) -> 
 		battle_test_two_buttons[node_id] = test_two
 		_refresh_battle_test_button(node, 1, test_one)
 		_refresh_battle_test_button(node, 2, test_two)
-		var dependencies := _button(_t("campaign.delete.battle_button"), 180)
+		var from_here := _button("FROM HERE", 130)
+		from_here.tooltip_text = "Play the campaign starting from this battle with all routes and endings active."
+		var mode := str(campaign.get("playerMode", "one"))
+		var start_players := 2 if mode == "two" else 1
+		from_here.disabled = not _battle_player_count_allowed(node, start_players)
+		from_here.pressed.connect(_play_campaign_from_node.bind(node_id, start_players))
+		detail_actions.add_child(from_here)
+		var dependencies := _button(_t("campaign.delete.battle_button"), 160)
 		dependencies.tooltip_text = _t("campaign.delete.battle_tooltip")
 		dependencies.pressed.connect(
 			_open_dependency_review.bind("battle", node_id, dependencies)
@@ -1118,7 +1159,7 @@ func _open_story_node(node: Dictionary) -> void:
 	CreatorContext.request_story(
 		str(campaign.get("id", "")), str(node.get("id", "")),
 		str(dialogue_ids[0]) if not dialogue_ids.is_empty() else "", dialogue_ids.is_empty(),
-		"res://campaign_editor.tscn" if node.kind == "terminal" else ""
+		"res://campaign_editor.tscn"
 	)
 	get_tree().change_scene_to_file("res://story_editor.tscn")
 
@@ -1304,15 +1345,21 @@ func _play_battle(node_id: String, players: int) -> void:
 	if not _battle_player_count_allowed(node, players):
 		_set_status(_t("campaign.error.battle_player_count"), true)
 		return
-	if dirty and not _save():
-		return
 	var preview := _battle_preview_source(node_id)
 	if not bool(preview.get("ok", false)):
 		_set_status(str(preview.get("message", _t("campaign.error.battle_test_unavailable"))), true)
 		return
 	var compiled: Dictionary = compiler.compile_source_json(str(preview.source))
 	if not compiled.ok:
+		var diagnostics: Array = compiled.get("diagnostics", [])
 		_set_status(_t("campaign.error.not_playable", {"detail": _diagnostic_summary(compiled)}), true)
+		if not diagnostics.is_empty() and diagnostics[0] is Dictionary:
+			pending_diagnostic = diagnostics[0].duplicate(true)
+			fix_button.text = _diagnostic_fix_label(pending_diagnostic)
+			fix_button.visible = true
+			fix_button.call_deferred("grab_focus")
+		return
+	if dirty and not _save():
 		return
 	var campaign_id := str(campaign.get("id", ""))
 	if campaign_id.is_empty():
@@ -1330,6 +1377,71 @@ func _play_battle(node_id: String, players: int) -> void:
 	get_tree().change_scene_to_file("res://main.tscn")
 
 
+func _play_campaign_from_node(node_id: String, players: int) -> void:
+	if compiler == null or campaign.is_empty():
+		return
+	var preview := _adventure_from_node_source(node_id)
+	if not bool(preview.get("ok", false)):
+		_set_status(str(preview.get("message", _t("campaign.error.battle_test_unavailable"))), true)
+		return
+	var compiled: Dictionary = compiler.compile_source_json(str(preview.source))
+	if not compiled.ok:
+		_set_status(_t("campaign.error.not_playable", {"detail": _diagnostic_summary(compiled)}), true)
+		return
+	if dirty and not _save():
+		return
+	var campaign_id := str(campaign.get("id", ""))
+	var node := _campaign_node(node_id)
+	CreatorContext.choose_map(str(node.get("mapId", "")), node_id)
+	LaunchContext.stage_package(
+		compiled.package,
+		campaign_id,
+		true,
+		players,
+		"res://campaign_editor.tscn",
+		"From %s" % str(node.get("name", node_id))
+	)
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _adventure_from_node_source(node_id: String) -> Dictionary:
+	var candidate: Dictionary = project.duplicate(true)
+	var campaigns: Array = candidate.get("campaigns", [])
+	var target_campaign_id := str(campaign.get("id", ""))
+	for c_val: Variant in campaigns:
+		if not c_val is Dictionary or str(c_val.get("id", "")) != target_campaign_id:
+			continue
+		var flow: Dictionary = c_val.get("flow", {})
+		var nodes: Array = flow.get("nodes", [])
+		var found := false
+		for n_val: Variant in nodes:
+			if n_val is Dictionary and str(n_val.get("id", "")) == node_id:
+				found = true
+				break
+		if not found:
+			return {"ok": false, "message": _t("campaign.error.battle_missing")}
+		# Promote all earlier recruits so heroes expected by this chapter are available.
+		var roster: Array = c_val.get("roster", [])
+		var seen := {}
+		for member: Variant in roster:
+			if member is Dictionary:
+				seen[str(member.get("id", ""))] = true
+		for n_val: Variant in nodes:
+			if not n_val is Dictionary or str(n_val.get("id", "")) == node_id:
+				continue
+			for recruit: Variant in n_val.get("recruits", []):
+				if recruit is Dictionary and not seen.has(str(recruit.get("id", ""))):
+					var copy: Dictionary = recruit.duplicate(true)
+					copy.erase("joinNodeId")
+					roster.append(copy)
+					seen[str(copy.get("id", ""))] = true
+		c_val["roster"] = roster
+		flow["entryNodeId"] = node_id
+		c_val["flow"] = flow
+		return {"ok": true, "source": JSON.stringify(_integer_numbers(candidate), "  ", true) + "\n"}
+	return {"ok": false, "message": _t("campaign.error.battle_missing")}
+
+
 func _play_campaign(players: int) -> void:
 	if compiler == null:
 		_set_status(_t("campaign.error.compiler_unavailable"), true)
@@ -1342,13 +1454,12 @@ func _play_campaign(players: int) -> void:
 	if not guidance.is_empty():
 		_set_status(guidance, true)
 		return
-	if dirty and not _save():
-		return
-	var loaded: Dictionary = library.load_source(project_id)
-	if not loaded.ok:
-		_set_status(_t("campaign.error.open", {"message": loaded.message}), true)
-		return
-	var compiled: Dictionary = compiler.compile_source_json(loaded.source)
+	var launch_source := source
+	if not dirty:
+		var loaded: Dictionary = library.load_source(project_id)
+		if loaded.ok:
+			launch_source = str(loaded.source)
+	var compiled: Dictionary = compiler.compile_source_json(launch_source)
 	if not compiled.ok:
 		var diagnostics: Array = compiled.get("diagnostics", [])
 		_set_status(_t("campaign.error.not_playable", {"detail": _diagnostic_summary(compiled)}), true)
@@ -1357,6 +1468,8 @@ func _play_campaign(players: int) -> void:
 			fix_button.text = _diagnostic_fix_label(pending_diagnostic)
 			fix_button.visible = true
 			fix_button.call_deferred("grab_focus")
+		return
+	if dirty and not _save():
 		return
 	var campaign_id := str(campaign.get("id", ""))
 	if campaign_id.is_empty():
@@ -1680,9 +1793,26 @@ func _review_campaign() -> void:
 		_review_row(_t("campaign.review.nintendo64_ok"))
 	for budget: Dictionary in budget_issues:
 		if str(budget.get("map_id", "")).is_empty():
-			_review_row(str(budget.message))
+			if str(budget.get("code", "")) == "nintendo64_character_drawing_limit":
+				_review_row(str(budget.message), _t("campaign.army"), _open_army)
+			else:
+				_review_row(str(budget.message))
 		else:
 			_review_row(str(budget.message), _t("campaign.review.open_map"), _review_open_map.bind(budget))
+	var psx_issues := CampaignReadiness.playstation_diagnostics(compiler, source, project, str(campaign.get("id", "")))
+	for psx_issue: Dictionary in psx_issues:
+		_review_row(str(psx_issue.message))
+	var warnings := CampaignReadiness.release_warnings(
+		project, campaign, library.has_unsupported_player_assets(project_id)
+	)
+	for warning: Dictionary in warnings:
+		if str(warning.get("screen", "")) == "settings":
+			_review_row(str(warning.message), "Open Game Settings", func() -> void:
+				_review_close()
+				_navigate_to("settings")
+			)
+		else:
+			_review_row(str(warning.message))
 	var catalogs := Translations.catalog_coverage(project)
 	if catalogs.is_empty():
 		_review_row(_t("campaign.review.no_catalogs"))
@@ -1774,6 +1904,8 @@ func _review_open_map(target: Dictionary, map_action := "", players := 0) -> voi
 	CreatorContext.choose_map(str(target.map_id), str(target.node_id))
 	if players > 0:
 		CreatorContext.map_preview_players = players
+	if target.has("code"):
+		CreatorContext.set_diagnostic_focus(target)
 	CreatorContext.request_map_action(map_action)
 	get_tree().change_scene_to_file("res://map_editor.tscn")
 
@@ -1789,7 +1921,8 @@ func _review_open_catalog(language: String, filter: String) -> void:
 func _open_projects() -> void:
 	if dirty and not _save():
 		return
-	CreatorContext.clear()
+	CreatorContext.hub_action = ""
+	CreatorContext.hub_return_scene = ""
 	get_tree().change_scene_to_file("res://creator.tscn")
 
 
@@ -1985,15 +2118,26 @@ func _event_choices(node_id := "") -> Array[Dictionary]:
 			var talk: Dictionary = placement.get("talk", {})
 			var flag := str(talk.get("replyFlagId", ""))
 			if flag.is_empty(): continue
+			var answer_counts := {}
 			for question: Dictionary in talk.get("questions", []):
 				for answer: Dictionary in question.get("answers", []):
 					if answer.has("nextQuestionId"): continue
+					var key := str(answer.text)
+					answer_counts[key] = int(answer_counts.get(key, 0)) + 1
+			var questions: Array = talk.get("questions", [])
+			for q_idx in questions.size():
+				var question: Dictionary = questions[q_idx]
+				for answer: Dictionary in question.get("answers", []):
+					if answer.has("nextQuestionId"): continue
 					var value := int(answer.id)
+					var label := _t("conversation.route.answered", {
+						"character": _talk_placement_name(placement), "answer": str(answer.text),
+					})
+					if int(answer_counts.get(str(answer.text), 0)) > 1:
+						label += " (Q%d)" % (q_idx + 1)
 					events.append({
 						"id": "reply/%s/%d" % [flag, value],
-						"label": _t("conversation.route.answered", {
-							"character": _talk_placement_name(placement), "answer": str(answer.text),
-						}),
+						"label": label,
 						"when": {"kind": "worldFlagEquals", "flagId": flag, "value": value},
 					})
 	return events
@@ -2408,7 +2552,10 @@ func _open_event_detour() -> void:
 		branch_event_select.set_item_metadata(branch_event_select.item_count - 1, event.id)
 	branch_destination.clear()
 	for node: Dictionary in campaign.flow.nodes:
-		branch_destination.add_item(str(node.name))
+		if str(node.id) == outcome_node_id:
+			continue
+		var kind_tag := "BATTLE" if str(node.get("kind", "")) == "encounter" else ("ENDING" if str(node.get("kind", "")) == "terminal" else "STORY")
+		branch_destination.add_item("[%s] %s" % [kind_tag, str(node.name)])
 		branch_destination.set_item_metadata(branch_destination.item_count - 1, node.id)
 	branch_destination.add_item(_t("conversation.route.new_ending"))
 	branch_destination.set_item_metadata(branch_destination.item_count - 1, "")
@@ -2672,10 +2819,23 @@ func _next_ending_id(nodes: Array) -> String:
 	return "ending_%d" % sequence
 
 
+func _default_node_objective_id(node: Dictionary) -> String:
+	if str(node.get("kind", "")) != "encounter":
+		return ""
+	var ids: Variant = node.get("objectiveIds", [])
+	if ids is Array and not ids.is_empty():
+		return str(ids[0])
+	if outcome_objective.item_count > 0:
+		return str(outcome_objective.get_item_metadata(0))
+	return ""
+
+
 func _create_ending() -> void:
 	var name := ending_name.text.strip_edges()
 	if name.is_empty():
-		_set_outcome_status(_t("campaign.error.ending_name"), true)
+		var msg := _t("campaign.error.ending_name")
+		_set_outcome_status(msg, true)
+		CreatorShell.show_toast(self, msg, true)
 		ending_name.grab_focus()
 		return
 	if not ending_node_id.is_empty():
@@ -2702,10 +2862,11 @@ func _create_ending() -> void:
 		"targetNodeId": ending_id,
 		"priority": maximum_priority + 10,
 	}
-	if outcome_objective.item_count > 0:
+	var default_obj := _default_node_objective_id(node)
+	if not default_obj.is_empty():
 		added.when = {
 			"kind": "objectiveResult",
-			"objectiveId": str(outcome_objective.get_item_metadata(0)),
+			"objectiveId": default_obj,
 			"result": "victory" if not has_victory else ("defeat" if not has_defeat else "victory"),
 		}
 	transitions.append(added)
@@ -3143,10 +3304,11 @@ func _add_outcome() -> void:
 		"targetNodeId": _default_outcome_target(),
 		"priority": maximum_priority + 10,
 	}
-	if outcome_objective.item_count > 0:
+	var default_obj := _default_node_objective_id(node)
+	if not default_obj.is_empty():
 		added.when = {
 			"kind": "objectiveResult",
-			"objectiveId": str(outcome_objective.get_item_metadata(0)),
+			"objectiveId": default_obj,
 			"result": "victory" if not has_victory else ("defeat" if not has_defeat else "victory"),
 		}
 	transitions.append(added)
@@ -3250,6 +3412,8 @@ func _set_outcome_status(message: String, failure: bool) -> void:
 	outcome_status.add_theme_color_override(
 		"font_color", Color("ff7a83") if failure else Color("72e08f")
 	)
+	if failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
 
 
 func _build_interface() -> void:
@@ -3312,6 +3476,8 @@ func _build_interface() -> void:
 		subtitle.hide()
 		hint.hide()
 		var toolbar_scroll := ScrollContainer.new()
+		toolbar_scroll.name = "MobileEditorToolbar"
+		toolbar.set_meta("mobile_editor_toolbar", true)
 		toolbar_scroll.position = Vector2(80, 106)
 		toolbar_scroll.size = Vector2(1760, 136)
 		toolbar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -3325,14 +3491,14 @@ func _build_interface() -> void:
 	panel.position = Vector2(80, 232)
 	panel.size = Vector2(1760, 760)
 	if OS.has_feature("android"):
-		panel.position.y = 260
-		panel.size.y = 748
+		panel.position.y = 252
+		panel.size.y = 780
 	panel.add_theme_stylebox_override(
 		"panel", _panel(Color("0c1d29"), 18, Color(0.20, 0.62, 0.78, 0.35))
 	)
 	add_child(panel)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 12)
+	column.add_theme_constant_override("separation", 16 if OS.has_feature("android") else 12)
 	panel.add_child(column)
 	var explanation := _label(
 		_t("campaign.guidance"),
@@ -3431,7 +3597,7 @@ func _build_interface() -> void:
 		campaign_help.custom_minimum_size.x = 1640
 	route_filter = LineEdit.new()
 	route_filter.placeholder_text = _t("campaign.route.search")
-	route_filter.custom_minimum_size = Vector2(0, 46)
+	route_filter.custom_minimum_size = Vector2(0, 62 if OS.has_feature("android") else 46)
 	route_filter.add_theme_font_size_override("font_size", 17)
 	route_filter.tooltip_text = _t("campaign.route.search_tooltip")
 	route_filter.text_changed.connect(_filter_route)
@@ -3440,7 +3606,7 @@ func _build_interface() -> void:
 	column.add_child(route_actions)
 	route_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	route_actions.add_child(route_filter)
-	review_button = _button(_t("campaign.review.open"), 260, 54)
+	review_button = _button(_t("campaign.review.open"), 260, 62 if OS.has_feature("android") else 54)
 	review_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	review_button.disabled = true
 	review_button.pressed.connect(_review_campaign)
@@ -4189,6 +4355,8 @@ func _set_status(message: String, failure: bool) -> void:
 	status_label.add_theme_color_override(
 		"font_color", Color("ff7a83") if failure else Color("72e08f")
 	)
+	if failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
 
 
 func _t(message_id: String, values: Dictionary = {}) -> String:
@@ -4244,6 +4412,8 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and dirty and library != null:
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

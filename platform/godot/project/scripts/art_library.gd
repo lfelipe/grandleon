@@ -31,16 +31,18 @@ const DEFAULT_TEAM_COLOURS := {
 	"amber": Color("bc8325"),
 	"bone": Color("9e9886"),
 }
-const TEAM_TEXTURE_CACHE_LIMIT := 24
 const STYLE_NAMES := [
 	"medieval", "scifi", "mythical", "nature", "sengoku", "undead",
 	"pirates"
 ]
 
+static var _shared_team_textures: Dictionary = {}
+static var _shared_team_texture_order: Array[String] = []
+static var _team_mask_uses_alpha: Dictionary = {}
+
 var _manifest: Dictionary = {}
 var _textures: Dictionary = {}
-var _team_textures: Dictionary = {}
-var _team_texture_order: Array[String] = []
+var _directional_cache: Dictionary = {}
 var _team_colours: Dictionary = DEFAULT_TEAM_COLOURS.duplicate()
 var _mask_to_variant: Array = []
 var _character_assets: Dictionary = {}
@@ -92,9 +94,34 @@ func character_texture(unit: Dictionary) -> Texture2D:
 	return character_frame_texture(character_frame(unit, "idle"))
 
 
-# Masked sheets are recoloured once and shared by the 2D board, Sprite3D
-# figures, creator previews and portraits. This avoids four renderer-specific
-# material paths while preserving the same Texture2D contract everywhere.
+func character_portrait_texture(unit: Dictionary) -> Texture2D:
+	var archetype := _resolved_name(
+		ARCHETYPE_NAMES, int(unit.get("archetype", 0)), 0
+	)
+	var style_index := int(unit.get("style", 0))
+	if style_index < 0 or style_index >= STYLE_NAMES.size() or style_index == 255:
+		style_index = 0
+	var figure_index := int(unit.get("figure", 0))
+	if figure_index == 255:
+		figure_index = 0
+	var style: String = STYLE_NAMES[style_index]
+	var gender := "male" if figure_index == 0 else "female"
+	var path := "res://art/portraits/%s_%s_%s_portrait.png" % [style, archetype, gender]
+	if ResourceLoader.exists(path, "Texture2D"):
+		return texture(path)
+	return null
+
+
+func archetype_icon_texture(archetype_index: int) -> Texture2D:
+	var archetype := _resolved_name(ARCHETYPE_NAMES, archetype_index, 0)
+	var path := "res://art/icons/role_%s.png" % archetype
+	if ResourceLoader.exists(path, "Texture2D"):
+		return texture(path)
+	return null
+
+
+# Canvas previews and portraits still use a Texture2D. The 3D board samples
+# the imported sheet and mask separately and never calls this fallback.
 func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var path := String(frame.get("path", ""))
 	var source := texture(path)
@@ -106,10 +133,15 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var cache_key := "%s|%s|%s" % [
 		path, mask_path, colour.to_html(false),
 	]
-	if _team_textures.has(cache_key):
-		_team_texture_order.erase(cache_key)
-		_team_texture_order.append(cache_key)
-		return _team_textures[cache_key]
+	var tree := Engine.get_main_loop() as SceneTree
+	var settings := tree.root.get_node_or_null(^"RenderQuality") if tree != null else null
+	var cache_limit := int(settings.profile(settings.effective()).get("sprite_cache_limit", 24)) if settings != null else 24
+	while _shared_team_texture_order.size() > cache_limit:
+		_shared_team_textures.erase(_shared_team_texture_order.pop_front())
+	if _shared_team_textures.has(cache_key):
+		_shared_team_texture_order.erase(cache_key)
+		_shared_team_texture_order.append(cache_key)
+		return _shared_team_textures[cache_key]
 	var mask := texture(mask_path)
 	if mask == null:
 		return source
@@ -117,22 +149,42 @@ func character_frame_texture(frame: Dictionary) -> Texture2D:
 	var mask_image := mask.get_image()
 	if (
 		source_image == null or mask_image == null
-		or source_image.get_size() != mask_image.get_size()
+		or not _is_compatible_mask_size(
+			Vector2(source_image.get_size()), Vector2(mask_image.get_size())
+		)
 	):
 		return source
 	var recoloured := _recolour_image(source_image, mask_image, colour)
 	if recoloured == null:
 		return source
+	var cell: Vector2i = frame.get("cell_size", Vector2i.ZERO)
+	if cell.y >= 128:
+		recoloured.generate_mipmaps()
 	var result := ImageTexture.create_from_image(recoloured)
-	while _team_texture_order.size() >= TEAM_TEXTURE_CACHE_LIMIT:
-		_team_textures.erase(_team_texture_order.pop_front())
-	_team_textures[cache_key] = result
-	_team_texture_order.append(cache_key)
+	while _shared_team_texture_order.size() >= cache_limit:
+		_shared_team_textures.erase(_shared_team_texture_order.pop_front())
+	_shared_team_textures[cache_key] = result
+	_shared_team_texture_order.append(cache_key)
 	return result
 
 
 func team_colour(name: String) -> Color:
 	return _team_colours.get(name, Color.WHITE)
+
+
+func team_mask_uses_alpha(path: String) -> bool:
+	if not _team_mask_uses_alpha.has(path):
+		# All authored *_team_mask.png sheets use an alpha mask; avoid a 6.3 MB
+		# main-thread GPU readback & CPU ETC2 decompression per unit on Android.
+		if path.ends_with("_team_mask.png"):
+			_team_mask_uses_alpha[path] = true
+		else:
+			var mask := texture(path)
+			var image := mask.get_image() if mask != null and mask.has_alpha() else null
+			if image != null and image.is_compressed() and image.decompress() != OK:
+				image = null
+			_team_mask_uses_alpha[path] = image != null and image.detect_alpha() != Image.ALPHA_NONE
+	return _team_mask_uses_alpha[path]
 
 
 func character_frame(
@@ -200,8 +252,8 @@ func character_frame(
 func configure_profile(config: Dictionary) -> void:
 	_character_sprite_overrides.clear()
 	_character_sprite_entries.clear()
-	_team_textures.clear()
-	_team_texture_order.clear()
+	_directional_cache.clear()
+	_textures.clear()
 	_team_colours = DEFAULT_TEAM_COLOURS.duplicate()
 	var sprite_value: Variant = config.get("sprite", {})
 	if sprite_value is Dictionary:
@@ -233,10 +285,64 @@ func _resolve_character_sprite(key: String) -> Dictionary:
 	if not value is Dictionary or not _valid_character_sprite(value):
 		return {}
 	var resolved: Dictionary = value.duplicate(true)
+	_apply_imported_sheet_size(resolved)
 	resolved.erase("_directional_sheet")
 	resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
 	_character_sprite_overrides[key] = resolved
 	return resolved
+
+
+func _is_matching_sheet_size(
+	actual: Vector2, expected: Vector2, columns: int, rows: int
+) -> bool:
+	var actual_w := int(actual.x)
+	var actual_h := int(actual.y)
+	var expected_w := int(expected.x)
+	var expected_h := int(expected.y)
+	if actual_w <= 0 or actual_h <= 0 or expected_w <= 0 or expected_h <= 0:
+		return false
+	if actual_w == expected_w and actual_h == expected_h:
+		return true
+	if actual_w >= expected_w or actual_h >= expected_h:
+		return false
+	if actual_w % columns != 0 or actual_h % rows != 0:
+		return false
+	var scale_x := float(actual_w) / float(expected_w)
+	var scale_y := float(actual_h) / float(expected_h)
+	return absf(scale_x - scale_y) <= 0.005
+
+
+func _is_compatible_mask_size(source_size: Vector2, mask_size: Vector2) -> bool:
+	var sw := int(source_size.x)
+	var sh := int(source_size.y)
+	var mw := int(mask_size.x)
+	var mh := int(mask_size.y)
+	if sw <= 0 or sh <= 0 or mw <= 0 or mh <= 0:
+		return false
+	if mw == sw and mh == sh:
+		return true
+	if mw >= sw or mh >= sh:
+		return false
+	var scale_x := float(mw) / float(sw)
+	var scale_y := float(mh) / float(sh)
+	return absf(scale_x - scale_y) <= 0.005
+
+
+func _apply_imported_sheet_size(entry: Dictionary) -> void:
+	var path := String(entry.get("path", ""))
+	var image: Texture2D = _textures.get(path)
+	if image == null:
+		return
+	var columns := maxi(1, int(entry.get("columns", 1)))
+	var rows := maxi(1, int(entry.get("rows", 1)))
+	var actual := image.get_size()
+	var actual_w := int(actual.x)
+	var actual_h := int(actual.y)
+	if actual_w > 0 and actual_h > 0 and actual_w % columns == 0 and actual_h % rows == 0:
+		entry["width"] = actual_w
+		entry["height"] = actual_h
+		entry["tile_width"] = actual_w / columns
+		entry["tile_height"] = actual_h / rows
 
 
 func _valid_character_sprite(entry: Dictionary) -> bool:
@@ -261,7 +367,13 @@ func _valid_character_sprite(entry: Dictionary) -> bool:
 	var image: Texture2D = _textures.get(path)
 	if image == null:
 		image = ResourceLoader.load(path, "Texture2D") as Texture2D
-	if image == null or image.get_size() != Vector2(columns * tile_width, rows * tile_height):
+	if (
+		image == null
+		or not _is_matching_sheet_size(
+			image.get_size(), Vector2(columns * tile_width, rows * tile_height),
+			columns, rows
+		)
+	):
 		return false
 	_textures[path] = image
 	return true
@@ -291,6 +403,7 @@ func _directional_character_override(
 		var resolved: Dictionary = {}
 		if _valid_character_sprite(entry):
 			resolved = entry.duplicate(true)
+			_apply_imported_sheet_size(resolved)
 			resolved["directionalFlip"] = false
 			resolved["_team_mask_path"] = _valid_team_mask_path(resolved)
 		override["_directional_sheet"] = resolved
@@ -312,11 +425,15 @@ func _directional_character_override(
 	var frames_value: Variant = sequence.get("frames", [])
 	if not frames_value is Array or frames_value.is_empty():
 		return {}
-	var result := directional.duplicate(true)
+	var cache_key := "%s|%s|%s" % [str(directional.get("path", "")), heading, state]
+	if _directional_cache.has(cache_key):
+		return _directional_cache[cache_key]
+	var result := directional.duplicate(false)
 	result["sequences"] = {
 		"idle": heading_sequences.get("idle", sequence),
 		"move": heading_sequences.get("move", sequence),
 	}
+	_directional_cache[cache_key] = result
 	return result
 
 
@@ -339,7 +456,10 @@ func _valid_team_mask_path(entry: Dictionary) -> String:
 	var mask: Texture2D = _textures.get(mask_path)
 	if mask == null:
 		mask = ResourceLoader.load(mask_path, "Texture2D") as Texture2D
-	if source == null or mask == null or source.get_size() != mask.get_size():
+	if (
+		source == null or mask == null
+		or not _is_compatible_mask_size(source.get_size(), mask.get_size())
+	):
 		return ""
 	_textures[mask_path] = mask
 	return mask_path
@@ -355,16 +475,24 @@ func _recolour_image(
 ) -> Image:
 	if (
 		source_value == null or mask_value == null
-		or source_value.get_size() != mask_value.get_size()
+		or not _is_compatible_mask_size(
+			Vector2(source_value.get_size()), Vector2(mask_value.get_size())
+		)
 	):
 		return null
 	# Work on copied base levels so the cached source and mask are untouched.
 	var source := source_value.duplicate()
 	var mask := mask_value.duplicate()
+	if source.is_compressed() and source.decompress() != OK:
+		return null
+	if mask.is_compressed() and mask.decompress() != OK:
+		return null
 	source.convert(Image.FORMAT_RGBA8)
 	mask.convert(Image.FORMAT_RGBA8)
 	source.clear_mipmaps()
 	mask.clear_mipmaps()
+	if mask.get_size() != source.get_size():
+		mask.resize(source.get_width(), source.get_height(), Image.INTERPOLATE_BILINEAR)
 	if not ClassDB.class_exists(&"GrandleonSpriteTint"):
 		return null
 	var source_bytes: PackedByteArray = ClassDB.class_call_static(

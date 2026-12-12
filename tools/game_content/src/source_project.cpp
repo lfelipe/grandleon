@@ -1290,6 +1290,115 @@ SourceParseResult parse_source_project_json(std::string_view json) {
             mapper.result.source.battle_closeups = *flag;
         }
     }
+    const Json* title_screen =
+        mapper.member(*root, "titleScreen", "$", false);
+    if (title_screen != nullptr) {
+        const Object* ts_obj = mapper.object(*title_screen, "$.titleScreen");
+        if (ts_obj != nullptr) {
+            for (const auto& [key, unused] : *ts_obj) {
+                (void)unused;
+                if (key != "subtitle" && key != "creditLine" &&
+                    key != "emblemId" && key != "typographyStyle" &&
+                    key != "paletteId" && key != "backdropId" &&
+                    key != "titleMusicId") {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen." + key,
+                        "unknown titleScreen field"
+                    );
+                }
+            }
+            if (const auto subtitle =
+                    mapper.string(*ts_obj, "subtitle", "$.titleScreen", false)) {
+                if (subtitle->size() > 256U) {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.subtitle",
+                        "subtitle exceeds maximum length"
+                    );
+                } else {
+                    mapper.result.source.title_screen.subtitle = *subtitle;
+                }
+            }
+            if (const auto credit =
+                    mapper.string(*ts_obj, "creditLine", "$.titleScreen", false)) {
+                if (credit->size() > 256U) {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.creditLine",
+                        "creditLine exceeds maximum length"
+                    );
+                } else {
+                    mapper.result.source.title_screen.credit_line = *credit;
+                }
+            }
+            if (const auto emblem =
+                    mapper.string(*ts_obj, "emblemId", "$.titleScreen", false)) {
+                const auto index = title_emblem_index(*emblem);
+                if (index < title_emblem_count) {
+                    mapper.result.source.title_screen.emblem = index;
+                } else {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.emblemId",
+                        "not a supported title emblem"
+                    );
+                }
+            }
+            if (const auto typography =
+                    mapper.string(*ts_obj, "typographyStyle", "$.titleScreen", false)) {
+                const auto index = title_typography_index(*typography);
+                if (index < title_typography_count) {
+                    mapper.result.source.title_screen.typography = index;
+                } else {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.typographyStyle",
+                        "not a supported title typography style"
+                    );
+                }
+            }
+            if (const auto palette =
+                    mapper.string(*ts_obj, "paletteId", "$.titleScreen", false)) {
+                const auto index = title_palette_index(*palette);
+                if (index < title_palette_count) {
+                    mapper.result.source.title_screen.palette = index;
+                } else {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.paletteId",
+                        "not a supported title palette"
+                    );
+                }
+            }
+            if (const auto backdrop =
+                    mapper.string(*ts_obj, "backdropId", "$.titleScreen", false)) {
+                const auto index = title_backdrop_index(*backdrop);
+                if (index < title_backdrop_count) {
+                    mapper.result.source.title_screen.backdrop = index;
+                } else {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.backdropId",
+                        "not a supported title backdrop"
+                    );
+                }
+            }
+            if (const auto music =
+                    mapper.string(*ts_obj, "titleMusicId", "$.titleScreen", false)) {
+                const auto index = title_music_index(*music);
+                if (index < title_music_count) {
+                    mapper.result.source.title_screen.title_music = index;
+                } else {
+                    mapper.error(
+                        SourceDiagnosticCode::invalid_value,
+                        "$.titleScreen.titleMusicId",
+                        "not a supported title music track"
+                    );
+                }
+            }
+        }
+    }
     const auto character_style =
         mapper.string(*root, "characterStyleId", "$", false);
     if (character_style) {

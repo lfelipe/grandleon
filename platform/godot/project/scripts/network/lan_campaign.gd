@@ -84,16 +84,25 @@ func save_checkpoint(slot: int) -> bool:
 	if net.role != "host":
 		_error = Localization.text("lan.host_saves")
 		return false
-	if slot < 1 or slot > 3 or not checkpoint_save_ready(): return false
+	if slot < 1 or slot > 3 or not checkpoint_save_ready():
+		_error = Localization.text("player.save.auto_no_checkpoint")
+		return false
 	var base := _journal_base
 	if _snapshot.get("native_battle_journal", false):
 		base = native.campaign_checkpoint_bytes()
-		if not native.is_battle_checkpoint(base): return false
+		if not native.is_battle_checkpoint(base):
+			_error = Localization.text("player.save.auto_no_checkpoint")
+			return false
 	var saved: bool = checkpoints.write(slot, base, _journal, _snapshot)
-	if not saved: _error = Localization.text(checkpoints.error)
+	if not saved:
+		_error = Localization.text(checkpoints.error)
+	else:
+		_events.append({"type": "checkpoint_saved", "slot": slot})
 	return saved
 func load_checkpoint(slot: int) -> bool:
-	if net.role != "host" or is_restoring() or shop.busy() or checkpoints == null or slot < 1 or slot > 3: return false
+	if net.role != "host" or is_restoring() or shop.busy() or checkpoints == null or slot < 1 or slot > 3:
+		_error = Localization.text("lan.host_saves" if net.role != "host" else "player.shop.saving")
+		return false
 	var saved: Dictionary = checkpoints.read(slot)
 	if saved.is_empty():
 		_error = Localization.text(checkpoints.error if not checkpoints.error.is_empty() else "lan.invalid_save")
@@ -101,7 +110,9 @@ func load_checkpoint(slot: int) -> bool:
 	return _restore(saved)
 
 func reset_progress() -> bool:
-	if net.role != "host" or not net.connected or shop.busy(): return false
+	if net.role != "host" or not net.connected or shop.busy():
+		_error = Localization.text("lan.partner_left" if net.role == "host" and not net.connected else ("player.shop.saving" if shop.busy() else "lan.host_saves"))
+		return false
 	if not native.reset_progress(): return false
 	if checkpoints != null: checkpoints.erase_auto()
 	_journal.clear()
@@ -589,7 +600,9 @@ func _shop_connection_changed() -> void:
 		return
 	_invalidate_threats(_threat_revision)
 	_shop_waiting_request = 0
-	if net.role == "host": shop.reconnect()
+	if net.role == "host":
+		shop.reconnect()
+		_events.append({"type": "shop_disconnected"})
 	else:
 		_shop_state.clear()
 		_events.append({"type":"shop_disconnected"})

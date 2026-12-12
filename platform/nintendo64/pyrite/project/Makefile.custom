@@ -7,7 +7,7 @@ ifndef GRANDLEON_N64_BUILD
 $(error GRANDLEON_N64_BUILD must point at the cross-compiled Grandleon build)
 endif
 
-N64_CXXFLAGS += -std=gnu++20 -fno-exceptions -O3 -Isrc -Isrc/user \
+N64_CXXFLAGS += -std=gnu++20 -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -O3 -Isrc -Isrc/user \
 	-I$(GRANDLEON_REPO)/engine/core/include \
 	-I$(GRANDLEON_REPO)/engine/campaign/include \
 	-I$(GRANDLEON_REPO)/engine/campaign_runtime/include \
@@ -57,11 +57,17 @@ $(BUILD_DIR)/grandleon-libs-ready: $(GRANDLEON_LIBS)
 	@mkdir -p $(dir $@)
 	@touch $@
 $(BUILD_DIR)/$(ROM_NAME).elf: $(BUILD_DIR)/grandleon-libs-ready
-LDFLAGS += --start-group $(GRANDLEON_LIBS) --end-group
+LDFLAGS += --wrap=joypad_poll --start-group $(GRANDLEON_LIBS) --end-group
 
 filesystem/game.gpk: assets/game.gpk
 	@mkdir -p $(dir $@)
 	$(N64_BINDIR)/mkasset -c 1 -w 256 -o $(dir $@) "$<"
+filesystem/settlement_art.bin: assets/settlement_art.bin
+	@mkdir -p $(dir $@)
+	cp "$<" "$@"
+filesystem/stone_keep_art.bin: assets/stone_keep_art.bin
+	@mkdir -p $(dir $@)
+	cp "$<" "$@"
 
 filesystem/material_atlas.sprite: assets/material_atlas.png
 	@mkdir -p $(dir $@)
@@ -69,7 +75,46 @@ filesystem/material_atlas.sprite: assets/material_atlas.png
 filesystem/soft_shadow.sprite: assets/soft_shadow.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
+filesystem/surface_detail.sprite: assets/surface_detail.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
+filesystem/tree_detail.sprite: assets/tree_detail.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/cliff_rock.sprite: assets/cliff_rock.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/bridge_wood.sprite: assets/bridge_wood.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/cottage_wall.sprite: assets/cottage_wall.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/cottage_roof.sprite: assets/cottage_roof.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/particle_atlas.sprite: assets/particle_atlas.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
+filesystem/castle_masonry.sprite: assets/castle_masonry.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 0 -o $(dir $@) "$<"
+filesystem/combat_vfx.sprite: assets/combat_vfx.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f I8 -c 0 -o $(dir $@) "$<"
 filesystem/combat_backdrop.sprite: assets/combat_backdrop.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/title_logo.sprite: assets/title_logo.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI4 -c 0 -o $(dir $@) "$<"
+filesystem/title_backdrop.sprite: assets/title_backdrop.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/hq_%.sprite: assets/hq_%.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f RGBA16 -c 1 -o $(dir $@) "$<"
+filesystem/portrait_%.sprite: assets/portrait_%.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
 
@@ -81,27 +126,54 @@ filesystem/music_%.wav64: assets/music_%.wav
 	@mkdir -p $(dir $@)
 	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 1 \
 		--wav-loop true -o $(dir $@) "$<"
+# The short footstep trips the pinned encoder's Huffman table assertion.
+# Its single uncompressed PCM stream costs less than 4 KiB on the ROM.
+filesystem/move_cue.wav64: assets/move_cue.wav
+	@mkdir -p $(dir $@)
+	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 0 \
+		--wav-loop false -o $(dir $@) "$<"
 filesystem/%_cue.wav64: assets/%_cue.wav
 	@mkdir -p $(dir $@)
 	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 1 \
 		--wav-loop false -o $(dir $@) "$<"
 
 include generated/ProjectAssets.mk
+filesystem/unit_%_close_idle.sprite: assets/unit_%_close_idle.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/unit_%_close_attack.sprite: assets/unit_%_close_attack.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
+filesystem/unit_%_close_hurt.sprite: assets/unit_%_close_hurt.png
+	@mkdir -p $(dir $@)
+	$(N64_MKSPRITE) -f CI8 -c 0 -o $(dir $@) "$<"
 filesystem/unit_%.sprite: assets/unit_%.png
 	@mkdir -p $(dir $@)
 	$(N64_MKSPRITE) -f CI4 -c 0 -o $(dir $@) "$<"
 
 GRANDLEON_DFS_INPUTS := \
 	filesystem/game.gpk \
+	filesystem/settlement_art.bin \
+	filesystem/stone_keep_art.bin \
 	filesystem/material_atlas.sprite \
 	filesystem/soft_shadow.sprite \
+	filesystem/surface_detail.sprite \
+	filesystem/tree_detail.sprite \
+	filesystem/cliff_rock.sprite \
+	filesystem/bridge_wood.sprite \
+	filesystem/cottage_wall.sprite \
+	filesystem/cottage_roof.sprite \
+	filesystem/particle_atlas.sprite \
+	filesystem/castle_masonry.sprite \
+	filesystem/combat_vfx.sprite \
 	filesystem/combat_backdrop.sprite \
+	filesystem/title_logo.sprite \
 	filesystem/ambience.wav64 \
 	filesystem/ui_cue.wav64 \
 	filesystem/impact_cue.wav64 \
 	filesystem/victory_cue.wav64 \
 	$(foreach n,1 2 3 4 5,filesystem/music_$(n).wav64) \
-	$(foreach cue,blade bow heavy arcane healing miss,filesystem/$(cue)_cue.wav64) \
+	$(foreach cue,blade bow heavy arcane healing miss focus cancel refuse move dialogue defeat,filesystem/$(cue)_cue.wav64) \
 	$(GRANDLEON_PROJECT_SPRITES)
 # Pyrite's editor-side asset pass can leave same-named compressed placeholders
 # in `filesystem/` before GNU make evaluates these cartridge-specific rules.

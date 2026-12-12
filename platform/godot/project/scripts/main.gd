@@ -34,6 +34,11 @@ var lan_status_panel: PanelContainer
 var lan_status_text: Label
 var lan_retry_button: Button
 var mobile_gestures := MobileInput.new()
+var mobile_twist := 0.0
+var mobile_turn_confirmation := 0
+var mobile_turn_confirmation_key := ""
+var mobile_combat_touch := -1
+var mobile_combat_touch_started := 0
 var mobile_bar: PanelContainer
 var mobile_menu_panel: PanelContainer
 var mobile_context_row: HBoxContainer
@@ -48,9 +53,9 @@ var mobile_seat := 0
 var mobile_backgrounded := false
 var mobile_host_resume_pending := false
 var mobile_previously_paused := false
-var mobile_previously_muted := false
 var mobile_top_panel: Control
 var mobile_dialogue_panel: Control
+var mobile_dialogue_skip: Button
 var mobile_session_panel: Control
 var mobile_session_column: VBoxContainer
 var mobile_session_pages: VBoxContainer
@@ -133,6 +138,7 @@ var included_campaign_smoke := false
 var player_localization_preview := false
 var draft_preview := false
 var preview_return_scene := ""
+var preview_staged_snapshot: Dictionary = {}
 var preview_label := ""
 var campaign_save_state := ""
 var campaign_complete := false
@@ -178,16 +184,46 @@ var action_popup_titles: Array[Label] = []
 var action_popup_lists: Array[RichTextLabel] = []
 
 var title_label: Label
+var objective_label: Label
 var status_label: Label
 var turn_label: Label
 var initiative_label: Label
+var initiative_bar: HBoxContainer
+var initiative_signature := ""
+var ready_button: Button
+var danger_button: Button
+var speed_button: Button
+var compass_label: Label
+var battle_speed := 1
+var quality_sample_after := 0
+var quality_slow_windows := 0
+var enemy_held_confirm := false
+var camera_trigger_latches: Dictionary = {}
+const MobileHaptics = preload("res://scripts/mobile_haptics.gd")
+var inspect_button: Button
+var inspect_expanded := false
+var inspected_unit := 0
 var unit_panel: PanelContainer
+var unit_portrait: TextureRect
+var unit_portrait_id := 0
+var unit_role_icon: TextureRect
 var help_panel: PanelContainer
 var unit_name: Label
 var unit_stats: RichTextLabel
 var threat_button: Button
 var scout_button: Button
 var scouting := false
+var show_all_threats := false
+var all_threats_revision := -1
+var all_threats_tiles: Array = []
+var last_input_was_keyboard := false
+var desktop_pan_dragging := false
+var desktop_pan_last := Vector2.ZERO
+var desktop_pan_moved := false
+var end_turn_armed_seat := -1
+var end_turn_armed_at := 0
+var queued_enemy_events: Array = []
+var enemy_event_wait_until := 0
 var retry_panel: CenterContainer
 var retry_header: Label
 var retry_buttons: Array[Button] = []
@@ -223,6 +259,7 @@ var session_menu_hint: Label
 var session_menu_diagnostics: Label
 var session_menu_root: VBoxContainer
 var campaign_statistics_panel: PanelContainer
+var campaign_statistics_captions: Dictionary = {}
 var campaign_statistics_values: Dictionary = {}
 var session_menu_saves: VBoxContainer
 var session_menu_slot_actions: VBoxContainer
@@ -230,7 +267,13 @@ var session_menu_settings: VBoxContainer
 var session_menu_resume: Button
 var session_menu_projects: Button
 var session_menu_save_load: Button
+var session_menu_restart_test: Button
+var session_menu_release_seat: Button
 var session_menu_settings_button: Button
+var session_menu_return_root_button: Button
+var session_menu_audio_save_timer: Timer
+var lan_menu_button: Button
+var _collection_last_text := ""
 var session_menu_camera: Button
 var session_menu_text: Button
 var session_menu_stick: Button
@@ -241,6 +284,7 @@ var session_menu_music_label: Label
 var session_menu_closeups: Button
 var session_menu_cinematic_motion: Button
 var session_menu_fps: Button
+var session_menu_haptics: Button
 var session_menu_language: Button
 var session_menu_new_campaign: Button
 var session_menu_quit: Button
@@ -266,11 +310,14 @@ var pending_language_launch: Dictionary = {}
 
 
 func _ready() -> void:
+	if OS.has_feature("android"): OS.low_processor_usage_mode = false
 	PCNavigation.set_ui_button_bridge(false)
 	_parse_arguments()
 	campaign_save_state = _ui("player.save.auto_no_checkpoint")
 	var staged: Dictionary = LaunchContext.take_package()
 	draft_preview = bool(staged.get("draft_preview", false))
+	if draft_preview:
+		preview_staged_snapshot = staged.duplicate()
 	campaign_save_scope = str(staged.get("save_scope", ""))
 	if not staged.is_empty():
 		campaign_key = str(staged.get("campaign", campaign_key))
@@ -324,6 +371,7 @@ func _ready() -> void:
 	)
 	effects_level = float(stored_settings.get("effects_level", 1.0))
 	music_level = float(stored_settings.get("music_level", 0.45))
+	battle_speed = int(stored_settings.get("battle_speed", 1))
 	cinematic_motion = String(stored_settings.get("cinematic_motion", "full"))
 	show_fps_enabled = bool(stored_settings.get("show_fps", false))
 	PCAudio.set_effects_level(effects_level)
@@ -359,11 +407,13 @@ func _ready() -> void:
 	if controls_smoke:
 		_run_controls_smoke()
 		return
+	if battle_history == null:
+		battle_history = BattleHistory.new()
 	session = load("res://scripts/network/lan_campaign.gd").new(LANSession) if LANSession.active() else ClassDB.instantiate("GrandleonSession")
 	if session == null:
 		_show_fatal(_ui("player.error.native_bridge"))
 		return
-	if not LANSession.active() and not campaign_save_root.is_empty():
+	if not LANSession.active():
 		session = load("res://scripts/local_campaign.gd").new(session)
 	var launch_package := PackedByteArray()
 	if staged.is_empty():
@@ -383,8 +433,11 @@ func _ready() -> void:
 	game_languages.clear()
 	for value: Variant in authored_languages:
 		game_languages.append(str(value))
+	var shell_language := Localization.current_language()
 	var remembered_language := str(stored_settings.get("game_language", ""))
-	if game_language.is_empty() and remembered_language in game_languages:
+	if game_language.is_empty() and shell_language in game_languages:
+		game_language = shell_language
+	elif game_language.is_empty() and remembered_language in game_languages:
 		game_language = remembered_language
 	if game_language.is_empty() and authored_languages.size() > 1:
 		_show_game_language_picker(staged, launch_package, language_info)
@@ -422,7 +475,6 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if mobile_backgrounded:
 		get_tree().paused = mobile_previously_paused
-		AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), mobile_previously_muted)
 	if session:
 		session.stop()
 
@@ -433,23 +485,30 @@ func _process(delta: float) -> void:
 	if LANSession.active(): _update_lan_status()
 	if OS.has_feature("android"):
 		_update_mobile_controls()
+		_update_long_press_ring()
+		var inspection: Dictionary = mobile_gestures.inspect()
+		if not inspection.is_empty():
+			_mobile_inspect(inspection.position)
+		if mobile_combat_touch != -1 and combat_cinematic != null and combat_cinematic.is_active():
+			combat_cinematic.set_fast_forward(Time.get_ticks_msec() - mobile_combat_touch_started >= 180)
 	frame_timing.sample(delta)
+	_update_render_pacing()
+	_update_controller_camera(delta)
 	if show_fps_enabled:
 		_update_fps_overlay()
 	if _session_menu_visible():
 		_update_session_diagnostics()
 	if not session:
 		return
-	var events: Array = session.poll()
-	for index in events.size():
-		var event: Dictionary = events[index]
-		var opening_surroundings: Dictionary = {}
-		if event.get("type") == "battle_begins" and index + 1 < events.size():
-			var following: Dictionary = events[index + 1]
-			if following.get("type") == "battle_surroundings":
-				# Apply the authored edge on the first build when both events arrive together.
-				opening_surroundings = _battle_surroundings_from_event(following)
-		_handle_event(event, opening_surroundings)
+	var polled: Array = session.poll()
+	if not polled.is_empty():
+		if _should_pace_enemy_batch(polled):
+			queued_enemy_events.append_array(polled)
+		else:
+			if not queued_enemy_events.is_empty():
+				_flush_queued_enemy_events()
+			_dispatch_event_batch(polled)
+	_step_queued_enemy_events()
 	_update_scout_button()
 	_update_retry_panel()
 	_refresh_threat()
@@ -533,22 +592,124 @@ func _process(delta: float) -> void:
 		get_tree().quit()
 
 
+func _should_pace_enemy_batch(events: Array) -> bool:
+	if (
+		smoke_auto or coop_smoke or demo_reel or menu_preview or board_preview
+		or DisplayServer.get_name() == "headless"
+		or snapshot.is_empty()
+	):
+		return false
+	var enemy_presentations := 0
+	for ev: Dictionary in events:
+		if ev.get("type") == "presentation":
+			for eff: Dictionary in ev.get("events", []):
+				var uid := int(eff.get("unit_id", 0))
+				var u := _unit_by_id(uid)
+				if not u.is_empty() and str(u.get("side", "")) == "second":
+					enemy_presentations += 1
+					break
+	return enemy_presentations >= 2
+
+
+func _dispatch_event_batch(events: Array) -> void:
+	for index in events.size():
+		var event: Dictionary = events[index]
+		var opening_surroundings: Dictionary = {}
+		if event.get("type") == "battle_begins" and index + 1 < events.size():
+			var following: Dictionary = events[index + 1]
+			if following.get("type") == "battle_surroundings":
+				opening_surroundings = _battle_surroundings_from_event(following)
+		_handle_event(event, opening_surroundings)
+
+
+func _step_queued_enemy_events() -> void:
+	if queued_enemy_events.is_empty() or (combat_cinematic != null and combat_cinematic.is_active()):
+		return
+	var now := Time.get_ticks_msec()
+	if now < enemy_event_wait_until and not enemy_held_confirm:
+		return
+	while not queued_enemy_events.is_empty():
+		var ev: Dictionary = queued_enemy_events.pop_front()
+		_handle_event(ev)
+		if ev.get("type") == "snapshot":
+			var fast := enemy_held_confirm or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_ENTER)
+			enemy_event_wait_until = now + roundi((70.0 if fast else 260.0) / _battle_speed_factor())
+			return
+
+
+func _flush_queued_enemy_events() -> void:
+	enemy_event_wait_until = 0
+	var remaining := queued_enemy_events.duplicate()
+	queued_enemy_events.clear()
+	_dispatch_event_batch(remaining)
+
+
 func _stage_overview_active() -> bool:
 	return board != null and board.has_method("stage_overview_active") and board.stage_overview_active()
 
 
 func _input(event: InputEvent) -> void:
-	if mobile_backgrounded or game_language_picker_layer != null:
+	if mobile_backgrounded:
 		return
+	if game_language_picker_layer != null:
+		if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) or (
+			event is InputEventJoypadButton and event.pressed and controls.matches("cancel", event.button_index)
+		):
+			get_viewport().set_input_as_handled()
+			_return_home()
+		return
+	if event is InputEventKey or event is InputEventMouseButton or event is InputEventMouseMotion:
+		last_input_was_keyboard = true
+	elif event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		last_input_was_keyboard = false
 	if _session_menu_visible():
 		_handle_session_menu_input(event)
 		return
+	if lan_status_panel != null and lan_status_panel.visible:
+		if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) or (
+			event is InputEventJoypadButton and event.pressed and (controls.matches("menu", event.button_index) or controls.matches("menu_alt", event.button_index))
+		):
+			_open_session_menu(true)
+			get_viewport().set_input_as_handled()
+			return
+		var focused_lan := get_viewport().gui_get_focus_owner()
+		if focused_lan is Button and lan_status_panel.is_ancestor_of(focused_lan) and not focused_lan.disabled:
+			if (event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_SPACE]) or (
+				event is InputEventJoypadButton and event.pressed and controls.matches("confirm", event.button_index)
+			):
+				focused_lan.pressed.emit()
+				get_viewport().set_input_as_handled()
+				return
 	var controller_event := event is InputEventJoypadButton or event is InputEventJoypadMotion
 	if talk_panel != null and talk_panel.visible:
+		if event is InputEventAction:
+			for act: StringName in [&"ui_up", &"ui_down", &"ui_left", &"ui_right"]:
+				if event.is_action(act):
+					get_viewport().set_input_as_handled()
+					return
 		if controller_event and int(device_to_seat.get(event.device, -1)) != int(talk_selection.seat):
 			get_viewport().set_input_as_handled()
+		elif event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode in [KEY_UP, KEY_W]:
+				talk_panel.step_focus(-1)
+				get_viewport().set_input_as_handled()
+			elif event.keycode in [KEY_DOWN, KEY_S]:
+				talk_panel.step_focus(1)
+				get_viewport().set_input_as_handled()
+			elif event.keycode in [KEY_ENTER, KEY_SPACE]:
+				talk_panel.activate_answer()
+				get_viewport().set_input_as_handled()
+			elif event.keycode == KEY_ESCAPE:
+				talk_panel.hide()
+				get_viewport().set_input_as_handled()
 		elif event is InputEventJoypadButton and event.pressed:
-			if controls.matches("confirm", event.button_index):
+			if event.button_index == JOY_BUTTON_DPAD_UP:
+				talk_panel.step_focus(-1)
+				get_viewport().set_input_as_handled()
+			elif event.button_index == JOY_BUTTON_DPAD_DOWN:
+				talk_panel.step_focus(1)
+				get_viewport().set_input_as_handled()
+			elif controls.matches("confirm", event.button_index):
 				talk_panel.activate_answer()
 				get_viewport().set_input_as_handled()
 			elif controls.matches("cancel", event.button_index):
@@ -559,12 +720,29 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if retry_panel != null and retry_panel.visible:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_open_session_menu(true)
+			get_viewport().set_input_as_handled()
+			return
 		if event is InputEventJoypadButton and event.pressed:
 			var seat := int(device_to_seat.get(event.device, -1))
-			if seat >= 0 and controls.matches("confirm", event.button_index):
-				_choose_defeat(true, seat)
+			if controls.matches("menu", event.button_index) or controls.matches("menu_alt", event.button_index):
+				_open_session_menu(true)
+			elif seat >= 0 and controls.matches("confirm", event.button_index):
+				var focused_retry := get_viewport().gui_get_focus_owner()
+				if focused_retry is Button and retry_panel.is_ancestor_of(focused_retry) and not focused_retry.disabled:
+					focused_retry.pressed.emit()
+				else:
+					_choose_defeat(true, seat)
 			elif seat >= 0 and controls.matches("cancel", event.button_index):
-				_choose_defeat(false, seat)
+				if player_count > 1 and not LANSession.active():
+					if accept_defeat_button != null and not accept_defeat_button.disabled:
+						if get_viewport().gui_get_focus_owner() == accept_defeat_button:
+							_choose_defeat(false, seat)
+						else:
+							accept_defeat_button.grab_focus()
+				else:
+					_choose_defeat(false, seat)
 			get_viewport().set_input_as_handled()
 		return
 	if _stage_overview_active():
@@ -574,21 +752,33 @@ func _input(event: InputEvent) -> void:
 		if skip: board.finish_stage_overview()
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventJoypadButton and controls.matches("confirm", event.button_index):
+		enemy_held_confirm = event.pressed and not queued_enemy_events.is_empty()
+	if not queued_enemy_events.is_empty():
+		var skip_enemy: bool = (event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE]) or (
+			event is InputEventJoypadButton and event.pressed and controls.matches("cancel", event.button_index)
+		)
+		if skip_enemy:
+			_flush_queued_enemy_events()
+			get_viewport().set_input_as_handled()
+			return
 	if player_pack != null and player_pack.visible:
 		if controller_event and int(device_to_seat.get(event.device, -1)) != player_pack.seat:
 			get_viewport().set_input_as_handled()
+		elif event is InputEventKey and player_count > 1 and not LANSession.active() and keyboard_seat >= 0 and keyboard_seat != player_pack.seat:
+			get_viewport().set_input_as_handled()
 		elif player_pack.handle_input(event, controls): get_viewport().set_input_as_handled()
 		return
-	if collection_button != null and collection_button.visible and ((event is InputEventMouseButton or event is InputEventScreenTouch) and collection_button.get_global_rect().has_point(event.position)):
-		return
-	if threat_button != null and threat_button.is_visible_in_tree() and (
-		event is InputEventMouseButton or event is InputEventScreenTouch
-	) and threat_button.get_global_rect().has_point(event.position):
-		return
-	if scout_button != null and scout_button.is_visible_in_tree() and (
-		event is InputEventMouseButton or event is InputEventScreenTouch
-	) and scout_button.get_global_rect().has_point(event.position):
-		return
+	if event is InputEventMouseButton or event is InputEventScreenTouch:
+		var over_top_button := (
+			(collection_button != null and collection_button.visible and collection_button.get_global_rect().has_point(event.position))
+			or (threat_button != null and threat_button.is_visible_in_tree() and threat_button.get_global_rect().has_point(event.position))
+			or (scout_button != null and scout_button.is_visible_in_tree() and scout_button.get_global_rect().has_point(event.position))
+		)
+		if over_top_button:
+			if event is InputEventScreenTouch and not event.pressed:
+				mobile_gestures.reset()
+			return
 	if OS.has_feature("android"):
 		# Let Controls receive emulated mouse events; only the original screen
 		# gesture may issue a board command, after release and drag rejection.
@@ -622,22 +812,72 @@ func _input(event: InputEvent) -> void:
 			return
 		return
 	if _management_visible():
-		var shop_player := (int(device_to_seat.get(event.device, -1)) + 1) if event is InputEventJoypadButton else (maxi(0, keyboard_seat) + 1)
+		var shop_player: int = (int(device_to_seat.get(event.device, -1)) + 1) if event is InputEventJoypadButton else (
+			int(campaign_manager.shop.active_player) if campaign_manager.shop.visible and not campaign_manager.shop.split else (maxi(0, keyboard_seat) + 1)
+		)
 		if campaign_manager.handle_input(event, controls, shop_player):
 			get_viewport().set_input_as_handled()
 		return
+	if not OS.has_feature("android") and not _dialogue_visible() and board != null:
+		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			if board.has_method("zoom_view"):
+				board.zoom_view(1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12)
+				get_viewport().set_input_as_handled()
+				return
+		if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
+			if event.pressed:
+				desktop_pan_dragging = true
+				desktop_pan_last = event.position
+				desktop_pan_moved = false
+			else:
+				var was_right: bool = event.button_index == MOUSE_BUTTON_RIGHT
+				var had_drag := desktop_pan_moved
+				desktop_pan_dragging = false
+				desktop_pan_moved = false
+				if was_right and not had_drag:
+					var cancel_seat := _ensure_keyboard_seat()
+					if cancel_seat >= 0:
+						if scouting: _toggle_scout(cancel_seat)
+						elif bool(action_popups[cancel_seat].get("open", false)): _cancel(cancel_seat)
+						elif selected_units[cancel_seat] != 0: _cancel(cancel_seat)
+						elif pinned_threat != 0: pinned_threat = 0
+					get_viewport().set_input_as_handled()
+					return
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseMotion and desktop_pan_dragging:
+			var delta_pan: Vector2 = event.position - desktop_pan_last
+			desktop_pan_last = event.position
+			if delta_pan.length_squared() > 9.0:
+				desktop_pan_moved = true
+			if desktop_pan_moved and board.has_method("pan_view"):
+				board.pan_view(delta_pan)
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseMotion and not OS.has_feature("android") and not _dialogue_visible():
-		var seat := keyboard_seat
-		if board != null and seat >= 0 and seat < seats.size() and selected_units[seat] != 0 and action_modes[seat] in ["move", "ability"] and not action_popups[seat].get("open", false):
-			var cell: Vector2i = board.cell_at(event.position)
+		var seat := keyboard_seat if keyboard_seat >= 0 else (0 if player_count == 1 and not seats.is_empty() else -1)
+		if board != null and seat >= 0 and seat < seats.size() and not action_popups[seat].get("open", false):
+			var cell := _pointer_cell(event.position, seat)
 			if cell.x >= 0 and cell != Vector2i(seats[seat].cursor):
 				hud_seat = seat
 				seats[seat].cursor = cell
-				board.set_seats(seats)
-				if action_modes[seat] == "ability":
-					_refresh_selected_panel(seat)
+				if board.has_method("set_seats_without_focus"):
+					board.set_seats_without_focus(seats)
 				else:
-					_update_move_route(seat)
+					board.set_seats(seats)
+				if selected_units[seat] != 0:
+					if action_modes[seat] in ["ability", "attack", "talk"]:
+						_refresh_selected_panel(seat)
+					else:
+						_update_move_route(seat)
+				elif scouting:
+					_scout_cell(seat)
+				else:
+					var hovered := _visible_unit_at(cell)
+					if not hovered.is_empty():
+						_show_unit(hovered, seat)
+					else:
+						_scout_cell(seat)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _dialogue_visible():
 			_advance_dialogue()
@@ -752,6 +992,8 @@ func _layout_game_language_picker(panel: PanelContainer, choices: VBoxContainer)
 	if not is_inside_tree() or not is_instance_valid(panel) or not panel.is_inside_tree():
 		return
 	var safe := MobileLayout.current_rect(get_viewport())
+	panel.grow_horizontal = Control.GROW_DIRECTION_END
+	panel.grow_vertical = Control.GROW_DIRECTION_END
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	panel.custom_minimum_size.x = minf(900 if OS.has_feature("android") else 520, safe.size.x - 48)
 	panel.size = Vector2(panel.custom_minimum_size.x,
@@ -782,11 +1024,11 @@ func _select_game_language(language: String) -> void:
 	get_tree().reload_current_scene()
 
 
-func _select_matching_interface_language(language: String) -> void:
+func _select_matching_interface_language(language: String, persist := false) -> void:
 	# Grandleon's shell currently ships English, Spanish, and Brazilian
 	# Portuguese. An authored language outside that set still changes all game
 	# copy, while the shell predictably falls back to English.
-	Localization.select_language(language)
+	Localization.select_language(language, persist)
 
 
 func _shell_text(message_id: String) -> String:
@@ -1623,8 +1865,11 @@ func _configure_combat_cinematic() -> void:
 		conversation_backdrop.set_motion_enabled(cinematic_motion != "reduced")
 	if hidden_item_glints != null:
 		hidden_item_glints.set_motion_enabled(cinematic_motion != "reduced")
+	if board != null:
+		board.battle_speed = _battle_speed_factor()
 	if combat_cinematic == null or graphics_profiles == null:
 		return
+	combat_cinematic.battle_speed = _battle_speed_factor()
 	combat_cinematic.configure(
 		graphics_profiles.profile(graphics_profile), text_scale,
 		cinematic_motion, Callable(self, "_ui"), {
@@ -1695,23 +1940,39 @@ func _set_text_scale(value: float) -> void:
 			)
 	if campaign_manager != null:
 		campaign_manager.set_text_scale(text_scale)
+	if player_pack != null and player_pack.has_method("set_text_scale"):
+		player_pack.set_text_scale(text_scale)
+	if talk_panel != null and talk_panel.has_method("set_text_scale"):
+		talk_panel.set_text_scale(text_scale)
 	_configure_combat_cinematic()
 	_update_session_labels()
 	_persist_presentation_settings()
 
 
+func _schedule_session_audio_persist() -> void:
+	if session_menu_audio_save_timer == null or not is_instance_valid(session_menu_audio_save_timer):
+		session_menu_audio_save_timer = Timer.new()
+		session_menu_audio_save_timer.one_shot = true
+		session_menu_audio_save_timer.wait_time = 0.3
+		session_menu_audio_save_timer.timeout.connect(_persist_presentation_settings)
+		add_child(session_menu_audio_save_timer)
+	session_menu_audio_save_timer.start()
+
+
 func _set_effects_level(value: float) -> void:
 	effects_level = value
 	PCAudio.set_effects_level(effects_level)
+	if _session_menu_visible():
+		PCAudio.play_cue("focus")
 	_update_session_labels()
-	_persist_presentation_settings()
+	_schedule_session_audio_persist()
 
 
 func _set_music_level(value: float) -> void:
 	music_level = clampf(value, 0.0, 1.0)
 	PCAudio.set_music_level(music_level)
 	_update_session_labels()
-	_persist_presentation_settings()
+	_schedule_session_audio_persist()
 
 
 func _toggle_stick_mode() -> void:
@@ -1840,6 +2101,21 @@ func _refresh_live_interface_language() -> void:
 			battle_history.refresh()
 	if session_menu_save_load != null:
 		session_menu_save_load.text = _ui("player.session.save_load")
+		if LANSession.active() and LANSession.role == "client":
+			session_menu_save_load.tooltip_text = _ui("lan.host_saves")
+	if session_menu_restart_test != null:
+		session_menu_restart_test.text = _ui("player.session.play_again")
+	if session_menu_release_seat != null:
+		session_menu_release_seat.text = _ui("lan.new_partner")
+	if session_menu_language != null and LANSession.active() and LANSession.role == "client":
+		session_menu_language.tooltip_text = _ui("lan.host_language")
+	for stat_key: String in campaign_statistics_captions:
+		var cap: Label = campaign_statistics_captions[stat_key]
+		if is_instance_valid(cap):
+			cap.text = _ui("player.statistics." + stat_key)
+	_update_progress_reset_label()
+	if campaign_manager != null and campaign_manager.has_method("refresh_localization"):
+		campaign_manager.refresh_localization()
 	if session_menu_settings_button != null:
 		session_menu_settings_button.text = _ui("player.session.settings")
 	if session_menu_projects != null:
@@ -1889,7 +2165,8 @@ func _persist_presentation_settings() -> void:
 		show_fps_enabled,
 		battle_closeups_local_override,
 		game_language,
-		music_level
+		music_level,
+		battle_speed
 	):
 		_show_toast(_localized_runtime_warning(presentation_settings.warning()))
 
@@ -1947,6 +2224,11 @@ func _update_session_labels() -> void:
 		session_menu_fps.text = _ui("player.settings.show_fps", {
 			"value": _state_text("on" if show_fps_enabled else "off"),
 		})
+	if session_menu_haptics != null:
+		session_menu_haptics.text = "%s: %s" % [
+			_ui("player.settings.haptics"),
+			_state_text("on" if RenderQuality.haptics else "off"),
+		]
 	if session_menu_language != null:
 		session_menu_language.visible = game_languages.size() > 1
 		session_menu_language.text = _ui("player.settings.game_language", {
@@ -2027,15 +2309,50 @@ func _create_interface() -> void:
 		title_label.clip_text = true
 		title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	top_row.add_child(title_label)
+	objective_label = _label("", 15, Color("ffdb83"))
+	objective_label.clip_text = true
+	objective_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	objective_label.custom_minimum_size.x = 0
+	objective_label.hide()
+	top_row.add_child(objective_label)
 	initiative_label = _label("", 15, Color("e9f7ff"))
 	initiative_label.clip_text = true
 	initiative_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	initiative_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	initiative_label.custom_minimum_size.x = 440
 	initiative_label.hide()
-	top_row.add_child(initiative_label)
+	initiative_bar = HBoxContainer.new()
+	initiative_bar.hide()
+	top_row.add_child(initiative_bar)
+	initiative_bar.add_child(initiative_label)
+	initiative_label.set_as_top_level(true)
+	initiative_label.modulate.a = 0
+	initiative_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	turn_label = _label(_ui("player.status.loading_campaign"), 17, Color("69d9ff"))
+	if OS.has_feature("android"):
+		turn_label.mouse_filter = Control.MOUSE_FILTER_STOP
+		turn_label.gui_input.connect(_on_turn_chip_input)
 	top_row.add_child(turn_label)
+	ready_button = Button.new()
+	ready_button.hide()
+	ready_button.focus_mode = Control.FOCUS_NONE
+	ready_button.pressed.connect(func(): _cycle_unit(hud_seat, 1))
+	top_row.add_child(ready_button)
+	danger_button = Button.new()
+	danger_button.toggle_mode = true
+	danger_button.focus_mode = Control.FOCUS_NONE
+	danger_button.pressed.connect(_toggle_all_threats)
+	danger_button.hide()
+	top_row.add_child(danger_button)
+	speed_button = Button.new()
+	speed_button.text = "%dx" % battle_speed
+	speed_button.focus_mode = Control.FOCUS_NONE
+	_bind_font_size(speed_button, "font_size", 16)
+	speed_button.pressed.connect(_cycle_battle_speed)
+	top_row.add_child(speed_button)
+	compass_label = _label("", 17, Color("ffdd8a"))
+	compass_label.hide()
+	top_row.add_child(compass_label)
 	scout_button = Button.new()
 	scout_button.focus_mode = Control.FOCUS_NONE
 	_bind_font_size(scout_button, "font_size", 16)
@@ -2056,6 +2373,9 @@ func _create_interface() -> void:
 	unit_panel.size = Vector2(560, 192) if OS.has_feature("android") else Vector2(350, 104)
 	unit_panel.visible = false
 	unit_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if OS.has_feature("android"):
+		unit_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		unit_panel.gui_input.connect(_on_unit_panel_input)
 	unit_panel.add_theme_stylebox_override(
 		"panel", _panel(Color(0.018, 0.032, 0.052, 0.91), 13, Color(0.22, 0.60, 0.76, 0.36), 12)
 	)
@@ -2063,16 +2383,44 @@ func _create_interface() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 3)
 	unit_panel.add_child(column)
+	var identity := HBoxContainer.new()
+	identity.add_theme_constant_override("separation", 10)
+	column.add_child(identity)
+	unit_portrait = TextureRect.new()
+	unit_portrait.custom_minimum_size = Vector2(52, 52)
+	unit_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	unit_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	unit_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	unit_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	unit_portrait.hide()
+	identity.add_child(unit_portrait)
+	unit_role_icon = TextureRect.new()
+	unit_role_icon.custom_minimum_size = Vector2(26, 26)
+	unit_role_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	unit_role_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	unit_role_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	unit_role_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	unit_role_icon.hide()
+	identity.add_child(unit_role_icon)
 	unit_name = _label("", 19, Color("f2f7f9"))
 	unit_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(unit_name)
+	unit_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	identity.add_child(unit_name)
 	unit_stats = RichTextLabel.new()
 	unit_stats.bbcode_enabled = true
 	unit_stats.fit_content = true
+	if OS.has_feature("android"):
+		unit_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	unit_stats.custom_minimum_size = Vector2(318, 38)
 	_bind_font_size(unit_stats, "normal_font_size", 14)
 	unit_stats.add_theme_color_override("default_color", Color("b9cbd5"))
 	column.add_child(unit_stats)
+	inspect_button = Button.new()
+	inspect_button.focus_mode = Control.FOCUS_NONE
+	inspect_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	inspect_button.pressed.connect(_toggle_inspect)
+	inspect_button.hide()
+	column.add_child(inspect_button)
 	threat_button = Button.new()
 	threat_button.focus_mode = Control.FOCUS_NONE
 	threat_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -2117,8 +2465,8 @@ func _create_interface() -> void:
 	toast_label.modulate.a = 0.0
 	layer.add_child(toast_label)
 	fps_overlay = _label("FPS --", 18, Color("dcebf0"))
-	fps_overlay.position = Vector2(1744, 18)
-	fps_overlay.size = Vector2(150, 46)
+	fps_overlay.position = Vector2(1744, 68)
+	fps_overlay.size = Vector2(150, 42)
 	fps_overlay.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fps_overlay.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	fps_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2145,6 +2493,7 @@ func _create_interface() -> void:
 	layer.add_child(ground_loot_overlay)
 	layer.move_child(ground_loot_overlay, 0)
 	collection_button = Button.new()
+	collection_button.focus_mode = Control.FOCUS_NONE
 	collection_button.pressed.connect(_finish_collection)
 	collection_button.hide()
 	layer.add_child(collection_button)
@@ -2234,7 +2583,20 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(170, 680)
 	panel.size = Vector2(1580, 300)
-	panel.add_theme_stylebox_override("panel", _panel(Color(0.018, 0.032, 0.052, 0.98), 22, Color(0.30, 0.76, 0.92, 0.55)))
+	if ResourceLoader.exists("res://art/ui/dialogue_frame.png", "Texture2D"):
+		var dialogue_box := StyleBoxTexture.new()
+		dialogue_box.texture = ResourceLoader.load("res://art/ui/dialogue_frame.png", "Texture2D") as Texture2D
+		dialogue_box.texture_margin_left = 36.0
+		dialogue_box.texture_margin_top = 36.0
+		dialogue_box.texture_margin_right = 36.0
+		dialogue_box.texture_margin_bottom = 36.0
+		dialogue_box.content_margin_left = 24.0
+		dialogue_box.content_margin_top = 20.0
+		dialogue_box.content_margin_right = 24.0
+		dialogue_box.content_margin_bottom = 20.0
+		panel.add_theme_stylebox_override("panel", dialogue_box)
+	else:
+		panel.add_theme_stylebox_override("panel", _panel(Color(0.018, 0.032, 0.052, 0.98), 22, Color(0.30, 0.76, 0.92, 0.55)))
 	dialogue_layer.add_child(panel)
 	conversation_backdrop.set_reading_frame(panel.get_rect())
 	panel.item_rect_changed.connect(func() -> void: conversation_backdrop.set_reading_frame(panel.get_rect()))
@@ -2247,7 +2609,37 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	dialogue_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	row.add_child(dialogue_portrait)
+	var portrait_border := PanelContainer.new()
+	portrait_border.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var has_portrait_frame := ResourceLoader.exists("res://art/ui/portrait_frame.png", "Texture2D")
+	if has_portrait_frame:
+		var dark_bg := StyleBoxFlat.new()
+		dark_bg.bg_color = Color("0e1722")
+		dark_bg.corner_radius_top_left = 10
+		dark_bg.corner_radius_top_right = 10
+		dark_bg.corner_radius_bottom_left = 10
+		dark_bg.corner_radius_bottom_right = 10
+		portrait_border.add_theme_stylebox_override("panel", dark_bg)
+	else:
+		portrait_border.add_theme_stylebox_override("panel", _panel(Color("111b26"), 10, Color("d5b775"), 4))
+	row.add_child(portrait_border)
+	var portrait_inset := MarginContainer.new()
+	var inset_px := 12 if has_portrait_frame else 0
+	portrait_inset.add_theme_constant_override("margin_left", inset_px)
+	portrait_inset.add_theme_constant_override("margin_top", inset_px)
+	portrait_inset.add_theme_constant_override("margin_right", inset_px)
+	portrait_inset.add_theme_constant_override("margin_bottom", inset_px)
+	portrait_border.add_child(portrait_inset)
+	portrait_inset.add_child(dialogue_portrait)
+	if has_portrait_frame:
+		var frame_overlay := TextureRect.new()
+		frame_overlay.texture = ResourceLoader.load("res://art/ui/portrait_frame.png", "Texture2D") as Texture2D
+		frame_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		frame_overlay.stretch_mode = TextureRect.STRETCH_SCALE
+		frame_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		frame_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		portrait_border.add_child(frame_overlay)
+	dialogue_portrait.visibility_changed.connect(func(): portrait_border.visible = dialogue_portrait.visible)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(words)
@@ -2268,7 +2660,19 @@ func _create_dialogue(layer: CanvasLayer) -> void:
 	)
 	dialogue_hint.visible = true
 	dialogue_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	words.add_child(dialogue_hint)
+	if OS.has_feature("android"):
+		var footer := HBoxContainer.new()
+		words.add_child(footer)
+		dialogue_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dialogue_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		footer.add_child(dialogue_hint)
+		mobile_dialogue_skip = Button.new()
+		mobile_dialogue_skip.text = _ui("player.touch.skip") + " ››"
+		_style_touch_button(mobile_dialogue_skip, "cancel")
+		mobile_dialogue_skip.pressed.connect(_skip_dialogue)
+		footer.add_child(mobile_dialogue_skip)
+	else:
+		words.add_child(dialogue_hint)
 	talk_panel = load("res://scripts/map_conversation_panel.gd").new()
 	layer.add_child(talk_panel)
 	talk_panel.answered.connect(_submit_talk_answer)
@@ -2327,14 +2731,23 @@ func _update_retry_panel() -> void:
 	if not visible: return
 	retry_header.text = _ui("player.result.battle_lost")
 	var local_seat: int = LANSession.local_seat() if LANSession.active() else -1
+	var first_enabled: Button = null
 	for seat in retry_buttons.size():
 		var button := retry_buttons[seat]
 		button.visible = seat < player_count and (local_seat < 0 or local_seat == seat)
 		button.text = _ui("player.retry.waiting" if retry_votes[seat] else ("player.retry.player" if player_count > 1 else "player.retry.open"), {"seat": seat + 1})
 		button.disabled = retry_submitted or retry_votes[seat] or (LANSession.active() and not LANSession.connected)
-		if opening and button.visible and not button.disabled: button.grab_focus()
+		if first_enabled == null and button.visible and not button.disabled:
+			first_enabled = button
 	accept_defeat_button.text = _ui("player.retry.continue")
 	accept_defeat_button.disabled = retry_submitted or (LANSession.active() and not LANSession.connected)
+	var current_focus := get_viewport().gui_get_focus_owner()
+	var focus_invalid: bool = current_focus == null or not retry_panel.is_ancestor_of(current_focus) or (current_focus is Button and current_focus.disabled)
+	if opening or focus_invalid:
+		if first_enabled != null:
+			first_enabled.grab_focus()
+		elif not accept_defeat_button.disabled:
+			accept_defeat_button.grab_focus()
 
 
 func _reset_retry_panel() -> void:
@@ -2380,17 +2793,15 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	session_menu_subtitle.custom_minimum_size.y = 54
 	column.add_child(session_menu_subtitle)
-	var pages := column
-	if OS.has_feature("android"):
-		mobile_session_scroll = ScrollContainer.new()
-		mobile_session_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		mobile_session_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		mobile_session_scroll.follow_focus = true
-		column.add_child(mobile_session_scroll)
-		mobile_session_pages = VBoxContainer.new()
-		mobile_session_pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mobile_session_scroll.add_child(mobile_session_pages)
-		pages = mobile_session_pages
+	mobile_session_scroll = ScrollContainer.new()
+	mobile_session_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	mobile_session_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mobile_session_scroll.follow_focus = true
+	column.add_child(mobile_session_scroll)
+	mobile_session_pages = VBoxContainer.new()
+	mobile_session_pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mobile_session_scroll.add_child(mobile_session_pages)
+	var pages := mobile_session_pages
 
 	session_menu_root = _session_menu_page()
 	pages.add_child(session_menu_root)
@@ -2411,6 +2822,7 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		statistics_rows.add_child(caption)
+		campaign_statistics_captions[key] = caption
 		var value := _label("", 22, Color("f2f7f9"))
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		statistics_rows.add_child(value)
@@ -2434,6 +2846,18 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_save_load.pressed.connect(_show_save_page)
 	session_menu_save_load.disabled = campaign_save_root.is_empty()
 	session_menu_root.add_child(session_menu_save_load)
+	session_menu_restart_test = _menu_button(_ui("player.session.play_again"))
+	session_menu_restart_test.visible = false
+	session_menu_restart_test.pressed.connect(_restart_creator_preview)
+	session_menu_root.add_child(session_menu_restart_test)
+	session_menu_release_seat = _menu_button(_ui("lan.new_partner"))
+	session_menu_release_seat.visible = false
+	session_menu_release_seat.pressed.connect(func():
+		LANSession.release_seat()
+		_show_toast(_ui("lan.waiting_partner"))
+		session_menu_release_seat.visible = false
+	)
+	session_menu_root.add_child(session_menu_release_seat)
 	session_menu_settings_button = _menu_button(_ui("player.session.settings"))
 	session_menu_settings_button.pressed.connect(_show_settings_page)
 	session_menu_root.add_child(session_menu_settings_button)
@@ -2497,6 +2921,7 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_music.step = 0.05
 	session_menu_music.custom_minimum_size = Vector2(280, 48 * MobileLayout.units_per_dp(get_viewport()) if OS.has_feature("android") else 32)
 	session_menu_music.value_changed.connect(_set_music_level)
+	session_menu_music.drag_ended.connect(func(_c: bool): _persist_presentation_settings())
 	session_menu_settings.add_child(session_menu_music)
 	session_menu_audio_label = _label("", 18, Color("a9bdc9"))
 	session_menu_settings.add_child(session_menu_audio_label)
@@ -2506,6 +2931,7 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_audio.step = 0.05
 	session_menu_audio.custom_minimum_size = Vector2(280, 48 * MobileLayout.units_per_dp(get_viewport()) if OS.has_feature("android") else 32)
 	session_menu_audio.value_changed.connect(_set_effects_level)
+	session_menu_audio.drag_ended.connect(func(_c: bool): _persist_presentation_settings())
 	session_menu_settings.add_child(session_menu_audio)
 	session_menu_closeups = _settings_button("")
 	session_menu_closeups.pressed.connect(_toggle_battle_closeups)
@@ -2513,6 +2939,14 @@ func _create_session_menu(layer: CanvasLayer) -> void:
 	session_menu_fps = _settings_button("")
 	session_menu_fps.pressed.connect(_toggle_show_fps)
 	session_menu_settings.add_child(session_menu_fps)
+	session_menu_haptics = _settings_button("")
+	session_menu_haptics.pressed.connect(func() -> void:
+		RenderQuality.set_haptics(not RenderQuality.haptics)
+		_update_session_labels()
+		if RenderQuality.haptics:
+			MobileHaptics.cue("select", _active_gamepad_device())
+	)
+	session_menu_settings.add_child(session_menu_haptics)
 	session_menu_language = _settings_button("")
 	session_menu_language.pressed.connect(_cycle_game_language)
 	session_menu_settings.add_child(session_menu_language)
@@ -2628,6 +3062,12 @@ func _show_session_menu_page(page: String) -> void:
 		enemies.text = "—" if encountered == 0 else "%d%%" % campaign_statistics["enemy_defeat_percentage"]
 	session_menu_resume.visible = not campaign_complete
 	session_menu_settings_button.visible = not campaign_complete
+	if session_menu_restart_test != null:
+		session_menu_restart_test.visible = campaign_complete and not preview_return_scene.is_empty() and not preview_staged_snapshot.is_empty()
+	if session_menu_release_seat != null:
+		session_menu_release_seat.visible = LANSession.active() and LANSession.role == "host" and not LANSession.connected and LANSession.has_reserved_seat()
+	if not preview_return_scene.is_empty() and campaign_save_root.is_empty():
+		session_menu_save_load.visible = false
 	session_menu_save_load.text = (
 		_ui("player.session.load_new_campaign")
 		if campaign_complete else _ui("player.session.save_load")
@@ -2661,21 +3101,29 @@ func _grab_first_session_menu_focus() -> void:
 
 
 func _show_root_page() -> void:
-	var return_to_history := session_menu_page == "history"
+	var return_button := session_menu_return_root_button
+	if session_menu_page == "history" and session_menu_history_button != null:
+		return_button = session_menu_history_button
+	elif session_menu_page == "saves" and session_menu_save_load != null:
+		return_button = session_menu_save_load
+	elif session_menu_page == "settings" and session_menu_settings_button != null:
+		return_button = session_menu_settings_button
 	progress_reset_armed = false
 	_update_progress_reset_label()
 	_show_session_menu_page("root")
-	if return_to_history and session_menu_history_button.is_visible_in_tree():
-		session_menu_history_button.grab_focus()
+	if is_instance_valid(return_button) and return_button.is_visible_in_tree() and not return_button.disabled:
+		return_button.grab_focus()
 
 
 func _show_save_page() -> void:
+	session_menu_return_root_button = session_menu_save_load
 	progress_reset_armed = false
 	_update_progress_reset_label()
 	_show_session_menu_page("saves")
 
 
 func _show_settings_page() -> void:
+	session_menu_return_root_button = session_menu_settings_button
 	_show_session_menu_page("settings")
 
 
@@ -2731,6 +3179,9 @@ func _refresh_checkpoint_action() -> void:
 		session_menu_subtitle.text = _ui("player.checkpoint.between_help")
 	session_menu_checkpoint_save.disabled = not ready
 	session_menu_checkpoint_load.disabled = not exists
+	var current_focus := get_viewport().gui_get_focus_owner()
+	if current_focus is Button and current_focus.disabled and session_menu_slot_actions != null and session_menu_slot_actions.is_ancestor_of(current_focus):
+		_grab_first_session_menu_focus()
 	session_menu_checkpoint_save.text = (
 		_ui("player.session.save_here")
 		if not exists else _ui("player.checkpoint.replace")
@@ -2768,6 +3219,7 @@ func _load_selected_checkpoint() -> void:
 	status_label.text = _ui(
 		"player.checkpoint.loading", {"slot": selected_checkpoint_slot}
 	)
+	_show_toast(status_label.text)
 	campaign_save_state = _ui("player.save.manual_state", {
 		"slot": selected_checkpoint_slot,
 		"state": _ui("player.checkpoint.loading_state"),
@@ -2844,11 +3296,16 @@ func _update_fps_overlay(force := false) -> void:
 		return
 	fps_overlay_next_update_msec = now + 500
 	var values: Dictionary = frame_timing.metrics()
-	fps_overlay.text = (
-		"FPS %d" % roundi(float(values.fps))
-		if bool(values.get("ready", false))
-		else "FPS --"
-	)
+	if not bool(values.get("ready", false)):
+		fps_overlay.text = "FPS --"
+	elif OS.has_feature("android"):
+		var scale_pct := roundi(float(board._viewport.scaling_3d_scale) * 100.0) if board != null and board._viewport != null else 100
+		var p95 := float(values.get("p95_msec", 1000.0 / maxf(1.0, float(values.fps))))
+		fps_overlay.text = "FPS %d · %.1fms · %d%% · %s" % [
+			roundi(float(values.fps)), p95, scale_pct, RenderQuality.effective().to_upper()
+		]
+	else:
+		fps_overlay.text = "FPS %d" % roundi(float(values.fps))
 
 
 func _close_session_menu() -> void:
@@ -2896,22 +3353,36 @@ func _update_progress_reset_label() -> void:
 func _restart_without_progress() -> void:
 	progress_reset_armed = false
 	_update_progress_reset_label()
+	if session == null or not session.reset_progress():
+		var err: String = str(session.last_error()) if session != null else ""
+		if err.is_empty():
+			err = _ui("player.checkpoint.unavailable")
+		_show_toast(err)
+		return
 	management_menu_suspended = false
 	if campaign_manager != null:
 		campaign_manager.dismiss()
 	_clear_session_presentation()
 	_close_session_menu()
 	status_label.text = _ui("player.progress.starting")
+	_show_toast(status_label.text)
 	campaign_save_state = _ui("player.save.auto_no_checkpoint")
-	if not session.reset_progress():
-		_show_fatal(session.last_error())
-		return
 	_update_session_diagnostics(true)
 
 
 func _clear_session_presentation() -> void:
 	stage_overview_pending = false
+	queued_enemy_events.clear()
+	enemy_event_wait_until = 0
 	if _stage_overview_active(): board.finish_stage_overview()
+	if campaign_manager != null:
+		campaign_manager.dismiss()
+	if player_pack != null:
+		player_pack.hide()
+	if talk_panel != null:
+		talk_panel.hide()
+	for seat in action_popups.size():
+		_close_action_popup(seat)
 	campaign_statistics.clear()
 	campaign_complete = false
 	final_outcome = "ongoing"
@@ -2969,6 +3440,21 @@ func _open_projects() -> void:
 		get_tree().change_scene_to_file("res://map_editor.tscn")
 
 
+func _restart_creator_preview() -> void:
+	if preview_staged_snapshot.is_empty():
+		return
+	LaunchContext.stage_package(
+		preview_staged_snapshot.get("package", PackedByteArray()),
+		str(preview_staged_snapshot.get("campaign", campaign_key)),
+		true,
+		int(preview_staged_snapshot.get("players", player_count)),
+		str(preview_staged_snapshot.get("preview_return_scene", preview_return_scene)),
+		str(preview_staged_snapshot.get("preview_label", preview_label)),
+		str(preview_staged_snapshot.get("language", game_language))
+	)
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
 func _leave_play_session() -> void:
 	if draft_preview and not CreatorContext.project_id.is_empty():
 		_open_projects()
@@ -3024,10 +3510,14 @@ func _handle_session_menu_input(event: InputEvent) -> void:
 
 func _activate_session_menu_focus() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
+	if focused is Range:
+		return
 	if focused is OptionButton:
-		focused.show_popup()
+		if not focused.disabled:
+			focused.show_popup()
 	elif focused is BaseButton:
-		focused.emit_signal("pressed")
+		if not focused.disabled:
+			focused.emit_signal("pressed")
 	else:
 		_session_menu_back()
 
@@ -3081,9 +3571,11 @@ func _configure_seats() -> void:
 
 
 func _ensure_keyboard_seat() -> int:
-	if keyboard_seat >= 0 and keyboard_seat < player_count:
+	if seats.is_empty():
+		return -1
+	if keyboard_seat >= 0 and keyboard_seat < player_count and keyboard_seat < seats.size():
 		return keyboard_seat
-	for index in player_count:
+	for index in mini(player_count, seats.size()):
 		if int(seats[index].get("device", -1)) < 0:
 			keyboard_seat = index
 			seats[index].active = true
@@ -3094,12 +3586,18 @@ func _ensure_keyboard_seat() -> int:
 				"army": _control_colour_name(index),
 			}))
 			return index
+	if player_count == 1 and seats.size() > 0:
+		return 0
 	return -1
 
 
 func _on_joy_connection_changed(device: int, connected: bool) -> void:
 	var previous_seat := int(device_to_seat.get(device, -1))
-	if not connected and previous_seat >= 0 and session != null and not LANSession.active() and session.has_method("reset_shop_readiness"):
+	if (
+		not connected and previous_seat >= 0 and session != null
+		and not LANSession.active() and session.has_method("reset_shop_readiness")
+		and campaign_manager != null and campaign_manager.visible and campaign_manager.shop.visible
+	):
 		session.reset_shop_readiness()
 	PCNavigation.reset_device(device)
 	_configure_seats()
@@ -3234,26 +3732,35 @@ func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 		"shop_state":
 			var previous_token: String = str(campaign_manager.shop.shop_state.get("token", ""))
 			campaign_manager.shop.update_state(event)
-			if not bool(event.get("finished", false)) and previous_token != str(event.get("token", "")) and campaign_manager._finished_shop_node == int(event.get("node", 0)) and campaign_manager._finished_shop_node != 0:
+			if not bool(event.get("finished", false)) and previous_token != str(event.get("token", "")) and campaign_manager._finished_shop_node == int(event.get("node", 0)) and campaign_manager._finished_shop_node != 0 and not _session_menu_visible():
 				campaign_manager._finished_shop_node = 0
 				campaign_manager.present(campaign_manager._company)
 				lan_waiting_for_host = false
 			if bool(event.get("finished", false)) and LANSession.active() and LANSession.role == "client":
+				var done_node := int(event.get("node", 0))
 				campaign_manager.dismiss()
+				campaign_manager._finished_shop_node = done_node
 				lan_waiting_for_host = true
 		"shop_result":
-			if not bool(event.get("successful", false)):
-				campaign_manager.shop.submission_refused(int(event.get("player", 1)))
+			var shop_player := int(event.get("player", 1))
+			if bool(event.get("successful", false)):
+				campaign_manager.shop.purchase_succeeded(shop_player)
+			else:
+				campaign_manager.shop.submission_refused(shop_player)
 		"shop_disconnected":
 			campaign_manager.shop.disconnected()
 		"shop_finished":
 			if LANSession.active() and LANSession.role == "client":
+				var done_node := int(event.get("node", 0))
 				campaign_manager.dismiss()
+				campaign_manager._finished_shop_node = done_node
 				lan_waiting_for_host = true
 			elif _management_automation_enabled() and not draft_preview:
 				session.submit_management("proceed")
-			else:
+			elif not _session_menu_visible():
 				campaign_manager._finish_shop()
+			else:
+				campaign_manager._finished_shop_node = int(event.get("node", 0))
 		"dialogue":
 			if not bool(event.get("over_board", false)):
 				PCAudio.play_music("willow_village")
@@ -3355,8 +3862,12 @@ func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 			}
 			board.set_visual_visibility(battle_visual_visibility)
 		"network_resync":
-			# A fresh guest has no previous presentation or menu to discard.
-			if not snapshot.is_empty() or _dialogue_visible() or not pending_company.is_empty():
+			# Always clear any active overlays (including shop/pack/talk) on resync.
+			if (
+				not snapshot.is_empty() or _dialogue_visible() or not pending_company.is_empty()
+				or _management_visible() or (player_pack != null and player_pack.visible)
+				or (talk_panel != null and talk_panel.visible)
+			):
 				_clear_session_presentation()
 			# Reconnection must preserve the explicit Resume decision after an
 			# Android suspension, or a menu the player opened while waiting.
@@ -3387,7 +3898,7 @@ func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 			var presentation_events: Array = event.get("events", [])
 			var presentation_action := String(event.get("action", ""))
 			if battle_history != null and not snapshot.is_empty():
-				battle_history.record(presentation_events, _unit_by_id, board.outcome_cell_is_visible)
+				battle_history.record(presentation_events, _unit_by_id, board.outcome_cell_is_visible, int(snapshot.get("round", 0)) + 1)
 				if _session_menu_visible() and session_menu_page == "history":
 					battle_history.refresh()
 			for effect: Dictionary in presentation_events:
@@ -3426,10 +3937,18 @@ func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 				scouting = false
 				_show_no_selection(hud_seat)
 			threat_query_unit = 0
+			all_threats_revision = -1
 			_finalize_pending_combat_presentation(snapshot)
 			_refresh_board_snapshot()
 			_update_hidden_glints()
 			_complete_request(event)
+			# Auto-release any selected unit that finished its turn or left the board.
+			for seat in selected_units.size():
+				if selected_units[seat] != 0:
+					var active_unit := _unit_by_id(selected_units[seat])
+					if active_unit.is_empty() or not active_unit.get("on_board", false) or _unit_finished(active_unit):
+						_close_action_popup(seat)
+						_clear_unit_selection(seat)
 			_update_status()
 			_refresh_selected_panel()
 			_update_highlights(0)
@@ -3449,6 +3968,7 @@ func _handle_event(event: Dictionary, opening_surroundings := {}) -> void:
 				get_tree().quit(2)
 			_complete_request(event)
 			PCAudio.play_cue("refuse")
+			MobileHaptics.cue("refuse", _active_gamepad_device())
 			_refresh_pack()
 			_show_toast(_ui("player.command.refused", {
 				"reason": String(event.get("message", "unknown")),
@@ -3524,9 +4044,14 @@ func _show_pending_discovery() -> void:
 
 
 func _present_board_events(events: Array, action: String, content_id: int, before: Dictionary) -> void:
-	PCAudio.present_events(events, action, content_id, definitions, before)
+	var has_defeat := events.any(func(event: Dictionary): return event.get("kind", "") == "unit_defeated")
+	if has_defeat or events.any(func(event: Dictionary): return event.get("kind", "") == "unit_damaged"):
+		MobileHaptics.cue("impact", _active_gamepad_device())
+		if board != null and board.has_method("trigger_hit_stop"):
+			board.trigger_hit_stop(88 if has_defeat else 55)
+	PCAudio.present_events(events, action, content_id, definitions, before, board != null and board.visible)
 	if board.has_method("present_events"):
-		board.present_events(events, action, content_id)
+		board.present_events(events, action, content_id, definitions)
 	if board_outcomes != null:
 		board_outcomes.present(events, board, cinematic_motion == "reduced", text_scale, Callable(self, "_ui"))
 
@@ -3655,7 +4180,16 @@ func _maybe_show_campaign_result() -> void:
 
 
 func _handle_management(company: Dictionary) -> void:
-	var shopping: bool = not company.get("shop_offers", []).is_empty() and str(company.get("refused", "none")) in ["", "none"]
+	var node_id := int(company.get("node_id", 0))
+	var shop_already_done: bool = (
+		(campaign_manager != null and campaign_manager._finished_shop_node == node_id and node_id != 0)
+		or (
+			campaign_manager != null and campaign_manager.shop != null
+			and bool(campaign_manager.shop.shop_state.get("finished", false))
+			and int(campaign_manager.shop.shop_state.get("node", 0)) == node_id
+		)
+	)
+	var shopping: bool = not company.get("shop_offers", []).is_empty() and str(company.get("refused", "none")) in ["", "none"] and not shop_already_done
 	if LANSession.active() and LANSession.role == "client" and not shopping:
 		lan_waiting_for_host = true
 		pending_company.clear()
@@ -3913,19 +4447,26 @@ func _fail_campaign_management_smoke(message: String) -> void:
 
 func _handle_key(event: InputEventKey) -> void:
 	if _dialogue_visible():
-		if event.keycode in [KEY_ENTER, KEY_SPACE, KEY_ESCAPE]:
+		if event.keycode == KEY_ESCAPE:
+			_open_session_menu(true)
+		elif event.keycode == KEY_BACKSPACE:
+			_skip_dialogue()
+		elif event.keycode in [KEY_ENTER, KEY_SPACE]:
 			_advance_dialogue()
 		get_viewport().set_input_as_handled()
 		return
 	var seat := _ensure_keyboard_seat()
 	if seat < 0:
+		if event.keycode == KEY_ESCAPE:
+			_open_session_menu()
+			get_viewport().set_input_as_handled()
 		return
 	if bool(action_popups[seat].get("open", false)):
 		match event.keycode:
 			KEY_UP, KEY_W: _move_action_popup(seat, -1)
 			KEY_DOWN, KEY_S: _move_action_popup(seat, 1)
 			KEY_ENTER, KEY_SPACE: _activate_action_popup(seat)
-			KEY_ESCAPE: _close_action_popup(seat)
+			KEY_ESCAPE: _cancel(seat)
 		get_viewport().set_input_as_handled()
 		return
 	match event.keycode:
@@ -3945,11 +4486,36 @@ func _handle_key(event: InputEventKey) -> void:
 		KEY_Q: _cycle_unit_or_target(seat, -1)
 		KEY_E: _cycle_unit_or_target(seat, 1)
 		KEY_F: _wait_selected(seat)
-		KEY_T: _toggle_threat(seat)
+		KEY_T:
+			if event.shift_pressed:
+				_toggle_all_threats()
+			else:
+				_toggle_threat(seat)
+		KEY_G: _toggle_all_threats()
+		KEY_I: _toggle_inspect()
 		KEY_V: _toggle_scout(seat)
+		KEY_BRACKETLEFT:
+			if board != null and board.has_method("rotate_view"):
+				board.rotate_view(-1)
+		KEY_BRACKETRIGHT:
+			if board != null and board.has_method("rotate_view"):
+				board.rotate_view(1)
 		KEY_B:
 			if snapshot.get("deploying", false):
 				_submit("begin")
+
+
+func _skip_dialogue() -> void:
+	_advance_dialogue(true)
+
+
+func _toggle_all_threats() -> void:
+	if not _threat_available():
+		return
+	show_all_threats = not show_all_threats
+	all_threats_revision = -1
+	_refresh_threat()
+	_show_toast(_ui("player.toast.all_threats_on" if show_all_threats else "player.toast.all_threats_off"))
 
 
 func _handle_pad_button(event: InputEventJoypadButton) -> void:
@@ -3957,10 +4523,9 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 	if seat < 0 or seat >= player_count:
 		return
 	if _dialogue_visible():
-		if (
-			controls.matches("confirm", event.button_index)
-			or controls.matches("menu", event.button_index)
-		):
+		if controls.matches("menu", event.button_index) or controls.matches("menu_alt", event.button_index):
+			_open_session_menu(true)
+		elif controls.matches("confirm", event.button_index):
 			_advance_dialogue()
 		return
 	if bool(action_popups[seat].get("open", false)):
@@ -3971,9 +4536,15 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 		elif controls.matches("confirm", event.button_index):
 			_activate_action_popup(seat)
 		elif controls.matches("cancel", event.button_index):
-			_close_action_popup(seat)
+			_cancel(seat)
 		return
 	match event.button_index:
+		JOY_BUTTON_LEFT_STICK:
+			_toggle_all_threats()
+			return
+		JOY_BUTTON_RIGHT_STICK:
+			_cycle_battle_speed()
+			return
 		JOY_BUTTON_DPAD_LEFT:
 			_move_cursor(seat, Vector2i.LEFT)
 			return
@@ -4012,9 +4583,12 @@ func _handle_pad_button(event: InputEventJoypadButton) -> void:
 func _on_stick_direction(device: int, direction: Vector2i) -> void:
 	if (
 		mobile_backgrounded or _session_menu_visible() or _stage_overview_active()
-		or (talk_panel != null and talk_panel.visible)
 		or (retry_panel != null and retry_panel.visible)
 	):
+		return
+	if talk_panel != null and talk_panel.visible:
+		if int(device_to_seat.get(device, -1)) == int(talk_selection.seat) and direction.y != 0:
+			talk_panel.step_focus(direction.y)
 		return
 	if _management_visible() and campaign_manager.shop.visible:
 		campaign_manager.shop.move_choice(int(device_to_seat.get(device, -1)) + 1, direction)
@@ -4045,11 +4619,14 @@ func _move_cursor(seat: int, delta: Vector2i) -> void:
 	if snapshot.is_empty() or seat >= seats.size():
 		return
 	hud_seat = seat
-	var cursor: Vector2i = seats[seat].cursor + delta
+	var direction: Vector2i = board.screen_direction_to_grid(delta) if board.has_method("screen_direction_to_grid") else delta
+	var cursor: Vector2i = seats[seat].cursor + direction
 	cursor.x = wrapi(cursor.x, 0, int(snapshot.width))
 	cursor.y = wrapi(cursor.y, 0, int(snapshot.height))
 	seats[seat].cursor = cursor
+	PCAudio.play_cue("focus")
 	board.set_seats(seats)
+	MobileHaptics.cue("select")
 	if scouting:
 		_scout_cell(seat)
 		return
@@ -4064,7 +4641,7 @@ func _move_cursor(seat: int, delta: Vector2i) -> void:
 	elif not hovered.is_empty():
 		_show_unit(hovered, seat)
 	elif selected_units[seat] == 0:
-		_show_no_selection(seat)
+		_scout_cell(seat)
 	else:
 		_update_context_help(seat)
 
@@ -4130,7 +4707,20 @@ func _accept_at(seat: int) -> void:
 		_submit("deploy", selected, 0, cursor)
 		return
 	if not occupant.is_empty():
-		_submit("attack", selected, int(occupant.id), cursor, 0, seat)
+		var enemy_id := int(occupant.id)
+		if String(occupant.get("side", "")) == "second":
+			var forecast := _forecast_attack(selected, enemy_id, _attack_weapon(seat), _attack_weapon_copy(seat))
+			if bool(forecast.get("available", false)):
+				action_modes[seat] = "attack"
+				selected_abilities[seat] = 0
+				board.set_selected(seat, selected, "attack")
+				_update_highlights(seat)
+				_refresh_selected_panel(seat)
+				return
+			_show_unit(occupant, seat)
+			_show_toast(_ui("player.toast.choose_target", {"action": _action_text("attack")}))
+			return
+		_submit("attack", selected, enemy_id, cursor, 0, seat)
 	else:
 		_submit("move", selected, 0, cursor)
 
@@ -4233,6 +4823,14 @@ func _complete_request(event: Dictionary) -> void:
 				_open_action_popup(
 					int(command.get("seat", -1)), int(command.get("unit_id", 0))
 				)
+			elif String(command.get("kind", "")) == "undo_move":
+				var seat := int(command.get("seat", -1))
+				var unit := _unit_by_id(int(command.get("unit_id", 0)))
+				if seat >= 0 and not unit.is_empty():
+					seats[seat].cursor = Vector2i(int(unit.x), int(unit.y))
+					board.set_seats(seats)
+					_update_highlights(seat)
+					_show_unit(unit, seat)
 
 
 func _unit_is_pending(unit_id: int) -> bool:
@@ -4332,6 +4930,8 @@ func _open_action_popup(seat: int, unit_id: int) -> void:
 	if _collecting_loot():
 		options.append({"mode": "move", "label": _action_text("move")})
 	else: options.append({"mode": "wait", "label": _action_text("wait")})
+	if _can_undo_move(unit_id):
+		options.append({"mode": "undo_move", "label": _ui("player.action.undo_move")})
 	action_popups[seat] = {
 		"open": true,
 		"unit_id": unit_id,
@@ -4411,7 +5011,8 @@ func _render_touch_action_popup(seat: int, options: Array, row: int, density: fl
 		button.disabled = bool(options[index].get("disabled", false))
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.custom_minimum_size = Vector2(0, button_height)
-		button.add_theme_font_size_override("font_size", roundi(16 * density))
+		button.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
+		_style_touch_button(button, "cancel" if button.disabled else "confirm")
 		button.pressed.connect(_mobile_popup_chosen.bind(seat, index))
 		list.add_child(button)
 	action_popup_panels[seat].custom_minimum_size.x = minf(safe.size.x, maxf(340, 260 * density))
@@ -4615,6 +5216,9 @@ func _activate_action_popup(seat: int) -> bool:
 	if mode == "wait":
 		_submit("wait", unit_id, 0, Vector2i.ZERO, 0, seat)
 		return true
+	if mode == "undo_move":
+		_submit("undo_move", unit_id, 0, Vector2i.ZERO, 0, seat)
+		return true
 	action_modes[seat] = mode
 	selected_units[seat] = unit_id
 	if mode == "attack":
@@ -4721,11 +5325,35 @@ func _unit_owned_by_seat(unit: Dictionary, seat: int) -> bool:
 	)
 
 
+func _can_undo_move(unit_id: int) -> bool:
+	return (
+		unit_id != 0 and int(snapshot.get("undo_move_unit", 0)) == unit_id
+		and not LANSession.active() and not snapshot.has("player_sight")
+		and battle_visual_visibility.get("hidden_cells", []).is_empty()
+		and not _unit_is_pending(unit_id)
+	)
+
+
 func _cancel(seat: int) -> void:
 	PCAudio.play_cue("cancel")
 	hud_seat = seat
 	if bool(action_popups[seat].get("open", false)):
+		var id := int(action_popups[seat].get("unit_id", 0))
 		_close_action_popup(seat)
+		if _can_undo_move(id):
+			_submit("undo_move", id, 0, Vector2i.ZERO, 0, seat)
+		return
+	if selected_units[seat] != 0 and action_modes[seat] != "move":
+		var actor := _unit_by_id(selected_units[seat])
+		action_modes[seat] = "move"
+		selected_abilities[seat] = 0
+		if not actor.is_empty():
+			seats[seat].cursor = Vector2i(int(actor.x), int(actor.y))
+			board.set_seats(seats)
+		board.set_selected(seat, selected_units[seat], "move")
+		_update_highlights(seat)
+		if not actor.is_empty():
+			_show_unit(actor, seat)
 		return
 	if selected_units[seat] == 0:
 		pinned_threat = 0
@@ -4743,6 +5371,8 @@ func _clear_unit_selection(seat: int) -> void:
 	selected_abilities[seat] = 0
 	board.set_selected(seat, 0, "move")
 	board.set_highlights(seat, [])
+	if board.has_method("set_destination_preview"):
+		board.set_destination_preview(seat, {}, Vector2i.ZERO, [], "")
 
 
 func _cycle_mode(seat: int, direction: int) -> void:
@@ -4778,12 +5408,18 @@ func _cycle_mode(seat: int, direction: int) -> void:
 func _cycle_unit_or_target(seat: int, direction: int) -> void:
 	var mode := action_modes[seat]
 	var actor := selected_units[seat]
-	if actor == 0 or mode not in ["attack", "talk"]:
+	if actor == 0 or mode not in ["attack", "talk", "ability"]:
+		_cycle_unit(seat, direction)
+		return
+	var actor_unit := _unit_by_id(actor)
+	if actor_unit.is_empty() or _unit_finished(actor_unit):
+		_clear_unit_selection(seat)
 		_cycle_unit(seat, direction)
 		return
 	var targets: Array = (
 		_legal_attack_targets(actor, _attack_weapon(seat), _attack_weapon_copy(seat)) if mode == "attack"
-		else _visible_target_tiles("talk", actor, 0)
+		else (_visible_target_tiles("ability", actor, _action_content(actor, seat, "ability")) if mode == "ability"
+		else _visible_target_tiles("talk", actor, 0))
 	)
 	if targets.is_empty():
 		return
@@ -4876,6 +5512,7 @@ func _update_move_route(seat: int) -> void:
 		return
 	var route: Array[Vector2i] = []
 	var cost := 0
+	var attack_targets: Array = []
 	var id := selected_units[seat]
 	if id != 0 and action_modes[seat] == "move" and not snapshot.get("deploying", false) and not scouting:
 		var unit := _unit_by_id(id)
@@ -4886,6 +5523,7 @@ func _update_move_route(seat: int) -> void:
 				route.append(start)
 				var plan: Dictionary = session.movement_plan(id, aim.x, aim.y)
 				cost = int(plan.get("cost", 0))
+				attack_targets = plan.get("attack_targets", [])
 				for step: Dictionary in plan.get("tiles", []):
 					var cell := Vector2i(step.x, step.y)
 					if not board.cell_is_visible(cell):
@@ -4896,6 +5534,15 @@ func _update_move_route(seat: int) -> void:
 		route.clear()
 	route_readouts[seat] = Vector2i(route.size() - 1, cost) if not route.is_empty() else Vector2i.ZERO
 	board.set_movement_route(seat, route)
+	if board.has_method("set_destination_preview"):
+		if route.is_empty():
+			board.set_destination_preview(seat, {}, Vector2i.ZERO, [], "")
+		else:
+			var actor := _unit_by_id(id)
+			var target_cells := attack_targets.filter(func(tile: Dictionary) -> bool:
+				return board.cell_is_visible(Vector2i(tile.x, tile.y)))
+			board.set_destination_preview(seat, actor, route.back(), target_cells,
+				"%d / %d" % [cost, int(actor.get("movement", 0))])
 	_update_context_help()
 
 
@@ -5018,17 +5665,27 @@ func _scout_cell(seat: int) -> void:
 		_show_unit(unit, seat)
 		return
 	unit_panel.show()
+	inspected_unit = 0
+	if unit_portrait != null: unit_portrait.hide()
+	if unit_role_icon != null: unit_role_icon.hide()
+	if inspect_button != null: inspect_button.hide()
 	var index := cell.y * int(snapshot.width) + cell.x
 	var kind := int(battle_terrain[index]) if index >= 0 and index < battle_terrain.size() else -1
 	var kinds: Array = BoardView3D.TERRAIN_NAMES
 	unit_name.text = _ui("map.terrain." + str(kinds[kind])) if visible and kind >= 0 and kind < kinds.size() else _ui("player.scout.covered")
-	unit_stats.text = ""
+	var move_cost: PackedByteArray = snapshot.get("move_cost", PackedByteArray())
+	var cost := int(move_cost[index]) if index >= 0 and index < move_cost.size() else 1
+	var elev := int(board.cell_elevation(cell)) if board != null and board.has_method("cell_elevation") else 0
+	unit_stats.text = "%s %d   ·   Elev %d" % [_ui("player.hud.move"), cost, elev] if visible else ""
 	_position_unit_panel({"x": cell.x, "y": cell.y}, seat)
 	_update_context_help(seat)
 
 
 func _reset_threat() -> void:
 	pinned_threat = 0
+	show_all_threats = false
+	all_threats_revision = -1
+	all_threats_tiles = []
 	threat_query_unit = 0
 	threat_query_tiles = []
 	if board != null:
@@ -5040,7 +5697,7 @@ func _reset_threat() -> void:
 func _threat_available() -> bool:
 	return (
 		session != null and board != null and board.visible and snapshot.get("outcome", "") == "ongoing"
-		and not scouting and not _dialogue_visible() and not _stage_overview_active()
+		and not _dialogue_visible() and not _stage_overview_active()
 		and combat_board_snapshots.is_empty()
 		and not (LANSession.active() and (not LANSession.connected or LANSession.game_paused or lan_waiting_for_host))
 	)
@@ -5050,23 +5707,46 @@ func _refresh_threat() -> void:
 	if board == null or threat_button == null:
 		return
 	var active := _threat_available()
+	danger_button.visible = active and not OS.has_feature("android")
+	danger_button.text = _ui("player.hud.danger") + " [G]"
+	danger_button.set_pressed_no_signal(show_all_threats)
 	var inspected := _threat_enemy(hud_seat) if active else {}
 	var hovered := int(inspected.get("id", 0))
 	var pinned := _unit_by_id(pinned_threat) if pinned_threat != 0 else {}
-	if not pinned.get("on_board", false):
+	if not pinned.get("on_board", false) or (not pinned.is_empty() and not board.cell_is_visible(Vector2i(pinned.x, pinned.y))):
 		pinned_threat = 0
 	var target := hovered
-	if active and pinned_threat != 0 and board.cell_is_visible(Vector2i(pinned.x, pinned.y)):
+	if target == 0 and active and pinned_threat != 0:
 		target = pinned_threat
 	if target != threat_query_unit:
 		threat_query_unit = target
 		threat_query_tiles = [] if target == 0 else session.query_tiles("threat", target, 0)
 	var visible_tiles: Array = []
+	var visible_global: Array = []
+	if active and show_all_threats:
+		var rev: int = int(snapshot.get("activation_count", 0))
+		if all_threats_revision != rev:
+			all_threats_revision = rev
+			all_threats_tiles = []
+			var seen := {}
+			for u: Dictionary in snapshot.get("units", []):
+				if String(u.get("side", "")) != "second" or not u.get("on_board", false):
+					continue
+				if not board.cell_is_visible(Vector2i(int(u.x), int(u.y))):
+					continue
+				for tile: Dictionary in session.query_tiles("threat", int(u.id), 0):
+					var key := Vector2i(int(tile.x), int(tile.y))
+					if not seen.has(key):
+						seen[key] = true
+						all_threats_tiles.append(tile)
+		for tile: Dictionary in all_threats_tiles:
+			if board.cell_is_visible(Vector2i(int(tile.x), int(tile.y))):
+				visible_global.append(tile)
 	if target != 0:
 		for tile: Dictionary in threat_query_tiles:
 			if board.cell_is_visible(Vector2i(tile.x, tile.y)):
 				visible_tiles.append(tile)
-	board.set_threat_tiles(visible_tiles)
+	board.set_threat_tiles(visible_tiles, visible_global)
 	var show_button := active and unit_panel.visible and (hovered != 0 or pinned_threat != 0)
 	if show_button:
 		var clear := hovered == 0 or hovered == pinned_threat
@@ -5082,11 +5762,28 @@ func _refresh_threat() -> void:
 func _show_unit(unit: Dictionary, seat := 0) -> void:
 	hud_seat = seat
 	unit_panel.visible = true
+	inspected_unit = int(unit.get("id", 0))
+	if inspect_button != null:
+		inspect_button.visible = true
+		inspect_button.text = _ui("player.hud.inspect") + (" [I]" if not OS.has_feature("android") else "")
 	unit_name.text = String(unit.get("name", _ui("player.unit.unnamed")))
+	if unit_role_icon != null:
+		var role_tex: Texture2D = art.archetype_icon_texture(int(unit.get("archetype", 0)))
+		unit_role_icon.texture = role_tex
+		unit_role_icon.visible = role_tex != null
 	var heading_colour := "#ff8a9a"
 	if String(unit.get("side", "")) == "first":
 		var player := clampi(int(unit.get("player", 1)), 1, 2)
 		heading_colour = PLAYER_COLOURS[player - 1].to_html()
+	var terrain_tag := ""
+	var unit_x := int(unit.get("x", -1))
+	var unit_y := int(unit.get("y", -1))
+	if not snapshot.is_empty() and unit_x >= 0 and unit_y >= 0:
+		var t_idx := unit_y * int(snapshot.get("width", 0)) + unit_x
+		if t_idx >= 0 and t_idx < battle_terrain.size():
+			var t_kind := int(battle_terrain[t_idx])
+			if t_kind >= 0 and t_kind < BoardView3D.TERRAIN_NAMES.size():
+				terrain_tag = "   ·   " + _ui("map.terrain." + str(BoardView3D.TERRAIN_NAMES[t_kind]))
 	unit_stats.text = (
 		"[color=%s][b]%s %d/%d[/b][/color]   " % [
 			heading_colour, _ui("player.hud.hp"), unit.health, unit.maximum_health
@@ -5100,6 +5797,7 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 			if unit.get("has_acted", false)
 			else "[color=#72e08f]%s[/color]" % _ui("player.hud.ready")
 		)
+		+ terrain_tag
 	)
 	var health_after := {}
 	var ability_area: Array = []
@@ -5110,9 +5808,11 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 			if bool(forecast.get("available", false)):
 				health_after[int(target.id)] = int(forecast.target_health_after)
 				unit_name.text = String(target.get("name", _ui("player.unit.unnamed")))
-				unit_stats.text = "%s %d → %d   %s %d%%" % [
-					_ui("player.hud.hp"), int(target.health), int(forecast.target_health_after),
-					_ui("player.hud.hit"), int(forecast.hit_chance)
+				var dmg := maxi(0, int(target.health) - int(forecast.target_health_after))
+				var ko_tag := "  [color=#ff6b7b][b]KO[/b][/color]" if int(forecast.target_health_after) == 0 else ""
+				unit_stats.text = "%s %d → %d (-%d)   %s %d%%%s" % [
+					_ui("player.hud.hp"), int(target.health), int(forecast.target_health_after), dmg,
+					_ui("player.hud.hit"), int(forecast.hit_chance), ko_tag
 				]
 				if int(forecast.hit_chance) < 100:
 					unit_stats.text += "  " + _ui("player.hud.on_hit")
@@ -5124,15 +5824,18 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 				if bool(forecast.counter):
 					var actor := _unit_by_id(selected_units[seat])
 					health_after[selected_units[seat]] = int(forecast.attacker_health_after)
-					unit_stats.text += "\n%s  %s %d → %d  (%d%%)" % [
+					var c_ko := "  [color=#ff6b7b][b]KO[/b][/color]" if int(forecast.attacker_health_after) == 0 else ""
+					unit_stats.text += "\n%s  %s %d → %d  (%d%%)%s" % [
 						_ui("player.hud.counter"), _ui("player.hud.hp"), int(actor.health),
-						int(forecast.attacker_health_after), int(forecast.counter_chance)
+						int(forecast.attacker_health_after), int(forecast.counter_chance), c_ko
 					]
 					if forecast.has("counter_uses"):
 						unit_stats.text += "  ·  " + _ui("player.pack.weapon_uses", {"uses": int(forecast.counter_uses)})
 					var counter_role_damage := int(forecast.get("counter_role_damage", 0))
 					if counter_role_damage != 0:
 						unit_stats.text += "  " + _ui("player.hud.role_damage", {"damage": "%+d" % counter_role_damage})
+				else:
+					unit_stats.text += "\n[color=#72e08f]NO COUNTER[/color]"
 	elif action_modes[seat] == "ability" and selected_units[seat] != 0:
 		var aim := Vector2i(seats[seat].cursor)
 		var ability := _action_content(selected_units[seat], seat, "ability")
@@ -5144,32 +5847,106 @@ func _show_unit(unit: Dictionary, seat := 0) -> void:
 			)
 			var effects: Dictionary = plan.get("effects", {})
 			var focus := {}
+			var hit_count := 0
 			for id in effects:
 				var target := _unit_by_id(int(id))
 				if target.is_empty() or not board.cell_is_visible(Vector2i(target.x, target.y)):
 					continue
+				hit_count += 1
 				health_after[int(id)] = int(effects[id].health_after)
 				if focus.is_empty() or Vector2i(target.x, target.y) == aim:
 					focus = target
 			if not focus.is_empty():
 				var hit := int(effects[int(focus.id)].hit_chance)
-				unit_name.text = String(focus.get("name", _ui("player.unit.unnamed")))
+				unit_name.text = String(focus.get("name", _ui("player.unit.unnamed"))) + ((" (+%d)" % (hit_count - 1)) if hit_count > 1 else "")
 				unit_stats.text = "%s %d → %d   %s %d%%" % [
 					_ui("player.hud.hp"), int(focus.health), health_after[int(focus.id)],
 					_ui("player.hud.hit"), hit,
 				]
 				if hit < 100:
 					unit_stats.text += "  " + _ui("player.hud.on_hit")
+	if inspect_expanded:
+		unit_stats.text += "\n%s" % _inspect_details(unit)
+		if unit_portrait != null and int(unit.id) != unit_portrait_id:
+			unit_portrait.texture = _unit_bust(unit)
+			unit_portrait_id = int(unit.id)
+	if unit_portrait != null: unit_portrait.visible = inspect_expanded
 	board.set_attack_forecast(health_after)
 	board.set_ability_area(seat, ability_area)
 	_position_unit_panel(unit, seat)
 	_update_context_help(seat)
 
 
+func _toggle_inspect() -> void:
+	var unit := _unit_by_id(inspected_unit)
+	if unit.is_empty():
+		return
+	inspect_expanded = not inspect_expanded
+	_show_unit(unit, hud_seat)
+
+
+func _on_unit_panel_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			unit_panel.set_meta("touch_started", true)
+		elif not event.canceled and bool(unit_panel.get_meta("touch_started", false)):
+			unit_panel.set_meta("touch_started", false)
+			_toggle_inspect()
+		else:
+			unit_panel.set_meta("touch_started", false)
+
+
+func _inspect_details(unit: Dictionary) -> String:
+	var lines := PackedStringArray([_ui("player.hud.inspect_stats", {
+		"attack": unit.get("attack", 0), "defense": unit.get("defense", 0),
+		"accuracy": unit.get("accuracy", 0), "avoid": unit.get("avoid", 0),
+	})])
+	var role := String(unit.get("role_name", ""))
+	if not role.is_empty():
+		if unit.has("level"):
+			role += " · " + _ui("player.hud.inspect_level", {"level": unit.level})
+		lines.insert(0, role.replace("[", "[lb]"))
+	var weapons: Array = unit.get("weapons", [])
+	if not weapons.is_empty():
+		var weapon := _weapon_name(int(weapons.front()))
+		for entry: Dictionary in unit.get("pack_entries", []):
+			if entry.get("equipped", false) and entry.has("uses"):
+				weapon += " · " + _ui("player.pack.weapon_uses", {"uses": int(entry.uses)})
+				break
+		lines.append(weapon.replace("[", "[lb]"))
+	var abilities := PackedStringArray()
+	for ability: Dictionary in definitions.get("abilities", []):
+		if int(ability.get("id", 0)) in unit.get("abilities", []):
+			abilities.append(str(ability.get("name", "")).replace("[", "[lb]"))
+	if not abilities.is_empty():
+		lines.append(" · ".join(abilities))
+	return "\n".join(lines)
+
+
+func _unit_bust(unit: Dictionary) -> Texture2D:
+	if graphics_profile != "pixel":
+		var authored_portrait: Texture2D = art.character_portrait_texture(unit)
+		if authored_portrait != null:
+			return authored_portrait
+	var frame := art.character_frame(unit)
+	var bust := AtlasTexture.new()
+	bust.atlas = art.character_frame_texture(frame)
+	var cell := Vector2(frame.cell_size)
+	var cols := maxi(1, int(frame.get("columns", 1)))
+	var idx := int(frame.get("frame", 0))
+	var origin := Vector2(float(idx % cols) * cell.x, float(idx / cols) * cell.y)
+	bust.region = Rect2(origin, cell * Vector2(1.0, 0.68))
+	return bust
+
+
 func _show_no_selection(seat: int) -> void:
 	hud_seat = seat
 	unit_panel.visible = false
+	inspected_unit = 0
+	inspect_expanded = false
+	if inspect_button != null: inspect_button.hide()
 	unit_name.text = ""
+	if unit_role_icon != null: unit_role_icon.hide()
 	unit_stats.text = ""
 	if board != null:
 		board.set_attack_forecast({})
@@ -5217,24 +5994,35 @@ func _update_context_help(seat := -1) -> void:
 func _context_help_text(seat: int) -> String:
 	if snapshot.is_empty():
 		return _help_text()
-	var confirm: String = controls.label("confirm")
-	var cancel: String = controls.label("cancel")
-	var next_action: String = controls.label("next_action")
-	var finish: String = controls.label("end_turn")
-	var menu: String = controls.label("menu")
+	var use_kb := last_input_was_keyboard and not OS.has_feature("android")
+	var confirm: String = "Enter/Click" if use_kb else controls.label("confirm")
+	var cancel: String = "Esc/RMB" if use_kb else controls.label("cancel")
+	var next_action: String = "Tab" if use_kb else controls.label("next_action")
+	var finish: String = "F" if use_kb else controls.label("end_turn")
+	var menu: String = "B" if (use_kb and snapshot.get("deploying", false)) else ("Esc" if use_kb else controls.label("menu"))
+	if scouting:
+		return "[b]%s[/b]  %s     [b]%s[/b]  %s" % [
+			cancel, _ui("player.hud.back"),
+			"T / G" if use_kb else controls.label("confirm"), _ui("player.hud.pin_threat"),
+		]
 	if _collecting_loot(): return _ui("player.pack.collection_help")
 	if String(snapshot.get("active_side", "")) != "first":
-		return "[color=#ff5267][b]%s[/b][/color]" % _ui("player.hud.enemy_turn")
+		return "[color=#ff5267][b]%s[/b][/color]     %s" % [
+			_ui("player.hud.enemy_turn"), _ui("player.hud.enemy_pacing", {
+				"confirm": _help_badge("Enter" if use_kb else confirm, "a8e2ff"),
+				"cancel": _help_badge("Esc" if use_kb else cancel, "ffc3a8"),
+			}),
+		]
 	if bool(action_popups[seat].get("open", false)):
 		return ""
 	var selected := selected_units[seat]
 	if selected == 0:
-		var final_hint := "[b]%s[/b]  %s" % [finish, _ui("player.hud.finish")]
+		var final_hint := "%s  %s" % [_help_badge(finish, "f4d491"), _ui("player.hud.finish")]
 		if snapshot.get("deploying", false):
-			final_hint = "[b]%s[/b]  %s" % [menu, _ui("player.hud.begin")]
+			final_hint = "%s  %s" % [_help_badge(menu, "f4d491"), _ui("player.hud.begin")]
 		return (
-			"[color=#%s][b]%s[/b][/color]  %s     %s" % [
-				PLAYER_COLOURS[seat].to_html(), confirm,
+			"%s  %s     %s" % [
+				_help_badge(confirm, PLAYER_COLOURS[seat].to_html(false)),
 				_ui("player.hud.select"), final_hint,
 			]
 		)
@@ -5258,13 +6046,17 @@ func _context_help_text(seat: int) -> String:
 	if not route_cost.is_empty():
 		action += " · " + route_cost
 	return (
-		"[color=#69d9ff][b]%s[/b][/color]  %s     " % [confirm, action]
-		+ "[b]%s[/b]  %s     [b]%s[/b]  %s     [b]%s[/b]  %s" % [
-			next_action, _ui("player.hud.action_button"),
-			cancel, _ui("player.hud.back"),
-			finish, _ui("player.hud.finish"),
+		"%s  %s     " % [_help_badge(confirm, "a8e2ff"), action]
+		+ "%s  %s     %s  %s     %s  %s" % [
+			_help_badge(next_action, "e5edaf"), _ui("player.hud.action_button"),
+			_help_badge(cancel, "ffc3a8"), _ui("player.hud.back"),
+			_help_badge(finish, "f4d491"), _ui("player.hud.finish"),
 		]
 	)
+
+
+func _help_badge(label: String, colour: String) -> String:
+	return "[bgcolor=#263745][color=#%s][b] %s [/b][/color][/bgcolor]" % [colour, label.replace("[", "[lb]")]
 
 
 func _route_cost_text(seat: int) -> String:
@@ -5285,15 +6077,19 @@ func _update_initiative() -> void:
 	if initiative_label == null:
 		return
 	var names := PackedStringArray()
+	var visible_units: Array[Dictionary] = []
 	if (
 		board != null and board.visible
-		and (snapshot.has("player_sight") or not battle_visual_visibility.is_empty())
+		and snapshot.has("upcoming_initiative")
 		and combat_board_snapshots.is_empty() and not _dialogue_visible()
 	):
 		for id: int in snapshot.get("upcoming_initiative", []):
 			var unit := _unit_by_id(id)
 			if unit.get("on_board", false) and board.cell_is_visible(Vector2i(unit.x, unit.y)):
 				names.append(str(unit.name))
+				visible_units.append(unit)
+				if visible_units.size() == (4 if OS.has_feature("android") else 8):
+					break
 	var line := "" if names.is_empty() else _ui("player.hud.upcoming_initiative", {
 		"names": "  ›  ".join(names),
 	})
@@ -5301,10 +6097,85 @@ func _update_initiative() -> void:
 		initiative_label.text = line
 		initiative_label.tooltip_text = line
 	var show_preview := not line.is_empty()
+	var signature := str(visible_units.map(func(unit: Dictionary): return [unit.id, unit.health, unit.name]))
+	if initiative_signature != signature:
+		initiative_signature = signature
+		_preview_initiative_unit(0)
+		for child: Node in initiative_bar.get_children():
+			if child != initiative_label:
+				initiative_bar.remove_child(child)
+				child.queue_free()
+		for unit in visible_units:
+			var chip := Button.new()
+			chip.focus_mode = Control.FOCUS_NONE
+			chip.custom_minimum_size = Vector2(45, 44)
+			chip.expand_icon = true
+			chip.icon = _unit_bust(unit)
+			chip.tooltip_text = "%s · %d/%d HP" % [unit.name, unit.health, unit.maximum_health]
+			var trim: Color = Color("ff8a9a") if unit.side == "second" else PLAYER_COLOURS[clampi(int(unit.player) - 1, 0, 1)]
+			chip.add_theme_stylebox_override("normal", _panel(Color("162333"), 5, trim, 3))
+			chip.add_theme_stylebox_override("hover", _panel(Color("22354a"), 5, trim.lightened(0.22), 3))
+			chip.add_theme_stylebox_override("pressed", _panel(Color("2d4259"), 5, trim.lightened(0.32), 3))
+			chip.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if graphics_profile == "pixel" else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			chip.pressed.connect(_focus_initiative_unit.bind(int(unit.id)))
+			chip.mouse_entered.connect(_preview_initiative_unit.bind(int(unit.id)))
+			chip.mouse_exited.connect(_preview_initiative_unit.bind(0))
+			initiative_bar.add_child(chip)
+			var health := ColorRect.new()
+			health.color = trim
+			health.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			health.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			health.anchor_right = float(unit.health) / maxf(float(unit.maximum_health), 1.0)
+			health.offset_top = -3
+			chip.add_child(health)
+	initiative_bar.visible = show_preview
 	if initiative_label.visible != show_preview:
 		initiative_label.visible = show_preview
 		if OS.has_feature("android"):
 			_layout_mobile_controls()
+
+
+func _preview_initiative_unit(id: int) -> void:
+	if board is GrandleonBoardView3D:
+		board.initiative_preview_unit = id
+
+
+func _focus_initiative_unit(id: int) -> void:
+	var unit := _unit_by_id(id)
+	if unit.is_empty() or seats.is_empty():
+		return
+	var cell := Vector2i(unit.x, unit.y)
+	if not board.cell_is_visible(cell):
+		return
+	seats[hud_seat].cursor = cell
+	board.set_seats(seats)
+	_show_unit(unit, hud_seat)
+
+
+func _on_turn_chip_input(event: InputEvent) -> void:
+	if not (event is InputEventScreenTouch) or seats.is_empty():
+		return
+	if event.pressed:
+		turn_label.set_meta("touch_started", true)
+		return
+	var started := bool(turn_label.get_meta("touch_started", false))
+	turn_label.set_meta("touch_started", false)
+	if event.canceled or not started:
+		return
+	var unit_id := int(snapshot.get("active_unit_id", 0))
+	if unit_id == 0:
+		unit_id = selected_units[hud_seat]
+	if unit_id == 0:
+		for unit: Dictionary in snapshot.get("units", []):
+			if _unit_owned_by_seat(unit, hud_seat) and unit.get("on_board", false) and not _unit_finished(unit):
+				unit_id = int(unit.id)
+				break
+	_focus_initiative_unit(unit_id)
+	var unit := _unit_by_id(unit_id)
+	if not unit.is_empty() and board.has_method("pan_view"):
+		var cell := Vector2i(unit.x, unit.y)
+		if board.cell_is_visible(cell):
+			board.pan_view(board.size * 0.5 - board.screen_position_for_ground(cell))
 
 
 func _update_status() -> void:
@@ -5322,9 +6193,38 @@ func _update_status() -> void:
 		"font_color",
 		Color("69d9ff") if String(snapshot.active_side) == "first" else Color("ff7182")
 	)
+	var ready := 0
+	var deployed := 0
+	for unit: Dictionary in snapshot.get("units", []):
+		if _unit_owned_by_seat(unit, hud_seat) and unit.get("on_board", false):
+			deployed += 1
+			if not _unit_finished(unit): ready += 1
+	ready_button.visible = deployed > 0 and not OS.has_feature("android") and not snapshot.has("upcoming_initiative") and not snapshot.get("deploying", false)
+	ready_button.text = _ui("player.hud.ready_count", {"ready": ready, "total": deployed})
+	_update_objective_banner()
 	_update_initiative()
 	status_label.text = _ui("player.pack.collection_help") if _collecting_loot() else phase
 	_update_context_help()
+
+
+func _update_objective_banner() -> void:
+	if objective_label == null:
+		return
+	var summary := ""
+	for obj: Dictionary in definitions.get("objectives", []):
+		if str(obj.get("side", "")) != "first":
+			continue
+		var label := str(obj.get("name", "")).strip_edges()
+		var kind := str(obj.get("kind", ""))
+		if kind == "survive_rounds" and int(obj.get("round_count", 0)) > 0:
+			var cur := mini(int(snapshot.get("round", 0)) + 1, int(obj.round_count))
+			summary = "%s (%d/%d)" % [label if not label.is_empty() else "Survive", cur, int(obj.round_count)]
+		elif not label.is_empty():
+			summary = label
+		if not summary.is_empty():
+			break
+	objective_label.text = summary
+	objective_label.visible = not summary.is_empty() and not OS.has_feature("android")
 
 
 func _show_dialogue_line() -> void:
@@ -5373,14 +6273,23 @@ func _show_dialogue_line() -> void:
 	)
 	_set_dialogue_backdrop(int(line.get("backdrop", 0)), layered)
 	if line.has("archetype"):
-		var portrait_frame := art.character_frame(line, "idle")
-		var portrait := AtlasTexture.new()
-		portrait.atlas = art.character_frame_texture(portrait_frame)
-		var portrait_size: Vector2i = portrait_frame.cell_size
-		portrait.region = Rect2(Vector2.ZERO, Vector2(portrait_size))
-		if portrait.atlas != null:
-			dialogue_portrait.texture = portrait
+		var authored_portrait: Texture2D = (
+			art.character_portrait_texture(line) if graphics_profile != "pixel" else null
+		)
+		if authored_portrait != null:
+			dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			dialogue_portrait.texture = authored_portrait
 			dialogue_portrait.show()
+		else:
+			var portrait_frame := art.character_frame(line, "idle")
+			var portrait := AtlasTexture.new()
+			portrait.atlas = art.character_frame_texture(portrait_frame)
+			var portrait_size: Vector2i = portrait_frame.cell_size
+			portrait.region = Rect2(Vector2.ZERO, Vector2(portrait_size))
+			if portrait.atlas != null:
+				dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if portrait_size.y >= 128 and graphics_profile != "pixel" else CanvasItem.TEXTURE_FILTER_NEAREST
+				dialogue_portrait.texture = portrait
+				dialogue_portrait.show()
 
 
 func _draw_reward_cell(value: String, tint: Color) -> void:
@@ -5438,10 +6347,10 @@ func _next_dialogue_page() -> bool:
 	return true
 
 
-func _advance_dialogue() -> void:
-	if not _dialogue_visible() or _next_dialogue_page():
+func _advance_dialogue(skip_remaining := false) -> void:
+	if not _dialogue_visible() or (not skip_remaining and _next_dialogue_page()):
 		return
-	dialogue_index += 1
+	dialogue_index = dialogue_lines.size() if skip_remaining else dialogue_index + 1
 	if dialogue_index >= dialogue_lines.size():
 		dialogue_lines.clear()
 		dialogue_index = -1
@@ -5499,10 +6408,15 @@ func _position_toast() -> void:
 
 
 func _show_fatal(message: String) -> void:
+	var safe_message := message.replace("[", "[lb]").replace("]", "[rb]")
 	status_label.text = _ui("player.error.cannot_start")
+	if turn_label != null:
+		turn_label.text = _ui("player.error.cannot_start")
+		turn_label.add_theme_color_override("font_color", Color("ff7182"))
 	unit_panel.visible = true
 	unit_name.text = _ui("player.error.client")
-	unit_stats.text = "[color=#ff7182]%s[/color]" % message
+	var return_hint := _ui("player.session.main_menu") if OS.has_feature("android") else "Esc — %s" % _ui("player.session.main_menu")
+	unit_stats.text = "[color=#ff7182]%s[/color]\n[color=#a9bdc9]%s[/color]" % [safe_message, return_hint]
 	_show_toast(message)
 
 
@@ -5528,6 +6442,8 @@ func _localized_runtime_warning(message: String) -> String:
 	var message_id: String = {
 		"CONTROL PROFILE / UNAVAILABLE / DEFAULTS ACTIVE": "player.warning.controls_unavailable",
 		"CONTROL PROFILE / INVALID / DEFAULTS ACTIVE": "player.warning.controls_invalid",
+		"CONTROL PROFILE / INCOMPLETE / DEFAULTS ACTIVE": "player.warning.controls_incomplete",
+		"CONTROL PROFILE / AMBIGUOUS / DEFAULTS ACTIVE": "player.warning.controls_ambiguous",
 		"BUILT-IN GRAPHICS PROFILE IS INVALID": "player.warning.graphics_builtin",
 		"GRAPHICS OVERRIDE COULD NOT BE READ": "player.warning.graphics_unreadable",
 		"GRAPHICS OVERRIDE CONTRACT IS INCOMPATIBLE": "player.warning.graphics_incompatible",
@@ -5555,6 +6471,7 @@ func _bind_font_size(control: Control, key: String, base: int) -> void:
 
 func _label(value: String, size: int, colour: Color) -> Label:
 	var label := Label.new()
+	if size >= 24: label.theme_type_variation = &"HeadingLabel"
 	label.text = value
 	_bind_font_size(label, "font_size", size)
 	label.add_theme_color_override("font_color", colour)
@@ -5562,6 +6479,21 @@ func _label(value: String, size: int, colour: Color) -> Label:
 	label.add_theme_constant_override("shadow_offset_x", 2)
 	label.add_theme_constant_override("shadow_offset_y", 2)
 	return label
+
+
+func _uses_bronze_trim() -> bool:
+	var campaign_style := String(snapshot.get("style", "")).to_lower()
+	if not campaign_style.is_empty():
+		return campaign_style != "scifi" and campaign_style != "modern" and campaign_style != "voxel"
+	return true
+
+
+func _active_gamepad_device() -> int:
+	for device: Variant in device_to_seat:
+		if int(device_to_seat[device]) == hud_seat:
+			return int(device)
+	var devices := Input.get_connected_joypads()
+	return int(devices[0]) if not devices.is_empty() else -1
 
 
 func _panel(
@@ -5574,10 +6506,13 @@ func _panel(
 	style.corner_radius_bottom_left = radius
 	style.corner_radius_bottom_right = radius
 	style.border_width_left = 1
-	style.border_width_top = 1
+	style.border_width_top = 2
 	style.border_width_right = 1
-	style.border_width_bottom = 1
-	style.border_color = border
+	style.border_width_bottom = 2
+	style.border_color = border.lerp(Color("c4a16b"), 0.45) if _uses_bronze_trim() else border
+	style.shadow_color = Color(0, 0, 0, 0.40)
+	style.shadow_size = 5
+	style.shadow_offset = Vector2(0, 3)
 	style.content_margin_left = 22 if compact_padding < 0 else compact_padding
 	style.content_margin_top = 16 if compact_padding < 0 else compact_padding
 	style.content_margin_right = 22 if compact_padding < 0 else compact_padding
@@ -5601,14 +6536,56 @@ func _create_mobile_controls() -> void:
 	mobile_menu_row = HBoxContainer.new()
 	mobile_menu_row.add_theme_constant_override("separation", 8)
 	mobile_menu_panel.add_child(mobile_menu_row)
-	for action in ["cancel", "actions", "confirm", "wait", "end_turn", "seat", "menu"]:
+	for action in ["cancel", "actions", "confirm", "wait", "end_turn", "seat", "next_ready", "danger", "rotate", "menu"]:
 		var button := Button.new()
 		button.visible = false
 		button.pressed.connect(_mobile_action.bind(action))
-		(mobile_menu_row if action in ["menu", "seat"] else mobile_context_row).add_child(button)
+		_style_touch_button(button, action)
+		(mobile_menu_row if action in ["menu", "seat", "next_ready", "danger", "rotate"] else mobile_context_row).add_child(button)
 		mobile_buttons[action] = button
 	get_viewport().size_changed.connect(_layout_mobile_controls)
 	_layout_mobile_controls()
+
+
+func _style_touch_button(button: Button, kind: String) -> void:
+	var trim := Color("7eb6d8")
+	var background := Color("1c354c")
+	match kind:
+		"confirm":
+			trim = Color("f2c864")
+			background = Color("6b4b18")
+		"end_turn":
+			trim = Color("d89572")
+			background = Color("2b303f")
+		"end_turn_confirm":
+			trim = Color("ffbe52")
+			background = Color("993818")
+		"danger_active":
+			trim = Color("ff8878")
+			background = Color("7f2228")
+		"cancel":
+			trim = Color("93a2ad")
+			background = Color("222e38")
+		"menu", "seat":
+			trim = Color("89b0cb")
+			background = Color("192d40")
+	button.add_theme_stylebox_override("normal", _panel(background, 9, trim, 8))
+	button.add_theme_stylebox_override("hover", _panel(background.lightened(0.14), 9, trim.lightened(0.10), 8))
+	button.add_theme_stylebox_override("pressed", _panel(trim.darkened(0.38), 9, trim.lightened(0.24), 8))
+
+
+func _mobile_ready_count() -> int:
+	var count := 0
+	for unit: Dictionary in snapshot.get("units", []):
+		if _unit_owned_by_seat(unit, mobile_seat) and unit.get("on_board", false) and not _unit_finished(unit):
+			count += 1
+	return count
+
+
+func _mobile_turn_key() -> String:
+	return str([mobile_seat, snapshot.get("round", 0), snapshot.get("active_side", ""),
+		snapshot.get("activation_count", 0), _mobile_ready_count()])
+
 
 
 func _mobile_unit_busy(unit_id: int) -> bool:
@@ -5661,8 +6638,13 @@ func _layout_mobile_controls() -> void:
 				binding.control.custom_minimum_size.y = 48 * density
 	for action: String in mobile_buttons:
 		var button: Button = mobile_buttons[action]
-		button.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
-		button.custom_minimum_size = Vector2((64 if action in ["menu", "seat"] else 96) * density, height)
+		var is_icon := action in ["next_ready", "danger", "rotate"]
+		button.add_theme_font_size_override(
+			"font_size",
+			roundi((21 if is_icon else 16) * density * (1.0 if is_icon else text_scale))
+		)
+		var width_dp := 48.0 if is_icon else (64.0 if action in ["menu", "seat"] else 96.0)
+		button.custom_minimum_size = Vector2(width_dp * density, height)
 	var context_width := 16.0
 	var visible_count := 0
 	for button: Button in mobile_context_row.get_children():
@@ -5683,11 +6665,20 @@ func _layout_mobile_controls() -> void:
 		title_label.visible = safe.size.x / density >= 720
 		var top_width := maxf(120, safe.size.x - menu_width - 52)
 		var turn_width := turn_label.get_combined_minimum_size().x + 24
+		if speed_button != null and speed_button.visible:
+			_style_touch_button(speed_button, "actions")
+			speed_button.custom_minimum_size = Vector2(54 * density, height)
+			speed_button.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
+			turn_width += speed_button.get_combined_minimum_size().x + 12
+		if compass_label != null and compass_label.visible:
+			compass_label.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
+			turn_width += compass_label.get_combined_minimum_size().x + 12
 		if scout_button.visible:
+			_style_touch_button(scout_button, "actions")
 			turn_width += int(scout_button.get_combined_minimum_size().x) + 12
 			scout_button.custom_minimum_size.y = height
 		initiative_label.custom_minimum_size.x = minf(300 * density, maxf(0, top_width - turn_width - 18))
-		var preview_width := initiative_label.custom_minimum_size.x + 18 if initiative_label.visible else 0.0
+		var preview_width := initiative_bar.get_combined_minimum_size().x + 18 if initiative_bar.visible else 0.0
 		mobile_top_panel.size = Vector2(
 			top_width if title_label.visible else turn_width + preview_width,
 			height + 12
@@ -5696,8 +6687,12 @@ func _layout_mobile_controls() -> void:
 		var dialogue_height := minf(safe.size.y * 0.46, maxf(160 * density, 280))
 		mobile_dialogue_panel.size = Vector2(safe.size.x - 32, dialogue_height)
 		mobile_dialogue_panel.position = Vector2(safe.position.x + 16, safe.end.y - dialogue_height - 16)
-		dialogue_portrait.custom_minimum_size = Vector2(80, 96) * density
+		var portrait_side := clampf(dialogue_height - 72.0, 96.0 * density, 204.0 * density)
+		dialogue_portrait.custom_minimum_size = Vector2(portrait_side, portrait_side)
 		dialogue_hint.visible = true
+		if mobile_dialogue_skip != null:
+			mobile_dialogue_skip.custom_minimum_size = Vector2(92, 48) * density
+			mobile_dialogue_skip.add_theme_font_size_override("font_size", roundi(16 * density * text_scale))
 		_update_dialogue_hint()
 	if help_panel != null:
 		help_panel.visible = false
@@ -5723,6 +6718,9 @@ func _layout_mobile_controls() -> void:
 		unit_panel.custom_minimum_size.x = 0
 		unit_panel.size = Vector2(minf(560, safe.size.x * 0.46), 0)
 		unit_stats.custom_minimum_size.x = maxf(180, unit_panel.size.x - 24)
+		if inspect_button != null:
+			inspect_button.visible = false
+		_style_touch_button(threat_button, "danger_active" if pinned_threat != 0 else "actions")
 		threat_button.custom_minimum_size.y = 48 * density
 	if combat_cinematic != null:
 		combat_cinematic.set_text_scale(text_scale)
@@ -5750,11 +6748,32 @@ func _update_mobile_controls() -> void:
 	var actions: Array = _mobile_context_actions() if available else []
 	for action: String in mobile_buttons:
 		var button: Button = mobile_buttons[action]
-		button.text = _ui("player.touch." + action, {"seat": mobile_seat + 1})
-		button.visible = action in actions or (available and (action == "menu" or (action == "seat" and player_count > 1 and not conversation and not LANSession.active())))
+		var shortcut: String = {"next_ready": "▸▸", "danger": "⚠", "rotate": "↻"}.get(action, "")
+		button.text = _ui("player.touch." + action, {"seat": mobile_seat + 1}) if shortcut.is_empty() else shortcut
+		button.tooltip_text = _ui("player.touch." + action) if not shortcut.is_empty() else ""
+		button.visible = action in actions or (available and (action == "menu"
+			or (action == "seat" and player_count > 1 and not conversation and not LANSession.active())
+			or (not shortcut.is_empty() and not conversation and not snapshot.is_empty())))
 		button.disabled = false
-	if snapshot.get("deploying", false): mobile_buttons.end_turn.text = _ui("player.hud.begin")
-	elif _collecting_loot(): mobile_buttons.end_turn.text = _ui("player.pack.continue")
+	if mobile_turn_confirmation > 0 and (Time.get_ticks_msec() >= mobile_turn_confirmation or
+		"end_turn" not in actions or _mobile_turn_confirmation_key_changed()):
+		mobile_turn_confirmation = 0
+	if snapshot.get("deploying", false):
+		mobile_buttons.end_turn.text = _ui("player.hud.begin")
+		_style_touch_button(mobile_buttons.end_turn, "confirm")
+	elif _collecting_loot():
+		mobile_buttons.end_turn.text = _ui("player.pack.continue")
+		_style_touch_button(mobile_buttons.end_turn, "confirm")
+	elif mobile_turn_confirmation > 0:
+		mobile_buttons.end_turn.text = _ui("player.touch.end_turn_confirm", {"count": _mobile_ready_count()})
+		_style_touch_button(mobile_buttons.end_turn, "end_turn_confirm")
+	else:
+		_style_touch_button(mobile_buttons.end_turn, "end_turn")
+	if mobile_buttons.has("danger"):
+		_style_touch_button(mobile_buttons.danger, "danger_active" if show_all_threats else "actions")
+	if mobile_buttons.has("next_ready"):
+		var ready_n := _mobile_ready_count()
+		mobile_buttons.next_ready.text = "▸%d" % ready_n if ready_n > 0 else "▸▸"
 	var confirm_text := ""
 	if "confirm" in actions:
 		confirm_text = _action_text(action_modes[mobile_seat])
@@ -5765,15 +6784,20 @@ func _update_mobile_controls() -> void:
 	mobile_menu_panel.visible = available
 	if mobile_top_panel != null: mobile_top_panel.visible = available and not conversation
 	if help_panel != null: help_panel.visible = false
-	var key := str([available, actions, conversation, player_count, mobile_seat, confirm_text, snapshot.get("round", 0), snapshot.get("active_side", ""), Localization.current_language(), text_scale])
+	var key := str([available, actions, conversation, player_count, mobile_seat, confirm_text, mobile_buttons.end_turn.text, snapshot.get("round", 0), snapshot.get("active_side", ""), Localization.current_language(), text_scale])
 	if key != mobile_context_key or absf(MobileLayout.units_per_dp(get_viewport()) - mobile_density) > 0.01:
 		mobile_context_key = key
 		_layout_mobile_controls()
 		if mobile_context_tween != null: mobile_context_tween.kill()
-		if mobile_bar.visible:
+		mobile_bar.modulate.a = 1.0
+		if mobile_bar.visible and cinematic_motion != "reduced":
 			mobile_bar.modulate.a = 0.65
 			mobile_context_tween = create_tween()
 			mobile_context_tween.tween_property(mobile_bar, "modulate:a", 1.0, 0.10)
+
+
+func _mobile_turn_confirmation_key_changed() -> bool:
+	return mobile_turn_confirmation_key != _mobile_turn_key()
 
 
 func _mobile_popup_chosen(seat: int, row: int) -> void:
@@ -5792,8 +6816,15 @@ func _mobile_action(action: String) -> void:
 	if mobile_backgrounded:
 		return
 	mobile_gestures.reset()
+	if action != "end_turn":
+		mobile_turn_confirmation = 0
 	match action:
 		"menu": _open_session_menu(true)
+		"next_ready": _cycle_unit(mobile_seat, 1)
+		"danger": _toggle_all_threats()
+		"rotate":
+			if board != null and board.has_method("rotate_view"):
+				board.rotate_view(1)
 		"actions":
 			if not _mobile_unit_busy(selected_units[mobile_seat]) and not _unit_finished(_unit_by_id(selected_units[mobile_seat])):
 				_open_action_popup(mobile_seat, selected_units[mobile_seat])
@@ -5803,6 +6834,7 @@ func _mobile_action(action: String) -> void:
 			hud_seat = mobile_seat
 			_refresh_selected_panel(mobile_seat)
 		"confirm":
+			MobileHaptics.cue("confirm")
 			if _mobile_unit_busy(selected_units[mobile_seat]) or _unit_finished(_unit_by_id(selected_units[mobile_seat])): return
 			if combat_cinematic != null and combat_cinematic.is_active():
 				combat_cinematic.skip_exchange()
@@ -5818,6 +6850,14 @@ func _mobile_action(action: String) -> void:
 			if snapshot.get("deploying", false):
 				_submit("begin")
 			else:
+				if not _collecting_loot() and _mobile_ready_count() > 0:
+					var key := _mobile_turn_key()
+					if Time.get_ticks_msec() >= mobile_turn_confirmation or key != mobile_turn_confirmation_key:
+						mobile_turn_confirmation = Time.get_ticks_msec() + 3000
+						mobile_turn_confirmation_key = key
+						_update_mobile_controls()
+						return
+				mobile_turn_confirmation = 0
 				# Existing end-turn policy waits only this player's ready units.
 				_close_action_popup(mobile_seat)
 				_clear_unit_selection(mobile_seat)
@@ -5829,7 +6869,11 @@ func _mobile_over_buttons(position: Vector2) -> bool:
 		return true
 	if threat_button != null and threat_button.is_visible_in_tree() and threat_button.get_global_rect().has_point(position):
 		return true
-	for panel: Control in [mobile_bar, mobile_menu_panel]:
+	if lan_status_panel != null and lan_status_panel.is_visible_in_tree() and lan_status_panel.get_global_rect().has_point(position):
+		return true
+	if mobile_dialogue_skip != null and mobile_dialogue_skip.is_visible_in_tree() and mobile_dialogue_skip.get_global_rect().has_point(position):
+		return true
+	for panel: Control in [mobile_bar, mobile_menu_panel, unit_panel, mobile_top_panel]:
 		if panel != null and panel.visible and panel.get_global_rect().has_point(position):
 			return true
 	for panel: PanelContainer in action_popup_panels:
@@ -5842,19 +6886,90 @@ func _handle_mobile_screen(event: InputEvent) -> void:
 	if game_language_picker_layer != null or _management_visible() or _session_menu_visible() or player_pack.visible:
 		mobile_gestures.reset()
 		return # Godot Controls handle taps, scrolling, and the soft keyboard.
+	if combat_cinematic != null and combat_cinematic.is_active() and event is InputEventScreenTouch:
+		if combat_cinematic.mobile_skip_at(event.position) and mobile_combat_touch < 0:
+			return
+		if event.pressed and mobile_combat_touch < 0:
+			mobile_combat_touch = event.index
+			mobile_combat_touch_started = Time.get_ticks_msec()
+		elif not event.pressed and event.index == mobile_combat_touch:
+			combat_cinematic.set_fast_forward(false)
+			if not event.canceled and Time.get_ticks_msec() - mobile_combat_touch_started < 180:
+				combat_cinematic.skip_exchange()
+			mobile_combat_touch = -1
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventScreenTouch and event.pressed:
+		mobile_twist = 0.0
+		if board != null and board.has_method("fling_view"):
+			board.fling_view(Vector2.ZERO)
 	if event is InputEventScreenTouch and event.pressed and _mobile_over_buttons(event.position):
 		mobile_gestures.reset() # Mixed board/UI contacts cannot finish a board tap.
+		return
+	if event is InputEventScreenTouch and not event.pressed and _mobile_over_buttons(event.position) and not mobile_gestures.tracks(event.index):
 		return
 	var gesture: Dictionary = mobile_gestures.handle(event)
 	if not gesture.is_empty():
 		if gesture.kind == "tap" and not _mobile_over_buttons(gesture.position):
 			_mobile_tap(gesture.position)
+		elif gesture.kind == "long_press":
+			_mobile_inspect(gesture.position)
 		elif not _dialogue_visible() and (combat_cinematic == null or not combat_cinematic.is_active()):
-			if gesture.kind == "pan" and board.has_method("pan_view"):
+			if gesture.kind == "pan" and board != null and board.has_method("pan_view"):
 				board.pan_view(gesture.delta)
-			elif gesture.kind == "zoom" and board.has_method("zoom_view"):
-				board.zoom_view(gesture.factor)
+			elif gesture.kind == "fling" and board != null and board.has_method("fling_view"):
+				board.fling_view(gesture.velocity)
+			elif gesture.kind == "transform" and board != null and board.has_method("zoom_view_at"):
+				board.zoom_view_at(gesture.factor, gesture.center - gesture.pan)
+				board.pan_view(gesture.pan)
+				mobile_twist += float(gesture.angle)
+				if absf(mobile_twist) > deg_to_rad(35):
+					board.rotate_view(1 if mobile_twist > 0.0 else -1)
+					mobile_twist = 0.0
 	get_viewport().set_input_as_handled()
+
+
+var _long_press_ring: Control
+
+
+func _update_long_press_ring() -> void:
+	var progress: float = mobile_gestures.long_press_progress()
+	if progress <= 0.0:
+		if _long_press_ring != null:
+			_long_press_ring.visible = false
+		return
+	if _long_press_ring == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 65
+		add_child(layer)
+		_long_press_ring = Control.new()
+		_long_press_ring.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_long_press_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_long_press_ring.draw.connect(func() -> void:
+			var p := float(_long_press_ring.get_meta("progress", 0.0))
+			var pos := Vector2(_long_press_ring.get_meta("pos", Vector2.ZERO))
+			var radius := 30.0 * MobileLayout.units_per_dp(get_viewport())
+			_long_press_ring.draw_arc(pos, radius, 0.0, TAU, 32, Color(0.05, 0.09, 0.14, 0.55), 5.0, true)
+			_long_press_ring.draw_arc(pos, radius, -PI * 0.5, -PI * 0.5 + TAU * p, 32, Color("f6ce74"), 5.0, true)
+		)
+		layer.add_child(_long_press_ring)
+	_long_press_ring.set_meta("progress", progress)
+	_long_press_ring.set_meta("pos", mobile_gestures.press_position())
+	_long_press_ring.visible = true
+	_long_press_ring.queue_redraw()
+
+
+func _mobile_inspect(position: Vector2) -> void:
+	if seats.is_empty() or _dialogue_visible() or _mobile_over_buttons(position):
+		return
+	var cell := _pointer_cell(position, mobile_seat)
+	if cell.x < 0 or not board.cell_is_visible(cell):
+		return
+	seats[mobile_seat].cursor = cell
+	board.set_seats(seats)
+	inspect_expanded = not _visible_unit_at(cell).is_empty()
+	MobileHaptics.cue("select")
+	_scout_cell(mobile_seat)
 
 
 func _pointer_cell(position: Vector2, seat: int) -> Vector2i:
@@ -5874,6 +6989,7 @@ func _pointer_cell(position: Vector2, seat: int) -> Vector2i:
 
 
 func _mobile_tap(position: Vector2) -> void:
+	mobile_turn_confirmation = 0
 	if combat_cinematic != null and combat_cinematic.is_active():
 		combat_cinematic.skip_exchange()
 		return
@@ -5914,6 +7030,11 @@ func _mobile_tap(position: Vector2) -> void:
 	var peek_move: bool = mode == "move" and unit.is_empty() and not snapshot.get("deploying", false) and not _collecting_loot()
 	if selected != 0 and (peek_move or mode == "ability" or (mode == "attack" and unit.get("side", "") == "second")):
 		if Vector2i(seats[mobile_seat].cursor) != cell:
+			if peek_move:
+				var plan: Dictionary = session.movement_plan(selected, cell.x, cell.y)
+				if plan.get("tiles", []).is_empty():
+					_show_toast(_ui("player.toast.choose_target", {"action": _action_text("move")}))
+					return
 			hud_seat = mobile_seat
 			seats[mobile_seat].cursor = cell
 			board.set_seats(seats)
@@ -5932,6 +7053,7 @@ func _mobile_tap(position: Vector2) -> void:
 
 func _mobile_back() -> void:
 	mobile_gestures.reset()
+	mobile_combat_touch = -1
 	if game_language_picker_layer != null:
 		_return_home()
 	elif _session_menu_visible():
@@ -5979,20 +7101,18 @@ func _mobile_set_backgrounded(value: bool) -> void:
 	if combat_cinematic != null:
 		combat_cinematic.set_fast_forward(false)
 	mobile_backgrounded = value
+	mobile_combat_touch = -1
+	PCAudio.set_backgrounded(value)
 	if session != null and session.has_method("set_backgrounded"):
 		session.set_backgrounded(value)
 	if value and LANSession.role == "host":
 		mobile_host_resume_pending = true
 		LANSession.set_host_paused(true)
-	var bus := AudioServer.get_bus_index("Master")
 	if value:
 		mobile_previously_paused = get_tree().paused
-		mobile_previously_muted = AudioServer.is_bus_mute(bus)
-		AudioServer.set_bus_mute(bus, true)
 		get_tree().paused = true
 	else:
 		get_tree().paused = mobile_previously_paused
-		AudioServer.set_bus_mute(bus, mobile_previously_muted)
 		# The old connection can still look live after Android suspends polling.
 		# Reclaim the reserved seat before taking commands from the guest again.
 		if LANSession.role == "client" and LANSession.adapter != null:
@@ -6032,15 +7152,30 @@ func _create_lan_status() -> void:
 	_bind_font_size(lan_retry_button, "font_size", 24)
 	lan_retry_button.pressed.connect(LANSession.rejoin)
 	column.add_child(lan_retry_button)
+	lan_menu_button = Button.new()
+	lan_menu_button.text = _ui("player.session.main_menu")
+	lan_menu_button.custom_minimum_size.y = 72
+	_bind_font_size(lan_menu_button, "font_size", 22)
+	lan_menu_button.pressed.connect(_return_home)
+	lan_menu_button.hide()
+	column.add_child(lan_menu_button)
 	_update_lan_status()
 
 func _update_lan_status() -> void:
 	if lan_status_panel == null: return
 	var restoring: bool = session != null and session.has_method("is_restoring") and session.is_restoring()
+	var was_visible := lan_status_panel.visible
 	lan_status_panel.visible = (not LANSession.connected or LANSession.game_paused or lan_waiting_for_host or restoring) and not _session_menu_visible()
 	if not lan_status_panel.visible: return
+	var terminal_lan := LANSession.status_key in ["lan.different_room", "lan.seat_reserved", "lan.version_mismatch", "lan.invalid_campaign"]
 	lan_status_text.text = _ui("lan.restoring" if restoring else ("lan.host_preparing" if lan_waiting_for_host else LANSession.status_key))
-	lan_retry_button.visible = LANSession.role == "client" and not LANSession.connected and not LANSession.is_connecting()
+	lan_retry_button.visible = LANSession.role == "client" and not LANSession.connected and not LANSession.is_connecting() and not terminal_lan
+	if lan_menu_button != null:
+		lan_menu_button.text = _ui("player.session.main_menu")
+		lan_menu_button.visible = terminal_lan
+	if not was_visible:
+		if lan_retry_button.visible: lan_retry_button.grab_focus()
+		elif lan_menu_button != null and lan_menu_button.visible: lan_menu_button.grab_focus()
 	var safe := MobileLayout.current_rect(get_viewport())
 	lan_status_panel.size = Vector2(minf(980, safe.size.x * 0.82), 0)
 	lan_status_panel.position = Vector2(safe.get_center().x - lan_status_panel.size.x * 0.5, safe.position.y + (160 if OS.has_feature("android") else 90))
@@ -6085,16 +7220,75 @@ func _finish_collection() -> void:
 
 func _update_collection_action() -> void:
 	if collection_button == null: return
-	collection_button.visible = _collecting_loot() and not _dialogue_visible() and not _session_menu_visible() and not player_pack.visible and not (combat_cinematic != null and combat_cinematic.is_active())
+	var mobile_already_shows_continue: bool = OS.has_feature("android") and mobile_buttons.has("end_turn") and bool(mobile_buttons.end_turn.visible)
+	collection_button.visible = _collecting_loot() and not mobile_already_shows_continue and not _dialogue_visible() and not _session_menu_visible() and not player_pack.visible and not (combat_cinematic != null and combat_cinematic.is_active())
 	if not collection_button.visible: return
 	var remaining := 0
 	for pile: Dictionary in snapshot.get("ground_items", []): remaining += int(pile.get("count", 0))
-	collection_button.text = _ui("player.pack.continue_leave", {"count": remaining}) if remaining > 0 else _ui("player.pack.continue")
+	var next_text := _ui("player.pack.continue_leave", {"count": remaining}) if remaining > 0 else _ui("player.pack.continue")
+	if LANSession.active() and LANSession.role != "host": next_text = _ui("player.pack.host_continue")
 	collection_button.disabled = not pending_requests.is_empty() or (LANSession.active() and LANSession.role != "host")
-	if LANSession.active() and LANSession.role != "host": collection_button.text = _ui("player.pack.host_continue")
-	var safe := MobileLayout.current_rect(get_viewport())
-	var density := MobileLayout.units_per_dp(get_viewport()) if OS.has_feature("android") else 1.0
-	collection_button.custom_minimum_size = Vector2(320, maxf(56, 48 * density))
-	collection_button.add_theme_font_size_override("font_size", roundi(maxf(18, 16 * density)))
-	collection_button.reset_size()
-	collection_button.position = Vector2(safe.end.x - collection_button.size.x - 24, safe.position.y + 90)
+	if next_text != _collection_last_text:
+		_collection_last_text = next_text
+		collection_button.text = next_text
+		var safe := MobileLayout.current_rect(get_viewport())
+		var density := MobileLayout.units_per_dp(get_viewport()) if OS.has_feature("android") else 1.0
+		collection_button.custom_minimum_size = Vector2(320, maxf(56, 48 * density))
+		collection_button.add_theme_font_size_override("font_size", roundi(maxf(18, 16 * density)))
+		collection_button.reset_size()
+		collection_button.position = Vector2(safe.end.x - collection_button.size.x - 24, safe.position.y + 90)
+
+
+func _battle_speed_factor() -> float:
+	return [1.0, 1.75, 2.75][clampi(battle_speed, 1, 3) - 1]
+
+
+func _cycle_battle_speed() -> void:
+	battle_speed = battle_speed % 3 + 1
+	speed_button.text = "%dx" % battle_speed
+	_configure_combat_cinematic()
+	_persist_presentation_settings()
+
+
+func _update_controller_camera(delta: float) -> void:
+	if board == null or not board.has_method("rotate_view") or _dialogue_visible() or _management_visible() or _session_menu_visible():
+		return
+	if combat_cinematic != null and combat_cinematic.is_active():
+		return
+	for device: int in device_to_seat:
+		for axis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+			var key := Vector2i(device, axis)
+			var amount := Input.get_joy_axis(device, axis)
+			if amount >= 0.65 and not camera_trigger_latches.get(key, false):
+				board.rotate_view(-1 if axis == JOY_AXIS_TRIGGER_LEFT else 1)
+				camera_trigger_latches[key] = true
+			elif amount < 0.25:
+				camera_trigger_latches.erase(key)
+		var stick := Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y))
+		if stick.length() > 0.25:
+			board.pan_view(Vector2(-stick.x, -stick.y) * delta * 560.0)
+	if compass_label != null:
+		var yaw := int(board.camera_quarter_turns())
+		var show_compass := yaw != 0
+		if compass_label.visible != show_compass:
+			compass_label.visible = show_compass
+			if OS.has_feature("android"):
+				_layout_mobile_controls()
+		compass_label.text = ["↑ N", "→ N", "↓ N", "← N"][yaw]
+
+
+func _update_render_pacing() -> void:
+	if not OS.has_feature("android") or board == null or not board.has_method("set_render_suspended"):
+		return
+	var covered: bool = _management_visible() or _session_menu_visible() or player_pack.visible or (
+		combat_cinematic != null and combat_cinematic.covers_board()
+	)
+	board.set_render_suspended(covered)
+	if covered or Time.get_ticks_msec() < quality_sample_after:
+		return
+	quality_sample_after = Time.get_ticks_msec() + 6000
+	var metrics: Dictionary = frame_timing.metrics()
+	quality_slow_windows = quality_slow_windows + 1 if metrics.ready and float(metrics.p95_msec) > 28.0 else 0
+	if quality_slow_windows >= 2 and RenderQuality.reduce_automatic_quality():
+		quality_slow_windows = 0
+		frame_timing.reset()

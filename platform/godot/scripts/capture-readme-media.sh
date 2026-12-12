@@ -61,10 +61,9 @@ ffmpeg -v error -y -ss "${start}" -i "${scratch}/bell.avi" -t "${duration}" \
 village_start="$(jq -er '.first / 30' "${scratch}/village-frames.json")"
 village_duration="$(jq -er '(.last - .first) / 30' "${scratch}/village-frames.json")"
 ffmpeg -v error -y -ss "${village_start}" -i "${scratch}/village.avi" -t "${village_duration}" \
-    -vf scale=800:-2:flags=lanczos -an -c:v libx264 -preset medium -crf 24 \
-    -pix_fmt yuv420p -movflags +faststart "${scratch}/encoded/gate-village-godot.mp4"
-ffmpeg -v error -y -sseof -0.25 -i "${scratch}/encoded/gate-village-godot.mp4" -frames:v 1 \
-    -c:v libwebp -quality 86 "${scratch}/encoded/gate-village-godot.webp"
+    -vf 'fps=12,scale=640:-2:flags=lanczos,tpad=stop_mode=clone:stop_duration=1.5' -an \
+    -c:v libwebp_anim -quality 70 -compression_level 4 -loop 0 \
+    "${scratch}/encoded/gate-village-godot.webp"
 for view in bell-coop cedar-deepwood keep-exterior keep-interior battle-guide workshop; do
     ffmpeg -v error -y -i "${scratch}/${view}.png" -frames:v 1 \
         -c:v libwebp -quality 86 "${scratch}/encoded/${view}.webp"

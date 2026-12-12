@@ -10,7 +10,7 @@ damage, receives one damage from the counterattack and returns to the board.
 Record ordinary production controls and preserve each player's actual timing.
 The clips show the same exchange; they are not synchronized or sped up.
 
-The [documentation media guide](../../docs/screenshots/README.md) links the three original GIFs and describes the current Bell Orchard and Gate Village captures. Keep build hashes and probe logs with local release evidence so each clip can be traced to its build.
+The showcase recordings under `docs/screenshots/showcase/` can be regenerated with `platform/godot/scripts/capture-readme-media.sh`.
 
 `scene.json` and `compose-renderer-comparison.sh` are an older isolated
 cinematic fixture with fixed timing. They do not represent the campaign or
@@ -27,7 +27,7 @@ per console retrace. Keep the same video mode, capture path and crop for the
 reference and trial. Include a stationary interval and a little movement on
 both sides of each timed phase. Choose a crop that contains the scrolling
 board and excludes unrelated animated graphics. Record the console and image
-details with the capture. [Physical device checklist](../../release/0.6.0/README.md#physical-device-acceptance)
+details with the capture.
 
 Run the analyzer with FFmpeg and ffprobe installed. Use the reported video
 mode's retrace rate. Replace the example ranges with zero-based capture frame
@@ -43,6 +43,9 @@ python3 tools/renderer_comparison/console_capture_timing.py three-courts.mkv \
 
 Keep the source video and JSON together. The JSON identifies the video and
 reports the longest complete hold and the hold distribution for each phase.
+It also reports the entry hold from the last image change before the phase
+to the first image change inside it. The entry hold is separate from the
+phase's cadence and is `null` when the recording lacks either boundary.
 The analyzer checks recorded timestamps for missing samples and measures
 changes in the decoded pixels. Identical images within the crop form one hold,
 including when the game submits the same image twice. Capture converters can
@@ -99,7 +102,7 @@ and its original movement capture are documented in
 
 Use a development APK and an explicit ADB serial. Enable the local review
 inbox, then cold-launch the installed app with the
-[Android startup check](../../docs/SETUP.md#android-development-build-for-06).
+[Android startup check](../../CODING.md).
 Set the desired graphics preset and open the same dense board on each run.
 
 ```sh
@@ -127,12 +130,11 @@ run, and record peak RSS from `VmHWM` in the app process's `/proc/<pid>/status`
 where available. Outside the timed window, capture the board at native
 resolution and verify that a tap on the same visible unit selects it at
 each preset. Remove `files/enable-automation` with `run-as` and restart the
-app when the session is finished. [Android emulator trial](../../docs/COMPONENT_BACKLOG.md#study-04-frame-pacing-measurement-check)
+app when the session is finished.
 
 ### Target readability at game resolution
 
-The [Greywater targeting study](../../docs/COMPONENT_BACKLOG.md#study-06-greywater-targeting-trial)
-compares the same pre-strike selection under day and late-sun lighting.
+Target readability comparisons contrast the same pre-strike selection under day and late-sun lighting.
 Keep the attacker, target, forecast, camera and motion setting matched
 between lighting variants. Record the original dimensions and SHA-256
 digest with each frame.
@@ -179,3 +181,14 @@ Extract the ZIP and run `sha256sum -c SHA256SUMS` in the extracted
 folder. Open `index.html` directly in a browser. Run each session using
 the bundled [facilitator protocol](READABILITY_STUDY.md). Capture the
 downloaded result before starting the next session.
+
+Before scoring, verify the downloads against the observer ZIP used to make
+them. The checker uses `ffprobe` on marked clips to confirm that impact marks
+fall within the video. The report gives the kit hash, A–D counts for each
+observed setup and the original answers and timing. Keep the report with the
+session downloads and score first answers using the facilitator protocol.
+
+```sh
+python3 tools/renderer_comparison/check_readability_sessions.py \
+    build/grandleon-readability-observer.zip sessions/*.json > session-review.json
+```

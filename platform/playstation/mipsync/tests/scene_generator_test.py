@@ -103,30 +103,31 @@ def test_accented_font_uses_complete_cells_and_dedicated_four_bit_clut() -> None
     data = struct.pack(f"<{len(words)}I", *words)
     assert struct.unpack_from('<II', data) == (0x10, 8)
     assert struct.unpack_from('<IHHHH', data, 8) == (44, SCENE.CLUT_X, SCENE.CLUT_Y - 3, 16, 1)
-    assert struct.unpack_from('<16H', data, 20) == (0,) + (0x7fff,) * 15
+    shadow_pixel = SCENE.opaque_psx_pixel(24, 30, 42)
+    assert struct.unpack_from('<16H', data, 20) == (0, 0x7fff, shadow_pixel) + (0x7fff,) * 13
     assert struct.unpack_from('<IHHHH', data, 52) == (4620, 320, 0, 16, 144)
     texels = [value for byte in data[64:] for value in (byte & 15, byte >> 4)]
-    assert set(texels) == {0, 1}
+    assert set(texels) == {0, 1, 2}
     alpha = atlas.getchannel('A')
     flattened = getattr(alpha, 'get_flattened_data', None)
     alpha_values = flattened() if flattened is not None else alpha.getdata()
-    assert sum(value != 0 for value in texels) == sum(value != 0 for value in alpha_values)
+    assert sum(value == 1 for value in texels) == sum(value != 0 for value in alpha_values)
+    assert sum(value == 2 for value in texels) > 0
     assert len(data) == 4672
 
 
-def test_cutout_keeps_grounding_inside_existing_texture() -> None:
+def test_cutout_keeps_clean_silhouette_with_outline() -> None:
     source = Image.new("RGBA", (8, 20), (0, 0, 0, 0))
     ImageDraw.Draw(source).rectangle((2, 0, 5, 18), fill=(220, 180, 120, 255))
 
     cutout = SCENE.fitted_cutout(source, 64)
 
     assert cutout.size == (64, 64)
-    # The narrow figure leaves the sides of the baked contact oval visible.
-    assert cutout.getpixel((16, 59))[:3] == (20, 23, 26)
-    assert cutout.getpixel((16, 59))[3] == 255
-    # Its perimeter is stippled rather than a second hard-edged platform.
-    edge_alpha = {cutout.getpixel((x, 57))[3] for x in range(12, 52)}
-    assert edge_alpha == {0, 255}
+    # Without the old vertical baked oval, side ground pixels stay transparent
+    # so true ground-plane ABR=2 shadows stay anchored during hops/lunges.
+    assert cutout.getpixel((16, 59))[3] == 0
+    # The narrow figure keeps its opaque 1px silhouette outline around its body.
+    assert cutout.getpixel((32, 32))[3] == 255
 
 
 def test_walk_poses_share_body_scale_and_ground_despite_a_long_weapon() -> None:
@@ -211,12 +212,14 @@ def test_texture_packer_reserves_shared_clut_row() -> None:
 
 def test_required_texture_capacity_has_a_distinct_refusal() -> None:
     packer = SCENE.TexturePacker()
+    cell_width = packer.column_words * 2
+    cell_height = packer.row_lines
     available = sum(not occupied for row in packer.used for occupied in row)
-    placements = {packer.place(64, 32) for _ in range(available)}
+    placements = {packer.place(cell_width, cell_height) for _ in range(available)}
     assert len(placements) == available
 
     try:
-        packer.place(64, 32)
+        packer.place(cell_width, cell_height)
     except SCENE.TextureCapacityLimit as error:
         assert "framebuffer-free VRAM strip" in str(error)
     else:
@@ -574,6 +577,16 @@ def test_themed_houses_and_grove_keep_distinct_texture_bindings() -> None:
             body = re.search(r"k_scenery_house_%d_tim\[\] = \{(.*?)\};" % drawing, emitted, re.S).group(1)
             words = [int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", body)]
             payload = struct.pack(f"<{len(words)}I", *words)
+            entry_match = re.search(
+                r"\{\s*k_scenery_house_%d_tim\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*(\d+)\s*\}"
+                % drawing,
+                emitted,
+            )
+            if entry_match and int(entry_match.group(2)) > 0:
+                payload = SCENE.decode_zero_runs(
+                    payload[:int(entry_match.group(2))],
+                    int(entry_match.group(1)) * 4,
+                )
             assert struct.unpack_from('<II', payload) == (0x10, 9)
             length, x, y, width, height = struct.unpack_from('<IHHHH', payload, 8)
             assert (length, x, width, height) == (524, SCENE.CLUT_X, 256, 1)
@@ -776,7 +789,58 @@ def test_overview_map_keeps_rows_and_hides_covered_samples() -> None:
     assert SCENE.overview_map([0] * 64, [], 32, 2) == (32, 2, [31, 31])
 
 
+def test_3d_cottages_and_painted_portraits_use_below_framebuffer_cluts() -> None:
+    for variant in range(4):
+        for mirror in (0, 1):
+            verts, uvs, tris = [], [], []
+            SCENE.append_settlement_model(
+                verts, uvs, tris, f"cottage_3d_4_{variant}_{mirror}", {}, {-101: 11, -102: 12}
+            )
+            assert len(tris) == 28, f"expected 28 triangles for 4-sided 3D cottage, got {len(tris)}"
+            assert {t[3] for t in tris} == {11, 12}
+            # PS1 outward winding matches stone_keep (face_normal = -(u x v), so outward faces
+            # have dot(face_normal, centroid) < 0 on walls and face_normal.y < 0 on upward roofs).
+            for tri in tris[:8]:
+                p0, p1, p2 = (verts[tri[0]][:3], verts[tri[1]][:3], verts[tri[2]][:3])
+                n = SCENE.face_normal((p0, p1, p2), (0, 1, 2))
+                cx = (p0[0] + p1[0] + p2[0]) / 3.0
+                cz = (p0[2] + p1[2] + p2[2]) / 3.0
+                assert (n[0] * cx + n[2] * cz) < 0, (
+                    f"cottage wall winding flipped for variant={variant} mirror={mirror}: n={n} c=({cx},{cz})"
+                )
+            for tri in tris[20:24]:
+                p0, p1, p2 = (verts[tri[0]][:3], verts[tri[1]][:3], verts[tri[2]][:3])
+                n = SCENE.face_normal((p0, p1, p2), (0, 1, 2))
+                assert n[1] < 0, f"cottage roof winding flipped for variant={variant} mirror={mirror}: n={n}"
+    assert SCENE.build_cottage_wall_image().size == (64, 32)
+    assert SCENE.build_cottage_roof_image().size == (64, 32)
+
+    repo = ROOT.parents[2]
+    portrait_path = SCENE.resolve_painted_portrait_path(repo, 0, 5, 0)
+    assert portrait_path is not None and portrait_path.exists()
+    undead_boss = SCENE.resolve_painted_portrait_path(repo, 5, 5, 0)
+    assert undead_boss is not None and undead_boss.exists()
+
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder)
+        terrain_indices, _unit_indices, _ui_index, _metrics, speaker_indices = SCENE.write_textures(
+            out, repo, [9], [], "0",
+            speakers=[
+                {"unit_type_id": 1001, "style": 0, "archetype": 5, "figure": 0, "colour": 0},
+                {"unit_type_id": 1002, "style": 5, "archetype": 5, "figure": 0, "colour": 1},
+            ],
+            cottages_3d=True,
+        )
+        tex_c = (out / "textures_data.c").read_text()
+        assert "cottage_3d_wall" in tex_c and "cottage_3d_roof" in tex_c
+        assert "speaker_portrait_0" in tex_c and "speaker_portrait_1" in tex_c
+        assert -101 in terrain_indices and -102 in terrain_indices
+        assert set(speaker_indices.keys()) == {1001, 1002}
+        assert len(set(speaker_indices.values())) == 2
+
+
 if __name__ == "__main__":
+    test_3d_cottages_and_painted_portraits_use_below_framebuffer_cluts()
     test_sight_floor_keeps_unknown_and_known_geometry_independent()
     test_overview_map_keeps_rows_and_hides_covered_samples()
     test_environment_palette_recovers_opaque_hardware_colours()
@@ -796,7 +860,7 @@ if __name__ == "__main__":
     test_optional_ground_pages_keep_the_standard_texture_bank()
     test_console_font_has_complete_pixel_cells()
     test_accented_font_uses_complete_cells_and_dedicated_four_bit_clut()
-    test_cutout_keeps_grounding_inside_existing_texture()
+    test_cutout_keeps_clean_silhouette_with_outline()
     test_walk_poses_share_body_scale_and_ground_despite_a_long_weapon()
     test_stage_palette_keeps_transparency_and_uses_8bpp_tim()
     test_combat_pose_keeps_idle_scale_and_preserves_weapon_tip()

@@ -20,7 +20,7 @@ func _run() -> void:
 		"valid settings save",
 		settings.save_settings(
 			"voxel-sprites", false, 1.15, PROFILES, 0.45, "extra_firm",
-			false, "reduced", true, true, "pt-BR", 0.25
+			false, "reduced", true, true, "pt-BR", 0.25, 3
 		)
 	)
 
@@ -31,6 +31,7 @@ func _run() -> void:
 	_expect("stored text size", values.get("text_scale"), 1.15)
 	_expect("stored effects level", values.get("effects_level"), 0.45)
 	_expect("music volume is stored independently", values.get("music_level"), 0.25)
+	_expect("stored battle speed", values.get("battle_speed"), 3)
 	_expect("stored stick input", values.get("stick_mode"), "extra_firm")
 	_expect("stored battle close-ups", values.get("battle_closeups"), false)
 	_expect("stored close-up choice is explicit", values.get("battle_closeups_set"), true)
@@ -51,7 +52,7 @@ func _run() -> void:
 			"settings contain only the presentation whitelist",
 			keys,
 			[
-				"battleCloseups", "cameraImpulse", "cinematicMotion",
+				"battleCloseups", "battleSpeed", "cameraImpulse", "cinematicMotion",
 				"contractVersion", "effectsLevel", "gameLanguage", "graphicsProfile", "musicLevel",
 				"showFps", "stickMode", "textScale"
 			]

@@ -20,12 +20,19 @@ import sys
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "platform/console_art"))
-from scenery_style import document as scenery_document, write_n64_header as write_style_header, save_ci8_house, save_ci8_opaque, save_ci4_image, grove_image, ground_image
+from scenery_style import write_n64_header as write_style_header, save_ci8_opaque, save_ci8_cutout, grove_image, ground_image
 from settlement_scenery import write_n64_header as write_settlement_header
 from stone_keep import write_n64_header
 from keep_motion import write_n64_motion_header
 from surface_bake import bake_tiles, channel_axis
 from dialogue_backdrops import BACKDROP_NAMES, authored_plates
+from title_logo import (
+    quantize_title_logo_ci4,
+    render_title_logo_rgba,
+    resolve_backdrop,
+    resolve_music_index,
+    resolve_palette,
+)
 
 # The pinned builder uses Pillow 9.0; filter values are unchanged across APIs.
 RESAMPLING = getattr(Image, "Resampling", Image)
@@ -60,7 +67,7 @@ MAX_BATTLE_DRAWINGS = LIMITS["battleCharacterDrawings"]
 SURFACE_PAGE_WIDTH = 64
 SURFACE_PAGE_HEIGHT = 32
 SURFACE_TILE_SIDE = 32
-SURFACE_PAGE_LIMIT = 60
+SURFACE_PAGE_LIMIT = 115
 
 
 class ProjectError(RuntimeError):
@@ -344,62 +351,463 @@ def write_asset_config(path: Path, name: str, format_index: int) -> None:
 
 
 def draw_tree_detail(path: Path) -> None:
-    """Two-band 32x32 RGBA16 foliage & bark swatch for 3D trees.
+    """Two-band 64x32 RGBA16 foliage & bark swatch using the full 4 KiB TMEM.
 
-    Rows 0..23 hold dappled overlapping leaf clusters; rows 24..31 hold
-    vertical striated bark grain so tree canopies and trunks read cleanly
-    within a single 2 KiB TMEM load.
+    Rows 0..23 hold hand-painted leaf canopy clusters with a scalloped alpha-cutout
+    bough fringe along rows 20..23; rows 24..31 hold opaque vertical bark grain.
     """
-    image = Image.new("RGB", (32, 32))
+    import math
+    mat_dir = Path(__file__).resolve().parents[3] / "godot/project/art/materials"
+    canopy_src = mat_dir / "foliage_canopy.png"
+    bark_src = mat_dir / "tree_bark.png"
+    image = Image.new("RGBA", (64, 32), (0, 0, 0, 255))
+    if canopy_src.is_file() and bark_src.is_file():
+        with Image.open(canopy_src) as canopy:
+            image.paste(canopy.convert("RGBA").resize((64, 24), RESAMPLING.LANCZOS), (0, 0))
+        with Image.open(bark_src) as bark:
+            image.paste(bark.convert("RGBA").resize((64, 8), RESAMPLING.LANCZOS), (0, 24))
+    else:
+        pixels = image.load()
+        clusters = (
+            (6, 5, 6), (15, 4, 6), (25, 6, 6), (36, 5, 6), (47, 4, 6), (57, 6, 6),
+            (3, 12, 6), (12, 11, 6), (21, 12, 6), (31, 11, 6), (41, 12, 6), (52, 11, 6), (60, 12, 6),
+            (7, 19, 6), (16, 18, 6), (26, 19, 6), (37, 18, 6), (48, 19, 6), (58, 18, 6),
+        )
+        for y in range(24):
+            for x in range(64):
+                best = 0.0
+                highlight = 0.0
+                rim = 0.0
+                for cx, cy, r in clusters:
+                    dx = ((x - cx + 32) % 64) - 32
+                    dy = y - cy
+                    d2 = dx * dx + dy * dy
+                    if d2 < r * r:
+                        w = 1.0 - (d2 / float(r * r))
+                        if w > best:
+                            best = w
+                            highlight = max(0.0, (-dx * 0.45 - dy * 0.85) / float(r))
+                            rim = max(0.0, (dy * 0.75 + dx * 0.25) / float(r))
+                grain = ((x * 19 + y * 31) % 13) - 6
+                value = round(132 + best * 86 + highlight * 42 - rim * 26 + grain)
+                r_c = max(112, min(255, value - 6 + round(highlight * 14)))
+                g_c = max(122, min(255, value + 10 + round(highlight * 8)))
+                b_c = max(106, min(255, value - 14 - round(rim * 8)))
+                pixels[x, y] = (r_c, g_c, b_c, 255)
+        for y in range(24, 32):
+            for x in range(64):
+                furrow = ((x * 7 + (y // 2) * 3) % 11) - 5
+                col = x % 6
+                ridge = 24 if col in (1, 2) else (-28 if col == 4 else (-12 if col == 5 else 4))
+                knot = ((x * 13 + y * 17) % 9) - 4
+                value = max(102, min(248, 196 + furrow * 6 + ridge + knot * 3))
+                pixels[x, y] = (value, max(92, value - 12), max(80, value - 24), 255)
+    # Carve organic jagged leafy bough tips along the lower canopy edge (rows 20..23)
+    # so 1-bit RGBA16 alpha-compare softens geometric hexagonal tree outlines.
     pixels = image.load()
-    clusters = (
-        (6, 5, 5), (15, 4, 6), (25, 6, 5),
-        (4, 12, 5), (12, 11, 6), (21, 12, 6), (29, 11, 5),
-        (7, 19, 5), (16, 18, 6), (25, 19, 5),
-    )
-    for y in range(24):
-        for x in range(32):
-            best = 0.0
-            highlight = 0.0
-            for cx, cy, r in clusters:
-                dx = ((x - cx + 16) % 32) - 16
-                dy = y - cy
-                d2 = dx * dx + dy * dy
-                if d2 < r * r:
-                    w = 1.0 - (d2 / float(r * r))
-                    if w > best:
-                        best = w
-                        highlight = max(0.0, (-dx * 0.4 - dy * 0.8) / float(r))
-            grain = ((x * 19 + y * 31) % 9) - 4
-            value = round(184 + best * 54 + highlight * 22 + grain)
-            pixels[x, y] = (
-                max(150, min(255, value - 4)),
-                max(155, min(255, value + 4)),
-                max(145, min(255, value - 6)),
-            )
-    for y in range(24, 32):
-        for x in range(32):
-            furrow = ((x * 7 + (y // 2) * 3) % 9) - 4
-            knot = ((x * 13 + y * 17) % 7) - 3
-            value = max(145, min(250, 212 + furrow * 8 + knot * 2))
-            pixels[x, y] = (value, max(135, value - 6), max(125, value - 14))
+    for x in range(64):
+        wave = 1.8 * math.sin(x * math.pi * 2.0 / 10.666) + 0.9 * math.sin(x * math.pi * 2.0 / 5.333 + 1.1)
+        cutoff = 21.4 + wave
+        for y in range(20, 24):
+            r_c, g_c, b_c, _ = pixels[x, y]
+            if y >= cutoff:
+                pixels[x, y] = (r_c, g_c, b_c, 0)
+            else:
+                # Subtle dark rim on leaf tips directly bordering the cutout
+                if y + 1 >= cutoff:
+                    pixels[x, y] = (max(40, r_c * 4 // 5), max(48, g_c * 4 // 5), max(36, b_c * 4 // 5), 255)
+                else:
+                    pixels[x, y] = (r_c, g_c, b_c, 255)
+    image.save(path)
+
+
+def draw_cliff_rock(path: Path) -> None:
+    """Stratified 64x32 RGBA16 cliff-face swatch (full 4 KiB TMEM).
+
+    Rows 0..4: ragged overhanging mossy grass rim.
+    Rows 5..6: recessed dark overhang shadow lip.
+    Rows 7..25: horizontally bedded stone/earth strata with mortar seams & cracks.
+    Rows 26..31: dark earthy rubble base AO blending into lower terrain.
+    """
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    strata_rows = (11, 16, 21, 26)
+    for y in range(32):
+        for x in range(64):
+            # Ragged grass overhang depth varies organically across X
+            fringe = 4 + ((x * 11 + (x // 3) * 7) % 3)
+            grain = ((x * 23 + y * 37) % 15) - 7
+            if y < fringe:
+                # Mossy grass crown overhang (slightly brighter & greener than bare rock)
+                blade = ((x * 7 + y * 13) % 9) - 4
+                shade = 212 + (fringe - y) * 9 + blade * 3
+                pixels[x, y] = (
+                    max(148, min(244, shade - 18)),
+                    max(168, min(255, shade + 14)),
+                    max(134, min(226, shade - 28)),
+                )
+            elif y <= fringe + 1:
+                # Sharp under-lip overhang shadow groove so elevated terraces read clearly
+                val = max(84, min(142, 108 + grain * 2))
+                pixels[x, y] = (val, val - 2, val - 6)
+            else:
+                band = 0
+                for sy in strata_rows:
+                    if y >= sy:
+                        band += 1
+                # Stagger vertical rock joints per horizontal stratum
+                joint_x = (x + band * 11 + (y // 2)) % 16
+                seam_y = any(abs(y - sy) == 0 for sy in strata_rows)
+                bevel_y = any(y == sy + 1 for sy in strata_rows)
+                block_var = (((x + band * 11) // 16) * 19 + band * 29) % 25 - 12
+                base = 188 + block_var + grain
+                if seam_y or joint_x == 0:
+                    base -= 58
+                elif bevel_y or joint_x == 1:
+                    base += 22
+                # Darken base rows 26..31 for grounded contact AO
+                if y >= 26:
+                    base -= (y - 25) * 13
+                r_c = max(72, min(246, base + 6))
+                g_c = max(70, min(242, base))
+                b_c = max(66, min(236, base - 8))
+                pixels[x, y] = (r_c, g_c, b_c)
+    image.save(path)
+
+
+def draw_bridge_wood(path: Path) -> None:
+    """Weathered 64x32 RGBA16 timber plank swatch (full 4 KiB TMEM)."""
+    plank_src = Path(__file__).resolve().parents[3] / "godot/project/art/materials/timber_planks.png"
+    if plank_src.is_file():
+        with Image.open(plank_src) as planks:
+            planks.convert("RGB").resize((64, 32), RESAMPLING.LANCZOS).save(path)
+        return
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    for y in range(32):
+        plank = y // 8
+        py = y % 8
+        plank_tone = ((plank * 17) % 15) - 7
+        for x in range(64):
+            fiber = ((x * 5 + y * 29 + (x // 4) * 11) % 13) - 6
+            grain = ((x * 3 + plank * 13) % 11) - 5
+            val = 212 + plank_tone + fiber * 2 + grain
+            # Horizontal seam between planks + sunlit top bevel
+            if py == 0:
+                val -= 68
+            elif py == 1:
+                val += 18
+            elif py == 7:
+                val -= 24
+            # Occasional vertical butt joint staggered per plank
+            joint = (x + plank * 21) % 32
+            if joint == 0:
+                val -= 56
+            # Iron nail/bolt studs near joints
+            if joint in (3, 4, 28, 29) and py in (3, 4):
+                val = 96
+            r_c = max(72, min(255, val + 12))
+            g_c = max(64, min(244, val - 2))
+            b_c = max(52, min(226, val - 20))
+            pixels[x, y] = (r_c, g_c, b_c)
+    image.save(path)
+
+
+def draw_cottage_wall(path: Path) -> None:
+    """Two-panel 64x32 RGBA16 half-timbered medieval cottage wall (full 4 KiB TMEM).
+
+    Left half (0..31, 0..31):  side/back wall with stone plinth, oak timber beams,
+                               plaster stucco, and warm glowing mullioned window.
+    Right half (32..63, 0..31): front entrance facade with stone plinth, timber
+                               framing, arched oak door, iron hinges & lantern glow.
+    """
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    for y in range(32):
+        for x in range(64):
+            lx = x & 31
+            is_front = x >= 32
+            grain = ((x * 17 + y * 29) % 13) - 6
+            # Base warm cream stucco plaster (neutral-high so vertex family tints work)
+            r, g, b = 226 + grain, 218 + grain, 200 + grain
+            # Fieldstone plinth along bottom rows (y = 24..31)
+            if y >= 24:
+                course = (y - 24) // 4
+                jx = (lx + course * 5) % 8
+                stone_var = (((lx + course * 5) // 8) * 19 + course * 11) % 25 - 12
+                val = 152 + stone_var + grain
+                if y == 24 or (y - 24) % 4 == 0 or jx == 0:
+                    val -= 44
+                elif (y - 24) % 4 == 1:
+                    val += 16
+                r, g, b = val + 6, val + 2, val - 4
+            else:
+                # Heavy dark oak half-timber frame: top eaves beam, mid sill, corner posts, diagonal braces
+                beam = (
+                    y <= 2 or y in (12, 13) or y == 23 or
+                    lx <= 2 or lx >= 29 or
+                    (not is_front and abs(lx - 15) <= 0 and y < 8) or
+                    (y < 12 and (abs(lx - (y + 3)) <= 1 or abs((31 - lx) - (y + 3)) <= 1))
+                )
+                if beam:
+                    wgrain = ((x * 7 + y * 19) % 11) - 5
+                    r, g, b = 108 + wgrain, 76 + wgrain, 48 + wgrain
+                    if y == 0 or lx == 0:
+                        r -= 20; g -= 16; b -= 12
+                elif not is_front:
+                    # Warm glowing mullioned window with dark wooden shutters (lx=10..21, y=7..19)
+                    if 7 <= lx <= 24 and 6 <= y <= 20:
+                        if lx in (7, 8, 9, 22, 23, 24) and 7 <= y <= 19:
+                            # Wooden shutters with slat lines
+                            slat = -14 if (y % 2 == 0) else 8
+                            r, g, b = 122 + slat, 84 + slat, 52 + slat
+                        elif lx in (10, 21) or y in (6, 20):
+                            # Window timber casing
+                            r, g, b = 96, 66, 40
+                        elif lx == 15 or lx == 16 or y == 13:
+                            # Lead mullions
+                            r, g, b = 82, 62, 42
+                        else:
+                            # Warm golden hearth-lit leaded glass panes
+                            glow = 22 - abs(lx - 15) * 2 - abs(y - 13) * 2
+                            r = min(255, 246 + glow)
+                            g = min(255, 198 + glow)
+                            b = min(255, 108 + glow // 2)
+                else:
+                    # Front wall: arched oak doorway (lx=10..21, y=10..31) + warm wall lantern
+                    in_door = (10 <= lx <= 21 and y >= 13) or (
+                        11 <= lx <= 20 and y == 12
+                    ) or (12 <= lx <= 19 and y == 11)
+                    if in_door:
+                        if lx in (10, 21) or (y == 11 and 12 <= lx <= 19):
+                            # Stone/timber door surround
+                            r, g, b = 112, 86, 62
+                        else:
+                            plank = -16 if (lx % 3 == 0) else 6
+                            r, g, b = 126 + plank, 84 + plank, 48 + plank
+                            # Iron strap hinges & latch handle
+                            if y in (16, 22) and 11 <= lx <= 16:
+                                r, g, b = 56, 58, 64
+                            elif lx == 19 and y in (19, 20):
+                                r, g, b = 224, 194, 112
+                    elif 24 <= lx <= 27 and 11 <= y <= 16:
+                        # Small glowing brass lantern beside the doorway
+                        if y in (11, 16) or lx in (24, 27):
+                            r, g, b = 84, 68, 44
+                        else:
+                            r, g, b = 255, 224, 128
+                    elif 4 <= lx <= 8 and 8 <= y <= 14:
+                        # Small side casement window
+                        if lx in (4, 8) or y in (8, 14):
+                            r, g, b = 96, 66, 40
+                        else:
+                            r, g, b = 248, 204, 118
+            # Extend door down through stone plinth rows on front panel
+            if is_front and 11 <= lx <= 20 and y >= 24:
+                if y == 31:
+                    r, g, b = 166, 162, 152  # stone doorstep
+                else:
+                    plank = -16 if (lx % 3 == 0) else 6
+                    r, g, b = 122 + plank, 80 + plank, 46 + plank
+                    if y == 27 and 11 <= lx <= 16:
+                        r, g, b = 56, 58, 64
+            pixels[x, y] = (max(36, min(255, r)), max(36, min(255, g)), max(32, min(255, b)))
+    image.save(path)
+
+
+def draw_cottage_roof(path: Path) -> None:
+    """Neutral-bright 64x32 RGBA16 overlapping roof shingle swatch (full 4 KiB TMEM)."""
+    roof_src = Path(__file__).resolve().parents[3] / "godot/project/art/materials/roof_shingles.png"
+    if roof_src.is_file():
+        with Image.open(roof_src) as roof:
+            roof.convert("RGB").resize((64, 32), RESAMPLING.LANCZOS).save(path)
+        return
+    image = Image.new("RGB", (64, 32))
+    pixels = image.load()
+    for y in range(32):
+        course = y // 6
+        cy = y % 6
+        for x in range(64):
+            sx = (x + (course & 1) * 4) % 8
+            tile_var = (((x + (course & 1) * 4) // 8) * 23 + course * 17) % 27 - 13
+            grain = ((x * 13 + y * 31) % 11) - 5
+            val = 212 + tile_var + grain
+            if y <= 2:
+                # Heavy ridge cap beam along roof peak
+                val = 236 - y * 12 + (grain // 2)
+            elif cy == 0:
+                val -= 66  # deep overlap shadow under previous shingle course
+            elif cy == 1:
+                val += 24  # sunlit top bevel of shingle
+            elif cy == 5:
+                val -= 20
+            if y > 2 and sx == 0:
+                val -= 44  # vertical shingle gap
+            # Subtle mossy variation on occasional weathered shingles
+            moss = ((x // 8) * 7 + course * 13) % 11 == 0 and cy >= 3
+            r = max(68, min(255, val + (0 if not moss else -14)))
+            g = max(68, min(255, val + (0 if not moss else 12)))
+            b = max(64, min(255, val + (0 if not moss else -18)))
+            pixels[x, y] = (r, g, b)
+    image.save(path)
+
+
+def draw_particle_atlas(path: Path) -> None:
+    """Four-quadrant 64x64 I8 particle shape atlas (full 4 KiB TMEM).
+
+    (0..31, 0..31):   Soft radial glow orb (fireflies, halos, bolts, dust).
+    (32..63, 0..31):  Organic leaf / blossom petal silhouette.
+    (0..31, 32..63):  Crisp 4-point diamond sparkle star (water glints, sparks, heals).
+    (32..63, 32..63): Rising tapered flame / ember wisp.
+    """
+    image = Image.new("L", (64, 64), 0)
+    pixels = image.load()
+    for ly in range(32):
+        for lx in range(32):
+            # Keep 1-texel zero border around each 32x32 cell for clean bilinear clamping
+            if lx == 0 or ly == 0 or lx == 31 or ly == 31:
+                continue
+            nx = (lx - 15.5) / 14.0
+            ny = (ly - 15.5) / 14.0
+            # Quadrant (0, 0): soft radial glow orb
+            r2 = nx * nx + ny * ny
+            if r2 < 1.0:
+                orb = (1.0 - r2) ** 1.65
+                pixels[lx, ly] = round(max(0.0, min(1.0, orb)) * 255)
+            # Quadrant (1, 0): diagonal leaf / orchard petal
+            u = (nx * 0.78 + ny * 0.62)
+            v = (-nx * 0.62 + ny * 0.78)
+            # Tapered almond petal curve
+            if abs(u) < 0.92:
+                width = max(0.05, (1.0 - u * u) * 0.56)
+                dv = abs(v - 0.14 * (1.0 - u * u))
+                if dv < width:
+                    edge = 1.0 - (dv / width) ** 2
+                    tip = 1.0 - abs(u) * 0.35
+                    vein = 0.85 + 0.15 * (1.0 - min(1.0, abs(v) * 4.5))
+                    pixels[32 + lx, ly] = round(max(0.0, min(1.0, edge * tip * vein * 1.25)) * 255)
+            # Quadrant (0, 1): 4-point sparkle star
+            dist = (nx * nx + ny * ny) ** 0.5
+            if dist < 1.0:
+                core = max(0.0, 1.0 - dist * 1.85) ** 1.5
+                ax_h = max(0.0, 1.0 - abs(ny) * 5.2) * max(0.0, 1.0 - abs(nx))
+                ax_v = max(0.0, 1.0 - abs(nx) * 5.2) * max(0.0, 1.0 - abs(ny))
+                diag = max(0.0, 1.0 - abs(abs(nx) - abs(ny)) * 4.2) * max(0.0, 1.0 - dist * 1.5) * 0.55
+                star = min(1.0, core + max(ax_h, ax_v) * 0.95 + diag)
+                pixels[lx, 32 + ly] = round(star * 255)
+            # Quadrant (1, 1): rising tapered flame / ember wisp (bright base, curling narrow tip)
+            # ny = -1 is top, ny = +1 is bottom
+            sway = 0.16 * (ny * ny - 0.35)
+            wx = abs(nx - sway)
+            if -0.92 <= ny <= 0.88:
+                t = (ny + 0.92) / 1.80  # 0 at top tip, 1 at bottom base
+                half_w = 0.68 * (t ** 0.72) * ((1.0 - max(0.0, t - 0.65) / 0.35 * 0.65))
+                if half_w > 0.02 and wx < half_w:
+                    body = 1.0 - (wx / half_w) ** 1.7
+                    heat = 0.55 + 0.45 * (1.0 - abs(t - 0.62))
+                    pixels[32 + lx, 32 + ly] = round(max(0.0, min(1.0, body * heat * 1.35)) * 255)
     image.save(path)
 
 
 def draw_surface_detail(path: Path) -> None:
-    """Neutral relief grain: vertex colours still define each material.
+    """Neutral relief grain at 64x64 I8 (full 4 KiB TMEM, 4x texel area).
 
-    A 32x32 RGBA16 swatch occupies 2 KiB of TMEM and can be reused for the
-    entire prop pass. Broad clusters survive the tactical camera's filtering.
+    Vertex colours define each material while multi-scale strata and stone
+    micro-grain sharpen cliffs, rocks, dunes, and timber bridges.
     """
-    image = Image.new("RGB", (32, 32))
+    image = Image.new("L", (64, 64))
     pixels = image.load()
+    for y in range(64):
+        strata = (((y // 6) * 11) % 9) - 4
+        for x in range(64):
+            broad = (((x // 8) * 13 + (y // 8) * 7) % 11) - 5
+            medium = (((x // 3) * 17 + (y // 3) * 11) % 9) - 4
+            fine = ((x * 19 + y * 29) % 11) - 5
+            value = max(184, min(255, 234 + broad * 3 + medium * 2 + strata * 2 + fine))
+            pixels[x, y] = value
+    image.save(path)
+
+
+def draw_combat_vfx(path: Path) -> None:
+    """Compact 64x64 I8 atlas (4 KiB = exact 1-upload TMEM fit) for 3D & 2D VFX.
+
+    Top-left (0..31, 0..31): curved tapered blade slash arc.
+    Top-right (32..63, 0..15): 8-ray impact / arcane starburst.
+    Mid-right (32..63, 16..31): feathered arrow / bolt flare.
+    Bottom-left (0..31, 32..63): arcane / sanctuary rune ring.
+    Bottom-right (32..63, 32..63): feathered vertical energy / lightning beam.
+    """
+    import math
+    image = Image.new("L", (64, 64), 0)
+    pixels = image.load()
+    # Curved blade slash arc (0..31, 0..31)
     for y in range(32):
         for x in range(32):
-            cluster = ((x // 4 * 13 + y // 4 * 7) % 11) - 5
-            grain = ((x * 17 + y * 29) % 13) - 6
-            value = max(192, min(255, 238 + cluster * 4 + grain))
-            pixels[x, y] = (value, value, value)
+            dx = (x - 4.0) / 26.0
+            dy = (y - 16.0) / 15.0
+            r = (dx * dx + dy * dy) ** 0.5
+            if 0.58 <= r <= 1.02 and dx > -0.1:
+                t = (r - 0.58) / 0.44
+                profile = 1.0 - abs(t - 0.68) / 0.68
+                taper = max(0.0, 1.0 - abs(dy) * 0.92)
+                intensity = max(0.0, min(1.0, profile * taper * 1.45))
+                pixels[x, y] = max(pixels[x, y], round(intensity * 255))
+    # Starburst (32..63, 0..15) centered at (48, 8)
+    for y in range(16):
+        for x in range(32, 64):
+            dx = (x - 47.5) / 14.0
+            dy = (y - 7.5) / 7.0
+            dist = (dx * dx + dy * dy) ** 0.5
+            if dist < 1.0:
+                core = max(0.0, 1.0 - dist * 1.55)
+                axial = max(
+                    max(0.0, 1.0 - abs(dy) * 5.0) * (1.0 - abs(dx)),
+                    max(0.0, 1.0 - abs(dx) * 5.0) * (1.0 - abs(dy)),
+                )
+                diag = max(
+                    max(0.0, 1.0 - abs(dx - dy) * 4.5),
+                    max(0.0, 1.0 - abs(dx + dy) * 4.5),
+                ) * (1.0 - dist)
+                intensity = max(0.0, min(1.0, core + axial * 0.85 + diag * 0.65))
+                pixels[x, y] = round(intensity * 255)
+    # Feathered arrow / bolt streak (32..63, 16..31) pointing right
+    for y in range(16, 32):
+        for x in range(32, 64):
+            lx = x - 32
+            ly = abs(y - 23.5)
+            val = 0.0
+            if 3 <= lx <= 29 and ly <= 1.2:
+                val = max(val, (1.0 - ly / 1.4) * (0.65 + 0.35 * lx / 29.0))
+            if 22 <= lx <= 30:
+                tip = (30.5 - lx) * 0.48
+                if ly <= tip:
+                    val = max(val, (1.0 - ly / max(0.5, tip)) * 1.0)
+            if 1 <= lx <= 9 and ly <= (10 - lx) * 0.45:
+                val = max(val, 0.72 * (1.0 - abs(ly - (10 - lx) * 0.25) / 3.0))
+            pixels[x, y] = round(max(0.0, min(1.0, val)) * 255)
+    # Arcane / sanctuary rune ring (0..31, 32..63) centered at (15.5, 47.5)
+    for y in range(32, 64):
+        for x in range(32):
+            dx = (x - 15.5) / 14.0
+            dy = (y - 47.5) / 14.0
+            r = (dx * dx + dy * dy) ** 0.5
+            ang = math.atan2(dy, dx)
+            outer = max(0.0, 1.0 - abs(r - 0.84) / 0.14)
+            inner = max(0.0, 1.0 - abs(r - 0.56) / 0.11) * 0.75
+            notches = max(0.0, math.cos(ang * 8.0)) if 0.52 <= r <= 0.90 else 0.0
+            runes = notches * 0.65 * max(0.0, 1.0 - abs(r - 0.70) / 0.16)
+            glow = max(0.0, 1.0 - abs(r - 0.72) / 0.28) * 0.25
+            pixels[x, y] = round(max(0.0, min(1.0, outer + inner + runes + glow)) * 255)
+    # Feathered vertical energy / lightning column (32..63, 32..63)
+    for y in range(32, 64):
+        ly = (y - 32.0) / 31.0
+        v_fade = math.sin(ly * math.pi) ** 0.45
+        for x in range(32, 64):
+            dx = abs((x - 47.5) / 14.5)
+            core = max(0.0, 1.0 - dx * 2.4) ** 1.3
+            halo = max(0.0, 1.0 - dx * 1.15) ** 2.0 * 0.62
+            wisp = 0.22 * max(0.0, math.cos((x - 47.5) * 0.75 + ly * 8.0)) * max(0.0, 1.0 - dx * 1.2)
+            pixels[x, y] = round(max(0.0, min(1.0, (core + halo + wisp) * v_fade)) * 255)
     image.save(path)
 
 
@@ -525,13 +933,32 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
 
     staged_sprites: list[str] = []
     drawing_rows: list[str] = []
+    art_root = Path(__file__).resolve().parents[3] / "godot/project"
+    style_names = ("medieval", "scifi", "mythical", "nature", "sengoku", "undead", "pirates")
+    archetype_names = ("knight", "archer", "mage", "stormcaller", "healer", "commander", "rogue", "beast")
     for index, drawing in enumerate(drawings):
         directional = drawing["assets"].get("directional", {})
+        style_idx = int(drawing["style"])
+        figure_idx = int(drawing["figure"])
+        arch_idx = int(drawing["archetype"])
+        has_portrait = False
+        if 0 <= style_idx < len(style_names) and 0 <= arch_idx < len(archetype_names):
+            gender = "male" if figure_idx == 0 else "female"
+            portrait_src = art_root / f"art/portraits/{style_names[style_idx]}_{archetype_names[arch_idx]}_{gender}_portrait.png"
+            if portrait_src.is_file():
+                portrait_name = f"portrait_{index:02d}"
+                with Image.open(portrait_src) as portrait_im:
+                    portrait_im = portrait_im.convert("RGBA").resize((84, 84), RESAMPLING.LANCZOS)
+                    save_ci8_cutout(portrait_im, assets / f"{portrait_name}.png")
+                write_asset_config(assets / f"{portrait_name}.png.conf", portrait_name, 3)
+                staged_sprites.append(f"filesystem/{portrait_name}.sprite")
+                has_portrait = True
         drawing_rows.append(
-            "    {%dU,%dU,%dU,%dU,%s}," % (
-                int(drawing["style"]), int(drawing["figure"]),
-                int(drawing["archetype"]), int(drawing["colour"]),
+            "    {%dU,%dU,%dU,%dU,%s,%s}," % (
+                style_idx, figure_idx,
+                arch_idx, int(drawing["colour"]),
                 "true" if directional else "false",
+                "true" if has_portrait else "false",
             )
         )
         assets_by_view = drawing["assets"]
@@ -547,7 +974,11 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
             if not source.is_file():
                 raise ProjectError(f"generated character asset is missing: {source.name}")
             shutil.copyfile(source, assets / f"{name}.png")
-            write_asset_config(assets / f"{name}.png.conf", name, 4)
+            # Close-combat and dialogue portrait sprites stay on demand (max 2 in RAM)
+            # and are blitted in 2D via rdpq_sprite_blit, so CI8 (255 colors) delivers
+            # 17x richer shading with only +8 KiB transient RAM.
+            tex_format = 3 if view == "close" else 4
+            write_asset_config(assets / f"{name}.png.conf", name, tex_format)
             staged_sprites.append(f"filesystem/{name}.sprite")
         if directional:
             for pose in ("north_idle", "north_contact", "north_move", "south_idle", "south_contact", "south_move"):
@@ -569,26 +1000,35 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     write_surface_bakes(Path(__file__).resolve().parents[4], maps,
                        theme, assets, project_root / "src/user/GeneratedSurfaceBake.hpp")
     draw_surface_detail(assets / "surface_detail.png")
-    write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 0)
+    write_asset_config(assets / "surface_detail.png.conf", "surface_detail", 5)
     draw_tree_detail(assets / "tree_detail.png")
     write_asset_config(assets / "tree_detail.png.conf", "tree_detail", 0)
+    draw_cliff_rock(assets / "cliff_rock.png")
+    write_asset_config(assets / "cliff_rock.png.conf", "cliff_rock", 0)
+    draw_bridge_wood(assets / "bridge_wood.png")
+    write_asset_config(assets / "bridge_wood.png.conf", "bridge_wood", 0)
+    draw_cottage_wall(assets / "cottage_wall.png")
+    write_asset_config(assets / "cottage_wall.png.conf", "cottage_wall", 0)
+    draw_cottage_roof(assets / "cottage_roof.png")
+    write_asset_config(assets / "cottage_roof.png.conf", "cottage_roof", 0)
+    draw_particle_atlas(assets / "particle_atlas.png")
+    write_asset_config(assets / "particle_atlas.png.conf", "particle_atlas", 5)
+    draw_combat_vfx(assets / "combat_vfx.png")
+    write_asset_config(assets / "combat_vfx.png.conf", "combat_vfx", 5)
     castle_source = Path(__file__).resolve().parents[4] / "platform/console_art"
     masonry = Image.open(castle_source / "stone_keep_masonry.png").convert("RGBA")
-    masonry.resize((32, 32), RESAMPLING.BOX).save(assets / "castle_masonry.png")
+    masonry.resize((64, 32), RESAMPLING.BOX).save(assets / "castle_masonry.png")
     write_asset_config(assets / "castle_masonry.png.conf", "castle_masonry", 0)
     write_n64_header(castle_source.parents[1], project_root / "src/user/GeneratedStoneKeep.hpp",
-                     any("castle_wall" in str(cell) for map_value in maps for cell in map_value.get("terrain", [])))
+                     any("castle_wall" in str(cell) for map_value in maps for cell in map_value.get("terrain", [])),
+                     assets / "stone_keep_art.bin")
     write_n64_motion_header(castle_source.parents[1], project_root / "src/user/GeneratedKeepMotion.hpp",
                             any("castle_wall" in str(cell) for map_value in maps for cell in map_value.get("terrain", [])))
-    write_settlement_header(castle_source.parents[1], project_root / "src/user/GeneratedSettlement.hpp", theme)
+    write_settlement_header(castle_source.parents[1], project_root / "src/user/GeneratedSettlement.hpp",
+                            theme, assets / "settlement_art.bin")
     write_style_header(castle_source.parents[1], project_root / "src/user/GeneratedSceneryStyle.hpp", theme)
-    for drawing in range(len(scenery_document(castle_source.parents[1])["houses"]["drawings"])):
-        name = f"scenery_house_{drawing}"
-        save_ci8_house(castle_source.parents[1], drawing, assets / f"{name}.png")
-        write_asset_config(assets / f"{name}.png.conf", name, 3)  # Pyrite TexFormat::CI8
-
-    save_ci4_image(grove_image(castle_source.parents[1], 64, theme), assets / "scenery_grove.png")
-    write_asset_config(assets / "scenery_grove.png.conf", "scenery_grove", 4)
+    save_ci8_cutout(grove_image(castle_source.parents[1], 64, theme), assets / "scenery_grove.png")
+    write_asset_config(assets / "scenery_grove.png.conf", "scenery_grove", 3)
     dominant = max(
         kinds,
         key=lambda kind: sum(
@@ -599,31 +1039,39 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     draw_backdrop(assets / "combat_backdrop.png", dominant)
     write_asset_config(assets / "combat_backdrop.png.conf", "combat_backdrop", 3)
     backdrop_paths = []
-    art_root = Path(__file__).resolve().parents[3] / "godot/project"
+    backdrop_hq_paths = []
     backdrop_manifest = json.loads((art_root / "art/combat_backdrops/manifest.json").read_text())
     for index, encounter in enumerate(encounters):
         encounter_hash = f"{stable_id(str(encounter.get('mapId'))):016x}"
         pack = next((pack for pack in backdrop_manifest["packs"]
                      if encounter_hash in pack.get("compatibility", {}).get("stage_ids", [])), None)
         sight = "alliedSightRadius" in encounter
-        if pack is None and not sight and int(manifest["defaultStyle"]) == 0:
+        if pack is None and not sight:
             stage_map = maps_by_id[str(encounter["mapId"])]
             stage_kinds = [terrain_kind(str(cell)) for cell in stage_map.get("terrain", [])]
             dominant_name = TERRAIN_KINDS[max(set(stage_kinds), key=stage_kinds.count)][1]
             pack = next((value for value in backdrop_manifest["packs"]
                          if not value.get("compatibility") and value.get("dominant_terrain") == dominant_name), None)
         name = f"combat_stage_{index:02d}"
+        hq_name = f"hq_combat_stage_{index:02d}"
         if pack is not None:
             variant = stable_id(encounter_hash) % int(pack["variant_count"])
             source = art_root / pack["root"].removeprefix("res://") / pack["filename_patterns"]["panorama"].format(variant=variant)
             with Image.open(source) as panorama:
-                panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS).quantize(
+                rgb_320 = panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS)
+                rgb_320.quantize(
                     colors=256, method=QUANTIZE.MEDIANCUT
                 ).convert("RGBA").save(assets / f"{name}.png")
+                rgb_320.convert("RGBA").save(assets / f"{hq_name}.png")
+            write_asset_config(assets / f"{hq_name}.png.conf", hq_name, 0)
+            staged_sprites.append(f"filesystem/{hq_name}.sprite")
+            backdrop_hq_paths.append(cpp_string(f"rom:/{hq_name}.sprite"))
         elif sight:
             draw_backdrop(assets / f"{name}.png", 9)
+            backdrop_hq_paths.append("nullptr")
         else:
             shutil.copyfile(assets / "combat_backdrop.png", assets / f"{name}.png")
+            backdrop_hq_paths.append("nullptr")
         write_asset_config(assets / f"{name}.png.conf", name, 3)
         backdrop_paths.append(f"rom:/{name}.sprite")
 
@@ -637,11 +1085,18 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
         if value.get("id") in dialogue_ids and value.get("backgroundId") in BACKDROP_NAMES
     }
     dialogue_plates = ["nullptr"] * len(BACKDROP_NAMES)
-    for index, plate in authored_plates(art_root, dialogue_backgrounds, (160, 120)):
+    dialogue_hq_plates = ["nullptr"] * len(BACKDROP_NAMES)
+    for index, plate in authored_plates(art_root, dialogue_backgrounds, (320, 240)):
         name = f"dialogue_{index}"
-        save_ci8_opaque(plate.convert("RGB"), assets / f"{name}.png")
+        hq_name = f"hq_dialogue_{index}"
+        rgb_plate = plate.convert("RGB")
+        save_ci8_opaque(rgb_plate, assets / f"{name}.png")
         write_asset_config(assets / f"{name}.png.conf", name, 3)
         dialogue_plates[index] = cpp_string(f"rom:/{name}.sprite")
+        rgb_plate.convert("RGBA").save(assets / f"{hq_name}.png")
+        write_asset_config(assets / f"{hq_name}.png.conf", hq_name, 0)
+        staged_sprites.append(f"filesystem/{hq_name}.sprite")
+        dialogue_hq_plates[index] = cpp_string(f"rom:/{hq_name}.sprite")
 
     campaign_id = str(campaign.get("id") or "")
     title = str(project.get("title") or campaign.get("name") or "Grandleon")
@@ -651,6 +1106,78 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
     first_encounter = str(encounters[0].get("id"))
     scroll = any(int(value.get("width", 0)) > 8 or int(value.get("height", 0)) > 6 for value in maps)
 
+    # Render build-time beveled title logo (256x64 CI4 = ~8 KiB) & optional scenic title backdrop.
+    repo_root = Path(__file__).resolve().parents[4]
+    theme_name = str(project.get("themeId") or "temperate")
+    char_style_name = str(project.get("characterStyleId") or "medieval")
+    ts_cfg = project.get("titleScreen") if isinstance(project.get("titleScreen"), dict) else {}
+    ts_emblem = str(ts_cfg.get("emblemId", "auto"))
+    ts_typo = str(ts_cfg.get("typographyStyle", "classic_serif"))
+    ts_palette_id = str(ts_cfg.get("paletteId", "auto"))
+    ts_backdrop_id = resolve_backdrop(ts_cfg.get("backdropId", "auto_stage"), theme_name)
+    ts_music_track = resolve_music_index(ts_cfg.get("titleMusicId", "cedar_overture"))
+    ts_subtitle = str(ts_cfg.get("subtitle", "")).strip()
+    ts_credit = str(ts_cfg.get("creditLine", "")).strip()
+    ts_palette = resolve_palette(ts_palette_id, theme_name)
+
+    logo_rgba = render_title_logo_rgba(
+        repo_root, title, emblem_id=ts_emblem, typography_id=ts_typo,
+        palette_id=ts_palette_id, theme_id=theme_name, character_style=char_style_name,
+        width=256, height=64,
+    )
+    logo_indices, logo_pal = quantize_title_logo_ci4(logo_rgba)
+    logo_indexed = Image.new("P", (256, 64))
+    flat_pal = [c for rgb in logo_pal for c in rgb] + [0] * (768 - len(logo_pal) * 3)
+    logo_indexed.putpalette(flat_pal)
+    logo_indexed.putdata(logo_indices)
+    logo_indexed.info["transparency"] = 0
+    logo_indexed.save(assets / "title_logo.png", transparency=0)
+    write_asset_config(assets / "title_logo.png.conf", "title_logo", 4)
+
+    title_backdrop_cpp = "nullptr"
+    title_backdrop_hq_cpp = "nullptr"
+    if ts_backdrop_id != "auto_stage":
+        vista_sources = {
+            "orchard_dawn": ("art/combat_backdrops/medieval_bell_orchard/panorama_0.png", (1.04, 0.99, 0.92)),
+            "keep_dusk": ("art/combat_backdrops/medieval_castle/panorama_0.png", (0.92, 0.88, 0.98)),
+            "deepwood_mist": ("art/combat_backdrops/medieval_forest_gate/panorama_0.png", (0.90, 0.98, 0.96)),
+            "winter_pass": ("art/combat_backdrops/generic_snow_pass/panorama_0.png", (0.96, 0.99, 1.04)),
+            "ashland_eclipse": ("art/combat_backdrops/generic_ashland_ruins/panorama_0.png", (1.04, 0.96, 0.94)),
+            "sengoku_moon": ("art/title/backdrops/sengoku_moon.png", (1.0, 1.0, 1.0)),
+            "pirate_harbor": ("art/title/backdrops/pirate_harbor.png", (1.0, 1.0, 1.0)),
+            "scifi_citadel": ("art/title/backdrops/scifi_citadel.png", (1.0, 1.0, 1.0)),
+            "mythical_sanctuary": ("art/title/backdrops/mythical_sanctuary.png", (1.0, 1.0, 1.0)),
+            "undead_citadel": ("art/title/backdrops/undead_citadel.png", (1.0, 1.0, 1.0)),
+        }
+        rel_path, tint = vista_sources.get(ts_backdrop_id, vista_sources["orchard_dawn"])
+        src_img = art_root / rel_path
+        if src_img.is_file():
+            with Image.open(src_img) as panorama:
+                rgb = panorama.convert("RGB").resize((320, 240), RESAMPLING.LANCZOS)
+                r_ch, g_ch, b_ch = rgb.split()
+                r_ch = r_ch.point(lambda v: min(255, int(v * tint[0])))
+                g_ch = g_ch.point(lambda v: min(255, int(v * tint[1])))
+                b_ch = b_ch.point(lambda v: min(255, int(v * tint[2])))
+                tinted = Image.merge("RGB", (r_ch, g_ch, b_ch))
+                tinted.quantize(
+                    colors=256, method=QUANTIZE.MEDIANCUT
+                ).convert("RGBA").save(assets / "title_backdrop.png")
+                tinted.convert("RGBA").save(assets / "hq_title_backdrop.png")
+            write_asset_config(assets / "title_backdrop.png.conf", "title_backdrop", 3)
+            staged_sprites.append("filesystem/title_backdrop.sprite")
+            title_backdrop_cpp = cpp_string("rom:/title_backdrop.sprite")
+            write_asset_config(assets / "hq_title_backdrop.png.conf", "hq_title_backdrop", 0)
+            staged_sprites.append("filesystem/hq_title_backdrop.sprite")
+            title_backdrop_hq_cpp = cpp_string("rom:/hq_title_backdrop.sprite")
+
+    # Keep project.p64proj's canonical ROM header identity ('Grandleon Pyrite Gam')
+    # untouched so release/export cutover verification passes; in-ROM branding is
+    # rendered via title_logo.sprite + GeneratedProject.hpp.
+
+    def _rgb_lit(key: str) -> str:
+        r, g, b = ts_palette[key]
+        return f"{{{r}U, {g}U, {b}U}}"
+
     header = f"""// Generated from the selected authored project. Do not edit.
 #pragma once
 #include <array>
@@ -658,6 +1185,29 @@ def prepare(project_path: Path, manifest_path: Path, project_root: Path,
 #include <cstdint>
 
 inline constexpr char grandleon_project_title[] = {cpp_string(title)};
+inline constexpr char grandleon_title_subtitle[] = {cpp_string(ts_subtitle)};
+inline constexpr char grandleon_title_credit[] = {cpp_string(ts_credit)};
+inline constexpr unsigned grandleon_title_music_track = {ts_music_track}U;
+inline constexpr const char* grandleon_title_backdrop_path = {title_backdrop_cpp};
+inline constexpr const char* grandleon_title_backdrop_hq_path = {title_backdrop_hq_cpp};
+struct GrandleonTitlePalette final {{
+    std::uint8_t panel_top[3];
+    std::uint8_t panel_bottom[3];
+    std::uint8_t panel_border[3];
+    std::uint8_t accent[3];
+    std::uint8_t text_ivory[3];
+    std::uint8_t subtitle[3];
+    std::uint8_t wash[3];
+}};
+inline constexpr GrandleonTitlePalette grandleon_title_palette{{
+    {_rgb_lit('panel_top')},
+    {_rgb_lit('panel_bottom')},
+    {_rgb_lit('panel_border')},
+    {_rgb_lit('accent')},
+    {_rgb_lit('text_ivory')},
+    {_rgb_lit('subtitle_tint')},
+    {_rgb_lit('wash')},
+}};
 inline constexpr bool grandleon_project_review_driver = {'true' if review_driver else 'false'};
 inline constexpr char grandleon_project_game_id[] = {cpp_string(game_id)};
 inline constexpr char grandleon_project_campaign_source[] = {cpp_string(campaign_id)};
@@ -676,8 +1226,14 @@ inline constexpr std::array<std::uint64_t, {len(encounters)}> grandleon_project_
 inline constexpr std::array<const char*, {len(encounters)}> grandleon_project_backdrop_paths{{{{
     {','.join(cpp_string(path) for path in backdrop_paths)}
 }}}};
+inline constexpr std::array<const char*, {len(encounters)}> grandleon_project_backdrop_hq_paths{{{{
+    {','.join(backdrop_hq_paths)}
+}}}};
 inline constexpr std::array<const char*, {len(dialogue_plates)}> grandleon_project_dialogue_plates{{{{
     {','.join(dialogue_plates)}
+}}}};
+inline constexpr std::array<const char*, {len(dialogue_hq_plates)}> grandleon_project_dialogue_hq_plates{{{{
+    {','.join(dialogue_hq_plates)}
 }}}};
 inline constexpr bool grandleon_project_requires_scroll = {'true' if scroll else 'false'};
 inline constexpr int grandleon_project_atlas_columns = {atlas_columns};
@@ -690,6 +1246,7 @@ inline constexpr std::uint8_t grandleon_project_default_figure = {int(manifest['
 struct GrandleonProjectDrawing final {{
     std::uint8_t style, figure, archetype, colour;
     bool directional;
+    bool has_portrait;
 }};
 inline constexpr std::array<GrandleonProjectDrawing, {len(drawings)}> grandleon_project_drawings{{{{
 {chr(10).join(drawing_rows)}

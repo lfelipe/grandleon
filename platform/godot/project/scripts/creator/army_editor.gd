@@ -5,6 +5,9 @@ const InventoryEditor = preload("res://scripts/creator/inventory_editor.gd")
 const StartingStatsEditor = preload("res://scripts/creator/starting_stats_editor.gd")
 const RoleMatchupsEditor = preload("res://scripts/creator/role_matchups_editor.gd")
 const ProjectLibrary = preload("res://scripts/creator/project_library.gd")
+const CreatorShell = preload("res://scripts/creator/creator_shell.gd")
+const CampaignReadiness = preload("res://scripts/creator/campaign_readiness.gd")
+const GraphicsProfiles = preload("res://scripts/graphics_profiles.gd")
 const CampaignRoster = preload("res://scripts/creator/campaign_roster.gd")
 const ArtLibrary = preload("res://scripts/art_library.gd")
 const ProjectContentDependencyIndex = preload(
@@ -72,6 +75,7 @@ var empty_label: Label
 var editor_column: VBoxContainer
 var name_input: LineEdit
 var player_nameable_toggle: CheckButton
+var role_icon: TextureRect
 var role_label: Label
 var join_label: Label
 var customize_button: Button
@@ -192,6 +196,12 @@ var growth_drop_buttons: Array[Button] = []
 var dependency_layer: Control
 var dependency_kind_select: OptionButton
 var dependency_heading: Label
+var personal_button: Button
+var all_roles_select: OptionButton
+var tune_any_role_button: Button
+var growth_archetype: OptionButton
+var growth_preview: TextureRect
+var clear_supplies_button: Button
 var dependency_summary: Label
 var dependency_uses: RichTextLabel
 var dependency_delete_button: Button
@@ -207,12 +217,31 @@ func _ready() -> void:
 	library = ProjectLibrary.new()
 	compiler = ClassDB.instantiate("GrandleonProjectCompiler")
 	art = ArtLibrary.new()
+	art.configure_profile(GraphicsProfiles.new().profile(""))
 	project_id = CreatorContext.project_id
 	_build_interface()
+	CreatorShell.install_nav_bar(self, "army", _navigate_to)
 	_load_project()
 
 
+func _navigate_to(destination_id: String) -> void:
+	if not _commit_visible_member(false):
+		return
+	if dirty and not _save():
+		return
+	CreatorContext.member_id = str(_current_member().get("id", ""))
+	CreatorShell.open_destination(self, destination_id, "res://army_editor.tscn")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if CreatorShell.handle_shortcuts(self, event, {
+		"save": _save,
+		"undo": _undo,
+		"redo": _redo,
+	}):
+		var viewport := get_viewport()
+		if viewport != null: viewport.set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		var viewport := get_viewport()
 		if inventory_editor != null and inventory_editor.visible:
@@ -225,6 +254,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_dependency_review()
 		elif rules_layer != null and rules_layer.visible:
 			rules_layer.visible = false
+			if personal_button != null and is_instance_valid(personal_button):
+				personal_button.grab_focus()
 		elif guide_layer != null and guide_layer.visible:
 			_close_guided_character()
 		elif new_role_layer.visible:
@@ -254,12 +285,13 @@ func _load_project() -> void:
 	if project_id.is_empty():
 		_set_status(_t("army.error.no_project"), true)
 		return
-	var loaded: Dictionary = library.load_source(project_id)
+	var loaded: Dictionary = library.load_editor_source(project_id)
 	if not loaded.ok:
 		_set_status(_t("army.error.open", {"message": loaded.message}), true)
 		return
 	source = str(loaded.source)
-	saved_source = source
+	dirty = bool(loaded.get("draft_recovered", false))
+	saved_source = str(loaded.get("base_source", source))
 	if not _read_source():
 		return
 	title_label.text = _t("army.project_title", {
@@ -419,6 +451,43 @@ func _refresh_members() -> void:
 		member_index = visible_indices[0]
 	_select_member_option_for_index(member_index)
 	_refresh_member()
+	_refresh_all_roles_picker()
+
+
+func _refresh_all_roles_picker() -> void:
+	if all_roles_select == null:
+		return
+	var previous := _selected_metadata(all_roles_select)
+	all_roles_select.clear()
+	var roster_role_ids := {}
+	for member: Dictionary in members:
+		roster_role_ids[str(member.get("unitTypeId", ""))] = true
+	for value: Variant in project.get("unitTypes", []):
+		if not value is Dictionary:
+			continue
+		var uid := str(value.get("id", ""))
+		var tag := "[Hero]" if roster_role_ids.has(uid) else "[Enemy / Extra]"
+		all_roles_select.add_item("%s %s" % [tag, str(value.get("name", uid))])
+		all_roles_select.set_item_metadata(all_roles_select.item_count - 1, uid)
+	if not previous.is_empty():
+		_select_metadata(all_roles_select, previous)
+	elif all_roles_select.item_count > 0:
+		all_roles_select.select(0)
+	if tune_any_role_button != null:
+		tune_any_role_button.disabled = all_roles_select.item_count == 0
+
+
+func _open_selected_any_role() -> void:
+	if all_roles_select == null or all_roles_select.selected < 0:
+		return
+	if not _commit_visible_member(false):
+		return
+	role_unit_type_id = _selected_metadata(all_roles_select)
+	if role_unit_type_id.is_empty():
+		return
+	_refresh_role_layer()
+	role_layer.visible = true
+	role_side.grab_focus()
 
 
 func _member_matches_filter(member: Dictionary, query: String) -> bool:
@@ -460,13 +529,24 @@ func _refresh_member() -> void:
 		"when": str(member.get("join_label", _t("army.join.starting_company"))),
 	})
 	portrait.texture = null
+	if role_icon != null:
+		role_icon.texture = null
+		role_icon.visible = false
 	var preview: Dictionary = compiler.source_character_preview(source, unit_type_id)
 	if preview.ok:
-		var frame: Dictionary = art.character_frame(preview, "idle")
-		var image := AtlasTexture.new()
-		image.atlas = art.character_frame_texture(frame)
-		image.region = Rect2(Vector2.ZERO, Vector2(frame.cell_size))
-		portrait.texture = image
+		if role_icon != null:
+			var icon_tex: Texture2D = art.archetype_icon_texture(int(preview.get("archetype", 0)))
+			role_icon.texture = icon_tex
+			role_icon.visible = icon_tex != null
+		var authored_portrait: Texture2D = art.character_portrait_texture(preview)
+		if authored_portrait != null:
+			portrait.texture = authored_portrait
+		else:
+			var frame: Dictionary = art.character_frame(preview, "idle")
+			var image := AtlasTexture.new()
+			image.atlas = art.character_frame_texture(frame)
+			image.region = Rect2(Vector2.ZERO, Vector2(frame.cell_size))
+			portrait.texture = image
 	preview_label.text = str(member.get("name", _t("army.fallback.character"))).to_upper()
 	form_dirty = false
 	refreshing = false
@@ -1243,10 +1323,14 @@ func _refresh_dependency_review() -> Dictionary:
 	var lines: Array[String] = []
 	for value: Variant in decision.get("uses", []):
 		if value is Dictionary:
-			lines.append(_t("army.delete.use", {
-				"section": _dependency_section_label(str(value.get("section", "Project"))),
-				"owner": _dependency_owner_name(value),
-			}))
+			var label := str(value.get("label", "")).strip_edges()
+			if not label.is_empty():
+				lines.append("• %s: %s" % [_dependency_section_label(str(value.get("section", "Project"))), label])
+			else:
+				lines.append(_t("army.delete.use", {
+					"section": _dependency_section_label(str(value.get("section", "Project"))),
+					"owner": _dependency_owner_name(value),
+				}))
 	dependency_uses.text = (
 		"\n\n".join(lines)
 		if not lines.is_empty()
@@ -1395,7 +1479,10 @@ func _refresh_growth_layer() -> void:
 	})
 	_select_metadata(growth_style, str(unit_type.get("characterStyleId", "")))
 	_select_metadata(growth_figure, str(unit_type.get("characterFigureId", "")))
-	var preferred_drop := _selected_metadata(growth_drop)
+	if growth_archetype != null:
+		_select_metadata(growth_archetype, str(unit_type.get("characterArchetypeId", "")))
+	if growth_preview != null:
+		growth_preview.texture = _unit_portrait_texture(unit_type)
 	growth_drop.clear()
 	growth_drop.add_item(_t("army.growth.no_drop"))
 	growth_drop.set_item_metadata(0, "")
@@ -1405,7 +1492,7 @@ func _refresh_growth_layer() -> void:
 			growth_drop.set_item_metadata(
 				growth_drop.item_count - 1, str(value.get("id", ""))
 			)
-	var drop_id := str(unit_type.get("dropItemId", preferred_drop))
+	var drop_id := str(unit_type.get("dropItemId", ""))
 	_select_metadata(growth_drop, drop_id)
 	growth_values.experienceAward.set_value_no_signal(float(unit_type.get("experienceAward", 0)))
 	growth_values.experiencePerLevel.set_value_no_signal(float(unit_type.get("experiencePerLevel", 100)))
@@ -1773,6 +1860,7 @@ func _commit_visible_member(announce: bool) -> bool:
 			member_index = index
 			break
 	form_dirty = false
+	_refresh_members()
 	if announce:
 		_set_status(_t("army.status.renamed", {"name": name.to_upper()}), false)
 	_update_actions()
@@ -1905,6 +1993,7 @@ func _randomize_guided_character() -> void:
 	_random_option(guide_figure)
 	_random_option(guide_side)
 	_random_option(guide_weapon)
+	guide_affinity_ids = []
 	_ensure_guide_weapon_affinity()
 	_set_status(_t("army.status.random_ready"), false)
 
@@ -2133,7 +2222,12 @@ func _create_member() -> void:
 
 
 func _undo() -> void:
-	if not _commit_visible_member(false) or undo_stack.is_empty():
+	if form_dirty:
+		form_dirty = false
+		_refresh_member()
+		_set_status(_t("army.status.undo"), false)
+		return
+	if undo_stack.is_empty():
 		return
 	var selected_campaign_id := str(_current_campaign().get("id", ""))
 	var selected_member_id := str(_current_member().get("id", ""))
@@ -2203,12 +2297,17 @@ func _play_draft() -> void:
 	if campaign.is_empty():
 		_set_status(_t("army.error.play_needs_campaign"), true)
 		return
+	var players := int(preview_player_select.get_selected_metadata())
+	var guidance := CampaignReadiness.guidance(campaign, players, _t)
+	if not guidance.is_empty():
+		_set_status(guidance, true)
+		return
 	if dirty and not _save():
 		return
 	CreatorContext.member_id = str(_current_member().get("id", ""))
 	LaunchContext.stage_package(
 		compiled.package, str(campaign.get("id", "")), true,
-		int(preview_player_select.get_selected_metadata()),
+		players,
 		"res://army_editor.tscn", str(campaign.get("name", ""))
 	)
 	get_tree().change_scene_to_file("res://main.tscn")
@@ -2256,7 +2355,10 @@ func _request_leave(destination: String) -> void:
 	if destination == "maps":
 		get_tree().change_scene_to_file("res://map_editor.tscn")
 	else:
-		CreatorContext.clear()
+		if dirty and OS.has_feature("android"):
+			library.discard_editor_draft(project_id)
+		CreatorContext.hub_action = ""
+		CreatorContext.hub_return_scene = ""
 		get_tree().change_scene_to_file("res://creator.tscn")
 
 
@@ -2459,8 +2561,19 @@ func _build_interface() -> void:
 	player_nameable_toggle.tooltip_text = _t("army.player_nameable_tooltip")
 	player_nameable_toggle.toggled.connect(_set_player_nameable)
 	editor_column.add_child(player_nameable_toggle)
+	var role_row := HBoxContainer.new()
+	role_row.add_theme_constant_override("separation", 10)
+	editor_column.add_child(role_row)
+	role_icon = TextureRect.new()
+	role_icon.custom_minimum_size = Vector2(32, 32)
+	role_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	role_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	role_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	role_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	role_icon.hide()
+	role_row.add_child(role_icon)
 	role_label = _label(_t("army.kind.role"), 22, Color("f2f7f9"))
-	editor_column.add_child(role_label)
+	role_row.add_child(role_label)
 	join_label = _label(_t("army.joins"), 20, Color("72e08f"))
 	editor_column.add_child(join_label)
 	var role_actions := BoxContainer.new()
@@ -2478,9 +2591,21 @@ func _build_interface() -> void:
 	loadout_button.tooltip_text = _t("army.loadout.open_tooltip")
 	loadout_button.pressed.connect(_open_loadout)
 	role_actions.add_child(loadout_button)
-	var personal_button := _button(_t("inventory.hero_choices"), 250, 56)
+	personal_button = _button(_t("inventory.hero_choices"), 250, 56)
 	personal_button.pressed.connect(_open_personal_rules)
 	role_actions.add_child(personal_button)
+	var all_roles_row := HBoxContainer.new()
+	all_roles_row.add_theme_constant_override("separation", 10)
+	editor_column.add_child(all_roles_row)
+	all_roles_select = OptionButton.new()
+	all_roles_select.custom_minimum_size = Vector2(560, 48)
+	all_roles_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all_roles_select.add_theme_font_size_override("font_size", 17)
+	all_roles_select.tooltip_text = "Browse and tune any hero, enemy, or extra role in the project."
+	all_roles_row.add_child(all_roles_select)
+	tune_any_role_button = _button("TUNE ANY ROLE", 240, 48)
+	tune_any_role_button.pressed.connect(_open_selected_any_role)
+	all_roles_row.add_child(tune_any_role_button)
 	var role_note := _label(
 		_t("army.role_note"),
 		17, Color("718896")
@@ -2970,6 +3095,11 @@ func _build_supply_layer() -> void:
 	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guidance.custom_minimum_size.y = 46
 	column.add_child(guidance)
+	clear_supplies_button = _button("CLEAR ALL SHARED SUPPLIES", 300, 64)
+	clear_supplies_button.clip_text = true
+	clear_supplies_button.tooltip_text = "Remove all starting store and chapter grants so this campaign can switch to Personal Packs."
+	clear_supplies_button.pressed.connect(_clear_all_shared_supplies)
+	column.add_child(clear_supplies_button)
 	var done := _button(_t("army.done"), 300, 64)
 	done.pressed.connect(_close_supplies)
 	column.add_child(done)
@@ -3353,6 +3483,31 @@ func _build_growth_layer() -> void:
 	growth_figure.item_selected.connect(_change_growth_choice.bind("characterFigureId"))
 	appearance_row.add_child(growth_figure)
 
+	var silhouette_row := BoxContainer.new()
+	silhouette_row.set_meta("mobile_wrap_actions", true)
+	silhouette_row.add_theme_constant_override("separation", 14)
+	column.add_child(silhouette_row)
+	var arch_label := _label("SILHOUETTE", 15, Color("69d9ff"))
+	arch_label.custom_minimum_size = Vector2(160, 54)
+	arch_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	silhouette_row.add_child(arch_label)
+	growth_archetype = OptionButton.new()
+	growth_archetype.custom_minimum_size = Vector2(400, 54)
+	growth_archetype.add_theme_font_size_override("font_size", 18)
+	growth_archetype.add_item("Automatic (from role name)")
+	growth_archetype.set_item_metadata(0, "")
+	for arch_name: String in ArtLibrary.ARCHETYPE_NAMES:
+		growth_archetype.add_item(arch_name.capitalize())
+		growth_archetype.set_item_metadata(growth_archetype.item_count - 1, arch_name)
+	growth_archetype.item_selected.connect(_change_growth_choice.bind("characterArchetypeId"))
+	silhouette_row.add_child(growth_archetype)
+	growth_preview = TextureRect.new()
+	growth_preview.custom_minimum_size = Vector2(64, 64)
+	growth_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	growth_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	growth_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	silhouette_row.add_child(growth_preview)
+
 	column.add_child(_label(_t("army.growth.rewards"), 15, Color("e6b86d")))
 	var reward_row := BoxContainer.new()
 	reward_row.set_meta("mobile_wrap_actions", true)
@@ -3522,6 +3677,60 @@ func _set_status(message: String, failure: bool) -> void:
 		_set_form_feedback(feedback, message, failure)
 		if failure:
 			_reveal_form_feedback(feedback)
+	elif failure and not message.strip_edges().is_empty():
+		CreatorShell.show_toast(self, message, true)
+
+
+func _clear_all_shared_supplies() -> void:
+	var campaign := _current_campaign()
+	if campaign.is_empty():
+		return
+	var candidate := project.duplicate(true)
+	var list: Array = candidate.get("campaigns", [])
+	for index in list.size():
+		if not list[index] is Dictionary or str(list[index].get("id", "")) != str(campaign.get("id", "")):
+			continue
+		var updated: Dictionary = list[index].duplicate(true)
+		updated.erase("startingStore")
+		var flow: Variant = updated.get("flow", {})
+		if flow is Dictionary:
+			var flow_copy: Dictionary = flow.duplicate(true)
+			var nodes: Array = flow_copy.get("nodes", []).duplicate(true)
+			for n_idx in nodes.size():
+				if nodes[n_idx] is Dictionary:
+					var n_copy: Dictionary = nodes[n_idx].duplicate(true)
+					n_copy.erase("grants")
+					nodes[n_idx] = n_copy
+			flow_copy["nodes"] = nodes
+			updated["flow"] = flow_copy
+		list[index] = updated
+		break
+	candidate["campaigns"] = list
+	if _accept_role_project(candidate, "CLEARED ALL SHARED SUPPLIES"):
+		_refresh_supply_value()
+
+
+func _unit_portrait_texture(unit_type: Dictionary) -> Texture2D:
+	if art == null or unit_type.is_empty():
+		return null
+	var role_class := {}
+	for cls: Variant in project.get("classes", []):
+		if cls is Dictionary and str(cls.get("id", "")) == str(unit_type.get("classId", "")):
+			role_class = cls
+			break
+	var style := str(unit_type.get("characterStyleId", project.get("characterStyleId", "medieval")))
+	var figure := str(unit_type.get("characterFigureId", project.get("characterFigureId", "first")))
+	var archetype := str(unit_type.get("characterArchetypeId", ""))
+	if archetype.is_empty():
+		archetype = str(role_class.get("name", unit_type.get("name", "knight"))).to_lower()
+	var colour := "blue"
+	for faction: Variant in project.get("factions", []):
+		if faction is Dictionary and str(faction.get("id", "")) == str(unit_type.get("factionId", "")):
+			colour = str(faction.get("color", "blue"))
+			break
+	if art.has_method("unit_frame"):
+		return art.unit_frame(archetype, colour, "idle", 0, style, figure)
+	return null
 
 
 func _stat_label(key: String) -> String:
@@ -3597,6 +3806,10 @@ func _fit_mobile_canvas() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and OS.has_feature("android") and (dirty or form_dirty) and library != null:
+		if form_dirty:
+			_commit_visible_member(false)
+		library.save_editor_draft(project_id, source)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var cancel := InputEventAction.new()
 		cancel.action = "ui_cancel"

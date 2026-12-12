@@ -22420,6 +22420,378 @@
         "label": "Crypt",
         "name": "crypt",
         "summary": "Stone underground: a vault overhead, a wall with bone set in it, and char at the floor. Drawn for undead, and it suits every mythical scene that happens below ground."
+      },
+      {
+        "bands": [
+          {
+            "entry": 38,
+            "rgb": [
+              74,
+              52,
+              33
+            ],
+            "rows": 6,
+            "text_contrast": 9.74,
+            "top": 0
+          },
+          {
+            "entry": 56,
+            "rgb": [
+              60,
+              42,
+              28
+            ],
+            "rows": 5,
+            "text_contrast": 11.42,
+            "top": 6
+          },
+          {
+            "entry": 72,
+            "rgb": [
+              78,
+              51,
+              15
+            ],
+            "rows": 5,
+            "text_contrast": 9.74,
+            "top": 11
+          },
+          {
+            "entry": 39,
+            "rgb": [
+              102,
+              73,
+              46
+            ],
+            "rows": 6,
+            "text_contrast": 6.87,
+            "top": 16
+          },
+          {
+            "entry": 1,
+            "rgb": [
+              16,
+              19,
+              24
+            ],
+            "rows": 6,
+            "text_contrast": 15.58,
+            "top": 22
+          }
+        ],
+        "label": "Tavern hearth",
+        "name": "tavern_hearth",
+        "summary": "Warm rafters, firelit timber walls, and dark floorboards for frontier tavern gatherings and quiet briefings."
+      },
+      {
+        "bands": [
+          {
+            "entry": 49,
+            "rgb": [
+              23,
+              84,
+              122
+            ],
+            "rows": 7,
+            "text_contrast": 6.8,
+            "top": 0
+          },
+          {
+            "entry": 76,
+            "rgb": [
+              58,
+              56,
+              48
+            ],
+            "rows": 5,
+            "text_contrast": 9.83,
+            "top": 7
+          },
+          {
+            "entry": 39,
+            "rgb": [
+              102,
+              73,
+              46
+            ],
+            "rows": 4,
+            "text_contrast": 6.87,
+            "top": 12
+          },
+          {
+            "entry": 28,
+            "rgb": [
+              91,
+              81,
+              69
+            ],
+            "rows": 6,
+            "text_contrast": 6.49,
+            "top": 16
+          },
+          {
+            "entry": 27,
+            "rgb": [
+              64,
+              56,
+              47
+            ],
+            "rows": 6,
+            "text_contrast": 9.64,
+            "top": 22
+          }
+        ],
+        "label": "Village square",
+        "name": "village_square",
+        "summary": "A bright morning sky over timber eaves, market awnings, and a cool cobblestone plaza."
+      },
+      {
+        "bands": [
+          {
+            "entry": 61,
+            "rgb": [
+              43,
+              31,
+              38
+            ],
+            "rows": 6,
+            "text_contrast": 13.25,
+            "top": 0
+          },
+          {
+            "entry": 76,
+            "rgb": [
+              58,
+              56,
+              48
+            ],
+            "rows": 5,
+            "text_contrast": 9.83,
+            "top": 6
+          },
+          {
+            "entry": 72,
+            "rgb": [
+              78,
+              51,
+              15
+            ],
+            "rows": 5,
+            "text_contrast": 9.74,
+            "top": 11
+          },
+          {
+            "entry": 56,
+            "rgb": [
+              60,
+              42,
+              28
+            ],
+            "rows": 6,
+            "text_contrast": 11.42,
+            "top": 16
+          },
+          {
+            "entry": 1,
+            "rgb": [
+              16,
+              19,
+              24
+            ],
+            "rows": 6,
+            "text_contrast": 15.58,
+            "top": 22
+          }
+        ],
+        "label": "War tent",
+        "name": "war_tent",
+        "summary": "Canvas walls, crimson standards, lantern light on map tables, and packed earth beneath."
+      },
+      {
+        "bands": [
+          {
+            "entry": 11,
+            "rgb": [
+              28,
+              74,
+              42
+            ],
+            "rows": 6,
+            "text_contrast": 8.53,
+            "top": 0
+          },
+          {
+            "entry": 12,
+            "rgb": [
+              39,
+              97,
+              58
+            ],
+            "rows": 5,
+            "text_contrast": 6.15,
+            "top": 6
+          },
+          {
+            "entry": 28,
+            "rgb": [
+              91,
+              81,
+              69
+            ],
+            "rows": 6,
+            "text_contrast": 6.49,
+            "top": 11
+          },
+          {
+            "entry": 27,
+            "rgb": [
+              64,
+              56,
+              47
+            ],
+            "rows": 5,
+            "text_contrast": 9.64,
+            "top": 17
+          },
+          {
+            "entry": 35,
+            "rgb": [
+              59,
+              68,
+              35
+            ],
+            "rows": 6,
+            "text_contrast": 8.63,
+            "top": 22
+          }
+        ],
+        "label": "Ancient ruins",
+        "name": "ancient_ruins",
+        "summary": "Sunlit leaf canopy over mossy carved stone columns and weathered flagstones."
+      },
+      {
+        "bands": [
+          {
+            "entry": 49,
+            "rgb": [
+              23,
+              84,
+              122
+            ],
+            "rows": 6,
+            "text_contrast": 6.8,
+            "top": 0
+          },
+          {
+            "entry": 31,
+            "rgb": [
+              94,
+              74,
+              44
+            ],
+            "rows": 5,
+            "text_contrast": 7.06,
+            "top": 6
+          },
+          {
+            "entry": 72,
+            "rgb": [
+              78,
+              51,
+              15
+            ],
+            "rows": 5,
+            "text_contrast": 9.74,
+            "top": 11
+          },
+          {
+            "entry": 56,
+            "rgb": [
+              60,
+              42,
+              28
+            ],
+            "rows": 6,
+            "text_contrast": 11.42,
+            "top": 16
+          },
+          {
+            "entry": 38,
+            "rgb": [
+              74,
+              52,
+              33
+            ],
+            "rows": 6,
+            "text_contrast": 9.74,
+            "top": 22
+          }
+        ],
+        "label": "Desert bazaar",
+        "name": "desert_bazaar",
+        "summary": "An azure desert sky above warm sandstone arches, spice stalls, and shaded courtyard paving."
+      },
+      {
+        "bands": [
+          {
+            "entry": 1,
+            "rgb": [
+              16,
+              19,
+              24
+            ],
+            "rows": 7,
+            "text_contrast": 15.58,
+            "top": 0
+          },
+          {
+            "entry": 48,
+            "rgb": [
+              15,
+              51,
+              80
+            ],
+            "rows": 5,
+            "text_contrast": 10.92,
+            "top": 7
+          },
+          {
+            "entry": 16,
+            "rgb": [
+              27,
+              86,
+              111
+            ],
+            "rows": 4,
+            "text_contrast": 6.74,
+            "top": 12
+          },
+          {
+            "entry": 44,
+            "rgb": [
+              74,
+              85,
+              96
+            ],
+            "rows": 6,
+            "text_contrast": 6.37,
+            "top": 16
+          },
+          {
+            "entry": 2,
+            "rgb": [
+              35,
+              42,
+              51
+            ],
+            "rows": 6,
+            "text_contrast": 12.12,
+            "top": 22
+          }
+        ],
+        "label": "Command bridge",
+        "name": "command_bridge",
+        "summary": "Observation glass onto deep space, glowing tactical consoles, and a dark alloy deck."
       }
     ],
     "min_contrast": 4.5,

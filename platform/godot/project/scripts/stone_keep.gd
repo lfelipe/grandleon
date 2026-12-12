@@ -4,6 +4,7 @@ extends RefCounted
 # One six-by-six tactical footprint: the terrace is an exterior cover for the
 # existing room, not a second playable map. Towers stay inside blocked corners.
 static var _texture: ImageTexture
+static var _normal: ImageTexture
 static var _boxes: Dictionary = {}
 static var _columns: Dictionary = {}
 
@@ -11,6 +12,18 @@ static var _columns: Dictionary = {}
 static func masonry_texture() -> ImageTexture:
 	if _texture != null:
 		return _texture
+	var authored_path := "res://art/materials/stone_keep_masonry.png"
+	if ResourceLoader.exists(authored_path, "Texture2D"):
+		var loaded := ResourceLoader.load(authored_path, "Texture2D") as Texture2D
+		if loaded != null:
+			var authored_image := loaded.get_image()
+			if authored_image != null:
+				if authored_image.is_compressed():
+					authored_image.decompress()
+				authored_image.convert(Image.FORMAT_RGB8)
+				authored_image.generate_mipmaps()
+				_texture = ImageTexture.create_from_image(authored_image)
+				return _texture
 	var image := Image.create(256, 256, false, Image.FORMAT_RGB8)
 	for y in 256:
 		for x in 256:
@@ -28,6 +41,19 @@ static func masonry_texture() -> ImageTexture:
 	image.generate_mipmaps()
 	_texture = ImageTexture.create_from_image(image)
 	return _texture
+
+
+static func apply_masonry(material: StandardMaterial3D) -> void:
+	material.albedo_texture = masonry_texture()
+	if not OS.has_feature("android"):
+		if _normal == null:
+			var height := _texture.get_image()
+			height.bump_map_to_normal_map(2.0)
+			height.generate_mipmaps()
+			_normal = ImageTexture.create_from_image(height)
+		material.normal_enabled = true
+		material.normal_texture = _normal
+		material.normal_scale = 0.34
 
 
 static func box(parent: Node3D, at: Vector3, size: Vector3, material: Material) -> MeshInstance3D:

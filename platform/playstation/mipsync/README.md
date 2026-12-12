@@ -167,7 +167,7 @@ that distribution when both reports carry it. Remeasure an older capture to
 include its entry holds. Physical display timing remains a hardware check.
 
 Set `GRANDLEON_PS1_CASTLE_TARGET_PHASE=horizontal` alongside the chosen baseline
-to enforce the backlog's performance trial criteria. The comparison requires at
+to check the performance target. The comparison requires at
 least 10% higher cadence in the selected phase and matching checkpoint stills,
 in addition to the existing regression checks. Run it for both seat counts.
 The same option accepts `room` or `vertical` when testing those phases.
@@ -244,14 +244,13 @@ real one-player Twin Gate encounter, captures the covered room, walks Rowan
 through the door, and requires the authored 18-cell reveal before capturing
 the room again. Focused action probes drive a package-authored Talk conversation,
 consume a carried healing item only after the unit is wounded, and arrange a
-real unit inside an authored deployment area before starting battle. See
-`VALIDATION.md` for the 0.5 review and [this milestone's measurements](../../../TODO.md#performance-and-memory)
-for current results.
+real unit inside an authored deployment area before starting battle.
 
-The Market Ford controller regression exercises two-seat pause, aftermath and
-deployment. Give the Market Ford fixture a deployment area that contains both
-starting positions, then build and verify the disc with the usual toolchain.
-The probe takes a new directory for its card, logs and screenshot.
+The Market Ford controller regression checks simultaneous cursor movement on
+the battle and deployment boards, plus reconnection during pause, aftermath
+and deployment. Give the fixture a deployment area that contains both starting
+positions, then build and verify the disc with the usual toolchain. The probe
+takes a new directory for its card, logs and screenshot.
 
 ```sh
 jq '(.campaigns[0].flow.nodes[] | select(.id == "market")).deployment =
@@ -281,8 +280,8 @@ visible combat results, newest first. Use the directional pad to scroll and
 Circle to return. In co-op, the controller that opened pause controls the
 panel. History starts empty when opening or retrying a battle.
 
-Use the [reader trial notes](../../../docs/COMPONENT_BACKLOG.md#idea-03-battle-explanation-trial)
-for the native-size measurements and the participant prompts.
+Use the [reader session instructions](../../../tools/renderer_comparison/READABILITY_STUDY.md#battle-history)
+for participant prompts and session notes.
 
 ## Budgets and validation
 
@@ -307,8 +306,8 @@ object. Characters and the cursor follow the same surface. The distant fog
 colour follows the dominant natural terrain, and clustered surroundings plus
 opt-in seam fill keep the board from reading as a noisy grid floating in a blue
 void. The player targets 30 fps while controller polling and tactical rules
-continue at 60 Hz. Richer scenery still exceeds that rendering budget in some
-views; see the current measurements in [TODO](../../../TODO.md#performance-and-memory). Alternating retraces hold the completed front
+continue at 60 Hz. Richer scenery can still drop below 30 fps in dense
+views. Alternating retraces hold the completed front
 buffer, giving shaped terrain and close combat a predictable two-VBlank render
 budget without changing game speed. The close view repeats its dominant
 terrain material across a floor that extends beyond the camera, so it no

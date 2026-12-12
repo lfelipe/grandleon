@@ -19,3 +19,15 @@ static func house_at(anchor: Vector2i, family := "medieval") -> Dictionary:
 
 static func is_house_kind(kind: String) -> bool:
 	return kind == "village_house" or (kind.ends_with("_house") and document().houses.families.has(kind.trim_suffix("_house")))
+
+
+static func is_cutout_landmark(kind: String) -> bool:
+	var landmarks: Variant = document().get("landmarks", {})
+	return landmarks is Dictionary and landmarks.has(kind)
+
+
+static func landmark_entry(kind: String) -> Dictionary:
+	var landmarks: Variant = document().get("landmarks", {})
+	if landmarks is Dictionary and landmarks.has(kind):
+		return landmarks[kind]
+	return {}

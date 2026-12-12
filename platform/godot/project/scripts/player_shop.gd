@@ -77,8 +77,17 @@ func _apply_state() -> void:
 	if int(shop_state.get("node", 0)) not in [0, int(company.get("node_id", 0))]: return
 	var ready: Array = shop_state.get("ready", [false, false])
 	var waiting: Array = shop_state.get("pending", [false, false])
-	for index in panes.size(): panes[index].update_state(bool(ready[index]), bool(waiting[index]), connected)
+	for index in panes.size():
+		var other := 1 - index
+		panes[index].update_state(bool(ready[index]), bool(waiting[index]), connected, bool(ready[other]) if other < ready.size() else false)
 	for index in tab_buttons.size(): tab_buttons[index].text = "%dP%s" % [index + 1, " ✓" if bool(ready[index]) else ""]
+func set_text_scale(value: float) -> void:
+	for value_pane: Control in panes:
+		if value_pane.has_method("set_text_scale"):
+			value_pane.set_text_scale(value)
+func purchase_succeeded(player := 0) -> void:
+	if pane(player).has_method("purchase_succeeded"):
+		pane(player).purchase_succeeded()
 func disconnected() -> void:
 	connected = false
 	shop_state.clear()
@@ -92,6 +101,10 @@ func submission_refused(player := 0) -> void: pane(player).submission_refused()
 func resume_focus() -> void: pane().resume_focus()
 func handle_input(event: InputEvent, controls, player := 1) -> bool:
 	if player < 1 or player > int(company.get("local_players", 1)) or (local_player > 0 and player != local_player): return false
+	# Allow Tab to switch between 1P and 2P panes during 2P local keyboard play.
+	if local_player == 0 and int(company.get("local_players", 1)) == 2 and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB:
+		select_player(2 if active_player == 1 else 1)
+		return true
 	if not pane(player).handle_input(event, controls): return false
 	select_player(player)
 	return true

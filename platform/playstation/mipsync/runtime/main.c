@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <hwregs_c.h>
 #include <psxapi.h>
 #include <psxetc.h>
@@ -46,6 +47,7 @@ static volatile int s_pending_overview, s_image_tick;
 static volatile unsigned s_overview_presentations, s_overview_latest_hold;
 static uint8_t s_pad_buffers[2][34];
 static volatile uint16_t s_last_buttons[2] = {0xffffu, 0xffffu};
+static uint32_t s_dir_repeat_at[2];
 /* A campaign stage loads a fresh executable while the pads can still be held. */
 static uint8_t s_pads_waiting_for_neutral = 0x03u;
 static volatile uint8_t s_pad_sampling_paused;
@@ -56,6 +58,8 @@ static void sample_pad_events(void) {
     if (s_pad_sampling_paused) return;
 
     uint16_t pressed[2] = {0, 0};
+    const unsigned now = (unsigned)VSync(-1);
+    const uint16_t directions = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT;
     for (unsigned i = 0; i < 2; ++i) {
         const volatile PADTYPE* pad = (const volatile PADTYPE*)s_pad_buffers[i];
         const uint8_t port = (uint8_t)(1u << i);
@@ -85,6 +89,13 @@ static void sample_pad_events(void) {
             continue;
         }
         pressed[i] = s_last_buttons[i] & (uint16_t)~buttons;
+        const uint16_t held = (uint16_t)~buttons & directions;
+        if ((s_last_buttons[i] ^ buttons) & directions) {
+            s_dir_repeat_at[i] = now + 12u;
+        } else if (held && (int32_t)(now - s_dir_repeat_at[i]) >= 0) {
+            pressed[i] |= held;
+            s_dir_repeat_at[i] = now + 4u;
+        }
         s_last_buttons[i] = buttons;
     }
 
@@ -454,7 +465,7 @@ static void static_group_begin_frame(void) {
  * baked ground on scrolling maps. Fragments above the backup cap rebuild. */
 #define COMBAT_BOARD_STORAGE_BYTES ((GRANDLEON_SCROLL_FLOOR_INDEX == UINT32_MAX ? 48u : 40u) * 1024u)
 static struct {
-    uint32_t storage[COMBAT_BOARD_STORAGE_BYTES / 4u];
+    uint32_t* storage;
     struct static_fragment fragment;
     unsigned count;
     uint32_t key_generation;
@@ -470,15 +481,19 @@ static void preserve_combat_board(int close_active) {
         s_combat_board.valid = 0;
         if (s_group_active && fragment->ready && fragment->bytes &&
             s_world_key.records >= s_group_count &&
-            fragment->bytes <= sizeof(s_combat_board.storage) &&
+            fragment->bytes <= COMBAT_BOARD_STORAGE_BYTES &&
             source >= start && source - start <= PACKET_BYTES_PER_FRAME &&
             fragment->bytes <= PACKET_BYTES_PER_FRAME - (source - start)) {
-            __builtin_memcpy(s_combat_board.storage, fragment->packets, fragment->bytes);
-            s_combat_board.key_generation = s_world_key_generation;
-            s_combat_board.fragment = *fragment;
-            s_combat_board.count = s_group_count;
-            s_combat_board.valid = 1;
-            ++s_combat_board.saved;
+            if (!s_combat_board.storage)
+                s_combat_board.storage = (uint32_t*)malloc(COMBAT_BOARD_STORAGE_BYTES);
+            if (s_combat_board.storage) {
+                __builtin_memcpy(s_combat_board.storage, fragment->packets, fragment->bytes);
+                s_combat_board.key_generation = s_world_key_generation;
+                s_combat_board.fragment = *fragment;
+                s_combat_board.count = s_group_count;
+                s_combat_board.valid = 1;
+                ++s_combat_board.saved;
+            }
         }
     }
     s_combat_board.close_active = close_active;
@@ -488,7 +503,7 @@ static void restore_combat_board(void) {
     if (!s_combat_board.valid || s_combat_board.close_active) return;
     s_combat_board.valid = 0;
     const ps1_entity* camera = static_packet_camera();
-    if (!s_group_active || s_group_count != s_combat_board.count || !camera ||
+    if (!s_combat_board.storage || !s_group_active || s_group_count != s_combat_board.count || !camera ||
         s_world_key_generation != s_combat_board.key_generation ||
         !static_packet_entity_matches(s_combat_board.fragment.camera, camera) ||
         !grandleon_snapshot_matches(&s_world_key, s_world_entities,
@@ -679,6 +694,8 @@ static void setup_display(void) {
     SetDefDrawEnv(&s_draw[1], 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
     setRGB0(&s_draw[0], g_ps1_scene.fog_r, g_ps1_scene.fog_g, g_ps1_scene.fog_b);
     setRGB0(&s_draw[1], g_ps1_scene.fog_r, g_ps1_scene.fog_g, g_ps1_scene.fog_b);
+    s_draw[0].dtd = 1;
+    s_draw[1].dtd = 1;
     s_draw[0].isbg = 1;
     s_draw[1].isbg = 1;
     ClearOTagR(s_ordering_table[0], ORDERING_TABLE_LENGTH);
@@ -690,10 +707,11 @@ static void setup_display(void) {
 
 #if GRANDLEON_WATER_TEXTURE_INDEX
 static uint32_t s_water_words[512];
+static uint16_t s_water_clut[16];
 static unsigned s_water_phase = 32u;
 static void update_water_texture(uint32_t frame) {
     TIM_IMAGE tim;
-    const unsigned phase = (frame / 8u) & 31u;
+    const unsigned phase = (frame / 4u) & 31u;
     const unsigned index = GRANDLEON_WATER_TEXTURE_INDEX;
     if (phase == s_water_phase || index > g_ps1_texture_count ||
         GetTimInfo(g_ps1_textures[index - 1u].tim, &tim) ||
@@ -703,6 +721,30 @@ static void update_water_texture(uint32_t frame) {
     /* Called after retirement of the preceding command arena. Keep the
      * staging words alive until upload completes, then flush sampled texels. */
     LoadImage(tim.prect, s_water_words);
+    /* Shimmer water crests AND mid-water ripple bands (32 bytes, zero
+     * packet-cache invalidation) for lively sunlit river & shoreline motion. */
+    if (tim.crect && tim.caddr && tim.crect->w == 16 && tim.crect->h == 1) {
+        const uint16_t* src_clut = (const uint16_t*)tim.caddr;
+        static const int8_t wave[8] = {0, 1, 2, 1, 0, -1, -2, -1};
+        for (unsigned c = 0; c < 16u; ++c) {
+            uint16_t entry = src_clut[c];
+            if (c >= 7u && entry != 0u) {
+                const int raw_delta = wave[(phase + (c * 3u)) & 7u];
+                const int delta = c >= 11u ? raw_delta : (raw_delta >> 1);
+                if (delta != 0) {
+                    int r = (int)(entry & 31u) + delta;
+                    int g = (int)((entry >> 5u) & 31u) + delta;
+                    int b = (int)((entry >> 10u) & 31u) + (delta > 0 ? delta : (delta / 2));
+                    if (r < 1) r = 1; else if (r > 31) r = 31;
+                    if (g < 1) g = 1; else if (g > 31) g = 31;
+                    if (b < 1) b = 1; else if (b > 31) b = 31;
+                    entry = (uint16_t)((entry & 0x8000u) | ((uint16_t)b << 10u) | ((uint16_t)g << 5u) | (uint16_t)r);
+                }
+            }
+            s_water_clut[c] = entry;
+        }
+        LoadImage(tim.crect, (const uint32_t*)s_water_clut);
+    }
     DrawSync(0);
     DR_TPAGE flush;
     setlen(&flush, 1);
@@ -720,7 +762,14 @@ static void present(int snapshot_tick, int overview) {
      * Wait for it before touching the back buffer or publishing a new image. */
     while (s_frame_pending) VSync(0);
     const int back = s_buffer;
-    if (s_draw_buffer != back) {
+    int8_t shake_x = 0, shake_y = 0;
+    grandleon_game_screen_shake(&shake_x, &shake_y);
+    /* In PSn00bSDK, DRAWENV.ofs is relative to DRAWENV.clip (PutDrawEnv adds clip.x/y). */
+    const int16_t target_ofs_x = (int16_t)shake_x;
+    const int16_t target_ofs_y = (int16_t)shake_y;
+    if (s_draw_buffer != back || s_draw[back].ofs[0] != target_ofs_x || s_draw[back].ofs[1] != target_ofs_y) {
+        s_draw[back].ofs[0] = target_ofs_x;
+        s_draw[back].ofs[1] = target_ofs_y;
         PutDrawEnv(&s_draw[back]);
         s_draw_buffer = back;
     }

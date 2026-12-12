@@ -42,6 +42,11 @@ static func begin(
 			MIN_DURATION_MSEC, 2000
 		)
 	var metrics := _path_metrics(points)
+	if routed and visual_origin.distance_to(authoritative_origin) > 0.05 and metrics.total_length > 0.0:
+		duration_msec = clampi(
+			maxi(duration_msec, roundi(metrics.total_length * 1000.0 / speed)),
+			MIN_DURATION_MSEC, MAX_DURATION_MSEC
+		)
 	return {
 		"points": points,
 		"segment_lengths": metrics.segment_lengths,
